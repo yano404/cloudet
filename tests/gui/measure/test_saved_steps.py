@@ -14,8 +14,8 @@ from tests.support.register_testbed import open_window
 @pytest.mark.rendering
 def test_previous_row_shows_its_own_face(qtbot, fitted):
     root, _, _ = fitted
-    edit_objects(root, "rename face", "left", "Boundary", authored="measure")
-    edit_objects(root, "rename face", "left", "Working face", authored="measure")
+    edit_objects(root, "rename face", "left", "Boundary", workspace="measure")
+    edit_objects(root, "rename face", "left", "Working face", workspace="measure")
 
     with open_window(qtbot, root) as window:
         window.set_workspace("measure")

@@ -50,15 +50,6 @@ _MEASUREMENT_LABELS = {
 
 
 @dataclass(frozen=True)
-class CatalogueAction:
-    """Name a catalogue change and retain the settings used to make it."""
-
-    name: str
-    settings: dict | None = None
-    workspace: str | None = None
-
-
-@dataclass(frozen=True)
 class CatalogueWriteInputs:
     """Input versions and point attachments held while publishing a command."""
 
@@ -71,12 +62,6 @@ def _command_kind(name):
     if name in ("new object", "new face"):
         name = name.replace("new ", "create ", 1)
     return f"{_CATALOGUE_ACTION}{name.replace(' ', '_')}"
-
-
-def has_catalogue_command(name):
-    """Tell whether a catalogue edit is recorded by its intended action."""
-    kind = _command_kind(name)
-    return kind in _COMMANDS or kind in _CREATIONS
 
 
 def is_catalogue_command(operation):
@@ -92,8 +77,10 @@ def record_catalogue_command(objects, name, identity, value, *, workspace=None, 
     kind = _command_kind(name)
     if kind in _CREATIONS:
         operation = _record_creation(objects, kind, identity, value, workspace, at)
-    else:
+    elif kind in _COMMANDS:
         operation = _record_face_or_object_change(kind, identity, value, workspace)
+    else:
+        raise ValueError(f"unknown change {name!r}")
     _apply_catalogue_command(objects, operation)
     return operation
 
@@ -298,15 +285,7 @@ def prepare_catalogue_operation(history, before, after, action, *, inputs):
     if isinstance(action, Operation):
         operation = replace(action, values={**context, **action.values})
     else:
-        if isinstance(action, CatalogueAction):
-            label = action.name
-            if action.settings is not None:
-                context["settings"] = action.settings
-            if action.workspace is not None:
-                context["workspace"] = action.workspace
-        else:
-            label = action
-        operation = _catalogue_operation(f"{_CATALOGUE_ACTION}{label}", before, after, context)
+        operation = _catalogue_operation(f"{_CATALOGUE_ACTION}{action}", before, after, context)
     operations = (*operations, operation)
     replayed = replay_catalogue_operations(OperationHistory((*previous, *operations)),
                                             base=inputs.base, regions=regions)

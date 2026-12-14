@@ -61,11 +61,6 @@ class FaceLinks:
             raise CalculationRefused("The Mark plane is no longer available. Choose it again.")
         return self._link(objects, mark, face_id, automatic=False, notices=notices)
 
-    def attach_for_photos(self, objects, names, face_id, notices):
-        """Add the planes that can be attributed to photos on a newly made face."""
-        for link in self.eligible_photo_links(objects, names, face_id, notices):
-            link.attach_mark_link(objects, face_id)
-
     def eligible_photo_links(self, objects, names, face_id, notices):
         """Offer each link against the catalogue after the preceding accepted links."""
         names = set(names)

@@ -100,7 +100,7 @@ class ObjectSceneEdits:
         version = dict(browser.versions)[objects_path(root)]
         notices = []
         command = partial(edit_objects, root, operation, target, value, expected_version=version, notices=notices,
-                          snapshot=browser.objects, authored=True)
+                          snapshot=browser.objects)
         if self.save(browser, label, command, notices=notices):
             self.clear_photos()
 
@@ -119,7 +119,7 @@ class ObjectSceneEdits:
         root = browser.root
         version = dict(browser.versions)[objects_path(root)]
         notices = []
-        self.save(browser, change.label, partial(change.save, root, version, notices=notices, authored=True), notices=notices)
+        self.save(browser, change.label, partial(change.save, root, version, notices=notices), notices=notices)
 
     def save(self, browser, label, command, *, notices=()):
         """Save an edit and add its inverse to the window's Edit menu."""

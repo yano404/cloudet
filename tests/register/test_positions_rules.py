@@ -197,7 +197,7 @@ def test_recorded_move_keeps_hand_origin(marker_project):
     catalogue.add_face(face)
     save_objects(project, catalogue)
 
-    edit_objects(project, "move photo", name, face.id, authored=True)
+    edit_objects(project, "move photo", name, face.id)
 
     assert name_rule_marker_rows(rules, [name], load_objects(project))[0].source == "hand"
 
@@ -217,8 +217,8 @@ def test_suppression_restores_rule_origin(marker_project, marker_preview):
     rows, _ = marker_preview
     apply_saved_rows(project, rows)
     point = names[2]
-    edit_objects(project, "move photo", point, faces["hand-picked"], authored="measure")
-    edit_objects(project, "move photo", point, faces["downstream"], authored="measure")
+    edit_objects(project, "move photo", point, faces["hand-picked"], workspace="measure")
+    edit_objects(project, "move photo", point, faces["downstream"], workspace="measure")
 
     history, moves = measure_timeline(project)
     change_measure_action(project, history.history_version, moves[0].operation.identity,

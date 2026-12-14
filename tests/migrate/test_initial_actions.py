@@ -53,7 +53,7 @@ def test_seed_retains_pick_after_deletion(fitted):
     before = objects_path(root).read_bytes()
     migrate_project(root, operation_history=True)
     assert objects_path(root).read_bytes() == before
-    edit_objects(root, "delete face", "left", authored=True)
+    edit_objects(root, "delete face", "left")
     seed, deletion = read_operation_history(root).operations
     assert seed.kind == PROJECT_SEED
 
@@ -101,7 +101,7 @@ def test_seed_binds_names_to_original_faces(fitted):
     before = run_survey(root).assembly
 
     migrate_project(root, operation_history=True)
-    edit_objects(root, "rename face", "right", "Rack boundary", authored="measure")
+    edit_objects(root, "rename face", "right", "Rack boundary", workspace="measure")
 
     assert run_survey(root).assembly.planes == before.planes
 
@@ -116,7 +116,7 @@ def test_restores_name_used_by_saved_recipe(fitted):
     catalogue.edits.append(edit_entry("rename face", "right", earlier, "Boundary"))
     save_objects(root, catalogue)
 
-    edit_objects(root, "rename face", "right", "Right", authored="measure")
+    edit_objects(root, "rename face", "right", "Right", workspace="measure")
 
     assert run_survey(root).assembly.planes == before
 
@@ -125,7 +125,7 @@ def test_unresolved_recipe_does_not_rebind(fitted):
     root, _, _ = fitted
     _save_named_recipe(fitted, {"right": "Missing"})
 
-    edit_objects(root, "rename face", "left", "Missing", authored="measure")
+    edit_objects(root, "rename face", "left", "Missing", workspace="measure")
 
     assembly = run_survey(root).assembly
     assert "Clearance" not in assembly.planes
@@ -151,16 +151,14 @@ def test_reused_name_does_not_rebind_recipe(fitted, moved, remeasured):
     if moved:
         catalogue.move_face("other-right", "housing")
         catalogue.edits.append(edit_entry("move face", "other-right", owner.id, "housing"))
-    save_objects(root, catalogue)
-    if not moved:
-        catalogue = edit_objects(root, "new face", "housing", "Right")
-        replacement = next(face for _, face in catalogue.faces() if face.name == "Right")
-        replacement.sources = list(catalogue.face("left").sources)
+    else:
+        replacement = Face(catalogue.allocate_face_id(), "Right", sources=list(catalogue.face("left").sources))
+        catalogue.add_face(replacement, "housing")
         catalogue.edits.append(edit_entry("add face", replacement.id, None, {"name": "Right", "object": "housing"}))
-        save_objects(root, catalogue)
+    save_objects(root, catalogue)
     if remeasured:
         assert "Clearance" in run_survey(root).assembly.planes
-    edit_objects(root, "rename face", "left", "Boundary", authored="measure")
+    edit_objects(root, "rename face", "left", "Boundary", workspace="measure")
 
     assembly = run_survey(root).assembly
     assert "Clearance" not in assembly.planes
@@ -170,7 +168,7 @@ def test_reused_name_does_not_rebind_recipe(fitted, moved, remeasured):
 def test_unresolved_face_keeps_other_steps(fitted):
     root, _, _ = fitted
     _save_named_recipe(fitted, {"right": "Missing"}, independent=True)
-    edit_objects(root, "rename face", "right", "Boundary", authored="measure")
+    edit_objects(root, "rename face", "right", "Boundary", workspace="measure")
 
     assembly = run_survey(root).assembly
 
@@ -192,7 +190,7 @@ def test_other_face_deletion_keeps_binding(fitted):
     catalogue.edits.append(edit_entry("delete face", "other-right", earlier, None))
     save_objects(root, catalogue)
 
-    edit_objects(root, "rename face", "left", "Boundary", authored="measure")
+    edit_objects(root, "rename face", "left", "Boundary", workspace="measure")
 
     assert run_survey(root).assembly.planes["Clearance"] == before
 

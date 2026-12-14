@@ -128,25 +128,21 @@ class MarkGuideChange:
         """Name the saved edit for both workspaces."""
         return "Mark plane assignment" if self.assign else "Mark plane removal"
 
-    def save(self, root, expected_version, *, notices=None, authored=False):
+    def save(self, root, expected_version, *, notices=None, workspace=None):
         """Apply this confirmed choice when the plane's saved record still matches."""
         with project_writer(root), capture_reads() as reads:
             objects = load_objects(root, expected_version=expected_version)
             _require_current_guide(root, self.guide, reads)
-            workspace = authored if isinstance(authored, str) else None
-            action = None
             if self.assign:
                 link = FaceLinks.read(root).confirmed_link(
                     objects, self.guide.key, self.face, [] if notices is None else notices)
                 if link is None:
                     return objects
                 link.attach_mark_link(objects, self.face)
-                if authored:
-                    action = link.record_mark_assignment(self.face, workspace=workspace)
+                action = link.record_mark_assignment(self.face, workspace=workspace)
             else:
                 remove_mark_link(objects, self.face, self.guide.key)
-                if authored:
-                    action = record_mark_removal(self.face, self.guide.key, workspace=workspace)
+                action = record_mark_removal(self.face, self.guide.key, workspace=workspace)
             save_objects(root, objects, action=action)
             return objects
 

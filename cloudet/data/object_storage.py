@@ -14,7 +14,7 @@ from cloudet.data.files import (
 from cloudet.data.formats import OBJECTS, store_payload
 from cloudet.data.objects import Objects
 from cloudet.data.operations.catalogue_operations import (
-    CatalogueAction, CatalogueWriteInputs, catalogue_operation_history, is_catalogue_edit, prepare_catalogue_operation,
+    CatalogueWriteInputs, catalogue_operation_history, is_catalogue_edit, prepare_catalogue_operation,
     replay_catalogue_operations,
     retained_catalogue_regions,
 )
@@ -47,7 +47,7 @@ def require_saved_object_version(root, expected):
         raise ValueError("The object list changed. Read it again before editing.")
 
 
-def save_objects(root: str | Path, objs: Objects, *, action: str | CatalogueAction | Operation | None = None,
+def save_objects(root: str | Path, objs: Objects, *, action: str | Operation | None = None,
                  additional_regions=None) -> Path:
     """Write ``objects/objects.json``: the regions not there yet first (named by content, never overwritten),
     then the JSON, then remove regions no longer referenced. An authored action

@@ -13,14 +13,14 @@ from cloudet.surfaces.catalogue_edits import edit_objects
 def renamed(tmp_path):
     save_objects(tmp_path, Objects(unassigned=[Face("top", "Top"), Face("side", "Side")]))
     project = tmp_path
-    edit_objects(project, "rename face", "top", "Lid", authored=True)
+    edit_objects(project, "rename face", "top", "Lid")
     return project, read_operation_history(project).operations[-1].identity
 
 
 def test_restores_one_face_only(renamed):
     """Restores one face while keeping the next edit."""
     root, action = renamed
-    edit_objects(root, "rename face", "side", "Other side", authored=True)
+    edit_objects(root, "rename face", "side", "Other side")
 
     restored = undo_catalogue_action(root, action)
 
@@ -31,7 +31,9 @@ def test_restores_one_face_only(renamed):
 def test_refuses_edits_outside_history(renamed):
     """Refuse to overwrite an edit made outside the saved actions."""
     root, action = renamed
-    edit_objects(root, "rename face", "top", "Top plate")
+    catalogue = load_objects(root)
+    catalogue.rename_face("top", "Top plate")
+    save_objects(root, catalogue)
 
     with pytest.raises(ValueError, match="changes outside the saved actions"):
         undo_catalogue_action(root, action)

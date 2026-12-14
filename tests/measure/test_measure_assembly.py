@@ -157,7 +157,7 @@ def test_undo_load_restores_previous_recipe(loaded_replacement):
 def test_undo_keeps_selected_recipe(fitted, has_catalogue_action):
     root, record, choices = fitted
     if has_catalogue_action:
-        edit_objects(root, "rename face", "right", "Boundary", authored="measure")
+        edit_objects(root, "rename face", "right", "Boundary", workspace="measure")
     chosen = root / "selected-recipe.json"
     recipe = add_operation(recipe_from_result(record), action="offset", name="Existing",
                            choices={"plane": choices["left"]}, values={"distance_mm": 4.5})
@@ -192,7 +192,7 @@ def test_undo_after_restoring_a_face(fitted):
     root, record, choices = fitted
     _save_offset(root, record, choices["left"], "Clearance")
     first = read_operation_history(root).operations[-1].identity
-    edit_objects(root, "delete face", "left", authored=True)
+    edit_objects(root, "delete face", "left")
     deletion = read_operation_history(root).operations[-1].identity
     run_survey(root)
     _save_offset(root, load_active_survey(root), choices["right"], "Allowance")
@@ -225,7 +225,7 @@ def test_keeps_independent_edit(fitted):
     root, record, choices = fitted
     _save_offset(root, record, choices["left"], "Left limit")
     _save_offset(root, load_active_survey(root), choices["right"], "Right limit")
-    edit_objects(root, "delete face", "left", authored=True)
+    edit_objects(root, "delete face", "left")
 
     history = read_operation_history(root)
     replayed = replay_recipe(history, {"right"})
@@ -243,7 +243,7 @@ def test_continues_without_bound_faces(fitted):
     root, record, choices = fitted
     _save_offset(root, record, choices["left"], "Left limit")
     for face in ("left", "right"):
-        edit_objects(root, "delete face", face, authored=True)
+        edit_objects(root, "delete face", face)
 
     assert not run_survey(root).assembly.planes
 
@@ -272,7 +272,7 @@ def test_keeps_referenced_centre_geometry(fitted):
 def left_face_deleted(fitted):
     root, record, choices = fitted
     _save_offset(root, record, choices["left"], "Left limit")
-    edit_objects(root, "delete face", "left", authored=True)
+    edit_objects(root, "delete face", "left")
     discarded = read_operation_history(root).operations[-1].identity
     run_survey(root)
     return root, choices["right"], discarded

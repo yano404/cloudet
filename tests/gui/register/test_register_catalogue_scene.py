@@ -189,7 +189,7 @@ def test_creates_face_from_selected_points(qtbot, catalogue, monkeypatch):
 
 def test_created_face_replays_mark_link(catalogue_project):
     project = catalogue_project
-    edit_objects(project, "new face from photo", ("P1",), "Panel", authored=True)
+    edit_objects(project, "new face from photo", ("P1",), "Panel")
 
     face = load_objects(project).face_of_photo("P1")
 

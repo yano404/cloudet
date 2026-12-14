@@ -74,9 +74,9 @@ def test_pair_keeps_its_existing_plane(assignments):
     objects, links = assignments
     notices = []
 
-    links.attach_for_photos(objects, ("Add",), "target", notices)
+    options = tuple(links.eligible_photo_links(objects, ("Add",), "target", notices))
 
-    assert not objects.face("target").sources
+    assert not options
     assert "S2 kept on Frame › Other." in notices
 
 

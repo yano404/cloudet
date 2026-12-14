@@ -10,7 +10,7 @@ import pytest
 
 from cloudet.data.mark_assignment import MarkPlane
 from cloudet.data.face_decisions import FaceDecisions, FaceExclusion
-from cloudet.data.object_edits import add_catalogue_face
+from cloudet.data.operations.catalogue_operations import record_catalogue_command
 from cloudet.measure.pick_routing import PickInfo, add_pick, route_pick
 from cloudet.data.object_faces import Face, Source
 from cloudet.data.objects import Objects
@@ -394,12 +394,12 @@ def test_undo_split_refuses_a_changed_pick(tmp_path):
 
 def test_recreated_name_gets_a_distinct_id():
     catalogue = Objects()
-    previous = add_catalogue_face(catalogue, None, "Panel", at=None)
-    catalogue.delete_face(previous.id)
+    previous = record_catalogue_command(catalogue, "new face", None, "Panel")
+    catalogue.delete_face(previous.creates[0].removeprefix("face:"))
 
-    current = add_catalogue_face(catalogue, None, "Panel", at=None)
+    current = record_catalogue_command(catalogue, "new face", None, "Panel")
 
-    assert current.id != previous.id
+    assert current.creates != previous.creates
 
 
 @pytest.fixture

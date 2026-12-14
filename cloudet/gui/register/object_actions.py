@@ -24,7 +24,7 @@ class ObjectActions:
         view = self.window.project_state.view
         root, snapshot = view.root, view.catalogue.objects or Objects()
         try:
-            objects = catalogue_edits.edit_objects(root, op, target, value, snapshot=snapshot, authored=True)
+            objects = catalogue_edits.edit_objects(root, op, target, value, snapshot=snapshot)
         except (KeyError, ValueError) as e:
             raise UserError(f"{op}: {e}") from e
         message = f"{op}: {value}" if target is None and op == "new object" else f"{op}: {target}"

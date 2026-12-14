@@ -56,7 +56,7 @@ class ObjectOperations:
         if name and name.strip():
             name = name.strip()
             root = self.window.project_state.view.root
-            edit = partial(edit_objects, root, "new object", None, name, authored="measure")
+            edit = partial(edit_objects, root, "new object", None, name, workspace="measure")
             self.page.run_edit("Saving the object …", self._save_steps(root, edit, "Object saved."))
 
     def new_face(self):
@@ -71,7 +71,7 @@ class ObjectOperations:
     def _save_new_face(self, owner, version, name):
         choice = (owner, name)
         root = self.window.project_state.view.root
-        edit = partial(edit_objects, root, "new face", *choice, expected_version=version, authored="measure")
+        edit = partial(edit_objects, root, "new face", *choice, expected_version=version, workspace="measure")
         self.page.run_edit("Saving the face …", self._save_steps(root, edit, "Face saved.", route_to=choice))
         self.page.browser.face_name_editor.hide()
 
@@ -99,7 +99,7 @@ class ObjectOperations:
         face = self.page.objects.face(origin)
         if selection.kind is CatalogueRow.PHOTOGRAMMETRY:
             edit = partial(edit_objects, root, "move photo", face.photo, target, from_face=origin,
-                           expected_version=version, authored="measure")
+                           expected_version=version, workspace="measure")
         elif (selection.kind is CatalogueRow.FACE and self.page.faces.record is not None
               and self.page.faces.record.is_current):
             edit = partial(move_measured_face_points, root, origin, target, self.page.faces.record, expected_version=version)
@@ -165,7 +165,7 @@ class ObjectOperations:
     def _save_face_edit(self, command, identity, value=None):
         root = self.window.project_state.view.root
         version = self.page.catalogue.require_version()
-        edit = partial(edit_objects, root, command, identity, value, expected_version=version, authored="measure")
+        edit = partial(edit_objects, root, command, identity, value, expected_version=version, workspace="measure")
         self.page.run_edit("Saving the face …", self._save_steps(root, edit, "Face catalogue saved.", refit=True))
 
     def add_mark_plane(self):
@@ -205,7 +205,7 @@ class ObjectOperations:
         destination = choose_face_destination(self.window, faces)
         if destination is not None:
             root = self.window.project_state.view.root
-            edit = partial(edit_objects, root, "move photo", names, destination, expected_version=version, authored="measure")
+            edit = partial(edit_objects, root, "move photo", names, destination, expected_version=version, workspace="measure")
             self.page.run_edit("Moving the points …", self._save_steps(
                 root, edit, "Photogrammetry points moved.", selected=destination, refit=True))
 
@@ -230,7 +230,7 @@ class ObjectOperations:
         active = "Adding the Mark plane …" if change.assign else "Removing the Mark plane …"
         finished = f"Added the Mark plane to {title}." if change.assign else f"Removed the Mark plane from {title}."
         notices = []
-        edit = partial(change.save, root, version, notices=notices, authored="measure")
+        edit = partial(change.save, root, version, notices=notices, workspace="measure")
         self.page.run_edit(active, self._save_steps(root, edit, finished, selected=change.face, refit=True,
                                                     notices=notices))
 
@@ -239,7 +239,7 @@ class ObjectOperations:
         version = self.page.catalogue.require_version()
         root = self.window.project_state.view.root
         edit = partial(edit_objects, root, "use photo point in face", face_id, (point, use),
-                       expected_version=version, authored="measure")
+                       expected_version=version, workspace="measure")
         edit = partial(apply_inspection_edit, root, expected_record, edit)
         result = f"{point} included in the face fit." if use else f"{point} excluded from the face fit."
         self.page.run_edit("Saving photo point use and recalculating …", self._save_steps(root, edit, result, refit=True))

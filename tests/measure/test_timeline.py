@@ -48,8 +48,8 @@ def dependent_build(fitted):
 
 def test_prefix_shows_the_selected_edit(fitted):
     root, _, _ = fitted
-    edit_objects(root, "rename face", "left", "Boundary", authored="measure")
-    edit_objects(root, "rename face", "left", "Working face", authored="measure")
+    edit_objects(root, "rename face", "left", "Boundary", workspace="measure")
+    edit_objects(root, "rename face", "left", "Working face", workspace="measure")
     history, rows = measure_timeline(root)
 
     past = preview_measure_action(root, history.history_version, rows[0].operation.identity)
@@ -172,7 +172,7 @@ def test_unsuppress_reapplies_dependants(dependent_build):
 def test_can_rebind_an_unavailable_face(fitted):
     root, record, faces = fitted
     _save_offset(root, record, faces["left"], "Clearance")
-    edit_objects(root, "delete face", "left", authored=True)
+    edit_objects(root, "delete face", "left")
     history, rows = measure_timeline(root)
     assert rows[0].status is OperationStatus.UNAVAILABLE
     request = root, history.history_version, rows[0].operation.identity
@@ -227,7 +227,7 @@ def test_unfitted_face_is_not_offered(fitted):
 def test_renaming_keeps_sources(fitted):
     root, _, _ = fitted
     right = load_objects(root).face("right")
-    edit_objects(root, "rename face", "left", "Working face", authored="measure")
+    edit_objects(root, "rename face", "left", "Working face", workspace="measure")
     history, rows = measure_timeline(root)
     request = root, history.history_version, rows[-1].operation.identity
     operand, = timeline_replacements(*request)
@@ -242,7 +242,7 @@ def test_moved_creation_keeps_face_id(fitted):
     root, _, _ = fitted
     prior = load_objects(root)
     owner = prior.objects[0].id
-    created = edit_objects(root, "new face", owner, "Extra", authored="measure")
+    created = edit_objects(root, "new face", owner, "Extra", workspace="measure")
     identity = next(face.id for _, face in created.faces() if face.name == "Extra")
     history, rows = measure_timeline(root)
     request = root, history.history_version, rows[-1].operation.identity
@@ -255,8 +255,8 @@ def test_moved_creation_keeps_face_id(fitted):
 
 def test_move_uses_the_selected_owner(fitted):
     root, _, _ = fitted
-    owner = edit_objects(root, "new object", None, "Stand", authored="measure").objects[-1]
-    edit_objects(root, "move face", "left", owner.id, authored="measure")
+    owner = edit_objects(root, "new object", None, "Stand", workspace="measure").objects[-1]
+    edit_objects(root, "move face", "left", owner.id, workspace="measure")
     history, rows = measure_timeline(root)
     request = root, history.history_version, rows[-1].operation.identity
     destination = next(operand for operand in timeline_replacements(*request) if operand.location[0] == "owner")
@@ -273,7 +273,7 @@ def test_rejects_unavailable_photo_target(fitted):
     if not original.photo:
         original.photo = ("Photo-01",)
         object_storage.save_objects(root, objects)
-    edit_objects(root, "use photo point in face", "left", (original.photo[0], False), authored="measure")
+    edit_objects(root, "use photo point in face", "left", (original.photo[0], False), workspace="measure")
     history, rows = measure_timeline(root)
     request = root, history.history_version, rows[-1].operation.identity
 
@@ -288,7 +288,7 @@ def test_retargets_a_photo_exclusion(fitted):
     objects = load_objects(root)
     objects.face("left").photo = ("Photo-01", "Photo-02")
     object_storage.save_objects(root, objects)
-    edit_objects(root, "use photo point in face", "left", ("Photo-01", False), authored="measure")
+    edit_objects(root, "use photo point in face", "left", ("Photo-01", False), workspace="measure")
     history, rows = measure_timeline(root)
     request = root, history.history_version, rows[-1].operation.identity
     operand, = timeline_replacements(*request)
@@ -331,7 +331,7 @@ def test_deletes_the_replacement_geometry(dependent_build):
 
 def test_creation_rejects_duplicate_name(fitted):
     root, _, _ = fitted
-    edit_objects(root, "new object", None, "Fixture", authored="measure")
+    edit_objects(root, "new object", None, "Fixture", workspace="measure")
     history, rows = measure_timeline(root)
     request = root, history.history_version, rows[-1].operation.identity
     operand, = timeline_replacements(*request)
@@ -389,8 +389,8 @@ def test_rejects_a_changed_point_file(switched_project):
 
 def test_catalogue_keeps_its_point_receipt(fitted):
     root, _, _ = fitted
-    edit_objects(root, "rename face", "left", "Boundary", authored="measure")
-    edit_objects(root, "rename face", "left", "Working face", authored="measure")
+    edit_objects(root, "rename face", "left", "Boundary", workspace="measure")
+    edit_objects(root, "rename face", "left", "Working face", workspace="measure")
     cloud = root / "sample.ply"
     write_ply_xyz(cloud, read_ply_xyz(cloud) + [0.5, 0.0, 0.0])
     run_survey(root)
@@ -403,8 +403,8 @@ def test_catalogue_keeps_its_point_receipt(fitted):
 def test_missing_receipt_hides_measurement(opposing_project, monkeypatch):
     root = opposing_project
     monkeypatch.setattr(object_storage, "placed_point_inputs", lambda _root: {"adjustment": "first"})
-    edit_objects(root, "rename face", "left", "Boundary", authored="measure")
-    edit_objects(root, "rename face", "left", "Working face", authored="measure")
+    edit_objects(root, "rename face", "left", "Boundary", workspace="measure")
+    edit_objects(root, "rename face", "left", "Working face", workspace="measure")
     run_survey(root)
     history, rows = measure_timeline(root)
 
@@ -418,7 +418,7 @@ def test_missing_receipt_hides_measurement(opposing_project, monkeypatch):
 
 def test_renaming_folder_keeps_point_receipt(opposing_project):
     root = opposing_project
-    edit_objects(root, "rename face", "left", "Boundary", authored="measure")
+    edit_objects(root, "rename face", "left", "Boundary", workspace="measure")
     history, rows = measure_timeline(root)
     before = preview_measure_action(root, history.history_version, rows[0].operation.identity)
     moved = root.rename(root.with_name("renamed-project"))

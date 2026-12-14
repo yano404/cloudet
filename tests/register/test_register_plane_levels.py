@@ -51,7 +51,7 @@ def levels_with_a_moved_photo_point(tmp_path):
     points = named_photo_points()
     save_photogrammetry(project, PhotoSet([PhotoPoint(name, tuple(xyz)) for name, xyz in points.items()]))
     save_objects(project, sample_objects(points))
-    objects = edit_objects(project, "move photo", "ZBOXL11", "BOX_U", authored=True)
+    objects = edit_objects(project, "move photo", "ZBOXL11", "BOX_U")
     return project, objects
 
 
@@ -99,8 +99,8 @@ def test_a_rejected_split_cannot_be_applied(tmp_path, rejected_split):
 def test_reload_keeps_level_history(tmp_path, rejected_split):
     """Reloading keeps the history of level edits."""
     project = tmp_path
-    edit_objects(project, "new object", "chamber", "Chamber", at="t5", authored=True)
-    edit_objects(project, "rename face", "BOX_U", "BOX upstream", at="t6", authored=True)
+    edit_objects(project, "new object", "chamber", "Chamber", at="t5")
+    edit_objects(project, "rename face", "BOX_U", "BOX upstream", at="t6")
     loaded = load_objects(project)
     assert not loaded.edits
     operations = read_operation_history(project).operations
@@ -119,10 +119,10 @@ def test_reload_keeps_level_history(tmp_path, rejected_split):
 def test_restore_uses_replayed_face(levels_with_a_moved_photo_point, command, value):
     project, objects = levels_with_a_moved_photo_point
     prior = objects.face("BL1_D")
-    edit_objects(project, "new object", "fixture", "Fixture", authored=True)
-    edit_objects(project, command, prior.id, value, authored="measure")
-    edit_objects(project, "apply split", prior.id, authored=True)
-    edit_objects(project, "undo split", prior.id, authored=True)
+    edit_objects(project, "new object", "fixture", "Fixture")
+    edit_objects(project, command, prior.id, value, workspace="measure")
+    edit_objects(project, "apply split", prior.id)
+    edit_objects(project, "undo split", prior.id)
     history, rows = measure_timeline(project)
     edit, = rows
 

@@ -53,7 +53,7 @@ def test_skips_edit_of_an_unmade_face(saved_catalogue):
 def test_rename_records_the_intended_name(saved_catalogue):
     project, identity = saved_catalogue
     before = object_storage.load_objects(project)
-    edit_objects(project, "rename face", identity, "Boundary", authored="measure")
+    edit_objects(project, "rename face", identity, "Boundary", workspace="measure")
 
     action = read_operation_history(project).operations[-1]
     assert (action.targets, action.values["name"]) == ((f"face:{identity}",), "Boundary")

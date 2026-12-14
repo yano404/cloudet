@@ -8,12 +8,10 @@ from dataclasses import replace
 from pathlib import Path
 
 from cloudet.data.files import project_writer
-from cloudet.data.object_edits import add_catalogue_face, move_photo_points, require_current_photo_points, shared_photo_owner
+from cloudet.data.object_edits import require_current_photo_points, shared_photo_owner
 from cloudet.data.objects import Objects
 from cloudet.data.object_storage import ANY_OBJECTS_VERSION, load_objects, objects_path, require_saved_object_version, save_objects
-from cloudet.data.operations.catalogue_operations import (
-    CatalogueAction, has_catalogue_command, record_catalogue_command, replay_catalogue_operations,
-)
+from cloudet.data.operations.catalogue_operations import record_catalogue_command, replay_catalogue_operations
 from cloudet.data.operations.catalogue_photos import FACE_FROM_PHOTO, apply_photo_move, previous_photo_faces, record_photo_move
 from cloudet.data.operations.catalogue_splits import record_level_split, record_split_rejection, record_split_restore
 from cloudet.data.operations.operation_history import read_operation_history
@@ -25,7 +23,7 @@ from cloudet.surfaces.level_proposals import level_proposals
 
 def edit_objects(root: str | Path, op: str, target: str, value=None, *, at: str | None = None,
                  expected_version=ANY_OBJECTS_VERSION, from_face: str | None = None, notices=None, snapshot=None,
-                 authored=False) -> Objects:
+                 workspace=None) -> Objects:
     """One change to the project's objects, written. ``target``: the object id, face id or photogrammetry name;
     ``value``: the new name, the face / object to move to, or the new object's name."""
     with project_writer(root):
@@ -34,7 +32,6 @@ def edit_objects(root: str | Path, op: str, target: str, value=None, *, at: str 
         else:
             require_saved_object_version(root, snapshot.saved_version)
             objects = deepcopy(snapshot)
-        workspace = authored if isinstance(authored, str) else None
         regions = None
         if op in ("apply split", "reject split"):
             proposal = _current_split_proposal(root, objects, target, value)
@@ -49,22 +46,18 @@ def edit_objects(root: str | Path, op: str, target: str, value=None, *, at: str 
             if history is not None:
                 replay_catalogue_operations(history, base=base, regions=replay_regions, split_receipts=receipts)
             action = record_split_restore(objects, target, receipts, base, replay_regions, workspace=workspace)
-        elif authored and op == "move photo":
+        elif op == "move photo":
             names = (target,) if isinstance(target, str) else tuple(target)
             require_current_photo_points(root, objects, names, from_face)
             action = record_photo_move(objects, names, value, workspace=workspace)
-        elif authored and op == "new face from photo":
+        elif op == "new face from photo":
             names = tuple(target)
             require_current_photo_points(root, objects, names, None)
             owner = shared_photo_owner(objects, names)
             created = record_catalogue_command(objects, "new face", owner, value, at=at, workspace=workspace)
             action = _add_selected_photo_links(root, objects, names, created, [] if notices is None else notices)
-        elif authored and has_catalogue_command(op):
-            action = record_catalogue_command(objects, op, target, value, workspace=workspace, at=at)
         else:
-            _edit_objects(root, objects, op, target, value, at, from_face=from_face,
-                          notices=[] if notices is None else notices)
-            action = CatalogueAction(op.replace(" ", "_"), workspace=workspace) if authored else None
+            action = record_catalogue_command(objects, op, target, value, workspace=workspace, at=at)
         save_objects(root, objects, action=action, additional_regions=regions)
         return objects
 
@@ -94,32 +87,3 @@ def _current_split_proposal(root, objects, identity, expected):
     if expected is not None and proposal != expected:
         raise ValueError(f"{identity}: split proposal changed. Select the face again.")
     return proposal
-
-
-def _edit_objects(root, objs, op, target, value, at, *, from_face, notices):
-    if op == "rename object":
-        objs.rename_object(target, value)
-    elif op == "rename face":
-        objs.rename_face(target, value)
-    elif op == "delete face":
-        objs.delete_face(target)
-    elif op == "move photo":
-        names = (target,) if isinstance(target, str) else target
-        move_photo_points(root, objs, names, value, from_face=from_face)
-    elif op == "move face":
-        objs.move_face(target, value)
-    elif op == "assume face error":
-        objs.assume_face_error(target, value)
-    elif op == "use photo point in face":
-        name, use = value
-        objs.set_face_photo_use(target, name, use)
-    elif op == "new object":
-        objs.add_object(value, oid=target or None)
-    elif op == "new face":
-        add_catalogue_face(objs, target, value, at)
-    elif op == "new face from photo":
-        face = add_catalogue_face(objs, shared_photo_owner(objs, target), value, at)
-        move_photo_points(root, objs, target, face.id)
-        FaceLinks.read(root).attach_for_photos(objs, target, face.id, notices)
-    else:
-        raise ValueError(f"unknown change {op!r}")

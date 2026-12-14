@@ -353,7 +353,7 @@ def manually_claimed_mark(search_project):
     save_objects(root, objects)
     assert find(root).faces["top"].scans == ("first", "second")
     guide, = (entry for entry in read_face_guides(root).marks if entry.key == ("first", 7))
-    MarkGuideChange(guide, "other", True).save(root, load_objects(root).saved_version, authored=True)
+    MarkGuideChange(guide, "other", True).save(root, load_objects(root).saved_version)
     return root, guide
 
 
@@ -372,7 +372,7 @@ def test_unlink_reuses_candidate_points(manually_claimed_mark):
     assigned = find_faces(root, cancelled=lambda: False, progress=lambda *_: None, reuse=True)
     assert assigned.faces["top"].scans == ("second",)
 
-    MarkGuideChange(guide, "other", False).save(root, load_objects(root).saved_version, authored=True)
+    MarkGuideChange(guide, "other", False).save(root, load_objects(root).saved_version)
     released = find_faces(root, cancelled=lambda: False, progress=lambda *_: None, reuse=True)
 
     assert released.faces["top"].scans == ("first", "second")

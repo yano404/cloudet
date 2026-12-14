@@ -165,7 +165,7 @@ def test_replacing_keeps_unrelated_points(recorded_replacement):
 
 def test_replacing_keeps_the_later_name(recorded_replacement):
     root, _, identity, location, original, replacement = recorded_replacement
-    edit_objects(root, "rename face", "right", "Boundary", authored="measure")
+    edit_objects(root, "rename face", "right", "Boundary", workspace="measure")
     history, _ = measure_timeline(root)
 
     retarget_measure_action(root, history.history_version, identity, location, "right")
