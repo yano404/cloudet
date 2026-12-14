@@ -17,6 +17,7 @@ from cloudet.data.settings import RegistrationParams, load_settings
 from cloudet.data.input_versions import InputSnapshot
 from cloudet.data.operations.operation_updates import publish_authored_operation, record_operation
 from cloudet.data.operations.project_seed import publish_project_actions
+from cloudet.data.overlap_exclusions import exclusions_doc
 from cloudet.data.pose_files import read_pose_snapshot
 from cloudet.data.solution_catalogue import keep_in_use, measure_solution, next_solution_id, solution_names_path
 from cloudet.data.solutions import solutions_dir
@@ -143,6 +144,7 @@ def _adjustment_action(result):
     adjustment = result.adjustment
     return record_operation("register.adjust", targets=tuple(adjustment.transforms), values={
         "settings": asdict(result.params), "inputs": list(result.inputs),
+        "excluded_edges": exclusions_doc(result.edge_exclusions), "excluded_scans": list(result.excluded),
         "converged": adjustment.converged, "iterations": adjustment.iterations,
     })
 

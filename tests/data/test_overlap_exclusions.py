@@ -11,6 +11,7 @@ pytest.importorskip("open3d")
 from cloudet.cli import main
 from cloudet.data.formats import EXCLUSIONS, store_payload
 from cloudet.data.markers import load_markers, save_markers
+from cloudet.data.operations.operation_history import read_operation_history
 from cloudet.data.overlap_exclusions import (
     add_edge_exclusion, exclusions_path, load_edge_exclusions, parse_pair, remove_edge_exclusion,
     save_edge_exclusions, temporary_exclusions,
@@ -208,6 +209,15 @@ def test_cli_supports_one_run_exclusion(cli_excluded_overlap, capsys):
     assert [e.pair for e in load_edge_exclusions(root)] == [frozenset("ab")]
     assert main(["edge-exclusions", root, "list"]) == 0
     assert "b–c  left out by the adjustment in use" in capsys.readouterr().out
+
+
+def test_operation_records_one_run_exclusion(cli_excluded_overlap):
+    root = cli_excluded_overlap
+    assert main(["register", root, "--adjust-only", "--exclude-edge", "b-c"]) == 0
+
+    action = read_operation_history(root).operations[-1]
+    assert action.values["excluded_edges"] == load_registration(root)["excluded_edges"]
+    assert any(row.get("temporary") and row["scans"] == ["b", "c"] for row in action.values["excluded_edges"])
 
 
 def test_cli_needs_adjust_for_temporary(cli_exclusion_project, capsys):
