@@ -14,7 +14,6 @@ from cloudet.data.face_decisions import FaceDecisions
 from cloudet.data.files import FileVersion
 from cloudet.data.object_face_records import face_from_record, face_to_record, source_to_record
 from cloudet.data.object_faces import Face, Obj, unique_photo_names
-from cloudet.data.records import edit_entry
 
 
 def _object_name(value):
@@ -249,19 +248,6 @@ class Objects:
         (owner.faces if owner is not None else self.unassigned).append(face)
         return face
 
-    def split_face(self, fid: str, parts: list, *, names: list | None = None, picks_to: int = 0,
-                   at: str | None = None) -> list[Face]:
-        """Face ``fid`` as faces of the photogrammetry names ``parts`` (each name in one part, all of them); its
-        sources go to part ``picks_to`` (said in the edit: which part a pick belongs to is not known from here).
-        Everything is checked first; on any error nothing is changed."""
-        new = self.photo_split_parts(fid, parts, names=names, picks_to=picks_to)
-        self.replace_with_split(fid, new, picks_to=new[picks_to].id, at=at)
-        for proposal in self.proposals:
-            if proposal.get("face") == fid and proposal.get("status") == "proposed":
-                same = sorted(map(sorted, proposal["parts"])) == sorted(map(sorted, parts))
-                proposal["status"] = "applied" if same else "replaced by hand"
-        return new
-
     def photo_split_parts(self, fid, parts, *, names=None, picks_to=0, identities=None):
         """Prepare the parts of a photo split, giving the scan sources to one part."""
         face, owner = self.face(fid), self.owner(fid)
@@ -301,16 +287,6 @@ class Objects:
         previous = {"photo": list(face.photo), "name": face.name, "original": original}
         return {"target": fid, "before": previous, "after": result}
 
-    def replace_with_split(self, fid, parts, *, picks_to=None, at=None):
-        """Replace a face with its parts and keep its reversal in the edit log."""
-        regions = {}
-        receipt = self.split_receipt(fid, parts, regions, picks_to=picks_to)
-        self.install_split_parts(fid, parts)
-        for name, region in regions.items():
-            if name not in self.split_regions:
-                self.split_regions[name] = region.copy()
-        self.edits.append(edit_entry("split face", fid, receipt["before"], receipt["after"], at))
-
     def install_split_parts(self, fid, parts):
         """Replace a face with valid parts in the same position and object."""
         face, owner = self.face(fid), self.owner(fid)
@@ -345,13 +321,6 @@ class Objects:
         """The split proposed for face ``fid`` and not decided (None: none)."""
         return next((p for p in self.proposals if p.get("face") == fid and p.get("status") == "proposed"), None)
 
-    def apply_proposal(self, fid: str, *, names: list | None = None, at: str | None = None) -> list[Face]:
-        """The person confirms the split proposed for face ``fid`` (its parts as they were proposed)."""
-        pr = self.proposal(fid)
-        if pr is None:
-            raise ValueError(f"{fid}: no split is proposed")
-        return self.split_face(fid, pr["parts"], names=names, at=at)
-
     def saved_split_receipt(self, fid):
         """Read the pending split from a catalogue that stored its own edits."""
         pending = []
@@ -365,19 +334,6 @@ class Objects:
         if not pending:
             raise ValueError(f"{fid} was not split")
         return pending[-1]
-
-    def undo_split(self, fid: str, *, expected_part=None, at: str | None = None) -> Face:
-        """Restore the original face of a split recorded in the edit log."""
-        receipt = self.saved_split_receipt(fid)
-        part_ids = receipt["after"]["faces"]
-        if expected_part is not None and expected_part not in part_ids:
-            raise ValueError("This split changed.")
-        parts = [self.face(part_id) for part_id in part_ids]
-        whole = self.restore_split_parts(receipt, regions=self.split_regions)
-        previous = [{"id": part.id, "name": part.name, "photo": list(part.photo), "made": dict(part.made or {})}
-                    for part in parts]
-        self.edits.append(edit_entry("undo split", fid, {"faces": previous}, {"face": fid, "name": whole.name}, at))
-        return whole
 
     def restore_split_parts(self, receipt, *, base=None, regions=None):
         """Restore a split without changing unrelated faces or their choices."""

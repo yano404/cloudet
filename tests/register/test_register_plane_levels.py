@@ -10,6 +10,7 @@ pytest.importorskip("PySide6")
 from cloudet.data.object_storage import load_objects, save_objects
 from cloudet.data.operations.operation_controls import SUPPRESS_OPERATION
 from cloudet.data.operations.operation_history import read_operation_history
+from cloudet.data.operations.catalogue_splits import record_level_split
 from cloudet.data.photogrammetry import PhotoPoint, PhotoSet, save_photogrammetry
 from cloudet.surfaces import level_proposals
 from cloudet.surfaces.level_proposals import propose_levels
@@ -133,13 +134,15 @@ def test_restore_uses_replayed_face(levels_with_a_moved_photo_point, command, va
     assert restored.face(prior.id).assumed_error_mm == prior.assumed_error_mm
 
 
-def test_changed_parts_block_split_undo(tmp_path):
+def test_changed_parts_block_split_undo():
     """A split cannot be undone once its parts were changed."""
     objs = sample_objects(named_photo_points())
-    part, _ = objs.apply_proposal("BL1_D")
+    split, regions = record_level_split(objs, "BL1_D", objs.proposal("BL1_D"))
+    receipt = split.values["receipt"]
+    part = objs.face(receipt["after"]["faces"][0])
     objs.place_photo(part.photo[0], "BOX_L")
     with pytest.raises(ValueError, match="changed since the split"):
-        objs.undo_split("BL1_D")
+        objs.restore_split_parts(receipt, regions=regions)
 
 
 def test_moving_photo_invalidates_split():
@@ -149,19 +152,20 @@ def test_moving_photo_invalidates_split():
     assert objects.proposals[0]["status"].startswith("stale") and objects.proposal("BL1_D") is None
 
 
-def test_undo_records_current_split_parts():
-    """Undo records the current state of the split parts."""
+def test_restore_allows_renamed_part():
+    """Restore the original face even if one of the split parts was renamed."""
     objects = sample_objects(named_photo_points())
-    parts = objects.apply_proposal("BL1_D", names=["lower", "upper"])
+    split, regions = record_level_split(objects, "BL1_D", objects.proposal("BL1_D"))
+    receipt = split.values["receipt"]
+    lower, upper = receipt["after"]["faces"]
     objects.add_object("other")
-    objects.move_face(parts[1].id, "other")
+    objects.move_face(upper, "other")
     with pytest.raises(ValueError, match="different objects"):
-        objects.undo_split("BL1_D")
-    objects.move_face(parts[1].id, "BL1")
-    objects.rename_face(parts[0].id, "lower plate")
-    objects.undo_split("BL1_D")
-    before = objects.edits[-1]["before"]["faces"]
-    assert [face["name"] for face in before] == ["lower plate", "upper"] and all(face["photo"] for face in before)
+        objects.restore_split_parts(receipt, regions=regions)
+    objects.move_face(upper, "BL1")
+    objects.rename_face(lower, "lower plate")
+    restored = objects.restore_split_parts(receipt, regions=regions)
+    assert restored.name == "end"
 
 
 def test_default_spacing_keeps_split(monkeypatch):

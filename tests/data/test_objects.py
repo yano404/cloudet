@@ -20,7 +20,7 @@ from cloudet.data.reference_tables import import_table
 from cloudet.data.object_storage import object_catalogue_payload
 from cloudet.data.input_versions import INPUTS, input_versions
 from cloudet.data.solutions import check_solution, load_solutions, record_solution, save_solution
-from tests.support.object_samples import named_photo_points, sample_objects
+from tests.support.object_samples import named_photo_points, sample_objects, stored_photo_split
 from cloudet.data.records import UnsupportedRecord, edit_entry
 from tests.support.project_records import read_project_json
 
@@ -355,7 +355,7 @@ def test_invalid_split_keeps_original():
     for kw in ({"names": ["only"]}, {"picks_to": 2}, {"picks_to": -1}, {"names": ["a", "a"]},
                {"names": ["existing", "x"]}):  # a name another face of Block One has
         with pytest.raises(ValueError):
-            objs.split_face("BL1_D", parts, **kw)
+            objs.photo_split_parts("BL1_D", parts, **kw)
         assert object_catalogue_payload(objs) == before, kw
 
 
@@ -368,12 +368,12 @@ def test_undo_split_restores_original(tmp_path):
                     sources=[Source("pick", "scan", region=np.array([1, 2, 8]))],
                     made={"by": "measured"}, assumed_error_mm=0.05, excluded_photo=("pic-b",))
     objects.add_face(original, left.id)
-    parts = objects.split_face("top", [["pic-a"], ["pic-b"]])
+    parts = stored_photo_split(objects, "top", [["pic-a"], ["pic-b"]])
     for part in parts:
         objects.move_face(part.id, right.id)
     save_objects(tmp_path, objects)
     loaded = load_objects(tmp_path)
-    restored = loaded.undo_split("top")
+    restored = loaded.restore_split_parts(loaded.saved_split_receipt("top"), regions=loaded.split_regions)
     assert (loaded.owner("top").id, restored.made, restored.assumed_error_mm, restored.excluded_photo) == (
         left.id, original.made, original.assumed_error_mm, original.excluded_photo)
     np.testing.assert_array_equal(restored.sources[0].region, original.sources[0].region)
@@ -382,12 +382,12 @@ def test_undo_split_restores_original(tmp_path):
 def test_undo_split_refuses_a_changed_pick(tmp_path):
     objects = Objects(unassigned=[Face("top", "Top", photo=("pic-a", "pic-b"),
                                       sources=[Source("pick", "scan", region=np.array([1, 2, 8]))])])
-    first, second = objects.split_face("top", [["pic-a"], ["pic-b"]])
+    first, second = stored_photo_split(objects, "top", [["pic-a"], ["pic-b"]])
     first.sources = [Source("pick", "scan", region=np.array([9, 10, 11]))]
     save_objects(tmp_path, objects)
     loaded = load_objects(tmp_path)
     with pytest.raises(ValueError, match="sources changed"):
-        loaded.undo_split("top")
+        loaded.restore_split_parts(loaded.saved_split_receipt("top"), regions=loaded.split_regions)
     assert [face.id for face in loaded.unassigned] == [first.id, second.id]
     assert len(list((tmp_path / "objects" / "picks").glob("*.npy"))) == 2
 
@@ -409,7 +409,7 @@ def restricted_photo_split():
     choices = FaceDecisions(excluded_scans={"scan": restriction}, scope=(source,), scope_photo=("pic-a",))
     original = Face("top", "Top", photo=("pic-a", "pic-b"), sources=[source], decisions=choices)
     catalogue = Objects(unassigned=[original])
-    first, second = catalogue.split_face("top", [["pic-a"], ["pic-b"]])
+    first, second = stored_photo_split(catalogue, "top", [["pic-a"], ["pic-b"]])
     return catalogue, first, second
 
 
@@ -424,7 +424,7 @@ def test_undo_split_keeps_later_decisions(restricted_photo_split):
     first.decisions = replace(first.decisions, scope_photo=())
 
     with pytest.raises(ValueError, match="Measure options changed"):
-        catalogue.undo_split("top")
+        catalogue.restore_split_parts(catalogue.saved_split_receipt("top"), regions=catalogue.split_regions)
 
 
 @pytest.fixture

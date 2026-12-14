@@ -392,13 +392,10 @@ def picked_operand_edit(operation, original, document, base, selection):
     after = _picked_by_scan(choices["after"][identity])
     face = objects.face(destination)
     counts = _transfer_pick(face, before, after, base, replacing=operation.kind == "catalogue.replace_pick")
-    for saved in operation.values["edits"].get("append", ()):
-        if saved["op"] == "pick region":
-            objects.edits.append({**saved, "target": destination, "after": {**saved["after"], "scans": counts}})
     regions = {}
     projected = object_catalogue_payload(objects, regions)
     delta = catalogue_changes(document, projected)
-    return {"targets": [f"face:{destination}"], "values": {**operation.values, **delta}}, regions
+    return {"targets": [f"face:{destination}"], "values": {**operation.values, **delta, "vertex_counts": counts}}, regions
 
 
 def _receiving_face(operation):
