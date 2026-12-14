@@ -66,7 +66,7 @@ class RequestOptions:
 
 @dataclass(frozen=True)
 class JobOptions:
-    """Set which project inputs a named job may read and when to use its result."""
+    """Describe a named job's inputs, result delivery and activity display."""
 
     inputs: object = None
     on_finished: Callable | None = None
@@ -78,6 +78,7 @@ class JobOptions:
     on_outdated: Callable | None = None
     reuse: bool = False
     progress_labels: ProgressLabels | None = None
+    activity_title: str | None = None
 
 
 @dataclass(frozen=True)

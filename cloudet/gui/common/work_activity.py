@@ -94,11 +94,3 @@ class WorkActivity(QObject):
         self._running.clear()
         self.result = None
         self.changed.emit()
-
-
-def computing_title(title, message):
-    """Use the detail of an existing Review start message in the compact activity label."""
-    heading = message.split(" …", 1)[0]
-    if title == "Review" and heading.startswith("Reviewing face ") and heading.endswith(" (alone)"):
-        return "ICP only"
-    return title

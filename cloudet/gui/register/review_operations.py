@@ -134,6 +134,7 @@ class ReviewOperations:
                 versions=versions,
                 current=current,
                 reuse=True,
+                activity_title="ICP only" if request.placement == "alone" else None,
             ))
 
     def _compute_backend(self, look, index):

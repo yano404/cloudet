@@ -14,7 +14,7 @@ from .errors import UserError, report_exception
 from .input_gate import InputGate
 from .jobs import Job, JobAccess, JobName, JobOptions, JobPurpose, RequestOptions
 from .one_at_a_time import OneAtATime
-from .work_activity import WorkActivity, computing_title
+from .work_activity import WorkActivity
 from .work_sequence import WorkSequence
 from .workers import ComputeWorker, Worker
 
@@ -178,7 +178,6 @@ class JobQueue:
         self._window_closed = closed
         self._retired = False
         self._changed = changed
-        self._status = status
         self._named = {}
         self._saved = {}
         self._requests = []
@@ -264,7 +263,7 @@ class JobQueue:
             saved = next((result for result in reversed(results) if result.inputs == inputs), None)
             done = partial(self._save_result, results, inputs, done)
         idle = lane.worker is None
-        label = computing_title(_COMMAND_TITLES[name], self._status()[1])
+        label = options.activity_title or _COMMAND_TITLES[name]
         lane.request(_Request(calculate, done, inputs, options, options.error_label or rejection_label, label, saved))
         if idle:
             self._changed()

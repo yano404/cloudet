@@ -59,6 +59,7 @@ def test_both_placements_show_faces(qtbot, adjusted, qapp, monkeypatch):
     big = [cloud for cloud in w.placed_view.content.clouds if cloud.size == 7]
     assert len(big) == 1 and len(big[0].points) == int((st.overlap_card.look_labels == 0).sum())
     fr.place["alone"].click()
+    assert "Computing ICP only" in w.work_indicator.toolTip()
     wait_for_result(qtbot, lambda: not w.job_queue.active, timeout=60_000)
     assert fr.placement == "alone" and "ICP only = this overlap's ICP (all its points" in fr.head.toolTip() and fr.rows
     assert w.register_panes.card_table.model().index(0, 4).data().endswith("µm")
