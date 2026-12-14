@@ -335,10 +335,10 @@ def _picked_by_scan(row):
             if source["kind"] == "pick"} if row is not None else {}
 
 
-def _recorded_vertices(record, base, name):
+def _recorded_vertices(record, base, name, regions):
     if record is None:
         return np.empty(0, dtype=np.int64)
-    source = source_from_record(record, base, name)
+    source = source_from_record(record, base, name, regions)
     if source.region is None:
         raise InvalidMeasurement(f"{source.scan}: the recorded Pick has no original vertices.")
     return source.region
@@ -356,14 +356,14 @@ def _remove_replaced_vertices(face, scan, removed):
         face.sources.remove(current)
 
 
-def _transfer_pick(face, before, after, base, *, replacing):
+def _transfer_pick(face, before, after, base, regions, *, replacing):
     counts = {}
     for scan in dict.fromkeys((*before, *after)):
         previous, revised = before.get(scan), after.get(scan)
         if previous == revised:
             continue
-        previous_points = _recorded_vertices(previous, base, face.name)
-        revised_points = _recorded_vertices(revised, base, face.name)
+        previous_points = _recorded_vertices(previous, base, face.name, regions)
+        revised_points = _recorded_vertices(revised, base, face.name, regions)
         added = np.setdiff1d(revised_points, previous_points, assume_unique=True)
         if replacing:
             removed = np.setdiff1d(previous_points, revised_points, assume_unique=True)
@@ -377,10 +377,10 @@ def _transfer_pick(face, before, after, base, *, replacing):
     return counts
 
 
-def picked_operand_edit(operation, original, document, base, selection):
+def picked_operand_edit(context, original, location, destination):
     """Apply the recorded point addition or replacement to another face."""
-    location, destination = selection
-    objects = objects_from_payload(document, base)
+    operation, document, base = context.action, context.document, context.base
+    objects = objects_from_payload(document, base, regions=context.regions)
     targets = _pick_destinations(_face_choices(objects), operation.values["faces"]["after"])
     if operation.kind not in PICK_COMMANDS or not any(
         choice.identity == destination for operand in targets if operand.location == location for choice in operand.choices
@@ -391,11 +391,16 @@ def picked_operand_edit(operation, original, document, base, selection):
     before = _picked_by_scan(choices["before"][identity])
     after = _picked_by_scan(choices["after"][identity])
     face = objects.face(destination)
-    counts = _transfer_pick(face, before, after, base, replacing=operation.kind == "catalogue.replace_pick")
+    counts = _transfer_pick(face, before, after, base, context.regions,
+                            replacing=operation.kind == "catalogue.replace_pick")
     regions = {}
     projected = object_catalogue_payload(objects, regions)
     delta = catalogue_changes(document, projected)
-    return {"targets": [f"face:{destination}"], "values": {**operation.values, **delta, "vertex_counts": counts}}, regions
+    saved_pick = next((edit["after"] for edit in original.values["edits"].get("append", ()) if edit["op"] == "pick region"), {})
+    values = {**operation.values, **delta, "vertex_counts": counts}
+    if "compute_backend" in saved_pick:
+        values["compute_backend"] = saved_pick["compute_backend"]
+    return {"targets": [f"face:{destination}"], "values": values}, regions
 
 
 def _receiving_face(operation):
