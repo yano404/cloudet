@@ -1,5 +1,6 @@
 """Start an operation history from already converted project records."""
 
+from contextlib import contextmanager
 from pathlib import Path
 
 from cloudet.data.exports import read_export_or_record
@@ -13,7 +14,7 @@ from cloudet.data.objects import Objects
 from cloudet.data.operations.operation_history import (
     PROJECT_SEED, OperationHistory, operation_history_path, read_operation_history, save_operation_history,
 )
-from cloudet.data.operations.operation_updates import record_operation
+from cloudet.data.operations.operation_updates import publish_operations, record_operation
 from cloudet.data.osfiles import glob_files
 from cloudet.data.photo_matches import matches_path
 from cloudet.data.photogrammetry import photogrammetry_path
@@ -39,6 +40,19 @@ def initialize_project_history(root, *, dry_run=False):
             return operation_history_path(root)
         seed = _project_seed(root)
         return save_operation_history(root, OperationHistory((seed,)), expected_version=None)
+
+
+@contextmanager
+def publish_project_actions(root, actions, targets):
+    """Save actions and their records, including the starting state on a first write."""
+    root = Path(root)
+    with project_writer(root):
+        previous = read_operation_history(root)
+        additions = tuple(actions)
+        if previous is None:
+            additions = (_project_seed(root), *additions)
+        with publish_operations(root, previous, additions, targets) as provenance:
+            yield provenance
 
 
 def _project_seed(root):

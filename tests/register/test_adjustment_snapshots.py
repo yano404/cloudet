@@ -277,13 +277,14 @@ def test_recovery_matches_content(project, tmp_path, monkeypatch):
     t_before = (reg / "transforms.json").read_bytes()
     from cloudet.data import records
 
+    pending = adjust_project(root, OVERLAP_SETTINGS, save=False)
+    assert r._stage_current(root)
     real = records.write_json_atomic
     monkeypatch.setattr(records, "write_json_atomic",
                         lambda path, *a, **k: (_ for _ in ()).throw(OSError("cut")) if Path(path).name == "transforms.json"
                         else real(path, *a, **k))
-    monkeypatch.setattr(r, "_undo", lambda root: None)  # a crash: nothing undone now
     with pytest.raises(OSError):
-        adjust_project(root, OVERLAP_SETTINGS)
+        r.save_registration(root, pending)
     monkeypatch.undo()
     assert (reg / "covariance.npz").read_bytes() != cov_before  # the mix the crash left
     r.recover_previous(root)

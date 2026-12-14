@@ -4,7 +4,8 @@ from dataclasses import asdict, replace
 from pathlib import Path
 
 from cloudet.data.files import project_writer
-from cloudet.data.operations.operation_updates import publish_authored_operation, record_operation
+from cloudet.data.operations.operation_updates import record_operation
+from cloudet.data.operations.project_seed import publish_project_actions
 from cloudet.data.pose_files import active_adjustment_id
 from cloudet.data.overlap_exclusions import exclusions_doc
 from cloudet.data.registration_files import (ACTIVE_SOLUTION, covariance_path, load_registration,
@@ -15,7 +16,8 @@ from cloudet.data.solution_catalogue import check_solution_name, next_solution_i
 from cloudet.data.solutions import SavedSolution, record_solution, save_solution, solutions_dir
 
 
-def keep_solution(root: str | Path, res, versions: dict, *, name: str = "", note: str = "") -> tuple[SavedSolution, str]:
+def keep_solution(root: str | Path, res, versions: dict, *, name: str = "", note: str = "",
+                  adjustment_action=None) -> tuple[SavedSolution, str]:
     """Save an adjustment (:class:`cloudet.register.results.RegistrationResult`) as a solution: kept
     (transforms_<id>.json, not the one in use), then its record — once the record is written it is saved — then its
     name. Returns (the solution, why the name was not given: "" when it was). ``versions``: the inputs' versions
@@ -31,7 +33,8 @@ def keep_solution(root: str | Path, res, versions: dict, *, name: str = "", note
                                   values={"name": name, "note": note, "versions": versions})
         targets = (transforms_path(root, sid), covariance_path(root, sid), perfect_photogrammetry_path(root, sid),
                    solutions_dir(root) / f"{sid}.json")
-        with publish_authored_operation(root, action, targets) as provenance:
+        actions = (action,) if adjustment_action is None else (adjustment_action, action)
+        with publish_project_actions(root, actions, targets) as provenance:
             published = replace(res, inputs=(*res.inputs, provenance))
             save_registration(root, published, name=sid)
             doc = load_registration(root, sid)

@@ -6,7 +6,7 @@ from __future__ import annotations
 import os
 import shutil
 from contextlib import contextmanager
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 
 from cloudet.data.project_updates import (
@@ -16,6 +16,7 @@ from cloudet.data.checks import archived_check_target, retain_check
 from cloudet.data.settings import RegistrationParams, load_settings
 from cloudet.data.input_versions import InputSnapshot
 from cloudet.data.operations.operation_updates import publish_authored_operation, record_operation
+from cloudet.data.operations.project_seed import publish_project_actions
 from cloudet.data.pose_files import read_pose_snapshot
 from cloudet.data.solution_catalogue import keep_in_use, measure_solution, next_solution_id, solution_names_path
 from cloudet.data.solutions import solutions_dir
@@ -102,17 +103,23 @@ def adjust_project(
     out = _compute_adjustment(root, params, exclude=exclude, exclude_edges=exclude_edges)
     if save:
         with registration_writer(root):
+            recover_project_update(root)
+            recover_previous(root)
             out.snapshot.require_current()
+            action = _adjustment_action(out)
             if not out.adjustment.converged:
                 # Keep the result for diagnosis without replacing Measure's adjustment.
                 # Load recovery and saved solution operations on the paths that manage their records.
                 from cloudet.register.solution_commands import keep_solution
 
-                solution, _ = keep_solution(root, out, out.snapshot.versions())
+                solution, _ = keep_solution(root, out, out.snapshot.versions(), adjustment_action=action)
                 out.saved_solution_id = solution.id
                 return out
-            with _replace_active_registration(root):
-                save_registration(root, out)
+            active = transforms_path(root).is_file()
+            with publish_project_actions(root, (action,), _switch_targets(root, active, None)) as provenance:
+                if active:
+                    _retain_current_adjustment(root)
+                save_registration(root, replace(out, inputs=(*out.inputs, provenance)))
     return out
 
 
@@ -126,13 +133,18 @@ def adjustment_with_inputs(root: str | Path, params: RegistrationParams, *, auth
         snapshot = InputSnapshot(root, checked_records)
         if authored:
             snapshot.require_current()
-            operation = record_operation("register.adjust", targets=tuple(result.adjustment.transforms), values={
-                "settings": asdict(params), "inputs": list(result.inputs),
-                "converged": result.adjustment.converged, "iterations": result.adjustment.iterations,
-            })
+            operation = _adjustment_action(result)
             with publish_authored_operation(root, operation, ()) as provenance:
                 result.inputs = (*result.inputs, provenance)
         return result, snapshot.versions()
+
+
+def _adjustment_action(result):
+    adjustment = result.adjustment
+    return record_operation("register.adjust", targets=tuple(adjustment.transforms), values={
+        "settings": asdict(result.params), "inputs": list(result.inputs),
+        "converged": adjustment.converged, "iterations": adjustment.iterations,
+    })
 
 
 def _compute_adjustment(root, params, *, exclude=(), exclude_edges=None) -> RegistrationResult:
@@ -231,10 +243,7 @@ def use_kept(root: str | Path, name: str, *, retain_in_use: bool = False, operat
                        publish_authored_operation(root, operation, targets))
         with transaction:
             if active:
-                previous = previous_dir(root)
-                retain_check(root, previous / CHECK_FILENAME)
-                remove_file(previous / CHECK_FILENAME)
-                _copy_active_registration(root, previous)
+                _retain_current_adjustment(root)
             if reserved is not None:
                 keep_in_use(root, reserved=reserved)
             _install_kept(root, name)
@@ -255,6 +264,13 @@ def _switch_targets(root, active, reserved):
                     perfect_photogrammetry_path(root, reserved), solutions_dir(root) / f"{reserved}.json",
                     solution_names_path(root))
     return targets
+
+
+def _retain_current_adjustment(root):
+    previous = previous_dir(root)
+    retain_check(root, previous / CHECK_FILENAME)
+    remove_file(previous / CHECK_FILENAME)
+    _copy_active_registration(root, previous)
 
 
 def _install_kept(root: Path, name: str) -> None:
@@ -278,23 +294,6 @@ def _install_kept(root: Path, name: str) -> None:
 # previous/. A copy is used only when its files match complete.json; whether the set in use was
 # replaced is told by its transforms.json's content, not by an id it may lack. recover_previous
 # finishes or undoes a sequence cut short; a failure undoes it at once.
-
-@contextmanager
-def _replace_active_registration(root: Path):
-    recover_project_update(root)
-    recover_previous(root)
-    if not transforms_path(root).is_file():
-        with project_update(root, tuple(registration_dir(root) / filename for filename in ADJUSTMENT_FILES)):
-            yield
-        return
-    try:
-        _stage_current(root)
-        yield
-        _commit_previous(root)
-    except BaseException:
-        _undo(root)
-        raise
-
 
 def _sync(path: Path) -> None:
     with open(path, "rb+") as f:
