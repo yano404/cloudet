@@ -6,6 +6,8 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+from cloudet.data import cloud_identity as hashing
+
 from cloudet.core.plyio import write_ply_xyz
 from cloudet.data.files import track_publications
 from cloudet.data.layout import scan_dir
@@ -288,6 +290,8 @@ def cloud_identity_reads(tmp_path, monkeypatch):
     cloud = _write_cloud(tmp_path, points)
     past = cloud.stat().st_mtime_ns - 10 * 10**9
     os.utime(cloud, ns=(past, past))
+    stable_time = cloud.stat().st_ctime_ns + 2 * cloud_identity.RACY_NS
+    monkeypatch.setattr(cloud_identity.time, "time_ns", lambda: stable_time)
     memo = tmp_path / "proj" / "cache"
     reads = []
     digest = cloud_identity.file_digest
@@ -306,6 +310,41 @@ def test_unchanged_file_reuses_identity(cloud_identity_reads):
     first = identity(cloud, memo_dir=memo)
     assert identity(cloud, memo_dir=memo) == first
     assert len(reads) == 1
+
+
+def test_cancellable_reads_reuse_digest(cloud_identity_reads):
+    cloud, _memo, reads, identity = cloud_identity_reads
+    first = identity(cloud, write_memo=False, should_stop=lambda: False)
+    assert identity(cloud, write_memo=False, should_stop=lambda: False) == first
+    assert len(reads) == 1
+
+
+def test_cancellation_refuses_cached_digest(cloud_identity_reads):
+    cloud, _memo, reads, identity = cloud_identity_reads
+    identity(cloud, write_memo=False, should_stop=lambda: False)
+
+    with pytest.raises(InterruptedError, match="stopped"):
+        identity(cloud, write_memo=False, should_stop=lambda: True)
+
+    assert len(reads) == 1
+
+
+def test_changed_source_is_not_memoized(cloud_identity_reads, monkeypatch):
+    cloud, _memo, _reads, identity = cloud_identity_reads
+
+    digest = hashing.file_digest
+
+    def replace_source(path, **options):
+        checked = digest(path, **options)
+        path.write_bytes(b"changed during hashing")
+        return checked
+
+    monkeypatch.setattr(hashing, "file_digest", replace_source)
+
+    original = identity(cloud, write_memo=False)
+    monkeypatch.setattr(hashing, "file_digest", digest)
+
+    assert identity(cloud, write_memo=False) != original
 
 
 def test_moved_file_rehashes_same_identity(cloud_identity_reads):
