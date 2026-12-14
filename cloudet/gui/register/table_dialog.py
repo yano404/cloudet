@@ -320,7 +320,8 @@ class TableDialog(QDialog):
             self.photo.select(lambda r: r["name"] == key[1])
         else:
             self.tabs.setCurrentIndex(2)
-            self.cones.select(lambda r: (r["scan"], r["id"]) == (key[1], key[2]))
+            self.cones.select(lambda r: r.get("reading_id") == key[3] if len(key) > 3 else
+                              (r["scan"], r["id"]) == (key[1], key[2]))
 
     # ------------------------------------------------------------------ save
 

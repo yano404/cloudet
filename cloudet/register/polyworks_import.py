@@ -5,11 +5,11 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 
-from cloudet.data.device_positions import position_record_paths
+from cloudet.data.device_positions import position_record_paths, position_update_paths
 from cloudet.data.files import file_digest, project_writer
 from cloudet.data.markers import load_markers
 from cloudet.data.records import edit_timestamp
-from cloudet.data.project_updates import project_update
+from cloudet.data.operations.operation_updates import publish_authored_operation, record_operation
 from cloudet.data.scans import ScanSet, load_scans, save_scans
 from cloudet.register.polyworks_cones import apply_mappings, propose_polyworks_mappings
 from cloudet.register.reference_points import apply_polyworks_cones, load_reference_points, save_reference_points
@@ -50,7 +50,13 @@ def save_polyworks_import(root: str | Path, preview: PolyWorksPreview, mappings,
                      and (not proposal.position_id or mapping.position_id == proposal.position_id) else "edited"
                      for proposal, mapping in zip(preview.proposals, mappings)]
         scans, bound = apply_mappings(preview.scans, mappings, decisions=decisions)
-        with project_update(root, position_record_paths(root)):
+        known = {position.id for position in preview.scans.positions}
+        imports = [{"file": mapping.path.name, "position": mapping.position_id, "scans": list(mapping.scan_ids),
+                    "decided_by": decision} for mapping, decision in zip(bound, decisions)]
+        operation = record_operation("register.position.import_cones", values={"files": imports},
+                                     creates=tuple(f"position:{position.id}" for position in scans.positions
+                                                   if position.id not in known))
+        with publish_authored_operation(root, operation, position_update_paths(root)):
             state = load_reference_points(root)
             refs = apply_polyworks_cones(state.references, observations, scans)
             timestamp = edit_timestamp()

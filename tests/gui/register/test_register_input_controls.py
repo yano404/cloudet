@@ -352,7 +352,7 @@ def test_vendor_points_build_objects(open_inputs, tmp_path_factory):
     dlg.apply_button.click()
     objs = load_objects(w.project_state.view.root)
     assert objs is not None
-    assert {o.id for o in objs.objects} >= {"BL1", "BOX"}  # made from the names just read
+    assert {o.symbol for o in objs.objects} >= {"BL1", "BOX"}  # made from the names just read
     assert "ZBL1D11" in {n for o in objs.objects for f in o.faces for n in f.photo}
 
 

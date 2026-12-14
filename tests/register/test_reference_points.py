@@ -6,7 +6,6 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from cloudet.core.plyio import write_ply_xyz
 from tests.support.object_samples import sample_objects
 from cloudet.register.reference_points import (
     apply_cone_rows,
@@ -20,6 +19,7 @@ from cloudet.register.reference_points import (
     world_rows,
 )
 from cloudet.data.references import RefObservation, RefPoint, References, World, load_references
+from cloudet.data.operations.operation_history import operation_history_path
 from cloudet.data.reference_tables import import_table
 from cloudet.register.object_tree import objects_tree
 from cloudet.data.markers import MarkerSet, Observation, load_markers, save_markers
@@ -28,29 +28,12 @@ from cloudet.mark.sticker_table import export_markers, sticker_table
 from cloudet.data.photo_matches import MatchPair, MatchResult, Similarity
 from cloudet.data.scans import save_scans
 
-STICKER = Observation("scan_5", "S001", (10.0, 0.0, 0.3), kind="sticker", normal=(0.0, 0.0, 1.0),
-                      face_xyz=(10.0, 0.0, 0.0), offset_mm=0.3)
-
-
-def _project(tmp_path, cones=()):
-    root = tmp_path / "proj"
-    (root / "ply").mkdir(parents=True)
-    scans = []
-    for k, sid in enumerate(("scan_5", "scan_6")):
-        write_ply_xyz(root / "ply" / f"{sid}.ply", np.zeros((5, 3)))
-        scans.append(Scan(sid, f"ply/{sid}.ply", fixed=k == 0))
-    save_scans(root, ScanSet(scans))
-    save_markers(root, MarkerSet(list(cones) + [STICKER], sigma_mm=0.03))
-    return root
-
-
-CONES = (Observation("scan_5", "T1", (1.0, 2.0, 3.0)), Observation("scan_6", "T1", (1.0, 2.0, 3.1), sigma_mm=0.02),
-         Observation("scan_6", "T2", (5.0, 5.0, 5.0), note="probe"))
+from tests.support.probe_testbed import CONES, STICKER, probe_project, reference_and_marker_exports
 
 
 @pytest.fixture
 def saved_cones(tmp_path):
-    return load_reference_points(_project(tmp_path, CONES))
+    return load_reference_points(probe_project(tmp_path, CONES))
 
 
 def test_cone_rows_keep_their_provenance(saved_cones):
@@ -73,7 +56,7 @@ def test_cone_table_marks_absent_sigma(saved_cones):
 
 def test_table_edit_updates_both_records(tmp_path):
     """Rows edited in the table are saved to both files with their provenance."""
-    root = _project(tmp_path, CONES)
+    root = probe_project(tmp_path, CONES)
     st = load_reference_points(root)
     rows = reference_observation_rows(st.references)
     rows = [r for r in rows if r["id"] != "T2"]  # deleted
@@ -105,20 +88,6 @@ def test_table_edit_updates_both_records(tmp_path):
     assert src == {("scan_5", "T1"): "typed", ("scan_6", "T1"): "markers.json", ("scan_5", "T3"): "typed"}
 
 
-@pytest.fixture
-def reference_and_marker_exports(tmp_path):
-    a = _project(tmp_path / "a")
-    b = _project(tmp_path / "b")
-    st = load_reference_points(a)
-    rows = [{"scan": o.scan, "id": o.marker, "x": str(o.xyz[0]), "y": str(o.xyz[1]), "z": str(o.xyz[2]),
-             "sigma": "" if o.sigma_mm is None else str(o.sigma_mm), "use": "true", "class": "cone", "note": o.note,
-             "source": "typed"} for o in CONES]
-    parsed, _ = validate_cone_rows(rows, ["scan_5", "scan_6"])
-    save_reference_points(a, apply_cone_rows(st.references, rows, parsed))
-    export_markers(b, sticker_table(b, [], manual=list(CONES))[1])  # Mark: Enter markers… then Export
-    return a, b
-
-
 def test_mark_export_matches_table(reference_and_marker_exports):
     """Mark export matches the reference table export."""
     reference, marker = reference_and_marker_exports
@@ -148,9 +117,9 @@ def test_every_row_is_checked_before_saving(tmp_path):
     assert per_scan and [r["source"] for r in rows] == ["file:2", "file:3", "file:4", "file:5", "file:6"]
     _, checks = validate_cone_rows(rows, ["scan_5", "scan_6"])
     errors = {c.row: c.text for c in checks if c.level == "error"}
-    assert sorted(errors) == [1, 2, 3]
-    assert "twice" in errors[1] and "unknown scan" in errors[2] and "not a number" in errors[3]
-    assert {c.row for c in checks if "no σ" in c.text} == {0, 4}
+    assert sorted(errors) == [2, 3]
+    assert "unknown scan" in errors[2] and "not a number" in errors[3]
+    assert {c.row for c in checks if "no σ" in c.text} == {0, 1, 4}
     # pasted from a spreadsheet: tabs, no header (the table's column order)
     pasted, _ = parse_rows("scan_5\tT9\t1\t2\t3\t0.02\n")
     assert pasted[0]["id"] == "T9" and pasted[0]["sigma"] == "0.02" and pasted[0]["source"] == "pasted"
@@ -180,7 +149,7 @@ def test_cones_import_csv_reads_as_it_is(tmp_path):
 
 @pytest.fixture
 def imported_world_points(tmp_path):
-    root = _project(tmp_path, CONES)
+    root = probe_project(tmp_path, CONES)
     st = load_reference_points(root)
     w, checks = import_table("ID,X,Y,Z,sigma\nT1,10,20,30,0.2\nZBL1D11,1,2,3,\n")
     new = import_world(st.references, w, at="2026-12-01T10:00:00+00:00")
@@ -293,7 +262,7 @@ def test_import_keeps_disabled_scan_cones(tmp_path):
     from cloudet.data.scans import known_scan_ids
     from cloudet.data.scans import load_scans
 
-    root = _project(tmp_path, CONES)
+    root = probe_project(tmp_path, CONES)
     scans = load_scans(root)
     save_scans(root, ScanSet([s if s.id != "scan_6" else Scan(s.id, s.cloud, enabled=False) for s in scans.scans]))
     known = known_scan_ids(load_scans(root))
@@ -319,7 +288,7 @@ def test_import_keeps_disabled_scan_cones(tmp_path):
 
 @pytest.fixture
 def reimported_references(tmp_path):
-    root = _project(tmp_path, CONES)
+    root = probe_project(tmp_path, CONES)
     for z in ("3.5", "3.6"):
         st = load_reference_points(root)
         rows, _ = parse_rows(f"scan,id,x,y,z,sigma\nscan_5,T1,1,2,{z},0.04\n", source="c.csv")
@@ -355,7 +324,7 @@ def test_reopen_rolls_back_interrupted_save(tmp_path, published_markers):
     from cloudet.data.project_updates import recover_project_update
     from cloudet.data.references import references_path
 
-    root = _project(tmp_path, CONES)
+    root = probe_project(tmp_path, CONES)
     references = load_reference_points(root).references
     references.set_world("T1", (1., 2., 3.))
     save_reference_points(root, references)
@@ -409,7 +378,7 @@ def _interrupted_references(root, *, keep_before):
 
 def test_interrupted_save_reads_prior_cones(tmp_path):
     """An older interrupted save reads the prior cones without writing."""
-    root = _project(tmp_path, CONES)
+    root = probe_project(tmp_path, CONES)
     target = _interrupted_references(root, keep_before=False)
     original = target.read_bytes()
 
@@ -424,7 +393,7 @@ def test_interrupted_save_reads_prior_cones(tmp_path):
 
 def test_interrupted_save_reads_valid_backup(tmp_path):
     """An older interrupted save uses the verified reference backup."""
-    root = _project(tmp_path, CONES)
+    root = probe_project(tmp_path, CONES)
     _interrupted_references(root, keep_before=True)
 
     restored = load_reference_points(root)
@@ -434,7 +403,7 @@ def test_interrupted_save_reads_valid_backup(tmp_path):
 
 def test_save_keeps_interrupted_reference(tmp_path):
     """Saving keeps the interrupted reference file."""
-    root = _project(tmp_path, CONES)
+    root = probe_project(tmp_path, CONES)
     target = _interrupted_references(root, keep_before=False)
     original = target.read_bytes()
     state = load_reference_points(root)
@@ -448,7 +417,7 @@ def test_stale_table_keeps_newer_world_edit(tmp_path):
     """A saved world edit cannot be replaced by an older table."""
     from cloudet.data.markers import ChangedMeanwhile
 
-    root = _project(tmp_path, CONES)
+    root = probe_project(tmp_path, CONES)
     old = load_reference_points(root)
     pending = load_reference_points(root)
     pending.references.set_world("T1", (2., 3., 4.))
@@ -463,13 +432,13 @@ def test_stale_table_keeps_newer_world_edit(tmp_path):
 
 def test_nested_save_keeps_positions(tmp_path):
     """An enclosing position update keeps its catalog change."""
-    from cloudet.data.device_positions import position_record_paths
+    from cloudet.data.device_positions import position_update_paths
     from cloudet.data.project_updates import project_update
     from cloudet.data.scans import load_scans
     from cloudet.register.position_edits import edit_position
 
-    root = _project(tmp_path, CONES)
-    with project_update(root, position_record_paths(root)):
+    root = probe_project(tmp_path, CONES)
+    with project_update(root, (*position_update_paths(root), operation_history_path(root))):
         position = edit_position(root, None, "Added position")
         state = load_reference_points(root)
         state.references.set_observation("T1", "scan_5", (1., 2., 4.))

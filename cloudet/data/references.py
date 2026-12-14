@@ -32,6 +32,12 @@ def references_path(root: str | Path) -> Path:
     return Path(root) / "objects" / "references.json"
 
 
+def interrupted_reference_path(root: str | Path) -> Path:
+    """Locate the original of an interrupted reference-point save."""
+    path = references_path(root)
+    return path.with_name(path.name + ".interrupted")
+
+
 def _cov(v) -> np.ndarray | None:
     if v is None:
         return None
@@ -121,7 +127,7 @@ class References:
             point.observations.append(new)
         else:
             point.observations[point.observations.index(old)] = new
-        self.edits.append(edit_entry("set observation", f"{name}@{scan}", None if old is None else _obs_json(old), _obs_json(new), at))
+        self.edits.append(edit_entry("set observation", f"{name}@{scan}", None if old is None else reference_reading_payload(old), reference_reading_payload(new), at))
 
     def change_reading(self, name, scan, reading_id, *, use=None, note=None):
         """Change one probe reading's selection or note, without replacing its values."""
@@ -134,7 +140,7 @@ class References:
         after = replace(before, use=before.use if use is None else use, note=before.note if note is None else note)
         if before.use != after.use or before.note != after.note:
             point.observations[index] = after
-            self.edits.append(edit_entry("change reading", after.reading_id, _obs_json(before), _obs_json(after)))
+            self.edits.append(edit_entry("change reading", after.reading_id, reference_reading_payload(before), reference_reading_payload(after)))
         return after
 
     def remove_observation(self, name: str, scan: str, *, at: str | None = None) -> None:
@@ -147,7 +153,7 @@ class References:
         p.observations.remove(old)
         if not p.observations and p.world is None:
             self.points.remove(p)
-        self.edits.append(edit_entry("remove observation", f"{name}@{scan}", _obs_json(old), None, at))
+        self.edits.append(edit_entry("remove observation", f"{name}@{scan}", reference_reading_payload(old), None, at))
 
 
 def _world_json(w: World) -> dict:
@@ -157,7 +163,8 @@ def _world_json(w: World) -> dict:
     return d
 
 
-def _obs_json(o: RefObservation) -> dict:
+def reference_reading_payload(o: RefObservation) -> dict:
+    """Encode one reading without discarding its identity or source."""
     d = {"scan": o.scan, "xyz": list(o.xyz)}
     if o.covariance is not None:
         d["covariance"] = o.covariance.tolist()
@@ -181,7 +188,7 @@ def _obs_json(o: RefObservation) -> dict:
 def reference_points_payload(refs: References) -> dict:
     return {"version": REFERENCES_VERSION, "units": "mm",
             "points": [{"name": p.name, **({"world": _world_json(p.world)} if p.world is not None else {}),
-                        "observations": [_obs_json(o) for o in p.observations]} for p in refs.points],
+                        "observations": [reference_reading_payload(o) for o in p.observations]} for p in refs.points],
             "edits": [dict(e) for e in refs.edits]}
 
 
@@ -242,7 +249,7 @@ def _keep_interrupted_record(root, path):
         return
     if _prior_observation_version(root, load_payload(path, REFERENCES, contents=previous)) is None:
         return
-    copy = path.with_name(path.name + ".interrupted")
+    copy = interrupted_reference_path(root)
     if copy.is_file():
         if read_bytes(copy) != previous:
             raise ValueError("A different interrupted reference record is already kept.")

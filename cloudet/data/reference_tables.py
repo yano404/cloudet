@@ -97,14 +97,16 @@ def check_reference_rows(rows, *, per_scan, scans=(), known_ids=None, source="",
         except ValueError:
             checks.append(RowCheck(i, "error", f"{name}: use is {cells['use']!r} (true or false)"))
             continue
-        key = (scan, name)
-        if key in seen:
+        reading_id = row.get("reading_id", "")
+        key = reading_id if per_scan else name
+        if key and key in seen:
             checks.append(RowCheck(i, "error", f"{name}" + (f" in {scan}" if scan else "") + " twice; the first is kept"))
             continue
         if per_scan and scans and scan not in scans:
             checks.append(RowCheck(i, "error", f"{name}: unknown scan {scan!r}"))
             continue
-        seen.add(key)
+        if key:
+            seen.add(key)
         checks.extend(_reference_notices(i, name, cov, per_scan, default_sigma_mm, known_ids))
         kind = cells["class"].lower() or "cone"
         if marker_storage:
@@ -114,7 +116,7 @@ def check_reference_rows(rows, *, per_scan, scans=(), known_ids=None, source="",
                 continue
         if per_scan:
             observation = RefObservation(scan, xyz, cov, use, cells["note"],
-                                         row.get("source") or f"{source}:{i}", kind)
+                                         row.get("source") or f"{source}:{i}", kind, reading_id=reading_id)
             _add_reference_point(refs, name).observations.append(observation)
         else:
             _add_reference_point(refs, name).world = World(xyz, cov, "none")

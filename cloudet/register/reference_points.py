@@ -22,15 +22,18 @@ from __future__ import annotations
 from collections import defaultdict
 from dataclasses import dataclass, field, replace
 from pathlib import Path
+from uuid import uuid4
 
 import numpy as np
 
 from cloudet.data import markers as marker_records
+from cloudet.data.device_positions import cone_update_paths
 from cloudet.data.files import capture_reads, content_digest, file_digest_if_readable, project_reader, project_writer
 from cloudet.data.reference_tables import RowCheck, check_reference_rows, reference_columns
 from cloudet.data.table_input import named_cells, text_table_rows
 from cloudet.data.marker_checks import check_manual_markers
-from cloudet.data.markers import ChangedMeanwhile, MarkerSet, Observation, load_markers, manual_digest, markers_path
+from cloudet.data.markers import ChangedMeanwhile, MarkerSet, Observation, load_markers, manual_digest
+from cloudet.data.records import edit_entry
 from cloudet.data.operations.operation_history import read_operation_history
 from cloudet.data.operations.operation_updates import publish_operations
 from cloudet.data.project_updates import project_update, recover_project_update
@@ -39,6 +42,7 @@ from cloudet.data.references import (
     RefPoint,
     References,
     load_references,
+    reference_reading_payload,
     references_path,
     save_references,
 )
@@ -200,7 +204,7 @@ def reference_observation_rows(refs: References) -> list[dict]:
             # the values as they are (shortest text that reads back the same float): a row not edited is unchanged
             out.append({"scan": o.scan, "id": p.name, "x": repr(o.xyz[0]), "y": repr(o.xyz[1]),
                         "z": repr(o.xyz[2]), "sigma": _sigma_exact(o.covariance), "use": "true" if o.use else "false",
-                        "class": o.kind, "note": o.note, "source": o.source, "key": (o.scan, p.name)})
+                        "class": o.kind, "note": o.note, "source": o.source, "reading_id": o.reading_id})
     return out
 
 
@@ -294,38 +298,70 @@ def validate_cone_rows(rows: list[dict], scans, *, world: References | None = No
 
 
 def apply_cone_rows(base: References, rows: list[dict], parsed: References, *, at: str | None = None,
-               remove_missing: bool = True) -> References:
-    """``base`` changed to the checked rows ``parsed`` (:func:`validate_cone_rows`): every observation added, changed or
-    removed is an edit (when, the value before); the source of a row added or changed is the row's own (the
-    table marks a row edited by hand "typed"; a file's row keeps its file and line), an unchanged row keeps its
-    own. World positions are kept.
+                    remove_missing: bool = True) -> References:
+    """Apply all the validated probe values, retaining each saved reading's own ID."""
+    desired = [(point.name, reading) for point in parsed.points for reading in point.observations]
+    if len(desired) != len(rows):
+        raise ValueError("Rows that did not pass the checks cannot be saved.")
+    previous = {(point.name, index): reading for point in base.points for index, reading in enumerate(point.observations)}
+    memberships = defaultdict(list)
+    identities = {}
+    for location, reading in previous.items():
+        memberships[(location[0], reading.scan)].append(location)
+        if reading.reading_id:
+            identities[reading.reading_id] = location
 
-    An observation is removed only when no row names it (the person deleted the row), and only with
-    ``remove_missing`` (an import adds and replaces, never removes). A row that did not pass the checks (not in
-    ``parsed``) is never read as removed: ValueError, nothing changed."""
-    def key(r):
-        return (str(r.get("scan", "")).strip(), str(r.get("id", "")).strip())
+    revised = defaultdict(list)
+    edits, assigned = list(base.edits), set()
+    imported_groups = {(name, reading.scan) for name, reading in desired}
+    for name, reading in desired:
+        candidates = [(location, previous[location]) for location in memberships[(name, reading.scan)]
+                      if location not in assigned]
+        location = _find_previous_reading(reading, identities, candidates, remove_missing=remove_missing)
+        before = previous.get(location)
+        updated = _edit_probe_reading(name, reading, location, before, edits, at)
+        if location is not None:
+            assigned.add(location)
+        revised[name].append(updated)
 
-    now = {(o.scan, p.name): o for p in parsed.points for o in p.observations}
-    named = {key(r) for r in rows}
-    failed = sorted(named - now.keys())
-    if failed:
-        raise ValueError("rows that did not pass the checks cannot be saved: "
-                         + ", ".join(f"{n} in {s or '?'}" for s, n in failed))
-    out = References([RefPoint(p.name, p.world, list(p.observations)) for p in base.points], list(base.edits))
-    src = {key(r): r.get("source") or "typed" for r in rows}
-    old = {(o.scan, p.name): o for p in base.points for o in p.observations}
-    for k in (old.keys() - named) if remove_missing else ():
-        out.remove_observation(k[1], k[0], at=at)
-    for k, o in now.items():
-        b = old.get(k)
-        if b is not None and _same(b, o):
+    for location, reading in previous.items():
+        name = location[0]
+        if location in assigned:
             continue
-        out.set_observation(k[1], k[0], o.xyz, covariance=o.covariance, use=o.use, note=o.note, kind=o.kind,
-                            source=src.get(k, "typed"), position=b.position if b is not None and o.kind == "cone" else "",
-                            position_id=b.position_id if b is not None and o.kind == "cone" else "",
-                            at=at)
-    return out
+        if remove_missing or (name, reading.scan) in imported_groups:
+            edits.append(edit_entry("remove observation", f"{name}@{reading.scan}",
+                                    reference_reading_payload(reading), None, at))
+        else:
+            revised[name].append(reading)
+    worlds = {point.name: point.world for point in base.points}
+    names = dict.fromkeys((*worlds, *revised))
+    return References([RefPoint(name, worlds.get(name), revised[name])
+                       for name in names if revised[name] or worlds.get(name) is not None], edits)
+
+
+def _find_previous_reading(reading, identities, candidates, *, remove_missing):
+    if reading.reading_id:
+        return identities.get(reading.reading_id)
+    if remove_missing:
+        return next((location for location, prior in candidates if not prior.reading_id and _same(prior, reading)), None)
+    if len(candidates) == 1:
+        return candidates[0][0]
+    same_source = [location for location, prior in candidates if prior.source and prior.source == reading.source]
+    if len(same_source) == 1:
+        return same_source[0]
+    return next((location for location, prior in candidates if _same(prior, reading)), None)
+
+
+def _edit_probe_reading(name, reading, location, before, edits, at):
+    if before is not None and location[0] == name and before.scan == reading.scan and _same(before, reading):
+        return before
+    keeping_position = before is not None and before.scan == reading.scan and reading.kind == "cone"
+    after = replace(reading, reading_id=before.reading_id if before is not None and before.reading_id else uuid4().hex,
+                    position=before.position if keeping_position else "",
+                    position_id=before.position_id if keeping_position else "")
+    edits.append(edit_entry("set observation", f"{name}@{after.scan}", None if before is None else
+                            reference_reading_payload(before), reference_reading_payload(after), at))
+    return after
 
 
 def _same(a: RefObservation, b: RefObservation) -> bool:
@@ -409,7 +445,7 @@ def save_reference_points(root: str | Path, refs: References, *,
         if based_on is not None and current.references != based_on.references:
             raise ChangedMeanwhile("references.json changed since the reference points were read; "
                                    "nothing was written; read them again and make the change again")
-        targets = (markers_path(root), references_path(root))
+        targets = cone_update_paths(root)
         update = (project_update(root, targets) if operation is None else
                   publish_operations(root, read_operation_history(root), (operation,), targets))
         with update:
