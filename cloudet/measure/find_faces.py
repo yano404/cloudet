@@ -361,6 +361,8 @@ def _check_unrecorded_mark_vertices(results, evidence):
                for source in previous.sources if source.scan in scans}
         revised = {(source.scan, source.kind, source.plane_id): source.region
                    for source in result.sources if source.scan in scans}
+        if any(region is None for region in revised.values()):
+            raise InvalidMeasurement("This Find recorded a Mark plane without its vertices. Run Find again before editing it.")
         if old.keys() != revised.keys() or any(not np.array_equal(old[key], revised[key]) for key in old):
             raise InvalidMeasurement("This Find did not record the original Mark vertices. Run Find again to use changed points.")
 
