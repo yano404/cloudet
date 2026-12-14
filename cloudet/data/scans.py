@@ -47,6 +47,7 @@ from datetime import datetime, timezone
 from uuid import NAMESPACE_URL, uuid4, uuid5
 from pathlib import Path, PurePath
 from typing import Iterable, Sequence
+from unicodedata import decimal
 
 from cloudet.data.records import UnsupportedRecord
 from cloudet.data.formats import SCANS, load_payload, store_payload
@@ -341,10 +342,18 @@ def _auto_ids(stems: Sequence[str]) -> list[str]:
     return ids
 
 
-def natural_key(value: Path | str):
+def natural_key(value: PurePath | str):
     """Sort file names or display labels with their numeric parts in order."""
-    label = value.name if isinstance(value, Path) else value
-    return [int(part) if part.isdigit() else part.lower() for part in re.split(r"(\d+)", label)]
+    label = value.name if isinstance(value, PurePath) else value
+    order = []
+    for index, part in enumerate(re.split(r"(\d+)", label)):
+        if index % 2 == 0:
+            order.append(part.lower())
+        else:
+            digits = part if part.isascii() else "".join(str(decimal(character)) for character in part)
+            digits = digits.lstrip("0")
+            order.append((len(digits), digits))
+    return order
 
 
 def scan_set_from_files(

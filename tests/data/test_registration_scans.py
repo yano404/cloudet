@@ -16,12 +16,21 @@ from cloudet.data.scans import (
     _relative_cloud_path,
     is_valid_scan_id,
     load_scans,
+    natural_key,
     resolve_cloud_path,
     save_scans,
     scan_set_from_files,
     scans_path,
 )
 from tests.support.project_records import project_record_document, read_project_json, write_project_record
+
+
+@pytest.mark.parametrize("labels", [
+    ["位置 ٢", "位置 10", "位置 ①"],
+    ["位置 " + "1" * 5000, "位置 " + "9" * 5001],
+])
+def test_orders_free_form_names(labels):
+    assert sorted(reversed(labels), key=natural_key) == labels
 
 
 @pytest.fixture
