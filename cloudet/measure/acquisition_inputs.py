@@ -6,7 +6,8 @@ from dataclasses import asdict, dataclass
 import numpy as np
 
 from cloudet.data.markers import load_markers
-from cloudet.data.photo_matches import load_matches
+from cloudet.measure.adjusted_photogrammetry import resolve_adjusted_photogrammetry
+from cloudet.data.photo_matches import current_matches, load_matches
 from cloudet.data.photogrammetry import load_photogrammetry
 from cloudet.data.settings import CloudetSettings, load_settings
 from cloudet.data.registration_files import photogrammetry_placement
@@ -15,7 +16,9 @@ from cloudet.surfaces.mark_surfaces import MarkSurface, read_mark_surfaces
 
 def placed_photo_points(root, snapshot):
     """Read enabled photo points in the saved adjustment's coordinate frame."""
-    return acquisition_photo_points(load_photogrammetry(root), snapshot.registration)
+    adjusted = resolve_adjusted_photogrammetry(root, snapshot)
+    return {} if adjusted is None else {name: point.placed_xyz for name, point in adjusted.points.items()
+                                        if point.observation.use}
 
 
 def acquisition_photo_points(photos, registration):
@@ -54,8 +57,8 @@ class AcquisitionInputs:
         """Capture only the settings, photos and pairings used by automatic discovery."""
         if settings is None:
             settings = load_settings(root)
-        matches = load_matches(root)
         markers = load_markers(root)
+        matches = current_matches(load_matches(root), load_photogrammetry(root), markers)
         by_plane = plane_pair_observations(objects, markers, matches)
         used_planes = {key for key, rows in by_plane.items() if any(row[1] is not None for row in rows)}
         used_planes.update(source.mark_key for _, face in objects.faces()

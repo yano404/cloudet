@@ -149,11 +149,11 @@ def save_photogrammetry(root: str | Path, points: PhotoSet, *, edits: list | Non
                          backup_previous=True)
 
 
-def load_photogrammetry(root: str | Path) -> PhotoSet | None:
+def load_photogrammetry(root: str | Path, *, contents=None) -> PhotoSet | None:
     """Read ``registration/photogrammetry.json`` (coordinates in mm); ``None`` if absent."""
     path = photogrammetry_path(root)
     try:
-        doc = load_payload(path, PHOTOGRAMMETRY)
+        doc = load_payload(path, PHOTOGRAMMETRY, contents=contents)
     except FileNotFoundError:
         return None
     if not isinstance(doc, dict):

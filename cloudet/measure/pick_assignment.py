@@ -11,7 +11,7 @@ from cloudet.data.markers import load_markers
 from cloudet.data.objects import Objects
 from cloudet.data.object_faces import Source
 from cloudet.data.object_storage import ANY_OBJECTS_VERSION, load_objects, objects_version, save_objects
-from cloudet.data.photo_matches import load_matches
+from cloudet.data.photo_matches import current_matches, load_matches
 from cloudet.data.photogrammetry import load_photogrammetry
 from cloudet.data.pose_files import read_project_pose_snapshot
 from cloudet.data.scans import load_scans, resolve_cloud_path
@@ -79,7 +79,8 @@ def _matching_pick_faces(objects, parts):
 
 
 def _sticker_names(project, face, poses, scans, tolerance):
-    markers, matches = load_markers(project), load_matches(project)
+    markers = load_markers(project)
+    matches = current_matches(load_matches(project), load_photogrammetry(project), markers)
     if markers is None or matches is None:
         return ()
     names = {pair.marker: pair.photo for pair in matches.used_pairs()}
@@ -99,9 +100,8 @@ def _sticker_names(project, face, poses, scans, tolerance):
 
 
 def _photo_coordinates(project, snapshot):
-    similarity = (snapshot.registration.get("photogrammetry") or {}).get("similarity")
-    photos = load_photogrammetry(project) if similarity is not None else None
-    return {} if photos is None else resolve_adjusted_photogrammetry(photos, snapshot, similarity).coordinates()
+    adjusted = resolve_adjusted_photogrammetry(project, snapshot)
+    return {} if adjusted is None else adjusted.coordinates()
 
 
 def _existing_geometry(project, objects, snapshot, pick, rules, records):

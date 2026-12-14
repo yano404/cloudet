@@ -28,7 +28,10 @@ def picked_project(root, *, with_photo=False):
     face = Face("front", "Front", sources=[Source("pick", "scan", region=np.arange(len(xyz)))])
     if with_photo:
         face.photo = _photo_face(root)
-    save_objects(root, Objects(unassigned=[face]))
+        back = Face("back", "Back", photo=("ZBOXB1",))
+        save_objects(root, Objects(objects=[Obj("box", "Box", faces=[face, back])]))
+    else:
+        save_objects(root, Objects(unassigned=[face]))
 
 
 def _photo_face(root):

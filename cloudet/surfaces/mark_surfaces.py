@@ -10,15 +10,17 @@ from cloudet.data.mark_assignment import MarkPlane
 from cloudet.data.mark_planes.catalogue import SavedMarkPlane, register_planes
 from cloudet.data.mark_planes.reader import PlaneFiles
 from cloudet.data.markers import load_markers
-from cloudet.data.photo_matches import load_matches
+from cloudet.data.photo_matches import current_matches, load_matches
+from cloudet.data.photogrammetry import load_photogrammetry
 from cloudet.data.rules import RuleValues
 
 
 def mark_planes(root: Path, *, values=None) -> list[MarkPlane]:
     """List the marked planes and their named markers and photogrammetry points."""
 
-    return [surface.mark for surface in
-            read_mark_surfaces(root, load_markers(root), load_matches(root), values or RuleValues())]
+    markers = load_markers(root)
+    matches = current_matches(load_matches(root), load_photogrammetry(root), markers)
+    return [surface.mark for surface in read_mark_surfaces(root, markers, matches, values or RuleValues())]
 
 
 @dataclass(frozen=True)

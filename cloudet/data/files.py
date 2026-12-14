@@ -76,10 +76,10 @@ def json_digest(value: Any, *, algorithm: str = "sha256", separators=None, ensur
 
 
 @contextmanager
-def capture_reads(*, include_missing: bool = False):
-    """Capture exact bytes read and optionally include the paths that were absent."""
+def capture_reads(*, include_missing: bool = False, isolated: bool = False):
+    """Capture input bytes, optionally keeping selection reads out of the parent inputs."""
     records = {}
-    parent = _reads.get()
+    parent = None if isolated else _reads.get()
     if parent is not None:
         include_missing = include_missing or parent[1]
     token = _reads.set((records, include_missing))

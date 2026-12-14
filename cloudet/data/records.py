@@ -156,6 +156,11 @@ def legacy_backup_path(path: Path, version: int) -> Path:
     return path.with_suffix(f".v{version}.bak.json")
 
 
+def record_backup_paths(path: Path, kind: RecordFormat) -> tuple[Path, ...]:
+    """List the previous record and the originals of earlier formats."""
+    return previous_record_path(path), *(legacy_backup_path(path, version) for version in kind.legacy)
+
+
 def preserve_legacy_record(path: Path, kind: RecordFormat, *, attachments=None) -> None:
     """Validate and back up the previous record while the caller holds the writer lock."""
     try:

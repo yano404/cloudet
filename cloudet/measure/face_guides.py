@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass
 
+from cloudet.data.photo_matches import current_matches
 from cloudet.data.face_acquisition import load_face_acquisition
 from cloudet.data.files import capture_reads, json_digest, project_reader
 from cloudet.data.object_storage import load_object_listing
@@ -38,9 +39,10 @@ class DisplayGuideInputs:
         records = self.catalogue
         objects = records.objects or Objects()
         planes = tuple(plane for plane in records.mark_planes if plane.scan in self.transforms)
-        surfaces = surfaces_from_marks(planes, records.markers, records.matches, self.settings.rules)
+        matches = current_matches(records.matches, records.photo, records.markers)
+        surfaces = surfaces_from_marks(planes, records.markers, matches, self.settings.rules)
         inputs = AcquisitionInputs(acquisition_photo_points(records.photo, self.registration),
-                                   plane_pair_observations(objects, records.markers, records.matches),
+                                   plane_pair_observations(objects, records.markers, matches),
                                    self.settings, {surface.mark.key: surface for surface in surfaces})
         return objects, inputs
 

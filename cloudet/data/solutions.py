@@ -74,14 +74,30 @@ def load_solutions(root: str | Path) -> list[SavedSolution]:
         if directory.is_dir():
             paths.update({f.name: f for f in glob_files(directory, "*.json")
                           if f.name != NAMES_FILE and not f.name.endswith(".bak.json")})
-    out = []
-    for f in sorted(paths.values()):
-        doc = load_payload(f, SOLUTION)
-        if int(doc.get("version", 1)) > SOLUTION_VERSION:
-            raise ValueError(f"{f.name}: solution record version {doc.get('version')} is newer than this cloudet reads")
-        extra = {k: v for k, v in doc.items() if k not in _RECORD_KEYS}  # an old record's "parent" too: not read
-        out.append(SavedSolution(str(doc["id"]), str(doc["created"]), dict(doc["inputs"]), str(doc.get("note", "")), extra))
-    return sorted(out, key=lambda r: r.created)
+    out = [_decode_solution_record(path) for path in sorted(paths.values())]
+    return sorted(out, key=lambda entry: entry.created)
+
+
+def load_solution_entry(root, identity):
+    """Read one saved solution record, without reading the other selections."""
+    if not identity or Path(identity).name != identity or identity == Path(NAMES_FILE).stem:
+        return None
+    for folder in (solutions_dir(root), Path(root) / "objects" / "runs"):
+        path = folder / f"{identity}.json"
+        if path.is_file():
+            entry = _decode_solution_record(path)
+            if entry.id != identity:
+                raise ValueError(f"{path.name}: the solution ID differs from its filename")
+            return entry
+    return None
+
+
+def _decode_solution_record(path):
+    doc = load_payload(path, SOLUTION)
+    if int(doc.get("version", 1)) > SOLUTION_VERSION:
+        raise ValueError(f"{path.name}: solution record version {doc.get('version')} is newer than this cloudet reads")
+    extra = {key: value for key, value in doc.items() if key not in _RECORD_KEYS}
+    return SavedSolution(str(doc["id"]), str(doc["created"]), dict(doc["inputs"]), str(doc.get("note", "")), extra)
 
 
 @dataclass(frozen=True)

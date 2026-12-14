@@ -1,7 +1,7 @@
 """Store the correspondence between photogrammetry points and stickers."""
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 import numpy as np
@@ -187,11 +187,8 @@ def pair_input_problem(pair, point, usable_stickers) -> str | None:
 
 def checked_pairs(points: PhotoSet, matches: MatchResult, markers) -> list[tuple[PhotoPoint, str, str]]:
     """Resolve used pairs to current measurements; refuse a pair whose inputs changed."""
-    stickers = set() if markers is None else {row.marker for row in markers.used() if row.kind == "sticker"}
     rows, problems = [], []
-    for pair in matches.used_pairs():
-        point = points.get(pair.photo)
-        problem = pair_input_problem(pair, point, stickers)
+    for pair, point, problem in _resolved_pairs(points, matches, markers):
         if problem is None:
             rows.append((point, pair.marker, pair.photo))
         else:
@@ -200,6 +197,22 @@ def checked_pairs(points: PhotoSet, matches: MatchResult, markers) -> list[tuple
         raise ValueError(
             f"the photogrammetry matches no longer fit the points or the stickers ({len(problems)} pair(s): "
             + "; ".join(problems[:5]) + (" …" if len(problems) > 5 else "")
-            + ")"
+            + "). Match again."
         )
     return rows
+
+
+def current_matches(matches, points, markers):
+    """Provide only verified pairs for automatic links while leaving the saved choices in place."""
+    if matches is None:
+        return None
+    return replace(matches, pairs=[pair for pair, _, problem in _resolved_pairs(points, matches, markers)
+                                   if problem is None])
+
+
+def _resolved_pairs(points, matches, markers):
+    stickers = set() if markers is None else {row.marker for row in markers.used() if row.kind == "sticker"}
+    by_name = {} if points is None else {point.name: point for point in points.points}
+    for pair in matches.used_pairs():
+        point = by_name.get(pair.photo)
+        yield pair, point, pair_input_problem(pair, point, stickers)

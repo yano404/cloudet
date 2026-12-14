@@ -14,7 +14,7 @@ from cloudet.data.calculation_values import VALUE_VERSION, calculation_input_ver
 from cloudet.data.files import content_digest, json_bytes, read_bytes
 from cloudet.data.formats import MATCHES, OBJECTS
 from cloudet.data.osfiles import glob_files
-from cloudet.data.records import legacy_backup_path, previous_record_path, record_inputs
+from cloudet.data.records import record_backup_paths, record_inputs
 from cloudet.data.registration_files import load_registration
 
 
@@ -144,7 +144,7 @@ def _same_saved_input(root, relative, data, expected, backups, *, measurement=Fa
 
 def _matches_legacy_version(root, relative, data, expected):
     path = Path(root) / relative
-    backups = (legacy_backup_path(path, version) for version in MATCHES.legacy)
+    _, *backups = record_backup_paths(path, MATCHES)
     previous = _saved_input_with_digest(backups, expected)
     if previous is None:
         return False
@@ -225,7 +225,7 @@ def measurement_version_changes(root, provenance):
         if content_digest(data) == original_digest:
             return expected
         path = Path(root) / relative
-        backups = (previous_record_path(path), *(legacy_backup_path(path, version) for version in OBJECTS.legacy))
+        backups = record_backup_paths(path, OBJECTS)
         if _same_saved_input(root, relative, data, original_digest, backups, measurement=True):
             return expected
         return current

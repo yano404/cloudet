@@ -26,6 +26,7 @@ class PoseSnapshot:
     photo_cross: np.ndarray | None = None
     photo_covariance: np.ndarray | None = None
     fixed_scan: str | None = None
+    name: str = ACTIVE_SOLUTION
 
     def matches(self, registration: dict | None) -> bool:
         """Tell whether a previously read registration names these poses."""
@@ -143,8 +144,8 @@ def read_pose_snapshot(root: str | Path, name: str = ACTIVE_SOLUTION) -> PoseSna
         if "photo_cross" in archive and archive["photo_cross"].size:
             if not {"photo_names", "photo_covariance"} <= set(archive.files):
                 raise CalculationRefused("covariance.npz: incomplete photogrammetry covariance")
-            return PoseSnapshot(registration, pose, *_photo_covariance(archive, pose))
-        return PoseSnapshot(registration, pose)
+            return PoseSnapshot(registration, pose, *_photo_covariance(archive, pose), name=name)
+        return PoseSnapshot(registration, pose, name=name)
 
 
 def load_pose_covariance(root: str | Path) -> PoseCovariance:

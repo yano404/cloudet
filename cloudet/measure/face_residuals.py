@@ -9,7 +9,6 @@ from cloudet.core.residual_maps import ResidualMapFrame, ResidualMapOptions, res
 from cloudet.core.se3 import transform_rows
 from cloudet.data.files import capture_reads, project_reader
 from cloudet.data.object_storage import load_objects
-from cloudet.data.photogrammetry import load_photogrammetry
 from cloudet.data.pose_files import read_project_pose_snapshot
 from cloudet.data.scans import load_scans, resolve_cloud_path
 from cloudet.measure.adjusted_photogrammetry import resolve_adjusted_photogrammetry
@@ -120,11 +119,10 @@ def _scan_points(project, face, snapshot, wanted, reads):
 def _photo_points(project, snapshot, names):
     if not names:
         return {}
-    similarity = (snapshot.registration.get("photogrammetry") or {}).get("similarity")
-    photos = load_photogrammetry(project)
-    if photos is None or similarity is None:
+    adjusted = resolve_adjusted_photogrammetry(project, snapshot)
+    if adjusted is None:
         return {}
-    coordinates = resolve_adjusted_photogrammetry(photos, snapshot, similarity).coordinates()
+    coordinates = adjusted.coordinates()
     return {name: coordinates[name][None, :] for name in names if name in coordinates}
 
 

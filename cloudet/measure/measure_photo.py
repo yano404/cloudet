@@ -6,11 +6,11 @@ import numpy as np
 
 from cloudet.measure.measurement_errors import InvalidMeasurement
 from cloudet.core.plane import fit_plane_lsq
-from cloudet.measure.adjusted_photogrammetry import resolve_adjusted_photogrammetry
+from cloudet.data.photo_matches import current_matches
 from cloudet.measure.constants import DEFAULT_THICKNESS_MM, DEFAULT_THICKNESS_SIGMA_MM
 from cloudet.core.block_plane_fit import FaceChart
 from cloudet.measure.face_covariance import FaceSourceEstimate, shared_face_errors
-from cloudet.measure.sticker_orientation import shape_outward, sticker_outward
+from cloudet.measure.sticker_orientation import object_outward, sticker_outward
 
 
 @dataclass(frozen=True)
@@ -26,7 +26,7 @@ class PhotoMeasurements:
     markers: object
 
 
-def survey_photo_inputs(snapshot, photos, faces, settings, matches, markers):
+def survey_photo_inputs(snapshot, adjusted, faces, settings, matches, markers):
     """Use the saved pose/point covariance and add independent points outside the adjustment."""
     registration = snapshot.registration
     pose = snapshot.pose
@@ -34,12 +34,10 @@ def survey_photo_inputs(snapshot, photos, faces, settings, matches, markers):
     if not in_photo_frame:
         return None, shared_face_errors(pose, np.zeros((0, 0)), np.zeros((len(pose.covariance), 0)), {})
 
-    similarity = (registration.get("photogrammetry") or {}).get("similarity")
-    if photos is None or similarity is None:
+    if adjusted is None:
         raise InvalidMeasurement("the photogrammetry solution is missing its photo points or frame")
     if snapshot.photo_cross is None and pose.scan_columns:
         raise InvalidMeasurement("the solution is missing its pose–photo covariance. Adjust again.")
-    adjusted = resolve_adjusted_photogrammetry(photos, snapshot, similarity)
     points = adjusted.coordinates()
     disabled = frozenset(name for name, point in adjusted.points.items() if not point.observation.use)
     assigned = {name for face in faces for name in face.photo if name in points and name not in disabled}
@@ -54,8 +52,10 @@ def survey_photo_inputs(snapshot, photos, faces, settings, matches, markers):
         cross[:, :fitted_size] = adjusted.fitted_cross
     for name in names[len(observed):]:
         col = columns[name]
-        covariance[col:col + 3, col:col + 3] = photos.covariance_of(adjusted.points[name].observation, settings.photogrammetry_sigma_mm)
+        covariance[col:col + 3, col:col + 3] = (
+            adjusted.observations.covariance_of(adjusted.points[name].observation, settings.photogrammetry_sigma_mm))
     shared = shared_face_errors(pose, covariance, cross, columns)
+    matches = current_matches(matches, adjusted.observations, markers)
     return PhotoMeasurements(points, adjusted.linear, covariance, columns, disabled, matches, markers), shared
 
 
@@ -94,7 +94,7 @@ def _fit_heights(chart, points, covariance, rotation):
     return value, derivative
 
 
-def fit_photo_plane(face, photo, transforms):
+def fit_photo_plane(face, photo, transforms, owner=None):
     """Fit the retained photo points and apply the known sticker correction."""
     names = tuple(name for name in face.photo if name not in face.excluded_photo and name not in photo.disabled)
     if len(set(names)) != len(names):
@@ -119,8 +119,10 @@ def fit_photo_plane(face, photo, transforms):
     normal_jacobian = -(np.eye(3) - np.outer(normal, normal)) @ chart.axes @ derivative[1:] / norm
     center = chart.origin + value[0] * chart.normal
     outward = sticker_outward(names, transforms, photo.matches, photo.markers)
-    if outward is None:
-        outward = shape_outward(names, photo.points)
+    if outward is None and owner is not None:
+        owner_points = {name for assigned in owner.faces for name in assigned.photo
+                        if name not in assigned.excluded_photo and name not in photo.disabled}
+        outward = object_outward(names, owner_points, photo.points)
     if outward is None:
         raise InvalidMeasurement("the direction of the photogrammetry sticker thickness is unknown")
     direction = np.sign(outward @ normal)

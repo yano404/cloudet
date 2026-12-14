@@ -29,7 +29,7 @@ from cloudet.data.markers import MarkerSet, load_markers, markers_path
 from cloudet.data.objects import Objects
 from cloudet.data.object_storage import load_objects, objects_path
 from cloudet.data.osfiles import list_dir
-from cloudet.data.photo_matches import MatchPair, MatchResult, load_matches, matches_path
+from cloudet.data.photo_matches import current_matches, MatchPair, MatchResult, load_matches, matches_path
 from cloudet.data.photogrammetry import PhotoSet, load_photogrammetry, photogrammetry_path
 from cloudet.data.references import references_path
 from cloudet.data.registration_files import load_transforms, transforms_path
@@ -327,16 +327,17 @@ def _load_display_records(root):
 def _derive_objects_browser(root, records, catalog, scans, versions, previous):
     objects = records.objects or Objects()
     photo, markers, matches = records.photo, records.markers, records.matches
+    verified_matches = current_matches(matches, photo, markers)
     settings, transforms, similarity = records.settings, records.transforms, records.similarity
     coordinates = {} if photo is None else {point.name: np.asarray(point.xyz, float) for point in photo.points}
     reused_surfaces = previous is not None and _same_plane_inputs(
-        root, previous.versions, versions, include=(markers_path(root), matches_path(root), root / "settings.json"))
+        root, previous.versions, versions, include=(markers_path(root), matches_path(root), photogrammetry_path(root), root / "settings.json"))
     if records.mark_planes is not None:
-        surfaces = tuple(surfaces_from_marks(records.mark_planes, markers, matches, settings.rules))
+        surfaces = tuple(surfaces_from_marks(records.mark_planes, markers, verified_matches, settings.rules))
     elif reused_surfaces:
         surfaces = previous.surfaces
     else:
-        surfaces = tuple(read_mark_surfaces(root, markers, matches, settings.rules, scans=catalog)) if scans else ()
+        surfaces = tuple(read_mark_surfaces(root, markers, verified_matches, settings.rules, scans=catalog)) if scans else ()
     marks = tuple(surface.mark for surface in surfaces)
     hand = assign_mark_planes(objects, marks).given
     automatic, _ = mark_links(objects, marks)
@@ -362,7 +363,7 @@ def _derive_objects_browser(root, records, catalog, scans, versions, previous):
             reference_error = f"Reference points cannot be read: {error}"
     proposals = level_proposals(objects, coordinates, settings.rules, name_rules=settings.name_rules)
     pairing = match_layout(photo, markers, matches, transforms, similarity)
-    pairs = {pair.marker: pair.photo for pair in matches.used_pairs()} if matches is not None else {}
+    pairs = {pair.marker: pair.photo for pair in verified_matches.used_pairs()} if verified_matches is not None else {}
     assigned_stickers = {}
     for name, owners in sticker_faces(objects, marks, links, pairs).items():
         if len(owners) == 1:

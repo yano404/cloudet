@@ -2,7 +2,7 @@
 
 import numpy as np
 
-from cloudet.measure.sticker_orientation import shape_outward, sticker_outward
+from cloudet.measure.sticker_orientation import object_outward, sticker_outward
 
 
 def test_outward_uses_rotated_observations():
@@ -38,8 +38,15 @@ def test_outward_faces_away_from_centroid():
         pts[f"ZBXL1{i}"] = np.array([0.0, y, z])
         pts[f"ZBXR1{i}"] = np.array([100.0, y, z])
         pts[f"ZBXU1{i}"] = np.array([20.0 + 30 * i, y, 50.0])
-    np.testing.assert_allclose(shape_outward([f"ZBXL1{i}" for i in range(3)], pts), [-1, 0, 0], atol=1e-9)
-    np.testing.assert_allclose(shape_outward([f"ZBXR1{i}" for i in range(3)], pts), [1, 0, 0], atol=1e-9)
-    np.testing.assert_allclose(shape_outward([f"ZBXU1{i}" for i in range(3)], pts), [0, 0, 1], atol=1e-9)
+    np.testing.assert_allclose(object_outward([f"ZBXL1{i}" for i in range(3)], pts, pts), [-1, 0, 0], atol=1e-9)
+    np.testing.assert_allclose(object_outward([f"ZBXR1{i}" for i in range(3)], pts, pts), [1, 0, 0], atol=1e-9)
+    np.testing.assert_allclose(object_outward([f"ZBXU1{i}" for i in range(3)], pts, pts), [0, 0, 1], atol=1e-9)
     lone = {f"ZQQD1{i}": np.array([float(i), 2.0 * i * i, 0.0]) for i in range(3)}
-    assert shape_outward(list(lone), lone) is None
+    assert object_outward(list(lone), lone, lone) is None
+
+
+def test_ignores_unassigned_point():
+    face = {"one": [0, 0, 0], "two": [100, 0, 0], "three": [0, 100, 0]}
+    owned = (*face, "back")
+    points = {**face, "back": [0, 0, -100], "unassigned": [0, 0, 1000]}
+    np.testing.assert_allclose(object_outward(face, owned, points), [0, 0, 1])

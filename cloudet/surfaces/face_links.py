@@ -6,7 +6,7 @@ from dataclasses import dataclass, replace
 from cloudet.core.calculation_errors import CalculationRefused
 from cloudet.data.markers import load_markers
 from cloudet.data.object_faces import Source
-from cloudet.data.photo_matches import load_matches
+from cloudet.data.photo_matches import current_matches, load_matches
 from cloudet.data.photogrammetry import load_photogrammetry
 from cloudet.data.records import edit_timestamp
 from cloudet.data.settings import load_settings
@@ -40,12 +40,12 @@ class FaceLinks:
     @classmethod
     def read(cls, root):
         """Read the Mark, sticker and paired photo records for the catalogue."""
-        matches = load_matches(root)
-        pairs = {pair.marker: pair.photo for pair in matches.used_pairs()} if matches is not None else {}
         markers = load_markers(root)
+        photos = load_photogrammetry(root)
+        matches = current_matches(load_matches(root), photos, markers)
+        pairs = {pair.marker: pair.photo for pair in matches.used_pairs()} if matches is not None else {}
         rules = load_settings(root).rules
         marks = tuple(surface.mark for surface in read_mark_surfaces(root, markers, matches, rules))
-        photos = load_photogrammetry(root)
         return cls(marks, pairs, frozenset(point.name for point in photos.points) if photos else frozenset())
 
     def attach(self, objects, key, face_id, notices):
