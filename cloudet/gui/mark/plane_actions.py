@@ -10,6 +10,7 @@ import numpy as np
 
 from cloudet.core.calculation_errors import DegenerateGeometry, SurfaceExtractionRefused
 from cloudet.core.plane import mad_sigma
+from cloudet.core.text import counted
 from cloudet.data.schema import plane_from_json
 from cloudet.gui.common.depth_candidates import DepthCandidates
 from cloudet.gui.common.errors import UserError
@@ -297,10 +298,8 @@ class PlaneActions:
         g = self.page.edits.active_plane()
         if g is None:
             raise UserError("no active plane")
-        n_pts = len(g["indices"])
-        compute = self.page.compute_for_work(n_pts)
         wall_t0 = time.perf_counter()
-        self.page.window().status(f"fitting {g['name']} ({n_pts:,} pts, {compute}) ...", workspace="mark")
+        self.page.window().status(f"Fitting {g['name']} …", workspace="mark")
         timing = yield from self._fit_plane_steps(g, log=False)
         t_post0 = time.perf_counter()
         g = self.page.edits.get_plane(g["id"])
@@ -308,9 +307,7 @@ class PlaneActions:
         timing["wall_s"] = time.perf_counter() - wall_t0
         self.page.feedback.log_fit_timing(timing)
         detail = _fit_detail(g.get("fit") or {})
-        self.page.window().status(
-            f"{g['name']} · {detail} · {timing['wall_s']:.2f} s", workspace="mark"
-        )
+        self.page.window().status(f"{g['name']} · {detail}", workspace="mark")
         self.page.browser.sync_action_states()
 
     def fit_all(self):
@@ -319,10 +316,9 @@ class PlaneActions:
     def _fit_all_steps(self):
         totals: list[dict] = []
         all_t0 = time.perf_counter()
-        for g in self.page.edits.planes:
-            n_pts = len(g["indices"])
-            compute = self.page.compute_for_work(n_pts)
-            self.page.window().status(f"fitting {g['name']} ({n_pts:,} pts, {compute}) ...", workspace="mark")
+        planes = self.page.edits.planes
+        for number, g in enumerate(planes, start=1):
+            self.page.window().status(f"Fitting plane {number} of {len(planes)}: {g['name']} …", workspace="mark")
             wall_t0 = time.perf_counter()
             timing = yield from self._fit_plane_steps(g, log=False)
             timing["wall_s"] = time.perf_counter() - wall_t0
@@ -334,7 +330,7 @@ class PlaneActions:
             f"session={time.perf_counter() - all_t0:.3f}s"
         )
         self.page.window().status(
-            f"Fitted {len(totals)} planes in {total_s:.1f} s", workspace="mark"
+            f"Fitted {counted(len(totals), 'plane')}.", workspace="mark"
         )
         self.page.browser.sync_action_states()
 

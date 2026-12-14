@@ -2,6 +2,7 @@
 
 from PySide6.QtWidgets import QDialog, QDialogButtonBox, QMessageBox, QPlainTextEdit, QVBoxLayout
 
+from cloudet.core.text import counted
 from cloudet.data.markers import STICKER_CLASS, ChangedMeanwhile
 from cloudet.gui.common.errors import UserError
 from cloudet.gui.common.long_message import LongMessage
@@ -255,15 +256,14 @@ class StickerPanel:
         used = [r for r in rows if r.used]
         warned = sum(1 for r in used if r.warnings)
         n_manual = sum(1 for o in merged.markers.observations if o.kind != STICKER_CLASS)
-        summary = (f"Export {len(merged.rows)} stickers ({multi} in 2+ scans) for Register and keep "
-                   f"{n_manual} hand-entered observations.")
-        counted = [f"{n} with quality warnings" for n in (warned,) if n]
-        if counted:
-            summary += f" Exported: {', '.join(counted)} (Status in the table)."
+        summary = (f"Send {counted(len(merged.rows), 'sticker')} to Register ({multi} in 2+ scans) "
+                   f"and keep {counted(n_manual, 'hand-entered observation')}.")
+        if warned:
+            summary += f" See Markers › Status for {counted(warned, 'sticker')} with quality warnings."
         warnings = [*merged.pair_changes, *merged.warnings]
         if warnings:
-            summary += f" {len(warnings)} warning(s) below."
-        dlg = LongMessage(self.page, "Export stickers", summary + " Save?", "\n\n".join(warnings), ok="Save")
+            summary += f" {counted(len(warnings), 'warning')} below."
+        dlg = LongMessage(self.page, "Send markers to Register", summary + " Save?", "\n\n".join(warnings), ok="Save")
         return self._run_dialog(dlg) == QDialog.Accepted
 
     def measure_marker_points(self):

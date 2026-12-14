@@ -1,5 +1,6 @@
 """Measure all existing sticker points in the open scan as one edit."""
 
+from cloudet.core.text import counted
 from cloudet.gui.common.errors import UserError
 from cloudet.mark.stickers import measure_scan_markers
 
@@ -18,11 +19,19 @@ def measure_points(page, refresh):
             for plane_id, index, changes in edits:
                 page.edits.edit_entity(plane_id, "circle", index, **changes)
         refresh()
-    count = sum(
-        1 for plane in page.window().project_state.mark.planes() for circle in plane.entities("circle")
+    candidates = sum(
+        1 for plane in planes for circle in plane.entities("circle")
         if "circular_feature" in (circle.get("reasons") or ())
     )
-    message = f"{scan}: measured {count} marker point(s), {len(edits)} changed (save the scan to keep them)"
+    if not candidates:
+        page.window().status(f"{scan}: no sticker marker points are ready to measure.", workspace="mark")
+        return
+    measured = counted(candidates - len(unmeasurable), "marker point")
+    message = f"{scan}: measured {measured}."
     if unmeasurable:
-        message += f"; no marker point for {', '.join(unmeasurable)} (see the Markers table)"
+        message += f" No marker point for {', '.join(unmeasurable)}."
+    if edits:
+        message += f" Updated {counted(len(edits), 'sticker')}. Save the scan to keep the changes."
+    else:
+        message += " No changes to save from this measurement."
     page.window().status(message, workspace="mark")

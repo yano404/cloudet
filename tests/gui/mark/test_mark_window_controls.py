@@ -73,7 +73,7 @@ def test_tools_surround_scan(mark_window):
     assert mark_window.dockWidgetArea(page.face.dock) == Qt.RightDockWidgetArea
     assert headers(table) == list(MARKER_COLUMNS)
     assert {button.text() for button in dock.findChildren(QPushButton) if button.isVisibleTo(dock)} == {
-        "Refresh", "Measure marker points", "Export markers…", "Warnings…",
+        "Refresh", "Measure marker points", "Send markers to Register…", "Warnings…",
     }
 
 
@@ -489,7 +489,7 @@ def test_marker_actions_avoid_table_scroll(mark_window):
     stickers = mark_window.mark_page.stickers
     dock = stickers.dock
     table_area = stickers.table
-    names = {"Refresh", "Measure marker points", "Export markers…"}
+    names = {"Refresh", "Measure marker points", "Send markers to Register…"}
     actions = [button for button in dock.findChildren(QPushButton) if button.text() in names]
 
     assert {button.text() for button in actions} == names

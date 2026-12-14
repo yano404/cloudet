@@ -109,10 +109,10 @@ class StickerControls(QWidget):
         )
         self.measure.clicked.connect(commands.measure)
         buttons.addWidget(self.measure)
-        self.export = QPushButton("Export markers…")
+        self.export = QPushButton("Send markers to Register…")
         self.export.setToolTip(
-            "Export the stickers from all scans for Register and keep the cones. "
-            "This button previews the export and lists what cannot be written."
+            "Preview the stickers from all saved scans and send them to Register. "
+            "The cones already in Register are kept."
         )
         self.export.clicked.connect(commands.export)
         buttons.addWidget(self.export)

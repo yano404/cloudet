@@ -117,6 +117,14 @@ def test_fit_all_fits_each_group(mark, project, qtbot):
     assert all(group["fit"].get("plane") for group in mark.edits.planes)
 
 
+def test_no_points_ready_to_measure(mark, qtbot):
+    scan = mark.state.open_scan
+    mark.stickers.measure_marker_points()
+    wait_for_mark(qtbot, mark)
+
+    assert mark.window().status_message(workspace="mark") == f"{scan}: no sticker marker points are ready to measure."
+
+
 def test_separation_makes_one_row_per_plane(mark, project, qtbot, monkeypatch):
     """Separating a pick creates one coloured row per plane."""
     from cloudet.core.plane_geometry import Plane
