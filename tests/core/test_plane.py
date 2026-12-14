@@ -8,6 +8,7 @@ import numpy as np
 import pytest
 
 from cloudet.core import robust_fit_plane
+from cloudet.core.array_backend import cupy_available
 from cloudet.core.plane import (
     PlaneFitOptions,
     Plane,
@@ -78,6 +79,19 @@ def test_fit_exact_plane():
     assert np.linalg.norm(np.cross(fit.normal, true_plane.normal)) < 1e-12
     assert abs(fit.d - true_plane.d) < 1e-9
     assert np.max(fit.distances(pts)) < 1e-9
+
+
+@pytest.mark.parametrize("backend", [
+    "numpy", pytest.param("cupy", marks=pytest.mark.skipif(not cupy_available(), reason="CuPy is unavailable")),
+])
+def test_adaptive_fit_keeps_exact_points(backend):
+    grid = np.stack(np.meshgrid(np.arange(4.), np.arange(4.)), axis=-1).reshape(-1, 2)
+    points = np.column_stack((grid, np.zeros(len(grid))))
+
+    fit = robust_fit_plane(points, compute_backend=backend)
+
+    assert fit.threshold == 0.0
+    assert fit.inlier_mask.all()
 
 
 def test_fit_gaussian_noise():

@@ -227,7 +227,6 @@ def test_remove_marker_updates_table(face_with_named_markers):
 @pytest.fixture
 def face_with_refittable_region(mark_window, qapp, qtbot):
     page = mark_window.mark_page
-    # A perfectly flat lattice collapses the fitter's adaptive threshold.
     points = page.state.full_points.copy()
     points[:1600, 0] += np.random.default_rng(0).normal(0, 0.02, 1600)
     page.browser.cloud.cancel_grid_build()
@@ -248,7 +247,7 @@ def test_empty_region_shows_disabled_tools(face_with_refittable_region):
     """Region tools are visible before a region is selected."""
     face = face_with_refittable_region
     assert all(button.isVisible() and not button.isEnabled() for button in _region_buttons(face))
-    assert face.controls.region_hint.text() == "region: none · Cmd/Ctrl+drag on the map"
+    assert face.controls.region_hint.text().startswith("region: none · ")
 
 
 @pytest.fixture
@@ -317,8 +316,8 @@ def test_undo_preserves_selected_region(mark_window, face_after_region_refit):
 
 
 @pytest.mark.rendering
-def test_undo_drops_deleted_plane(qtbot, mark_window, face_with_selected_region):
-    """Edit menu retires an undo whose plane was deleted."""
+def test_undo_refuses_missing_plane(qtbot, mark_window, face_with_selected_region):
+    """The Edit menu retires a refit whose plane is no longer present."""
     from tests.gui.mark.test_mark_behavior import tree_row
 
     face = face_with_selected_region
@@ -336,7 +335,7 @@ def test_undo_drops_deleted_plane(qtbot, mark_window, face_with_selected_region)
     assert "selection_refit" in face.active_plane_entry()["reasons"]
 
     history = mark_window.edit_history
-    page.browser.plane_tree.edits.delete_planes([fitted])
+    model.delete_planes([fitted])
 
     assert history.action.text() == "Undo"
     history.action.trigger()

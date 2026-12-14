@@ -169,6 +169,13 @@ def robust_fit_plane(
     )
 
 
+def _adaptive_plane_threshold(residuals, options, *, ctx=None):
+    threshold = options.sigma_factor * mad_sigma(residuals, max_samples=_MAD_MAX_SAMPLES, seed=options.seed, ctx=ctx)
+    if not np.isfinite(threshold) or threshold < 0:
+        raise ValueError("adaptive plane threshold must be finite and nonnegative")
+    return threshold
+
+
 def _robust_fit_iterate_cpu(
     host: np.ndarray,
     options: PlaneFitOptions,
@@ -184,11 +191,7 @@ def _robust_fit_iterate_cpu(
 
     for it in range(1, options.max_iterations + 1):
         if options.threshold is None:
-            thr = options.sigma_factor * mad_sigma(
-                r[mask], max_samples=_MAD_MAX_SAMPLES, seed=options.seed
-            )
-            if not np.isfinite(thr) or thr <= 0:
-                raise ValueError("adaptive threshold collapsed (degenerate residuals)")
+            thr = _adaptive_plane_threshold(r[mask], options)
         new_mask = np.abs(r) <= thr
         if np.count_nonzero(new_mask) < max(3, int(options.min_inlier_fraction * n_fit)):
             raise ValueError(
@@ -266,9 +269,7 @@ def _robust_fit_iterate_cupy(
 
     for it in range(1, options.max_iterations + 1):
         if options.threshold is None:
-            thr = options.sigma_factor * mad_sigma(r[mask], max_samples=_MAD_MAX_SAMPLES, seed=options.seed, ctx=ctx)
-            if not np.isfinite(thr) or thr <= 0:
-                raise ValueError("adaptive threshold collapsed (degenerate residuals)")
+            thr = _adaptive_plane_threshold(r[mask], options, ctx=ctx)
         new_mask = xp.abs(r) <= thr
         n_in = int(xp.count_nonzero(new_mask).item())
         if n_in < max(3, int(options.min_inlier_fraction * n_fit)):
