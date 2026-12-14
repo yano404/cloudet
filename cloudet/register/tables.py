@@ -30,7 +30,7 @@ _RANK = {"strong": 2, "suspect": 1, "ok": 0}
 
 def judgement(test: dict | None) -> tuple[str, str, tuple]:
     """A saved test as (words, tooltip, sort key: most suspect first when sorted descending)."""
-    if not test:
+    if not test or "p" not in test:
         return ("—", "Not tested: nothing else checks this observation.", (-1, 0.0))
     words = LEVEL_WORDS.get(test.get("level"), test.get("level", ""))
     how = ("Adjusted again without it, variance components estimated again (Check)" if test.get("exact") else
@@ -47,7 +47,7 @@ def judgement(test: dict | None) -> tuple[str, str, tuple]:
     return words + tag, tip, (_RANK.get(test.get("level"), 0), float(test["chi2"]))
 
 
-def with_exact(doc: dict | None, loo: dict | None) -> dict | None:
+def with_exact(doc: dict | None, loo: dict | None, *, include_quick: bool = True) -> dict | None:
     """Attach the Check results, preserving each row's exact or approximate method.
 
     A check of another adjustment (``loo["stale"]``,
@@ -59,7 +59,7 @@ def with_exact(doc: dict | None, loo: dict | None) -> dict | None:
 
     def pick(checked: dict | None, quick: dict | None) -> dict | None:
         if checked is None:
-            return quick
+            return quick if include_quick else None
         return {**checked, "stale": True, "now": quick} if stale else checked
 
     out = dict(doc)
@@ -93,7 +93,7 @@ def test_counts(doc: dict | None) -> dict:
 
 
 def _count(c: dict, t: dict | None) -> None:
-    if t:
+    if t and "p" in t:
         c["tested"] += 1
         if t.get("level") in ("strong", "suspect"):
             c[t["level"]] += 1

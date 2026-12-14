@@ -53,4 +53,5 @@ class RuleValues:
     step_line_mm: float = STEP_LINE_MM
 
     def test_level(self, p):
+        """Classify a test probability using the project’s thresholds."""
         return "strong" if p < self.strong_p else "suspect" if p < self.suspect_p else "ok"

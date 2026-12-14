@@ -17,8 +17,9 @@ from cloudet.register.adjustment_types import AdjustmentCancelled
 from cloudet.data.checks import check_for_adjustment, leave_one_out_path
 from cloudet.data.registration_files import load_registration, registration_dir, registration_provenance
 from cloudet.register.adjustment_inputs import inputs_in_use
-from cloudet.register.check_refits import CheckRefits, fixed_weight_tests, refit_observations, testable_observations
-from cloudet.register.registration_serialization import saved_test
+from cloudet.register.check_refits import (
+    CheckRefits, RefitState, fixed_weight_tests, refit_observations, testable_observations,
+)
 from cloudet.data.formats import CHECK, TRANSFORMS, load_payload, store_payload
 
 __all__ = [
@@ -100,10 +101,9 @@ def leave_one_out(
     if not inp.scans.matches_position_bindings(doc.get("device_positions")):
         raise ValueError("device positions changed since this solution was made (Adjust again)")
     snapshot.require(provenance, observations=doc.get("observation_versions"))
-    cutoff = max(_REFIT_BELOW_P, rules.suspect_p, rules.strong_p)
     previous = check_for_adjustment(root, adjustment_id) if options.mode is CheckMode.SCREEN else None
     try:
-        out = _test_observations(inp, used, doc, options, cutoff, previous,
+        out = _test_observations(inp, used, doc, options, rules, previous,
                                  progress=progress, cancelled=cancelled, completed=completed)
     except AdjustmentCancelled:
         return None
@@ -117,7 +117,7 @@ def leave_one_out(
             if cancelled():
                 return None
             if options.mode is CheckMode.SCREEN:
-                _carry_exact_rows(out, check_for_adjustment(root, adjustment_id))
+                _carry_exact_rows(out, check_for_adjustment(root, adjustment_id), rules)
             store_payload(check_path, CHECK, out, root=root, inputs=record_inputs(root, records))
     return out
 
@@ -126,10 +126,10 @@ def _nothing_cancelled():
     return False
 
 
-def _test_observations(inputs, used, document, options, cutoff, previous, *, progress, cancelled, completed):
+def _test_observations(inputs, used, document, options, rules, previous, *, progress, cancelled, completed):
     full = inputs.adjust(used, cancelled=cancelled)
     omissions = tuple(testable_observations(inputs, full, options.kinds))
-    selected, retained = _check_plan(full, omissions, options.mode, cutoff, previous)
+    selected, retained = _check_plan(full, omissions, options.mode, rules, previous)
     refits = CheckRefits.from_adjustment(inputs, used, full)
 
     def started(index, omission):
@@ -138,44 +138,58 @@ def _test_observations(inputs, used, document, options, cutoff, previous, *, pro
 
     results = refit_observations(refits, selected, workers=options.workers, cancelled=cancelled,
                                 started=started, completed=completed or _ignore_progress)
-    checks = {**retained, **dict(zip(selected, results))}
+    checks = dict(retained)
+    for omission, outcome in zip(selected, results):
+        row = {"refit_state": outcome.state.value, "exact": outcome.test is not None}
+        if outcome.test is not None:
+            row.update(outcome.test.to_doc(rules))
+        checks[omission] = row
     output = {"version": CHECK.version, "adjustment_id": document.get("adjustment_id"),
-              "adjustment_created": document.get("created"), "photogrammetry": {}, "observations": {}, "edges": {}}
+              "adjustment_created": document.get("created"),
+              "thresholds": {"strong_p": rules.strong_p, "suspect_p": rules.suspect_p},
+              "photogrammetry": {}, "observations": {}, "edges": {}}
     for omission in omissions:
-        result = checks[omission]
-        if result is not None:
-            output[omission.section][omission.key] = result
+        output[omission.section][omission.key] = checks[omission]
     if progress is not None:
         progress("done", 1.0)
     return output
 
 
-def _check_plan(adjustment, omissions, mode, cutoff, previous):
+def _check_plan(adjustment, omissions, mode, rules, previous):
     """Select exact refits after accounting for saved and fixed-weight tests."""
     if mode is CheckMode.EXACT:
         return omissions, {}
     weights = fixed_weight_tests(adjustment)
     previous = previous or {}
+    cutoff = max(_REFIT_BELOW_P, rules.suspect_p)
     selected, retained = [], {}
     for omission in omissions:
         section, key = omission.section, omission.key
         saved = previous.get(section, {}).get(key)
         test = weights.get((section, key))
-        if saved is not None and saved.get("exact") is True:
-            retained[omission] = saved
+        if _recorded_refit(saved):
+            retained[omission] = _reclassify(saved, rules)
         elif test is not None and test.p >= cutoff:
-            retained[omission] = {**saved_test(test), "exact": False}
+            retained[omission] = {**test.to_doc(rules), "exact": False}
         else:
             selected.append(omission)
     return tuple(selected), retained
 
 
-def _carry_exact_rows(output, previous):
+def _carry_exact_rows(output, previous, rules):
     """Retain the exact rows that exist when publication acquires the writer lock."""
     previous = previous or {}
     for section in _SECTIONS:
-        output[section].update({key: row for key, row in previous.get(section, {}).items()
-                                if row.get("exact") is True})
+        output[section].update({key: _reclassify(row, rules) for key, row in previous.get(section, {}).items()
+                                if _recorded_refit(row)})
+
+
+def _recorded_refit(row):
+    return row and row.get("refit_state") in tuple(RefitState)
+
+
+def _reclassify(row, rules):
+    return {**row, "level": rules.test_level(row["p"])} if "p" in row else row
 
 
 def _ignore_progress(_done, _total):

@@ -232,7 +232,7 @@ class ObservationsTable:
     def _probability_cell(self, observation):
         probability = observation.p
         if probability is None:
-            return RecordCell()
+            return RecordCell(tooltip=observation.test)
         level = self.window.project_state.view.settings.rules.test_level(probability)
         colour = test_colour(level) if level != "ok" and not observation.approximate_check else None
         return RecordCell(f"{probability:.2g}", f"p = {probability:g} · {observation.test}",

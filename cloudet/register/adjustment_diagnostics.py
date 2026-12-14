@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 import numpy as np
-from cloudet.data.constants import STRONG_P, SUSPECT_P
+from cloudet.data.rules import RuleValues
 from cloudet.data.photo_matches import Similarity
 from cloudet.register import adjustment_observations as obs_mod
 from cloudet.core.pose_uncertainty import point_covariance
@@ -26,12 +26,14 @@ class OutlierTest:
 
     @property
     def level(self) -> str:
-        """"strong" (p < STRONG_P), "suspect" (p < SUSPECT_P) or "ok"."""
-        return "strong" if self.p < STRONG_P else "suspect" if self.p < SUSPECT_P else "ok"
+        """Classify the test with the default project rules."""
+        return RuleValues().test_level(self.p)
 
-    def to_doc(self) -> dict:
-        """As saved (transforms.json, leave_one_out.json)."""
-        return {"chi2": round(float(self.chi2), 4), "dof": int(self.dof), "p": float(f"{self.p:.4g}"), "level": self.level}
+    def to_doc(self, rules: RuleValues | None = None) -> dict:
+        """Serialize the test with the rules used to judge it."""
+        probability = float(f"{self.p:.4g}") if rules is None else float(self.p)
+        return {"chi2": round(float(self.chi2), 4), "dof": int(self.dof), "p": probability,
+                "level": (rules or RuleValues()).test_level(self.p)}
 
 
 def _vec(v, nd: int = 6) -> list[float]:

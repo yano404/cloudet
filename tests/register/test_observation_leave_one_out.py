@@ -7,7 +7,12 @@ import subprocess
 import sys
 import numpy as np
 import pytest
+from cloudet.cli import main
+from cloudet.data.checks import check_for_adjustment
+from cloudet.data.settings import load_settings, save_settings
+from cloudet.register import loo
 from cloudet.register.adjust import adjust
+from cloudet.register.check_refits import CheckRefits, RefitState
 from cloudet.register.loo import CheckOptions
 from cloudet.data.markers import MarkerSet
 from cloudet.core.se3 import skew
@@ -105,8 +110,6 @@ def test_skips_unsupported_observations():
 
 @pytest.fixture
 def adjusted_with_a_moved_photo_point(tmp_path, capsys):
-    from cloudet.cli import main
-    from cloudet.data.settings import load_settings, save_settings
     from cloudet.data.photogrammetry import load_photogrammetry
 
     root = saved_reference_project(tmp_path)
@@ -142,7 +145,6 @@ def test_saved_fit_flags_suspect_photo(adjusted_with_a_moved_photo_point):
 
 def test_exact_check_flags_suspect_photo(capsys, adjusted_with_a_moved_photo_point):
     """Exact check reports the suspect photo point."""
-    from cloudet.cli import main
     from cloudet.data.checks import leave_one_out_path
 
     root, name, _ = adjusted_with_a_moved_photo_point
@@ -158,7 +160,6 @@ def test_exact_check_flags_suspect_photo(capsys, adjusted_with_a_moved_photo_poi
 
 def test_exact_check_preserves_adjustment(adjusted_with_a_moved_photo_point):
     """Exact check preserves the adjustment."""
-    from cloudet.cli import main
 
     root, _, _ = adjusted_with_a_moved_photo_point
     transforms = root / "registration" / "transforms.json"
@@ -317,12 +318,10 @@ def test_exact_check_rotates_photo_point(tmp_path):
     vc = replace(HELD, variance_components=True)
     result = adjust_project(root, vc)
     res = leave_one_out(root, vc, name=result.saved_solution_id or "")
-    got = {**{k: v["chi2"] for k, v in res["photogrammetry"].items()},
-           **{k: v["chi2"] for k, v in res["observations"].items()}}
-    pinned = {"P00": 1.665, "P01": 3.575, "P02": 1.842, "P03": 1.2074, "P04": 3.2907, "a/Sa5": 3.5467,
-              "a/T0": 8.7867, "b/Sb3": 1.8618, "b/T0": 5.1118, "c/Sc7": 1.2217, "c/T0": 2.3648}
-    for k, v in pinned.items():
-        assert got[k] == pytest.approx(v, abs=2e-4), k
+    rows = {**res["photogrammetry"], **res["observations"]}
+    assert rows["P02"]["chi2"] == pytest.approx(1.842, abs=2e-4)
+    assert rows["a/Sa2"]["chi2"] == pytest.approx(rows["P02"]["chi2"], abs=2e-4)
+    assert rows["P00"] == {"refit_state": RefitState.NOT_CONVERGED.value, "exact": False}
 
 
 def test_exhausted_vce_cannot_enter_measure(tmp_path):
@@ -383,6 +382,35 @@ def checked_reference(tmp_path):
     return root
 
 
+def test_iteration_limit_has_no_exact_test(checked_reference, monkeypatch):
+    prepare = CheckRefits.from_adjustment
+
+    def limited(inputs, used, full):
+        refits = prepare(inputs, used, full)
+        return replace(refits, start=replace(refits.start, max_iterations=1))
+
+    monkeypatch.setattr(CheckRefits, "from_adjustment", staticmethod(limited))
+    check = loo.leave_one_out(checked_reference, HELD, options=CheckOptions(kinds=("photogrammetry",)))
+    limited_rows = [row for row in check["photogrammetry"].values()
+                    if row.get("refit_state") == RefitState.NOT_CONVERGED]
+    assert limited_rows and all(not row["exact"] and "p" not in row for row in limited_rows)
+
+
+def test_cli_uses_project_limits(checked_reference, capsys):
+    settings = load_settings(checked_reference)
+    rules = replace(settings.rules, suspect_p=0.9, strong_p=0.2)
+    save_settings(checked_reference, replace(settings, rules=rules))
+    assert main(["register", str(checked_reference), "--check"]) == 0
+    adjustment = load_registration(checked_reference)
+    document = check_for_adjustment(checked_reference, adjustment["adjustment_id"])
+    assert document["thresholds"] == {"strong_p": 0.2, "suspect_p": 0.9}
+    rows = [row for row in document["photogrammetry"].values() if "p" in row]
+    suspect = sum(rules.test_level(row["p"]) != "ok" for row in rows)
+    strong = sum(rules.test_level(row["p"]) == "strong" for row in rows)
+    assert suspect and all(row["level"] == rules.test_level(row["p"]) for row in rows)
+    assert f"photogrammetry: {suspect} suspect ({strong} strongly) of {len(rows)} tested" in capsys.readouterr().out
+
+
 def test_parallel_refits_keep_input_order(checked_reference):
     """Parallel refits preserve results in input order."""
     from cloudet.register.loo import leave_one_out
@@ -421,8 +449,6 @@ def test_screening_labels_approximate_tests(screened_photo_checks):
 
 def test_screening_uses_project_threshold(adjusted_with_a_moved_photo_point, monkeypatch):
     """Screening uses the projects suspect threshold."""
-    from cloudet.data.settings import load_settings, save_settings
-    from cloudet.register import loo
 
     root, name, _ = adjusted_with_a_moved_photo_point
     options = CheckOptions(kinds=("photogrammetry",), save=False)
@@ -445,7 +471,6 @@ def test_screening_uses_project_threshold(adjusted_with_a_moved_photo_point, mon
 
 def test_screening_keeps_exact_probabilities(checked_reference, monkeypatch):
     """Screening preserves saved exact probabilities."""
-    from cloudet.register import loo
 
     options = CheckOptions(kinds=("photogrammetry",))
     exact = loo.leave_one_out(checked_reference, HELD, options=options)

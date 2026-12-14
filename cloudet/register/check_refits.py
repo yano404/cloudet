@@ -2,6 +2,7 @@
 
 from concurrent.futures import FIRST_COMPLETED, ProcessPoolExecutor, wait
 from dataclasses import dataclass, replace
+from enum import Enum
 from multiprocessing import get_context
 import os
 
@@ -11,14 +12,30 @@ from cloudet.data.markers import STICKER_CLASS
 from cloudet.data.settings import RegistrationParams
 from cloudet.register.adjust import AdjustOptions, Adjustment
 from cloudet.register.adjustment_inputs import AdjustmentInputs
+from cloudet.register.adjustment_diagnostics import OutlierTest
 from cloudet.register.adjustment_observations import MarkerObservation
 from cloudet.register.adjustment_types import AdjustmentCancelled
 from cloudet.register.observation_prediction import ObservationPrediction, photo_point
-from cloudet.register.registration_serialization import saved_test
 
 MAX_CHECK_WORKERS = 4  # Leave processor capacity for the window and other apps.
 _CHECK_NICE = 15  # Give interactive work priority over the refits.
 _CANCEL_POLL_SECONDS = 0.05  # Bound the time before the coordinator signals its workers.
+
+
+class RefitState(str, Enum):
+    """The condition of the adjustment without the observation."""
+
+    CONVERGED = "converged"
+    NOT_CONVERGED = "not_converged"
+    UNSOLVABLE = "unsolvable"
+
+
+@dataclass(frozen=True)
+class RefitOutcome:
+    """The state of one refit and its test, if the fit supports one."""
+
+    state: RefitState
+    test: OutlierTest | None = None
 
 
 @dataclass(frozen=True)
@@ -59,24 +76,24 @@ class CheckRefits:
         if cancelled():
             raise AdjustmentCancelled
         if omission.kind == "edges":
-            test = self._overlap(omission.index, cancelled)
-        elif omission.kind == "photogrammetry":
-            test = self._photo(omission.key, cancelled)
-        else:
-            test = self._marker(omission.index, cancelled)
-        return {**saved_test(test), "exact": True} if test is not None else None
+            return self._overlap(omission.index, cancelled)
+        if omission.kind == "photogrammetry":
+            return self._photo(omission.key, cancelled)
+        return self._marker(omission.index, cancelled)
 
-    def _predict(self, cancelled, **remaining):
+    def _test_omission(self, cancelled, test, **remaining):
         try:
             result = replace(self.inputs, **remaining).adjust(self.used, options=self.start, cancelled=cancelled)
         except ValueError:
-            return None  # Without this observation the network may be undetermined.
-        return ObservationPrediction(result)
+            return RefitOutcome(RefitState.UNSOLVABLE)
+        if not result.converged:
+            return RefitOutcome(RefitState.NOT_CONVERGED)
+        return RefitOutcome(RefitState.CONVERGED, test(ObservationPrediction(result)))
 
     def _overlap(self, index, cancelled):
         edges = self.inputs.edges
-        prediction = self._predict(cancelled, edges=edges[:index] + edges[index + 1:])
-        return prediction.overlap_test(edges[index]) if prediction is not None else None
+        return self._test_omission(cancelled, lambda prediction: prediction.overlap_test(edges[index]),
+                           edges=edges[:index] + edges[index + 1:])
 
     def _photo(self, name, cancelled):
         photo = self.inputs.photogrammetry
@@ -86,19 +103,17 @@ class CheckRefits:
         remaining = replace(photo, names=tuple(photo.names[row] for row in keep),
                             markers=tuple(photo.markers[row] for row in keep), xyz=photo.xyz[keep],
                             covariance=photo.covariance[np.ix_(rows, rows)])
-        prediction = self._predict(cancelled, photogrammetry=remaining)
-        return prediction.photo_test(photo.markers[index], photo, index) if prediction is not None else None
+        return self._test_omission(cancelled, lambda prediction: prediction.photo_test(photo.markers[index], photo, index),
+                           photogrammetry=remaining)
 
     def _marker(self, index, cancelled):
         observations = self.inputs.markers.observations
         row = observations[index]
         remaining = replace(self.inputs.markers, observations=observations[:index] + observations[index + 1:])
-        prediction = self._predict(cancelled, markers=remaining)
-        if prediction is None:
-            return None
         photo = self.inputs.photogrammetry
         point = photo_point(photo, photo.markers.index(row.marker)) if photo is not None and row.marker in photo.markers else None
-        return prediction.marker_test(self.markers[(row.scan, row.marker)], point)
+        return self._test_omission(cancelled, lambda prediction: prediction.marker_test(self.markers[(row.scan, row.marker)], point),
+                           markers=remaining)
 
 
 def testable_observations(inputs, full: Adjustment, kinds):

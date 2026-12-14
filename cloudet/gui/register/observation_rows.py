@@ -15,6 +15,7 @@ from cloudet.data.observation_ownership import ObservationExclusion, observation
 from cloudet.data.scans import load_scans
 from cloudet.register import overlaps as edges_mod
 from cloudet.register.adjustment_inputs import edge_acceptance
+from cloudet.register.check_refits import RefitState
 from cloudet.data.photo_exclusions import excluded_photo_points, excluded_points_by_object, photo_objects_from_assignments
 
 __all__ = ["ObservationViewRow", "load_observation_rows", "overlap_observation_label", "short_scan", "TEST_NOTE"]
@@ -62,6 +63,12 @@ def _um(v) -> str:
 def _test(t: dict | None) -> tuple[str, float | None, bool]:
     if not t:
         return "", None, False
+    if "p" not in t:
+        reason = {
+            RefitState.NOT_CONVERGED: "Check: the adjustment without this observation did not converge.",
+            RefitState.UNSOLVABLE: "Check: the adjustment without this observation could not be solved.",
+        }.get(t.get("refit_state"), "Check: the remaining observations do not predict this observation.")
+        return reason, None, False
     approximate = t.get("exact") is False
     if approximate:
         method = "Approximate Check: linear test with weights kept fixed"

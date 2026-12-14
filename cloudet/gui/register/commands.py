@@ -82,16 +82,17 @@ class RegistrationCommands:
             if res is None:
                 self.window.status("check cancelled: nothing saved", workspace="register")
                 return
-            threshold = self.window.project_state.view.settings.rules.suspect_p
+            threshold = res["thresholds"]["suspect_p"]
             tests = [test for section in ("photogrammetry", "observations", "edges") for test in res[section].values()]
             exact = sum(test.get("exact") is True for test in tests)
-            flagged = sum(test.get("exact") is True and test["p"] < threshold for test in tests)
+            screened = sum("p" in test and test.get("exact") is False for test in tests)
+            flagged = sum(test.get("exact") is True and test.get("level") in {"strong", "suspect"} for test in tests)
             path = leave_one_out_path(root, res["adjustment_id"])
-            detail = (f"{exact} observations checked by refitting. {len(tests) - exact} screened with fixed weights.\n"
-                      f"Saved in {path.name}.")
+            detail = (f"{exact} observations checked by refitting. {screened} screened with fixed weights.\n"
+                      f"{len(tests) - exact - screened} could not be tested by refitting.\nSaved in {path.name}.")
             self.window.files.reload_registration()
             self.window.status(
-                f"Checked {len(tests)} observations · {flagged} look wrong (p < {threshold:g})",
+                f"Checked {exact + screened} observations · {flagged} look wrong (p < {threshold:g})",
                 workspace="register", details=detail,
             )
 

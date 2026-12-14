@@ -383,7 +383,11 @@ def _run_check(project: Path) -> int:
         print(f"error: {e}", file=sys.stderr)
         return 1
     print("  exact check (each observation left out, adjusted again):")
-    _print_suspects(with_exact(doc, res), all_kinds=True)
+    _print_suspects(with_exact(doc, res, include_quick=False), all_kinds=True)
+    failures = sum("p" not in row for section in ("photogrammetry", "observations", "edges")
+                   for row in res[section].values())
+    if failures:
+        print(f"  {failures} observations could not be tested by refitting")
     print(f"wrote {leave_one_out_path(project, res['adjustment_id'])}")
     return 0
 
@@ -413,7 +417,7 @@ def _print_suspects(doc: dict, *, all_kinds: bool) -> None:
         n = c["strong"] + c["suspect"]
         how = "" if all_kinds else " (quick: every weight kept; --check for the exact test)"
         print(f"  leave-one-out, {kind}: {n} suspect ({c['strong']} strongly) of {c['tested']} tested{how}")
-        bad = sorted((r for r in rows if r[0] == kind and r[2] and r[2]["level"] != "ok"),
+        bad = sorted((r for r in rows if r[0] == kind and r[2] and r[2].get("level") in {"suspect", "strong"}),
                      key=lambda r: -r[2]["chi2"])
         for _k, what, t in bad:
             print(f"    {LEVEL_WORDS[t['level']]:17s} {what}: chi2 {t['chi2']:.1f} ({t['dof']} dof), p {t['p']:.2g}")

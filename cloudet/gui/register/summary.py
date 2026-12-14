@@ -63,18 +63,18 @@ def single_tests(doc: dict) -> list[_ObservationTest]:
     out = []
     for o in doc.get("observations", []):
         t = o.get("test")
-        if t:
+        if t and "p" in t:
             kind = "sticker" if o.get("kind") == "sticker" else "cone"
             out.append(_ObservationTest(kind, f"{o['marker']} in {o['scan']}", t["p"],
                                         (kind, o["scan"], o["marker"]), t.get("exact") is False))
     for p in (doc.get("photogrammetry") or {}).get("points", []):
         t = p.get("test")
-        if t:
+        if t and "p" in t:
             out.append(_ObservationTest("photogrammetry", p["name"], t["p"], ("photo", p["name"]),
                                         t.get("exact") is False))
     for e in doc.get("edges", []):
         t = e.get("test") if e.get("used") else None
-        if t:
+        if t and "p" in t:
             out.append(_ObservationTest("ICP overlap", f"{e['source']}–{e['target']}".replace("scan_", ""), t["p"],
                                         ("overlap", e["source"], e["target"]), t.get("exact") is False))
     return sorted(out, key=lambda row: row.p)

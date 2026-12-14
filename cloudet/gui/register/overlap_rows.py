@@ -79,13 +79,16 @@ def overlap_rows(edges, params, exclusions, doc: dict | None, *, positions=None)
         setting_off = ok and not params.use_edges
         r = rec.result
         d = in_use.get((a, b), {})
-        t = d.get("test") if d.get("used") else None
+        test = d.get("test") if d.get("used") else None
+        if test and "p" not in test:
+            test = None
         out.append(OverlapRow(
             a, b, rec.status, None if r is None else int(r.n_blocks), None if r is None else int(r.n_inliers),
             None if r is None else float(r.rmse_mm) * 1e3, bool(ok and params.use_edges),
             "not used (setting)" if setting_off else (why or rec.message),
             is_excluded, (bool(d["used"]) if d else None), str(d.get("reason", "")),
             (d["chi2"] / d["dof"]) if d.get("dof") else None,
-            None if not t else float(t["chi2"]), None if not t else int(t["dof"]), None if not t else float(t["p"]),
-            by_rule=by_rule, setting_off=setting_off, approximate_check=bool(t and t.get("exact") is False)))
+            None if not test else float(test["chi2"]), None if not test else int(test["dof"]),
+            None if not test else float(test["p"]),
+            by_rule=by_rule, setting_off=setting_off, approximate_check=bool(test and test.get("exact") is False)))
     return out

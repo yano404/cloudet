@@ -5,6 +5,8 @@ from threading import Event
 import numpy as np
 import pytest
 
+from cloudet.gui.register.summary import single_tests
+
 pytest.importorskip("open3d")
 
 from PySide6.QtCore import Qt
@@ -337,3 +339,11 @@ def test_settings_keep_other_windows_edits(window, qapp):
     w.register_panes.summary.boxes["hold_photogrammetry"].setChecked(True)
     got = load_settings(w.project_state.view.root).registration
     assert got.hold_photogrammetry is True and got.voxel_mm == 5.0 and got.use_cones is False
+
+
+def test_p_summary_omits_failed_refits():
+    failed = {"refit_state": "unsolvable", "exact": False}
+    document = {"observations": [{"scan": "a", "marker": "cone", "test": failed}],
+                "photogrammetry": {"points": [{"name": "photo", "test": failed}]},
+                "edges": [{"source": "a", "target": "b", "used": True, "test": failed}]}
+    assert single_tests(document) == []

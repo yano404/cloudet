@@ -134,7 +134,8 @@ def test_check_keeps_exact_cli_probabilities(qtbot, adjusted, project):
     before = check_for_adjustment(project, identity)
     sections = ("edges", "observations", "photogrammetry")
     tested = [value for section in sections for value in before[section].values()]
-    assert tested and all(value["exact"] for value in tested)
+    assert any(value["exact"] for value in tested)
+    assert all(value["exact"] or "p" not in value for value in tested)
 
     window = ProjectWindow(project)
     window.actions.raise_errors = True
