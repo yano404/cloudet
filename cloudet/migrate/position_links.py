@@ -4,18 +4,19 @@ from dataclasses import replace
 from pathlib import Path
 
 from cloudet.data.device_positions import position_record_paths
-from cloudet.data.files import copy_atomic, read_bytes
-from cloudet.data.formats import MARKERS, REFERENCES, store_payload
+from cloudet.data.files import copy_atomic, json_file_bytes, read_bytes
+from cloudet.data.formats import MARKERS, REFERENCES, SCANS, encode_payload, store_payload
 from cloudet.data.markers import markers_doc
 from cloudet.data.project_updates import project_update
 from cloudet.data.record_backups import converted_backup_path, position_backup_path
-from cloudet.data.records import previous_record_path
+from cloudet.data.records import previous_record_path, record_document
 from cloudet.data.references import reference_points_payload
-from cloudet.data.scans import DevicePosition, legacy_position_id, save_scans
-from cloudet.migrate.position_input_archives import archive_position_input
+from cloudet.data.scans import DevicePosition, legacy_position_id, scans_payload
+from cloudet.migrate.position_input_archives import archive_position_input, preview_position_archive
+from cloudet.migrate.record_conversion import ConversionPreview
 
 
-def migrate_position_links(root: Path, scans, markers, references, *, dry_run: bool) -> tuple[Path, ...]:
+def migrate_position_links(root: Path, scans, markers, references, *, dry_run: bool, preview=None) -> tuple[Path, ...]:
     """Plan or save the catalogue and its observation links as one update."""
     observations = list(markers or ())
     points = references.points if references else []
@@ -39,16 +40,18 @@ def migrate_position_links(root: Path, scans, markers, references, *, dry_run: b
     scans_path, marker_path, refs_path = position_record_paths(root)
     changes = {}
     if converted_scans != scans:
-        changes[scans_path] = lambda: save_scans(root, converted_scans)
+        changes[scans_path] = (SCANS, scans_payload(converted_scans))
     if any(before is not after for before, after in zip(observations, converted_markers)):
         marker_values = markers_doc(replace(markers, observations=converted_markers))
-        changes[marker_path] = lambda: store_payload(marker_path, MARKERS, marker_values, root=root, backup_previous=True)
+        changes[marker_path] = (MARKERS, marker_values)
     if any(before is not after for point, converted in zip(points, converted_points)
            for before, after in zip(point.observations, converted.observations)):
         refs_values = reference_points_payload(replace(references, points=converted_points))
-        changes[refs_path] = lambda: store_payload(refs_path, REFERENCES, refs_values, root=root)
+        changes[refs_path] = (REFERENCES, refs_values)
     archives = tuple(converted_backup_path(position_backup_path(path)) for path in changes)
-    if changes and not dry_run:
+    if dry_run and preview is not None:
+        _preview_position_records(root, changes, preview)
+    elif changes and not dry_run:
         writer_targets = (*changes, *archives)
         if marker_path in changes:
             writer_targets = (*writer_targets, previous_record_path(marker_path))
@@ -91,6 +94,15 @@ def _publish_position_records(root, changes, targets):
                 raise ValueError(f"{original.name}: the position backup already holds a different record")
             if not backup.exists():
                 copy_atomic(original, backup)
-        for path, save in changes.items():
-            save()
+        for path, (kind, values) in changes.items():
+            store_payload(path, kind, values, root=root, backup_previous=kind is MARKERS)
             archive_position_input(root, path)
+
+
+def _preview_position_records(root, changes, preview):
+    for path, (kind, values) in changes.items():
+        planned = preview.get(path)
+        original = read_bytes(path) if planned is None else planned.converted
+        document = record_document(kind, encode_payload(kind, values))
+        preview_position_archive(root, path, document, original, preview)
+        preview[path] = ConversionPreview(original, json_file_bytes(document))

@@ -54,6 +54,8 @@ def former_inputs(project_root, measurement_record):
         "path": "settings.json", "digest": content_digest(source), "face_acquisition": True,
         "values": calculation_payload_version("settings.json", payload, measurement=True, acquisition=True),
     }])
+    planned = migrate_project(project_root, dry_run=True)
+    assert str(measured) in planned
     migrate_project(project_root)
     return load_solution_entry(project_root, run.id), read_record(measured, MEASURE_RESULTS)["inputs"]
 

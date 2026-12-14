@@ -10,14 +10,14 @@ from cloudet.migrate.position_links import migrate_position_links
 from cloudet.migrate.record_conversion import load_conversion_payload
 
 
-def migrate_position_records(root, *, dry_run):
+def migrate_position_records(root, *, dry_run, preview=None):
     """List or convert links using the same input forms as the project converter."""
     path = scans_path(root)
     scans = scans_from_payload(path, load_conversion_payload(path, SCANS)) if path.is_file() else None
     markers = _read_marker_positions(markers_path(root))
     references = _read_reference_positions(references_path(root), markers)
-    updated = migrate_position_links(root, scans, markers, references, dry_run=dry_run)
-    archived = complete_position_archives(root, scans, updated, dry_run=dry_run)
+    updated = migrate_position_links(root, scans, markers, references, dry_run=dry_run, preview=preview)
+    archived = complete_position_archives(root, scans, updated, dry_run=dry_run, preview=preview)
     return (*updated, *archived)
 
 

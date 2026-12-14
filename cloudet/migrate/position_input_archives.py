@@ -2,20 +2,20 @@
 
 from cloudet.data.calculation_values import VALUE_VERSION, calculation_input_version, calculation_payload_version
 from cloudet.data.device_positions import position_record_format, position_record_paths
-from cloudet.data.files import content_digest, read_bytes, write_json_atomic
+from cloudet.data.files import content_digest, json_file_bytes, read_bytes, write_json_atomic
 from cloudet.data.formats import MARKERS, SCANS, encode_payload, validate_payload
 from cloudet.data.input_versions import record_input_fingerprint
 from cloudet.data.markers import markers_doc, markers_from_payload
 from cloudet.data.record_backups import backup_contents, backup_input, converted_backup_path, position_backup_path
 from cloudet.data.records import read_record, record_backup_paths, record_document, record_input, validate_record_document
 from cloudet.data.references import reference_points_payload, references_from_payload
-from cloudet.migrate.record_conversion import decode_conversion_record
+from cloudet.migrate.record_conversion import ConversionPreview, decode_conversion_record
 
 
 _POSITION_VERSIONS_ROLE = "position_input_versions"
 
 
-def same_converted_position_input(root, relative, data, expected, *, measurement=False, acquisition=False):
+def same_converted_position_input(root, relative, data, expected, *, acquisition=False, preview=None):
     """Confirm a prior position input from its archived values before adopting its new version."""
     if data is None or not isinstance(expected, str):
         return False
@@ -24,19 +24,23 @@ def same_converted_position_input(root, relative, data, expected, *, measurement
     if kind is None:
         return False
     backup = position_backup_path(path)
-    try:
-        original = read_bytes(backup)
-    except FileNotFoundError:
-        return False
-    archived = backup_contents(backup, kind, original=original)
+    planned = None if preview is None else preview.get(converted_backup_path(backup))
+    if planned is None:
+        try:
+            original = read_bytes(backup)
+        except FileNotFoundError:
+            return False
+        archived = backup_contents(backup, kind, original=original)
+    else:
+        original, archived = planned.original, planned.converted
     if archived == original:
         return False
     document = validate_record_document(kind, archived, backup)
     entry = next((row for row in document["inputs"] if row["role"] == _POSITION_VERSIONS_ROLE), None)
     if entry is None or not _recorded_version(entry, expected, acquisition=acquisition):
         return False
-    return (calculation_input_version(root, relative, data, measurement=measurement, acquisition=acquisition)
-            == calculation_input_version(root, relative, archived, measurement=measurement, acquisition=acquisition))
+    return (calculation_input_version(root, relative, data, acquisition=acquisition)
+            == calculation_input_version(root, relative, archived, acquisition=acquisition))
 
 
 def _recorded_version(entry, expected, *, acquisition):
@@ -49,24 +53,37 @@ def _recorded_version(entry, expected, *, acquisition):
 def archive_position_input(root, path, *, document=None):
     """Record earlier values that identify the current linked observations or scans."""
     backup = position_backup_path(path)
-    relative = path.relative_to(root).as_posix()
-    kind = position_record_format(root, path)
-    raw = read_bytes(backup)
-    before = _position_payload(backup, kind, raw)
-    versions = _prior_file_versions(path, kind, before, raw)
-    entry = {**record_input(_POSITION_VERSIONS_ROLE, backup.name, raw),
-             "file_versions": sorted(versions), "observation_version": calculation_payload_version(relative, before)}
-    if kind is MARKERS:
-        entry["acquisition_version"] = calculation_payload_version(relative, before, measurement=True, acquisition=True)
-    current = read_record(path, kind) if document is None else document
+    original = read_bytes(backup)
+    current = read_record(path, position_record_format(root, path)) if document is None else document
     target = converted_backup_path(backup)
     if target.resolve() != target:
         raise ValueError(f"{target.name}: the converted record points outside its record folder")
-    target.parent.mkdir(exist_ok=True)
-    write_json_atomic(target, {**current, "inputs": [backup_input(backup, raw), entry]}, sync=True)
+    write_json_atomic(target, _position_archive(root, path, current, original), sync=True)
 
 
-def complete_position_archives(root, scans, converted, *, dry_run):
+def preview_position_archive(root, path, document, original, preview):
+    """Supply the exact input evidence a position link conversion would archive."""
+    prior = preview.get(path)
+    extra = () if prior is None else (prior.original,)
+    record = _position_archive(root, path, document, original, extra=extra)
+    target = converted_backup_path(position_backup_path(path))
+    preview[target] = ConversionPreview(original, json_file_bytes(record))
+
+
+def _position_archive(root, path, document, original, *, extra=()):
+    backup = position_backup_path(path)
+    relative = path.relative_to(root).as_posix()
+    kind = position_record_format(root, path)
+    before = _position_payload(backup, kind, original)
+    versions = _prior_file_versions(path, kind, before, original, extra=extra)
+    entry = {**record_input(_POSITION_VERSIONS_ROLE, backup.name, original),
+             "file_versions": sorted(versions), "observation_version": calculation_payload_version(relative, before)}
+    if kind is MARKERS:
+        entry["acquisition_version"] = calculation_payload_version(relative, before, measurement=True, acquisition=True)
+    return {**document, "inputs": [backup_input(backup, original), entry]}
+
+
+def complete_position_archives(root, scans, converted, *, dry_run, preview=None):
     """Prepare comparison records for positions converted before their versions were kept."""
     if scans is None:
         return
@@ -81,14 +98,18 @@ def complete_position_archives(root, scans, converted, *, dry_run):
         if backup_contents(backup, kind, original=original) != original:
             continue
         values = _position_payload(backup, kind, original)
-        current = read_record(path, kind)
+        planned = None if preview is None else preview.get(path)
+        current = read_record(path, kind, contents=None if planned is None else planned.converted)
         linked = _link_archived_values(path, kind, values, current, aliases)
         if linked is None:
             continue
         body = encode_payload(kind, linked)
         validate_payload(path, kind, body)
-        if not dry_run:
-            archive_position_input(root, path, document=record_document(kind, body, created=current["created"]))
+        document = record_document(kind, body, created=current["created"])
+        if dry_run and preview is not None:
+            preview_position_archive(root, path, document, original, preview)
+        elif not dry_run:
+            archive_position_input(root, path, document=document)
         yield target
 
 
@@ -116,12 +137,10 @@ def _link_archived_values(path, kind, values, current, aliases):
     return reference_points_payload(references_from_payload(values))
 
 
-def _prior_file_versions(path, kind, before, raw):
+def _prior_file_versions(path, kind, before, raw, *, extra):
     matching = {content_digest(raw), record_input_fingerprint(raw, path.stem)}
-    for candidate in record_backup_paths(path):
-        if not candidate.is_file():
-            continue
-        contents = read_bytes(candidate)
+    prior = {candidate: read_bytes(candidate) for candidate in record_backup_paths(path) if candidate.is_file()}
+    for candidate, contents in (*prior.items(), *((path, original) for original in extra)):
         if contents == raw:
             continue
         try:

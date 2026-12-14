@@ -15,11 +15,11 @@ from cloudet.migrate.observation_versions import (
 )
 
 
-def migrate_solution_document(root, document):
+def migrate_solution_document(root, document, *, preview=None):
     """Record value versions for the inputs shown in the Solutions pane."""
     body = document["body"]
     if "observation_versions" in body:
-        return migrate_observation_document(root, document, SOLUTION)
+        return migrate_observation_document(root, document, SOLUTION, preview=preview)
     if body.get("inputs_unknown") or not (inputs := body.get("inputs")):
         return None
     versions = {}
@@ -29,29 +29,32 @@ def migrate_solution_document(root, document):
             continue
         recorded = inputs.get(kind, {})
         if kind == "overlaps":
-            versions.update(_overlap_versions(root, relative + "/index.json", recorded))
+            versions.update(_overlap_versions(root, relative + "/index.json", recorded, preview))
         else:
-            versions[relative] = _result_input_version(root, kind, relative, recorded)
+            versions[relative] = _result_input_version(root, kind, relative, recorded, preview)
     return {**document, "body": {**body, "observation_versions": versions}}
 
 
-def _result_input_version(root, kind, relative, recorded):
+def _result_input_version(root, kind, relative, recorded, preview):
     if recorded.get("path") is None:
         return None
     expected = recorded.get("sha256")
     if kind == "settings":
-        version = _settings_version(root, relative, expected)
+        version = _settings_version(root, relative, expected, preview)
     else:
-        version = verified_observation_version(root, relative, expected)
+        version = verified_observation_version(root, relative, expected, preview=preview)
     return version if version is not None else unverified_observation_version(expected)
 
 
-def _settings_version(root, relative, expected):
+def _settings_version(root, relative, expected, preview):
     try:
         path = root / relative
-        current = read_bytes(path)
+        planned = None if preview is None else preview.get(path.resolve())
+        current = read_bytes(path) if planned is None else planned.converted
         version = calculation_input_version(root, relative, current)
         if record_input_fingerprint(current, "settings") == expected:
+            return version
+        if planned is not None and record_input_fingerprint(planned.original, "settings") == expected:
             return version
         for original, converted in converted_input_pairs(path, SETTINGS):
             if expected == record_input_fingerprint(original, "settings"):
@@ -62,14 +65,16 @@ def _settings_version(root, relative, expected):
     return None
 
 
-def _overlap_versions(root, relative, recorded):
+def _overlap_versions(root, relative, recorded, preview):
     if recorded.get("path") is None:
         return {relative: None}
     expected = recorded.get("sha256")
     path = root / relative
     try:
-        current = read_bytes(path)
-        copies = chain((current,), converted_overlap_sources(path, current))
+        planned = None if preview is None else preview.get(path.resolve())
+        current = read_bytes(path) if planned is None else planned.converted
+        original = (current,) if planned is None else (planned.original, current)
+        copies = chain(original, converted_overlap_sources(path, current))
         for original in copies:
             if (content_digest(original) == expected or
                     input_versions(root, recorded={path.resolve(): original})["overlaps"].get("sha256") == expected):

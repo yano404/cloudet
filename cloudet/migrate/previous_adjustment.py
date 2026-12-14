@@ -13,7 +13,7 @@ from cloudet.migrate.observation_versions import migrate_observation_document
 from cloudet.migrate.settings_records import migrate_adjustment_settings
 
 
-def migrate_previous_adjustment(root: Path, *, dry_run: bool) -> tuple[Path, ...]:
+def migrate_previous_adjustment(root: Path, *, dry_run: bool, preview=None) -> tuple[Path, ...]:
     """Plan or convert the earlier saved adjustment without replacing its covariance."""
     folder = previous_dir(root)
     transform = folder / ADJUSTMENT_FILES[0]
@@ -36,7 +36,7 @@ def migrate_previous_adjustment(root: Path, *, dry_run: bool) -> tuple[Path, ...
         upgraded = migrate_adjustment_settings(root, payload) if kind is TRANSFORMS else None
         if upgraded is not None:
             record = {**record, "body": encode_payload(kind, upgraded)}
-        versions = migrate_observation_document(root, record, kind) if kind is TRANSFORMS else None
+        versions = migrate_observation_document(root, record, kind, preview=preview) if kind is TRANSFORMS else None
         if earlier is not None or upgraded is not None or versions is not None:
             if versions is not None:
                 record = versions

@@ -5,6 +5,7 @@ import json
 
 import pytest
 
+from cloudet.data.calculation_values import VALUE_VERSION
 from cloudet.data.exports import write_export
 from cloudet.data.files import content_digest, project_writer
 from cloudet.data.survey.paths import FACE_RECIPE_EXPORT
@@ -67,13 +68,18 @@ def test_keeps_both_restoration_copies(project_root, former_recipe):
     assert migrate_project(project_root) == []
 
 
-def test_upgrades_portable_face_operands(project_root, former_recipe, measurement_record):
+@pytest.mark.parametrize("value_version", (False, True))
+def test_upgrades_portable_face_operands(project_root, former_recipe, measurement_record, value_version):
     path = project_root.parent / "design.json"
     former_recipe["version"] = 2
     former_recipe["faces"]["base"] = {"object": "Frame", "face": "Upper"}
     write_export(path, FACE_RECIPE_EXPORT, former_recipe, project=project_root)
     original = path.read_bytes()
-    measured = measurement_record([{"path": "../design.json", "digest": content_digest(original)}])
+    digest = content_digest(original)
+    provenance = {"path": "../design.json", "digest": digest}
+    if value_version:
+        provenance["values"] = VALUE_VERSION + digest
+    measured = measurement_record([provenance])
 
     assert set(migrate_project(project_root, recipe_path=path, dry_run=True)) == {str(path), str(measured)}
     assert path.read_bytes() == original

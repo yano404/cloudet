@@ -12,7 +12,7 @@ from cloudet.migrate.position_input_archives import same_converted_position_inpu
 from cloudet.migrate.record_conversion import load_conversion_payload
 
 
-def migrate_observation_document(root, document, kind):
+def migrate_observation_document(root, document, kind, *, preview=None):
     """Replace recorded observation versions only when their inputs are still provable."""
     body = document["body"]
     versions = body.get("observation_versions")
@@ -26,7 +26,7 @@ def migrate_observation_document(root, document, kind):
     for relative, expected in versions.items():
         if expected is None:
             continue
-        matched = verified_observation_version(root, relative, expected)
+        matched = verified_observation_version(root, relative, expected, preview=preview)
         updated[relative] = matched if matched is not None else unverified_observation_version(expected)
     if updated == body.get("observation_versions"):
         return None
@@ -40,20 +40,23 @@ def unverified_observation_version(expected):
     return VALUE_VERSION + expected if isinstance(expected, str) else "unverified"
 
 
-def verified_observation_version(root, relative, expected):
+def verified_observation_version(root, relative, expected, *, preview=None):
     """Return a current value version only if it represents the recorded observation."""
     path = root / relative
     try:
-        current = read_bytes(path)
+        planned = None if preview is None else preview.get(path.resolve())
+        current = read_bytes(path) if planned is None else planned.converted
         version = calculation_input_version(root, relative, current)
         if expected in (version, content_digest(current)):
+            return version
+        if planned is not None and expected == content_digest(planned.original):
             return version
         kind = next((key for key in ("scans", "photo_objects", "settings") if INPUTS[key] == relative), "")
         if kind and expected == record_input_fingerprint(current, kind):
             return version
         if path == edges_dir(root) / "index.json" and _same_overlap_index(path, current, expected):
             return version
-        if same_converted_position_input(root, relative, current, expected):
+        if same_converted_position_input(root, relative, current, expected, preview=preview):
             return version
         if _converted_photo_matches(root, relative, current, version, expected):
             return version

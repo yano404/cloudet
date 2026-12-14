@@ -14,13 +14,14 @@ from cloudet.migrate.solution_versions import migrate_solution_document
 
 
 _CONVERT_RESULT = {
-    TRANSFORMS: lambda root, document: migrate_observation_document(root, document, TRANSFORMS),
+    TRANSFORMS: lambda root, document, preview=None: migrate_observation_document(
+        root, document, TRANSFORMS, preview=preview),
     SOLUTION: migrate_solution_document,
     MEASURE_RESULTS: migrate_measurement_document,
 }
 
 
-def migrate_result_versions(root: Path, *, dry_run: bool) -> tuple[Path, ...]:
+def migrate_result_versions(root: Path, *, dry_run: bool, preview=None) -> tuple[Path, ...]:
     """Preserve the proofs of input identity for all recognized saved results."""
     changes = []
     for path, kind in project_records(root):
@@ -29,8 +30,10 @@ def migrate_result_versions(root: Path, *, dry_run: bool) -> tuple[Path, ...]:
             continue
         if path.resolve() != path:
             raise ValueError(f"{path.name}: the saved result points outside its record location")
-        document, version = decode_conversion_record(kind, read_bytes(path), path)
-        updated = convert(root, document)
+        prospective = None if preview is None else preview.get(path)
+        contents = read_bytes(path) if prospective is None else prospective.converted
+        document, version = decode_conversion_record(kind, contents, path)
+        updated = convert(root, document, preview=preview)
         if updated is not None:
             changes.append((path, kind, updated, version))
     targets = tuple(path for path, _, _, _ in changes)

@@ -208,10 +208,17 @@ def copy_atomic(source: Path, target: Path, *, preserve_metadata: bool = False) 
     return write_atomic(target, copy, sync=True)
 
 
+def json_file_bytes(doc: Any, *, indent: int | None = 2, ensure_ascii: bool = False,
+                    newline: bool = True, sort_keys: bool = False) -> bytes:
+    """Serialize JSON with the formatting used when publishing project files."""
+    data = json.dumps(doc, indent=indent, ensure_ascii=ensure_ascii, sort_keys=sort_keys) + ("\n" if newline else "")
+    return data.encode("utf-8")
+
+
 def write_json_atomic(path: str | Path, doc: Any, *, indent: int | None = 2, ensure_ascii: bool = False,
                       sync: bool = False, newline: bool = True, mkdir: bool = True, sort_keys: bool = False) -> Path:
-    data = json.dumps(doc, indent=indent, ensure_ascii=ensure_ascii, sort_keys=sort_keys) + ("\n" if newline else "")
-    return write_atomic(path, lambda handle: handle.write(data.encode("utf-8")), sync=sync, mkdir=mkdir)
+    data = json_file_bytes(doc, indent=indent, ensure_ascii=ensure_ascii, newline=newline, sort_keys=sort_keys)
+    return write_atomic(path, lambda handle: handle.write(data), sync=sync, mkdir=mkdir)
 
 
 class FileLock:

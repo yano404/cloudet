@@ -83,7 +83,10 @@ def test_observation_versions_still_match(project_root, named_position):
     recorded = {relative: calculation_payload_version(relative, payload) for relative, payload in values.items()}
     solution = record_solution("s0001", input_versions(project_root), observation_versions=recorded)
     save_solution(project_root, solution)
-    migrate_project(project_root)
+    before = file_snapshot(project_root)
+    planned = migrate_project(project_root, dry_run=True)
+    assert file_snapshot(project_root) == before
+    assert set(migrate_project(project_root)) == set(planned)
     converted = load_solution_entry(project_root, solution.id)
     assert observation_version_changes(project_root, converted.extra["observation_versions"]) == {}
 

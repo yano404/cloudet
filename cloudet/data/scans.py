@@ -259,19 +259,25 @@ def _scan_from_json(d: dict, index: int) -> Scan:
     )
 
 
-def save_scans(project_dir: str | Path, scans: ScanSet) -> Path:
-    """Write ``<project>/scans.json`` (atomic) and return its path."""
+def scans_payload(scans: ScanSet) -> dict:
+    """Encode the scan catalogue and its stable position links."""
     doc = {
         "version": SCANS_VERSION,
         "units": "mm",
         "scans": [_scan_to_json(s) for s in scans.scans],
     }
-    positions = scans.positions
-    if not positions and any(s.position_id for s in scans):
+    if scans.positions:
+        doc["positions"] = [asdict(position) for position in scans.positions]
+    return doc
+
+
+def save_scans(project_dir: str | Path, scans: ScanSet) -> Path:
+    """Publish the scans, keeping the stored catalogue if only the scans were supplied."""
+    doc = scans_payload(scans)
+    if not scans.positions and any(scan.position_id for scan in scans):
         saved = load_scans(project_dir)
-        positions = saved.positions if saved is not None else ()
-    if positions:
-        doc["positions"] = [asdict(p) for p in positions]
+        if saved is not None and saved.positions:
+            doc["positions"] = [asdict(position) for position in saved.positions]
     return store_payload(scans_path(project_dir), SCANS, doc, root=project_dir)
 
 

@@ -1,10 +1,10 @@
 """Decode and preserve earlier records during an explicit conversion."""
 
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 
 from cloudet.data.exports import EXPORT_CONVERSION_SOURCE, export_record_format
-from cloudet.data.files import copy_atomic, read_bytes, write_json_atomic
+from cloudet.data.files import copy_atomic, json_file_bytes, read_bytes, write_json_atomic
 from cloudet.data.formats import MARKERS, MARK_PLANE, TRANSFORMS, encode_payload, payload_versions, validate_payload
 from cloudet.data.mark_planes.paths import PLANE_CONVERSION_ORIGIN
 from cloudet.data.record_backups import backup_attachments
@@ -44,8 +44,8 @@ def load_conversion_payload(path, kind, *, contents=None):
 
 def publish_conversion(path, kind, document, version, *, attachments=(), backup=None):
     """Keep the original bytes and any referenced files before replacing a record."""
-    validate_envelope(kind, document)
     original = read_bytes(path)
+    converted = _converted_document(path, kind, document, version, original)
     if backup is None:
         backup = conversion_backup_path(path, original, version)
     if backup.is_symlink() or (backup.exists() and read_bytes(backup) != original):
@@ -54,6 +54,24 @@ def publish_conversion(path, kind, document, version, *, attachments=(), backup=
         backup_attachments(path, backup, lambda: attachments)
     if not backup.exists():
         copy_atomic(path, backup)
+    return write_json_atomic(path, converted, sync=True)
+
+
+@dataclass(frozen=True)
+class ConversionPreview:
+    """The input bytes before conversion and the bytes that would be published."""
+
+    original: bytes
+    converted: bytes
+
+
+def preview_conversion(path, kind, document, version, original):
+    """Prepare the same output as publication, without touching the record or its backup."""
+    return ConversionPreview(original, json_file_bytes(_converted_document(path, kind, document, version, original)))
+
+
+def _converted_document(path, kind, document, version, original):
+    validate_envelope(kind, document)
     if kind is TRANSFORMS and not document["body"].get("adjustment_id"):
         origin = conversion_origin(TRANSFORMS_CONVERSION_ORIGIN, path, document["body"], original)
         if version is None:
@@ -64,15 +82,25 @@ def publish_conversion(path, kind, document, version, *, attachments=(), backup=
     if kind is MARK_PLANE:
         origin = conversion_origin(PLANE_CONVERSION_ORIGIN, path, document["body"], original)
         document = _with_origin(document, origin)
-    return write_json_atomic(path, document, sync=True)
+    return document
 
 
 def publish_export_conversion(path, kind, document, updated, original):
     """Keep the export header and its original bytes while converting the payload."""
     if read_bytes(path) != original:
         raise ValueError(f"{path.name}: the export changed during conversion; run it again.")
+    return publish_conversion(path, export_record_format(kind), _export_document(path, document, updated, original), None)
+
+
+def preview_export_conversion(path, kind, document, updated, original):
+    """Prepare a converted export with the same input evidence as publication."""
+    return preview_conversion(path, export_record_format(kind), _export_document(path, document, updated, original),
+                              None, original)
+
+
+def _export_document(path, document, updated, original):
     origin = conversion_origin(EXPORT_CONVERSION_SOURCE, path, updated, original)
-    return publish_conversion(path, export_record_format(kind), _with_origin({**document, "body": updated}, origin), None)
+    return _with_origin({**document, "body": updated}, origin)
 
 
 def _with_origin(document, origin):

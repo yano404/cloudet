@@ -32,7 +32,10 @@ from cloudet.migrate.overlap_generations import migrate_overlap_generation
 from cloudet.migrate.position_records import migrate_position_records
 from cloudet.migrate.previous_adjustment import migrate_previous_adjustment
 from cloudet.migrate.previous_mark_records import group_doc_needs_migrate, migrate_group_doc, previous_mark_attachments
-from cloudet.migrate.record_conversion import decode_conversion_record, publish_conversion, publish_export_conversion
+from cloudet.migrate.record_conversion import (
+    ConversionPreview, decode_conversion_record, preview_conversion, preview_export_conversion,
+    publish_conversion, publish_export_conversion,
+)
 from cloudet.migrate.record_locations import project_records
 from cloudet.migrate.recipe_records import migrate_recipe
 from cloudet.migrate.result_versions import migrate_result_versions
@@ -99,12 +102,14 @@ class _ProjectMigration:
     changed: list[str] = field(default_factory=list)
     errors: list[str] = field(default_factory=list)
     seen: set[Path] = field(default_factory=set)
+    preview: dict[Path, ConversionPreview] = field(default_factory=dict)
 
     def convert_related_records(self):
         """Convert record sets after the individual records have been validated."""
-        for operation in (migrate_position_records, migrate_solution_locations, migrate_check_locations,
-                          partial(migrate_overlap_generation, warn=self.warn), migrate_previous_adjustment,
-                          migrate_result_versions):
+        preview = self.preview if self.dry_run else None
+        for operation in (partial(migrate_position_records, preview=preview), migrate_solution_locations,
+                          migrate_check_locations, partial(migrate_overlap_generation, warn=self.warn),
+                          partial(migrate_previous_adjustment, preview=preview), partial(migrate_result_versions, preview=preview)):
             try:
                 paths = operation(self.root, dry_run=self.dry_run)
             except (OSError, ValueError, KeyError, TypeError) as error:
@@ -162,7 +167,9 @@ class _ProjectMigration:
         updated = _upgraded_payload(path, kind, document["body"])
         if updated is None:
             return
-        if not self.dry_run:
+        if self.dry_run:
+            self.preview[path] = preview_export_conversion(path, export, document, updated, original)
+        else:
             publish_export_conversion(path, export, document, updated, original)
         self.changed.append(str(path))
 
@@ -174,8 +181,11 @@ class _ProjectMigration:
         if kind is MEASURE_RESULTS:
             validate_survey_record(body, path.stem)
         attachments = _record_attachments(path, kind, converted)
-        if not self.dry_run:
-            publish_conversion(path, kind, {**source, "body": body}, previous_version, attachments=attachments)
+        document = {**source, "body": body}
+        if self.dry_run:
+            self.preview[path] = preview_conversion(path, kind, document, previous_version, read_bytes(path))
+        else:
+            publish_conversion(path, kind, document, previous_version, attachments=attachments)
         self.changed.append(str(path))
 
 
