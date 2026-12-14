@@ -18,7 +18,7 @@ from cloudet.measure.editable_recipe import available_geometry, recipe_from_resu
 from cloudet.measure.measure_records import incompatible_assemblies, load_active_survey
 from cloudet.measure.survey_workflow import run_survey, save_survey_recipe
 from cloudet.data.solution_catalogue import rename_solution
-from cloudet.register.solution_commands import use_in_measure
+from cloudet.register.results import use_in_measure
 from tests.support.register_testbed import open_window
 from tests.support.survey_testbed import fixed_adjustment, opposing_scans_project
 

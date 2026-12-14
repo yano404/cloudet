@@ -25,7 +25,7 @@ from cloudet.measure.timeline import measure_timeline, preview_measure_action
 from cloudet.measure.timeline_changes import change_measure_action, retarget_measure_action, undo_measure_action
 from cloudet.measure.timeline_retarget import timeline_replacements
 from cloudet.measure.survey_workflow import run_survey, save_survey_recipe
-from cloudet.register.solution_commands import use_in_measure
+from cloudet.register.results import use_in_measure
 from cloudet.surfaces.catalogue_edits import edit_objects
 from tests.measure.test_find_faces import search_project
 from tests.measure.test_inspection import fitted_project

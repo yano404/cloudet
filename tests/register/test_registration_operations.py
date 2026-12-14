@@ -20,8 +20,8 @@ from cloudet.register.network_recording import run_recorded_precheck
 from cloudet.register.photo_matching import LLP_POINT_SIGMA_MM, match_project
 from cloudet.register.position_edits import edit_position
 from cloudet.register.precheck import precheck
-from cloudet.register.results import adjust_project, adjustment_with_inputs
-from cloudet.register.solution_commands import keep_solution, use_in_measure
+from cloudet.register.results import adjust_project, adjustment_with_inputs, use_in_measure
+from cloudet.register.solution_commands import keep_solution
 from tests.support.reference_testbed import HELD, saved_reference_project
 
 

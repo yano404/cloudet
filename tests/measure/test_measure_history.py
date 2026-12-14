@@ -16,7 +16,7 @@ from cloudet.measure.assembly_rows import assembly_rows
 from cloudet.measure.find_faces import find_faces
 from cloudet.measure.measure_records import compare_measure_results, load_active_survey
 from cloudet.measure.survey_workflow import refit_after_switch, run_survey
-from cloudet.register.solution_commands import use_in_measure
+from cloudet.register.results import use_in_measure
 from tests.support.survey_testbed import fixed_adjustment, opposing_scans_project, photogrammetry_search_project, picked_project
 
 

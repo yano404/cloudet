@@ -25,7 +25,7 @@ from cloudet.measure.find_faces import find_faces
 from cloudet.measure.measurement_errors import InvalidMeasurement
 from cloudet.measure.measure_records import load_active_survey
 from cloudet.measure.survey_workflow import refit_after_switch, run_survey
-from cloudet.register.solution_commands import use_in_measure
+from cloudet.register.results import use_in_measure
 from cloudet.surfaces import coarse_face_search
 from cloudet.surfaces.mark_guides import MarkGuideChange
 from cloudet.data.mark_assignment import MarkPlane, mark_links

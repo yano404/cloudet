@@ -300,7 +300,7 @@ def test_exact_check_rotates_photo_point(tmp_path):
 
 def test_exhausted_vce_cannot_enter_measure(tmp_path):
     """Exhausting vce keeps the solution out of measure."""
-    from cloudet.register.solution_commands import use_in_measure
+    from cloudet.register.results import use_in_measure
 
     root = saved_reference_project(tmp_path, photo_covariance=np.diag([0.05, 0.1, 0.25]) ** 2)
     active_id = load_registration(root)["adjustment_id"]

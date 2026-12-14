@@ -16,8 +16,8 @@ from cloudet.data.input_versions import InputSnapshot
 from cloudet.data.operations.operation_updates import record_operation
 from cloudet.data.operations.project_seed import publish_project_actions
 from cloudet.data.overlap_exclusions import exclusions_doc
-from cloudet.data.pose_files import read_pose_snapshot
-from cloudet.data.solution_catalogue import keep_in_use, measure_solution, next_solution_id, solution_names_path
+from cloudet.data.pose_files import active_adjustment_id, read_pose_snapshot
+from cloudet.data.solution_catalogue import keep_in_use, measure_solution, next_solution_id, solution_doc, solution_names_path
 from cloudet.data.solutions import solutions_dir
 from cloudet.data.files import (
     InterruptedProjectUpdate,
@@ -41,11 +41,13 @@ from cloudet.data.registration_files import (
     perfect_photogrammetry_path,
     previous_dir,
     registration_dir,
+    registration_identity,
     require_converged_solution,
     transforms_path,
     verify_previous_files,
 )
 from cloudet.register.adjustment_inputs import adjustment_inputs
+from cloudet.register.solution_commands import keep_solution
 from cloudet.data.records import require_current_record, record_inputs
 from cloudet.data.formats import COMPLETE, TRANSFORMS, load_payload, store_payload
 
@@ -56,6 +58,7 @@ __all__ = [
     "restore_previous",
     "registration_doc",
     "save_registration",
+    "use_in_measure",
     "use_kept",
 ]
 
@@ -111,8 +114,6 @@ def adjust_project(
             if not out.adjustment.converged:
                 # Keep the result for diagnosis without replacing Measure's adjustment.
                 # Load recovery and saved solution operations on the paths that manage their records.
-                from cloudet.register.solution_commands import keep_solution
-
                 solution, _ = keep_solution(root, out, out.snapshot.versions(), adjustment_action=action)
                 out.saved_solution_id = solution.id
                 return out
@@ -223,6 +224,19 @@ def _registration_writer(root: str | Path):
 def registration_writer(root: str | Path):
     with project_writer(root), _registration_writer(root):
         yield
+
+
+def use_in_measure(root: str | Path, sid: str) -> dict:
+    """Use a complete kept adjustment in Measure and preserve the previous one."""
+    with project_writer(root):
+        if sid == ACTIVE_SOLUTION:
+            raise ValueError("the solution in use is in use already")
+        doc = solution_doc(root, sid)
+        require_converged_solution(doc)
+        adjustment = registration_identity(root, doc, sid)
+        action = record_operation("register.solution.use", targets=(f"solution:{sid}", f"adjustment:{adjustment}"),
+                                  values={"previous_adjustment": active_adjustment_id(root, load_registration(root))})
+        return use_kept(root, sid, retain_in_use=True, operation=action)
 
 
 def use_kept(root: str | Path, name: str, *, retain_in_use: bool = False, operation=None) -> dict:

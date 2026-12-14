@@ -95,7 +95,7 @@ def test_changed_inputs_are_flagged(qtbot, adjusted, qapp):
 @pytest.mark.parametrize("damage", ["missing", "incomplete", "wrong adjustment"])
 def test_incomplete_solution_cannot_be_used(qtbot, adjusted, qapp, damage):
     """Refusing a damaged solution leaves the catalogue and current pose intact."""
-    from cloudet.register.solution_commands import use_in_measure
+    from cloudet.register.results import use_in_measure
     from cloudet.data.registration_files import covariance_path, registration_dir
 
     root = adjusted.project_state.view.root
@@ -120,7 +120,7 @@ def test_incomplete_solution_cannot_be_used(qtbot, adjusted, qapp, damage):
 @pytest.mark.rendering
 def test_interrupted_switch_keeps_whole_fit(qtbot, adjusted, qapp):
     """Use in measure cut short leaves one whole solution in use."""
-    from cloudet.register.solution_commands import use_in_measure
+    from cloudet.register.results import use_in_measure
     from cloudet.data.files import track_publications
     from cloudet.data.registration_files import covariance_path, load_registration, transforms_path
 
@@ -172,7 +172,7 @@ def test_other_window_recovery_keeps_active(qtbot, adjusted, qapp):
     import subprocess
     import sys
 
-    from cloudet.register.solution_commands import use_in_measure
+    from cloudet.register.results import use_in_measure
     from cloudet.data.files import track_publications
     from cloudet.data.registration_files import covariance_path, load_registration, transforms_path
 
@@ -202,7 +202,7 @@ def test_switch_preserves_unrecorded_fit(qtbot, adjusted, qapp):
     """The solution in use without a record is kept before it leaves measure."""
     from cloudet.gui.register.solutions import INPUTS_MARK, NAME
     from cloudet.data.solution_catalogue import measure_solution, solution_doc
-    from cloudet.register.solution_commands import use_in_measure
+    from cloudet.register.results import use_in_measure
     from cloudet.data.solutions import load_solutions
     from cloudet.data.registration_files import load_registration
 

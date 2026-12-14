@@ -181,7 +181,7 @@ def test_nonconverged_adjustment_is_separate(tmp_path, monkeypatch):
     """An adjustment that reaches the iteration limit is saved separately."""
     from cloudet.data.registration_files import transforms_path
     from cloudet.register.adjustment_inputs import AdjustmentInputs
-    from cloudet.register.solution_commands import use_in_measure
+    from cloudet.register.results import use_in_measure
 
     root, _ = write_photo_network(tmp_path)
     adjust_project(root, PHOTO_SETTINGS)

@@ -23,7 +23,7 @@ from cloudet.measure.measurement_errors import InvalidMeasurement
 from cloudet.measure.timeline import measure_timeline
 from cloudet.measure.timeline_changes import retarget_measure_action
 from cloudet.measure.timeline_retarget import timeline_replacements
-from cloudet.register.solution_commands import use_in_measure
+from cloudet.register.results import use_in_measure
 from tests.measure.test_find_faces import changed_cloud, find, manually_claimed_mark, search_project
 from tests.measure.test_measure_assembly import _save_offset
 from tests.support.project_records import save_plane

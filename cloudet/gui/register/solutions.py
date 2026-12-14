@@ -36,7 +36,7 @@ from cloudet.gui.common.record_items import RecordCell, RecordTreeModel, TreeRec
 from cloudet.gui.project_selection import SolutionKey
 from cloudet.gui.register.solution_input_names import solution_input_names
 from cloudet.data import solution_catalogue
-from cloudet.register.solution_commands import use_in_measure
+from cloudet.register.results import use_in_measure
 from cloudet.register.adjustment_inputs import PHOTO_REFERENCE
 from cloudet.register.solution_comparison import left_out_text, uses_text
 
