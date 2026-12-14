@@ -3,11 +3,12 @@
 from dataclasses import dataclass
 
 from cloudet.data.photo_matches import current_matches
-from cloudet.data.face_acquisition import AcquisitionVersions, load_face_acquisition
-from cloudet.data.files import capture_reads, json_digest, project_reader
+from cloudet.data.face_acquisition import load_face_acquisition
+from cloudet.data.files import capture_reads, project_reader
 from cloudet.data.object_storage import load_object_listing
 from cloudet.data.pose_files import read_project_pose_snapshot
 from cloudet.data.objects import Objects
+from cloudet.measure.acquisition_scans import AcquisitionScans
 from cloudet.measure.acquisition_inputs import AcquisitionInputs, acquisition_photo_points, plane_pair_observations
 from cloudet.measure.survey_solution import identify_adjustment
 from cloudet.surfaces.mark_guides import MarkGuide, MarkGuideCache, read_mark_guides
@@ -33,8 +34,9 @@ class DisplayGuideInputs:
     transforms: dict
     catalogue: object
     outlines: MarkGuideCache
+    scans: tuple
 
-    def from_open_records(self):
+    def from_open_records(self, root):
         """Resolve guides from the same saved records the window already holds."""
         records = self.catalogue
         objects = records.objects or Objects()
@@ -43,7 +45,8 @@ class DisplayGuideInputs:
         surfaces = surfaces_from_marks(planes, records.markers, matches, self.settings.rules)
         inputs = AcquisitionInputs(acquisition_photo_points(records.photo, self.registration),
                                    plane_pair_observations(objects, records.markers, matches),
-                                   self.settings, {surface.mark.key: surface for surface in surfaces})
+                                   self.settings, {surface.mark.key: surface for surface in surfaces},
+                                   AcquisitionScans.capture_placed_files(root, self.scans, self.transforms))
         return objects, inputs
 
 
@@ -58,9 +61,8 @@ def read_face_guides(root, *, display: DisplayGuideInputs | None = None, cancell
             outlines = read_mark_guides(root, snapshot.pose.transforms)
         else:
             identity = display.identity
-            objects, inputs = display.from_open_records()
-        keys = {face.id: json_digest(inputs.for_face(face)) for _, face in objects.faces()}
-        versions = AcquisitionVersions(keys, inputs.ownership_version(objects))
+            objects, inputs = display.from_open_records(root)
+        versions = inputs.acquisition_versions(objects)
         acquired = load_face_acquisition(root, identity, listing=True, versions=versions)
     if display is not None:
         outlines = display.outlines.place_guides(display.catalogue.mark_planes, display.transforms, cancelled=cancelled)

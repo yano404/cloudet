@@ -12,7 +12,7 @@ from cloudet.data.files import capture_reads, json_digest, project_reader, proje
 from cloudet.data.object_faces import Source
 from cloudet.data.object_storage import load_objects
 from cloudet.data.pose_files import read_project_pose_snapshot
-from cloudet.data.scans import load_scans, resolve_cloud_path
+from cloudet.data.scans import load_scans
 from cloudet.data.settings import load_settings
 from cloudet.measure.acquisition_inputs import AcquisitionInputs
 from cloudet.core.calculation_errors import SurfaceExtractionRefused
@@ -40,10 +40,6 @@ class _Inputs:
     scan_paths: dict[str, Path]
     mark_indices: dict
 
-    @property
-    def placed_scan_ids(self):
-        """Return the scan keys in their saved order."""
-        return tuple(self.scan_paths)
 
 
 def _read_inputs(root, records):
@@ -56,7 +52,7 @@ def _read_inputs(root, records):
     settings = load_settings(root)
     acquisition = AcquisitionInputs.read(root, snapshot, objects, settings, scans=scans)
     transforms = snapshot.pose.transforms
-    placed = {scan.id: resolve_cloud_path(root, scan) for scan in scans.enabled() if scan.id in transforms}
+    placed = acquisition.scans.cloud_paths
     indices = {
         key: np.load(path, allow_pickle=False)
         for key, surface in acquisition.surfaces.items()
@@ -134,13 +130,13 @@ class _FaceSearch:
     blocked_scans: frozenset
 
 
-def _face_search(inputs, face, links):
+def _face_search(inputs, face, links, cloud_key):
     marks = tuple(_mark_source(link) for link in links)
     names = tuple(name for name in face.photo if name in inputs.acquisition.photos and name not in face.excluded_photo)
     stickers = tuple(sorted({name for mark in links for name in mark.photo if name in face.photo}))
     blocked = frozenset(source.scan for source in (*face.sources, *marks) if source.kind == "mark")
     key = json_digest({"face_inputs": inputs.acquisition.for_face(face), "photo_order": names,
-                       "scans": inputs.placed_scan_ids, "blocked": sorted(blocked), "version": FIND_CALCULATION_VERSION})
+                       "scan_inputs": cloud_key, "blocked": sorted(blocked), "version": FIND_CALCULATION_VERSION})
     return _FaceSearch(marks, key, names, stickers, blocked)
 
 
@@ -176,21 +172,30 @@ def _assign_candidates(face, intent, candidates, details, claims):
 def find_faces(root, *, cancelled, progress, found=None, solution=None, reuse=False):
     """Acquire all faces in the active adjustment and save one complete result."""
     root = Path(root).resolve()
+    if cancelled():
+        return None
     with project_reader(root), capture_reads(include_missing=True) as records:
         inputs = _read_inputs(root, records)
         if solution is not None and solution != inputs.solution:
             raise InvalidMeasurement("The adjustment changed before acquiring faces.")
-        recording = FindRecording.capture_discovery(inputs.solution, inputs.objects, inputs.acquisition,
-                                                    inputs.placed_scan_ids)
+        scans = inputs.acquisition.scans
+        try:
+            cloud_key = scans.find_key(root, cancelled)
+        except InterruptedError:
+            if cancelled():
+                return None
+            raise
+        recording = FindRecording.capture_discovery(inputs.solution, inputs.objects, inputs.acquisition, cloud_key)
         retained = None
         if reuse:
             existing = recording.reusable(root)
             if existing is not None:
+                scans.verify_cloud_versions()
                 return existing
             retained = recording.reusable(root, retained=True)
         links, notices = mark_links(inputs.objects, (surface.mark for surface in inputs.acquisition.surfaces.values()))
         pairs = inputs.objects.faces()
-        intents = {face.id: _face_search(inputs, face, links[face.id]) for _, face in pairs}
+        intents = {face.id: _face_search(inputs, face, links[face.id], cloud_key) for _, face in pairs}
         previous = {}
         if reuse and retained is None:
             previous = load_face_candidates(root, inputs.solution, {identity: item.key for identity, item in intents.items()})
@@ -199,6 +204,7 @@ def find_faces(root, *, cancelled, progress, found=None, solution=None, reuse=Fa
             if cancelled():
                 return None
             SurveyReadSet(root, records).require_current()
+            scans.verify_cloud_versions()
             adopt_cached_face_acquisition(root, inputs.solution, recording.key)
         return retained
     claims = FacePointClaims()
@@ -227,10 +233,12 @@ def find_faces(root, *, cancelled, progress, found=None, solution=None, reuse=Fa
         if found is not None and not cancelled():
             found(face.id, result, outlines)
         progress(index, len(pairs))
-    acquisition = FaceAcquisition(inputs.solution, results, notices, recording.versions.ownership, recording.key)
+    acquisition = FaceAcquisition(inputs.solution, results, notices, recording.versions.ownership, recording.key,
+                                  scan_input_version=scans.version)
     with project_writer(root):
         if cancelled():
             return None
         SurveyReadSet(root, records).require_current()
+        scans.verify_cloud_versions()
         recording.publish_acquisition(root, acquisition, explicit=not reuse)
     return acquisition

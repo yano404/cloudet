@@ -5,6 +5,7 @@ from dataclasses import asdict, dataclass
 
 import numpy as np
 
+from cloudet.data.face_acquisition import AcquisitionVersions
 from cloudet.data.markers import load_markers
 from cloudet.data.files import json_digest
 from cloudet.data.object_face_records import source_to_record
@@ -12,6 +13,8 @@ from cloudet.measure.adjusted_photogrammetry import resolve_adjusted_photogramme
 from cloudet.data.photo_matches import current_matches, load_matches
 from cloudet.data.photogrammetry import load_photogrammetry
 from cloudet.data.settings import CloudetSettings, load_settings
+from cloudet.data.scans import load_scans
+from cloudet.measure.acquisition_scans import AcquisitionScans
 from cloudet.data.registration_files import photogrammetry_placement
 from cloudet.surfaces.mark_surfaces import MarkSurface, read_mark_surfaces
 
@@ -53,6 +56,7 @@ class AcquisitionInputs:
     paired_planes: dict
     settings: CloudetSettings
     surfaces: dict[tuple[str, int], MarkSurface]
+    scans: AcquisitionScans
 
     @classmethod
     def read(cls, root, snapshot, objects, settings=None, *, scans=None):
@@ -70,9 +74,17 @@ class AcquisitionInputs:
         for scan, plane in used_planes:
             if scan in placed:
                 plane_ids[scan].add(plane)
+        scans = load_scans(root) if scans is None else scans
         surfaces = read_mark_surfaces(root, markers, matches, settings.rules, plane_ids=plane_ids, scans=scans)
+        point_files = AcquisitionScans.capture_placed_files(root, scans.scans if scans is not None else (), placed)
         return cls(placed_photo_points(root, snapshot), by_plane, settings,
-                   {surface.mark.key: surface for surface in surfaces})
+                   {surface.mark.key: surface for surface in surfaces}, point_files)
+
+    def acquisition_versions(self, objects, *, pairs=None):
+        """Identify the acquisition inputs shared by Find, the guide and Measure."""
+        selected = objects.faces() if pairs is None else pairs
+        faces = {face.id: json_digest(self.for_face(face)) for _, face in selected}
+        return AcquisitionVersions(faces, self.ownership_version(objects), self.scans.version)
 
     def for_face(self, face):
         """Collect the inputs to this face without depending on labels or manual regions."""

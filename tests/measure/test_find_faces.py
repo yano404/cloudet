@@ -5,7 +5,7 @@ from dataclasses import replace
 import numpy as np
 import pytest
 
-from cloudet.data.face_acquisition import face_acquisition_path, load_face_acquisition
+from cloudet.data.face_acquisition import face_acquisition_path, load_face_acquisition, save_face_acquisition
 from cloudet.core.plyio import read_ply_xyz, write_ply_xyz
 from cloudet.data import block_cache
 from cloudet.data.formats import TRANSFORMS, store_payload
@@ -19,6 +19,7 @@ from cloudet.data.solutions import record_solution, save_solution
 from cloudet.measure.face_guides import read_face_guides
 from cloudet.measure.face_inputs import measured_faces
 from cloudet.measure.find_faces import find_faces
+from cloudet.measure.measurement_errors import InvalidMeasurement
 from cloudet.measure.survey_workflow import refit_after_switch
 from cloudet.register.solution_commands import use_in_measure
 from cloudet.surfaces import coarse_face_search
@@ -122,6 +123,62 @@ def test_switch_measures_the_remaining_faces(sparse_face_project):
 def search_project(tmp_path):
     photogrammetry_search_project(tmp_path)
     return tmp_path
+
+
+@pytest.fixture
+def changed_cloud(search_project):
+    root = search_project
+    before = find(root)
+    far = read_ply_xyz(root / "first.ply") + (7000., 0., 0.)
+    write_ply_xyz(root / "far.ply", far)
+    scans = load_scans(root)
+    scans.scans[0] = replace(scans.scans[0], cloud="far.ply")
+    save_scans(root, scans)
+    return root, before
+
+
+def test_reuse_checks_referenced_cloud(changed_cloud):
+    root, previous = changed_cloud
+    reused = find_faces(root, cancelled=lambda: False, progress=lambda *_: None, reuse=True)
+    direct = find(root)
+
+    assert reused.result_key != previous.result_key
+    assert reused.faces["top"].scans == direct.faces["top"].scans == ("second",)
+    np.testing.assert_array_equal(reused.faces["top"].sources[0].region, direct.faces["top"].sources[0].region)
+
+
+def test_changed_cloud_marks_result_stale(changed_cloud):
+    root, _ = changed_cloud
+    result = read_face_guides(root).acquired.faces["top"]
+
+    assert result.stale
+    assert result.reason == "source clouds changed since Find"
+    assert not measured_faces(root, "placed", load_objects(root))[0][1].sources
+
+
+def test_unknown_source_version_is_stale(search_project):
+    latest = find(search_project)
+    save_face_acquisition(search_project, replace(latest, scan_input_version=None))
+    result = read_face_guides(search_project).acquired.faces["top"]
+
+    assert result.stale
+    assert result.reason == "source cloud versions were not recorded"
+
+
+def test_refuses_results_for_replaced_points(search_project):
+    find(search_project)
+    record = face_acquisition_path(search_project, "placed")
+    before = record.read_bytes()
+
+    def replace_points(done, total):
+        if done == total:
+            cloud = search_project / "first.ply"
+            write_ply_xyz(cloud, read_ply_xyz(cloud) + (7000., 0., 0.))
+
+    with pytest.raises(InvalidMeasurement, match="scan points changed during Find"):
+        find_faces(search_project, cancelled=lambda: False, progress=replace_points)
+
+    assert record.read_bytes() == before
 
 
 def test_reacquiring_keeps_manual_points(search_project):

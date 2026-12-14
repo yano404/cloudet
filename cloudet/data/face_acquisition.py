@@ -53,6 +53,7 @@ class FaceAcquisition:
     notices: tuple[str, ...] = ()
     ownership_version: str | None = None
     result_key: str | None = None
+    scan_input_version: str | None = None
 
 
 @dataclass(frozen=True)
@@ -61,6 +62,7 @@ class AcquisitionVersions:
 
     faces: dict[str, str]
     ownership: str
+    scan_inputs: str | None = None
 
 
 def face_acquisition_path(root, solution):
@@ -90,23 +92,32 @@ def load_face_acquisition(root, solution, *, listing=False, only=None, versions=
     if result_key is not None and body.get("result_key") != result_key:
         raise ValueError("face acquisition belongs to another search")
     saved_ownership = body.get("ownership_version")
+    saved_scans = body.get("scan_input_version")
+    stale_scans = versions is not None and versions.scan_inputs != saved_scans
     faces = {}
     for identity, value in body["faces"].items():
         if only is not None and identity != only:
             continue
         inputs = value.get("inputs")
         limited = value.get("limited_by_assignments", False)
-        if versions is not None and ((limited and saved_ownership != versions.ownership)
+        if versions is not None and (stale_scans or (limited and saved_ownership != versions.ownership)
                                      or not isinstance(inputs, dict) or versions.faces.get(identity) != json_digest(inputs)):
             if listing and identity in versions.faces:
-                faces[identity] = AcquiredFace(reason="not found · find again after inputs changed", stale=True)
+                reason = _stale_reason(stale_scans, saved_scans)
+                faces[identity] = AcquiredFace(reason=reason, stale=True)
             continue
         faces[identity] = AcquiredFace(
             tuple(source_from_record(row, path.parent, f"face {identity}", listing=listing) for row in value["sources"]),
             value["reason"], tuple(value["stickers"]), tuple(value["photogrammetry"]),
             inputs if isinstance(inputs, dict) else {}, limited_by_assignments=limited,
         )
-    return FaceAcquisition(solution, faces, tuple(body["notices"]), saved_ownership, body.get("result_key"))
+    return FaceAcquisition(solution, faces, tuple(body["notices"]), saved_ownership, body.get("result_key"), saved_scans)
+
+
+def _stale_reason(stale_scans, saved_scans):
+    if stale_scans:
+        return "source cloud versions were not recorded" if saved_scans is None else "source clouds changed since Find"
+    return "not found · find again after inputs changed"
 
 
 def load_face_candidates(root, solution, keys):
@@ -149,6 +160,8 @@ def save_face_acquisition(root, acquisition, *, inputs=()):
         "ownership_version": acquisition.ownership_version,
         "result_key": acquisition.result_key,
     }
+    if acquisition.scan_input_version is not None:
+        body["scan_input_version"] = acquisition.scan_input_version
     with project_writer(root):
         for name, region in regions.items():
             target = path.parent / "picks" / name

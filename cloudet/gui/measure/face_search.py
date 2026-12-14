@@ -51,7 +51,7 @@ class FaceSearch(QObject):
         """Refresh guides after an input changes while Measure is open."""
         if self.window.workspace == "measure" and fields & {
                 "catalogue_objects", "catalogue_photo", "catalogue_markers", "catalogue_matches",
-                "catalogue_mark_planes", "settings"}:
+                "catalogue_mark_planes", "settings", "scans"}:
             self.refresh()
 
     def refresh(self):
@@ -66,7 +66,7 @@ class FaceSearch(QObject):
             self.guides = FaceGuides({}, (), None)
             return
         display = DisplayGuideInputs(view.adjustment_id, view.settings, view.registration, transforms,
-                                     view.catalogue, self.window.project_state.mark_guides)
+                                     view.catalogue, self.window.project_state.mark_guides, tuple(view.scans))
         self.reads.request(self.window.project_state.request("face guides", (view.root, display)))
 
     def _prepare_guide_read(self, request):
