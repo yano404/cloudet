@@ -315,7 +315,23 @@ def test_reconsiders_old_negative_pair(adjusted_overlaps):
         index_path.write_bytes(original)
 
 
-def test_index_rejects_switched_overlap(adjusted_overlaps):
+def test_cancel_keeps_prior_index(adjusted_overlaps):
+    root, _, _ = adjusted_overlaps
+    path = root / "registration" / "edges" / "index.json"
+    original = path.read_bytes()
+    current = edges_mod.read_index(root)
+    current["generation"] = "prior"
+    try:
+        store_payload(path, EDGES, current, root=root, inputs=read_record(path, EDGES)["inputs"])
+        prior = path.read_bytes()
+        rows = compute_edges(root, OVERLAP_SETTINGS, cancelled=lambda: True)
+        assert len(rows.records) == len(current["pairs"])
+        assert path.read_bytes() == prior
+    finally:
+        path.write_bytes(original)
+
+
+def test_index_rejects_switched_file(adjusted_overlaps):
     root, _, _ = adjusted_overlaps
     pairs = load_edges(root).records
     first, second = (pairs[key].result_file for key in (("a", "b"), ("a", "c")))
