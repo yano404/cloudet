@@ -130,9 +130,10 @@ class OperationHistory:
                 actions.append(operation)
         return OperationHistory(tuple(actions))
 
-    def timeline_prefix(self, identity):
+    def timeline_prefix(self, identity, *, include_selected=True):
         """Show a point on today's timeline with current changes applied to its past."""
-        prefix = {operation.identity for operation in self.through(identity).operations}
+        operations = self.through(identity).operations
+        prefix = {operation.identity for operation in (operations if include_selected else operations[:-1])}
         return self.for_replay(lambda operation: operation.identity in prefix)
 
     def latest_action(self, predicate):

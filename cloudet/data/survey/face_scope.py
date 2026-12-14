@@ -59,3 +59,16 @@ def face_point_digest(root, face):
     hashes = {scan: content_digest(memoryview(np.ascontiguousarray(np.unique(np.concatenate(parts)), dtype="<i8")))
               for scan, parts in indices.items()}
     return json_digest({"vertices": hashes, "photo": sorted(set(face.photo) - set(face.excluded_photo))})
+
+
+def contains_recorded_vertices(root, face, selected):
+    """Check that each selected scan's vertices still belong to this face."""
+    scans = {source.scan for source in selected}
+    indexed = defaultdict(list)
+    with capture_reads() as records:
+        for source in face.sources:
+            if source.scan in scans:
+                indexed[source.scan].append(recorded_source_vertices(root, source, records))
+        return all(indexed[source.scan] and np.isin(recorded_source_vertices(root, source, records),
+                                                    np.concatenate(indexed[source.scan])).all()
+                   for source in selected)

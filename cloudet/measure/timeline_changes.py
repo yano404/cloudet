@@ -112,9 +112,10 @@ def _can_undo_timeline(operation):
     return is_find_action(operation) or is_timeline_change(operation)
 
 
-def _project_timeline(root, history, objects, *, regions=None):
+def _project_timeline(root, history, objects, *, regions=None, acquisitions=None):
     available = {} if regions is None else regions
-    catalogue = replay_catalogue_operations(history, base=objects_path(root).parent, regions=available)
+    catalogue = replay_catalogue_operations(history, base=objects_path(root).parent,
+                                             regions=available, acquisitions=acquisitions)
     document = catalogue.state or object_catalogue_payload(objects)
     catalogue_objects = objects_from_payload(document, objects_path(root).parent, listing=True, regions=available)
     faces = {face.id for _, face in catalogue_objects.faces()}
@@ -129,7 +130,8 @@ def _commit_timeline_change(root, history, operation, *, acquisition=None, regio
     revised = OperationHistory((*history.operations, operation))
     inputs = {} if regions is None else dict(regions)
     available = dict(inputs)
-    after = _project_timeline(root, revised, objects, regions=available)
+    acquisitions = None if acquisition is None else {(acquisition.solution, acquisition.result_key): acquisition}
+    after = _project_timeline(root, revised, objects, regions=available, acquisitions=acquisitions)
     retained = None if acquisition is None else prepare_acquisition_write(root, acquisition, active=False)
     targets = [] if retained is None else list(retained.paths)
     catalogue_changed = json_digest(before.document) != json_digest(after.document)

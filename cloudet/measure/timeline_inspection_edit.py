@@ -1,20 +1,15 @@
 """Verify inspection changes against the chosen face's historical evidence."""
 
-from collections import defaultdict
 from dataclasses import asdict
-
-import numpy as np
 
 from cloudet.data.face_decisions import FaceApproval
 from cloudet.data.face_decision_records import decision_attachments
-from cloudet.data.files import capture_reads
 from cloudet.data.object_face_records import source_from_record
 from cloudet.data.object_storage import objects_from_payload
 from cloudet.data.pose_files import active_adjustment_id, read_project_pose_snapshot
 from cloudet.data.registration_files import load_registration
 from cloudet.measure.face_inputs import FitCatalogue, measured_faces
-from cloudet.data.survey.face_scope import face_point_digest
-from cloudet.measure.face_source_points import source_vertex_numbers
+from cloudet.data.survey.face_scope import contains_recorded_vertices, face_point_digest
 from cloudet.measure.measurement_errors import InvalidMeasurement
 from cloudet.measure.survey_solution import resolve_survey_solution
 from cloudet.data.operations.find_history import timeline_find_key
@@ -65,16 +60,9 @@ def _selected_regions(action, source):
 
 
 def _require_vertices(context, face, selected):
-    indexed = defaultdict(list)
-    with capture_reads() as records:
-        for source in face.sources:
-            indexed[source.scan].append(source_vertex_numbers(context.root, source, records))
-        for region in selected:
-            source = source_from_record(region, context.base, face.name)
-            points = source_vertex_numbers(context.root, source, records)
-            parts = indexed.get(source.scan, ())
-            if not parts or not np.isin(points, np.concatenate(parts)).all():
-                raise InvalidMeasurement(f"{face.name} does not contain the points recorded by this operation.")
+    sources = tuple(source_from_record(region, context.base, face.name) for region in selected)
+    if not contains_recorded_vertices(context.root, face, sources):
+        raise InvalidMeasurement(f"{face.name} does not contain the points recorded by this operation.")
 
 
 def _require_exclusions(before, after, face):

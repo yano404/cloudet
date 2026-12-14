@@ -204,7 +204,7 @@ def _replay_saved_catalogue(path, history, assignment_methods, *, current=None, 
     if assignment_methods is not None:
         candidate = None if current is None else catalogue_operation_history(current)
         if candidate is not None and len(candidate.operations) > len(replay.outcomes):
-            latest = replay_catalogue_operations(candidate, base=path.parent, regions=regions)
+            latest = replay_catalogue_operations(current, base=path.parent, regions=regions)
             if json_digest(latest.state) == json_digest(replay.state):
                 assignment_methods.update(photo_assignment_methods(candidate, latest.outcomes))
                 return replay

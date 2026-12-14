@@ -72,13 +72,8 @@ def require_timeline_action(root, version, identity):
     return history, action
 
 
-def _before_action(history, identity):
-    earlier = {operation.identity for operation in history.through(identity).operations[:-1]}
-    return history.for_replay(lambda operation: operation.identity in earlier)
-
-
 def _edit_context(root, history, action):
-    prefix = _before_action(history, action.identity)
+    prefix = history.timeline_prefix(action.identity, include_selected=False)
     base = objects_path(root).parent
     document = replay_catalogue_operations(prefix, base=base).state or catalogue_seed_document(history)
     if document is None:

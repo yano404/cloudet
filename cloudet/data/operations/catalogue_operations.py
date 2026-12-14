@@ -10,6 +10,7 @@ from cloudet.data.operations.catalogue_inspection import INSPECTION_COMMANDS, ap
 from cloudet.data.operations.catalogue_marks import MARK_COMMANDS, apply_mark_command, mark_link_from_values
 from cloudet.data.operations.catalogue_photos import APPLY_NAME_RULES, FACE_FROM_PHOTO, MOVE_PHOTO, apply_photo_move
 from cloudet.data.operations.catalogue_rule_assignments import apply_rule_assignments
+from cloudet.data.operations.inspection_evidence import inspection_replay_evidence, verify_inspection_vertices
 from cloudet.data.files import json_digest
 from cloudet.data.object_face_records import face_source_records, split_face_records, stored_object_faces
 from cloudet.data.object_faces import Face
@@ -171,12 +172,15 @@ def replay_catalogue_command(document, operation, base, *, regions=None):
     return projected
 
 
-def _apply_catalogue_operation(document, operation, *, base, regions):
+def _apply_catalogue_operation(document, operation, *, base, regions, inspection_evidence):
     if operation.kind == PROJECT_SEED:
         return operation.values["catalogue"]
     if operation.kind == _CATALOGUE_SEED:
         return operation.values["document"]
     try:
+        evidence = inspection_evidence.get(operation.identity)
+        if evidence is not None:
+            verify_inspection_vertices(document, operation, evidence, base, regions)
         if is_catalogue_command(operation):
             return replay_catalogue_command(document, operation, base, regions=regions)
         return apply_catalogue_changes(document, operation.values)
@@ -189,12 +193,13 @@ def catalogue_operation_history(history):
     return history.for_replay(lambda operation: operation.kind == PROJECT_SEED or operation.kind.startswith(_CATALOGUE_ACTION))
 
 
-def replay_catalogue_operations(history, *, base=None, regions=None):
+def replay_catalogue_operations(history, *, base=None, regions=None, acquisitions=None):
     """Rebuild the catalogue at the history's current or selected version."""
     catalogue = catalogue_operation_history(history)
     available = {} if regions is None else regions
+    evidence = {} if base is None else inspection_replay_evidence(history, acquisitions or {})
     actions = dict.fromkeys((operation.kind for operation in catalogue.operations),
-                            partial(_apply_catalogue_operation, base=base, regions=available))
+                            partial(_apply_catalogue_operation, base=base, regions=available, inspection_evidence=evidence))
     return replay_operations({}, catalogue, actions)
 
 

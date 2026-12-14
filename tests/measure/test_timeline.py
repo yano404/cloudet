@@ -1,11 +1,14 @@
 """Replay Measure history, including revisions and dependent Build steps."""
 
+from dataclasses import replace
+
+import numpy as np
 import pytest
 
 from cloudet.core.plyio import read_ply_xyz, write_ply_xyz
 from cloudet.data import object_storage
 from cloudet.data.object_faces import Face
-from cloudet.data.object_storage import load_objects
+from cloudet.data.object_storage import load_objects, objects_version
 from cloudet.data.operations.operation_controls import DELETE_OPERATION, SUPPRESS_OPERATION
 from cloudet.data.operations.operation_history import read_operation_history
 from cloudet.data.operations.operation_replay import OperationStatus
@@ -13,7 +16,8 @@ from cloudet.measure.editable_recipe import (
     add_operation, available_geometry, change_operation, operation_dependents, recipe_from_result,
 )
 from cloudet.data.survey.face_scope import face_point_digest
-from cloudet.measure.inspection_edits import accept_face
+from cloudet.measure.find_faces import find_faces
+from cloudet.measure.inspection_edits import accept_face, fit_in_region
 from cloudet.measure.measure_records import load_active_survey
 from cloudet.measure.timeline import measure_timeline, preview_measure_action
 from cloudet.measure.timeline_changes import change_measure_action, retarget_measure_action, undo_measure_action
@@ -21,6 +25,7 @@ from cloudet.measure.timeline_retarget import timeline_replacements
 from cloudet.measure.survey_workflow import run_survey, save_survey_recipe
 from cloudet.register.solution_commands import use_in_measure
 from cloudet.surfaces.catalogue_edits import edit_objects
+from tests.measure.test_find_faces import search_project
 from tests.measure.test_measure_assembly import _save_offset, fitted
 from tests.measure.test_measure_history import opposing_project
 
@@ -47,6 +52,50 @@ def test_prefix_shows_the_selected_edit(fitted):
 
     assert past.objects.face("left").name == "Boundary"
     assert load_objects(root).face("left").name == "Working face"
+
+
+def test_skips_scope_after_pick_suppressed(fitted):
+    root = fitted[0]
+    objects = load_objects(root)
+    face = objects.face("left")
+    original, = face.sources
+    retained = len(original.region) // 2
+    face.sources = [replace(original, region=original.region[:retained], attachment=None)]
+    object_storage.save_objects(root, objects)
+    face.sources = [original]
+    object_storage.save_objects(root, objects, action="pick")
+    run_survey(root)
+    fit_in_region(root, "left", load_active_survey(root), lambda uv: np.arange(len(uv)) >= retained,
+                  expected_version=objects_version(root))
+    history, rows = measure_timeline(root)
+
+    change_measure_action(root, history.history_version, rows[0].operation.identity, SUPPRESS_OPERATION, {"suppressed": True})
+
+    _, visible = measure_timeline(root)
+    assert visible[-1].status is OperationStatus.UNAVAILABLE
+
+
+@pytest.fixture
+def found_scope_project(search_project):
+    root = search_project
+    objects = load_objects(root)
+    objects.add_face(Face("unused", "Unused"))
+    object_storage.save_objects(root, objects)
+    find_faces(root, cancelled=lambda: False, progress=lambda *_: None)
+    run_survey(root)
+    fit_in_region(root, "top", load_active_survey(root), lambda uv: uv[:, 0] < np.median(uv[:, 0]),
+                  expected_version=objects_version(root))
+    return root
+
+
+def test_skips_scope_after_find_reassigned(found_scope_project):
+    root = found_scope_project
+    history, rows = measure_timeline(root)
+
+    retarget_measure_action(root, history.history_version, rows[0].operation.identity, ("find",), ("unused",))
+
+    _, revised = measure_timeline(root)
+    assert revised[-1].status is OperationStatus.UNAVAILABLE
 
 
 def test_delete_skips_only_its_dependants(dependent_build):
