@@ -360,7 +360,7 @@ def test_vendor_points_build_objects(open_inputs, tmp_path_factory):
     w.register_panes.tabs.setCurrentWidget(w.register_panes.objects_tab.page)
     w.register_panes.objects_tab.actions.create()
     dlg = w.name_rules.dialog
-    assert isinstance(dlg, NameRulesDialog) and dlg.preview_table.rowCount()
+    assert isinstance(dlg, NameRulesDialog) and dlg.preview_table.model().rowCount()
     dlg.apply_button.click()
     objs = load_objects(w.project_state.view.root)
     assert objs is not None

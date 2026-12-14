@@ -5,9 +5,11 @@ import pytest
 pytest.importorskip("PySide6")
 
 from cloudet.data.object_storage import load_objects
+from cloudet.gui.common.objects_model import ObjectsModel
 from cloudet.gui.project_selection import FaceKey, ObjectKey, PhotoPointKey, ReferenceConeKey
+from cloudet.gui.project_state import ProjectState
 from tests.support.photo_testbed import qapp
-from tests.support.window_actions import wait_for_result
+from tests.support.window_actions import table_rows, wait_for_result
 from tests.support.photo_testbed import make_photo_window
 from tests.support.register_view_testbed import window
 
@@ -95,8 +97,9 @@ def rail_in_the_name_rule_dialog(qtbot, window, named_rail):
 def test_open_rules_show_new_face(rail_in_the_name_rule_dialog):
     """A new face appears in the open rule dialog."""
     _, dialog = rail_in_the_name_rule_dialog
-    items = (dialog.tree.topLevelItem(index) for index in range(dialog.tree.topLevelItemCount()))
-    assert any(item.text(0) == "Rail" and item.child(0).text(0) == "Rail bracket" for item in items)
+    model = dialog.tree.model()
+    owners = (model.index(index, 0) for index in range(model.rowCount()))
+    assert any(owner.data() == "Rail" and model.index(0, 0, owner).data() == "Rail bracket" for owner in owners)
 
 
 @pytest.fixture
@@ -112,8 +115,7 @@ def test_preview_respects_manual_assignments(window, rail_with_manually_placed_p
     """The rule preview respects manual photo assignments."""
     _, dialog, photos = rail_with_manually_placed_photo_points
     assert load_objects(window.project_state.view.root).face("Rail_bracket").photo == photos
-    shown = {dialog.preview_table.item(row, 0).text(): dialog.preview_table.item(row, 1).text()
-             for row in range(dialog.preview_table.rowCount())}
+    shown = {marker: face for marker, face, *_ in table_rows(dialog.preview_table)}
     assert all(shown[name] == "Rail › Rail bracket" for name in photos)
 
 
@@ -125,7 +127,7 @@ def objects_from_rules(qtbot, window, rail_with_manually_placed_photo_points):
     tab, dialog, photos = rail_with_manually_placed_photo_points
     root = window.project_state.view.root
     dialog.example_button.click()
-    assert dialog.tree.topLevelItem(0).text(0) == "Frame"
+    assert dialog.tree.model().index(0, 0).data() == "Frame"
     dialog.fill(sample_name_rules())
     dialog.apply_button.click()
     assert window.name_rules.dialog is None
@@ -161,14 +163,15 @@ def name_pattern_dialog(qapp):
     from tests.support.project_records import sample_name_rules
     from cloudet.data.settings import CloudetSettings
 
-    return NameRulesDialog(None, CloudetSettings(name_rules=sample_name_rules()),
+    catalogue = ObjectsModel(ProjectState(), lambda _scan: "#000000")
+    return NameRulesDialog(None, CloudetSettings(name_rules=sample_name_rules()), catalogue,
                            ["ZBL1D21", "ZBL1-D21"])
 
 
 @pytest.fixture
 def pattern_with_an_inserted_symbol(name_pattern_dialog):
     dialog = name_pattern_dialog
-    assert dialog.preview_table.item(0, 1).text() == "Block One › downstream flange"
+    assert dialog.preview_table.model().index(0, 1).data() == "Block One › downstream flange"
     dialog.pattern.setPlainText("Z-{face}{num}")
     cursor = dialog.pattern.textCursor()
     cursor.setPosition(1)
@@ -185,10 +188,10 @@ def test_pattern_inserts_token_at_cursor(pattern_with_an_inserted_symbol):
 def test_preview_follows_edited_pattern(qtbot, pattern_with_an_inserted_symbol):
     """Preview updates to match the edited pattern."""
     dialog = pattern_with_an_inserted_symbol
-    wait_for_result(qtbot, lambda: dialog.preview_table.item(1, 1).text() == "Block One › downstream flange",
+    wait_for_result(qtbot, lambda: dialog.preview_table.model().index(1, 1).data() == "Block One › downstream flange",
                     timeout=30_000)
-    assert dialog.preview_table.item(1, 2).text() == "21"
-    assert dialog.preview_table.item(1, 3).text() == "rule"
+    assert dialog.preview_table.model().index(1, 2).data() == 21
+    assert dialog.preview_table.model().index(1, 3).data() == "rule"
 
 
 @pytest.fixture

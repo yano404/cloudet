@@ -6,7 +6,7 @@ from PySide6.QtCore import QModelIndex, Qt
 
 from cloudet.gui.measure.stages import MeasureStage
 from cloudet.gui.project_selection import FaceInputKey, ObjectKey
-from tests.support.window_actions import choose_measure_stage, tree_command, tree_rows
+from tests.support.window_actions import choose_measure_stage, table_rows, tree_command, tree_rows
 
 
 def settle_window(qtbot, window):
@@ -352,13 +352,10 @@ def check_open_name_rules(qtbot, w, answer):
     objects.tree.setCurrentIndex(owner)
     w.register_panes.card_button["New face here…"].click()
     settle_window(qtbot, w)
-    assert any(p.child(i).text(0) == "Touch face"
-               for p in (dialog.tree.topLevelItem(row) for row in range(dialog.tree.topLevelItemCount()))
-               for i in range(p.childCount()))
+    assert any(row.data() == "Touch face" for row in tree_rows(dialog.tree.model()))
     objects.actions.edit("move photo", ("ZBOXL11",), "Touch_face")
     settle_window(qtbot, w)
-    assert any(dialog.preview_table.item(i, 1).text().endswith(" › Touch face")
-               for i in range(dialog.preview_table.rowCount()))
+    assert any(row[1].endswith(" › Touch face") for row in table_rows(dialog.preview_table))
     dialog.reject()
     w.dialogs.run = answer
 

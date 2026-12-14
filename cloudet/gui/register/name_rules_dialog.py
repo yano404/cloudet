@@ -1,56 +1,25 @@
 """Project name rules and the photogrammetry name preview."""
 
 from collections import Counter
+from contextlib import contextmanager
 from dataclasses import replace
-from itertools import count
 import re
 
-from PySide6.QtCore import QSignalBlocker, Qt, QTimer
+from PySide6.QtCore import Qt
 from PySide6.QtGui import QBrush, QColor, QSyntaxHighlighter, QTextCharFormat, QTextDocument
 from PySide6.QtWidgets import (
     QAbstractItemView, QDialog, QDialogButtonBox, QHeaderView, QHBoxLayout, QLabel, QPushButton, QSplitter,
-    QStyle, QStyledItemDelegate, QStyleOptionHeader, QTableWidget, QTableWidgetItem, QTextEdit, QTreeWidget,
-    QTreeWidgetItem, QVBoxLayout, QWidget,
+    QStyle, QStyledItemDelegate, QStyleOptionHeader, QTextEdit, QTreeView, QVBoxLayout, QWidget,
 )
 
+from cloudet.data.name_rules import PATTERN, example_name_rules, pattern_parts
 from cloudet.gui.common.appearance import CAUTION_COLOUR
+from cloudet.gui.common.item_selection import select_rows
+from cloudet.gui.common.objects_model import CatalogueView, KEY_ROLE, ObjectsProxy
+from cloudet.gui.common.record_table import RecordCell, RecordRow, RecordTable, RecordTableModel
+from cloudet.gui.register.name_rule_draft import NameRuleDraft
 from cloudet.gui.register.objects_ops import name_rule_marker_rows
-from cloudet.data.objects import Objects
-from cloudet.data.name_rules import FaceRule, NameRules, ObjectRule, PATTERN, example_name_rules, pattern_parts
 PART_COLOURS = {"{sym}": "#d8eeeb", "{face}": "#ebe0f5", "{num}": "#f9e5d0"}
-
-
-def _item(text):
-    item = QTableWidgetItem()
-    item.setData(Qt.DisplayRole, text)
-    item.setFlags(item.flags() & ~Qt.ItemIsEditable)
-    return item
-
-
-class _HeaderSort:
-    """Keep the original order until a column is chosen."""
-
-    def __init__(self, view, header):
-        self.view = view
-        self.header = header
-        self.column = None
-        self.order = Qt.AscendingOrder
-        header.setSectionsClickable(True)
-        header.setFocusPolicy(Qt.NoFocus)
-        header.sectionClicked.connect(self._choose)
-
-    def _choose(self, column):
-        descending = column == self.column and self.order == Qt.AscendingOrder
-        self.column = column
-        self.order = Qt.DescendingOrder if descending else Qt.AscendingOrder
-        self.header.setSortIndicator(column, self.order)
-        self.header.setSortIndicatorShown(True)
-        self.apply()
-
-    def apply(self):
-        """Move the existing rows when a sort order has been chosen."""
-        if self.column is not None:
-            self.view.sortItems(self.column, self.order)
 
 
 def _coloured(token):
@@ -125,16 +94,17 @@ class _RuleItemEditor(QStyledItemDelegate):
 
 
 class NameRulesDialog(QDialog):
-    def __init__(self, parent, settings, photo_names=(), *, objects=None, apply_rules=None):
+    def __init__(self, parent, settings, catalogue, photo_names=(), *, apply_rules=None):
         super().__init__(parent)
         self.setWindowTitle("Name rules")
         self.resize(1160, 650)
         self.settings = settings
         self.photo_names = photo_names
-        self.objects = objects if objects is not None else Objects()
+        self.catalogue = catalogue
+        self.draft = NameRuleDraft()
+        self._mirroring = False
         self.rows_to_apply = ()
         self.apply_rules = apply_rules
-        self._row_order = count()
         layout = QVBoxLayout(self)
         self._names(layout, settings.name_rules)
         buttons = QDialogButtonBox(QDialogButtonBox.Cancel)
@@ -142,16 +112,10 @@ class NameRulesDialog(QDialog):
         self.example_button.clicked.connect(lambda: self.fill(example_name_rules()))
         self.apply_button = buttons.addButton("Apply to objects", QDialogButtonBox.AcceptRole)
         self.apply_button.setAutoDefault(False)
+        self.finished.connect(lambda _: self.catalogue.show_rule_rows(()))
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
-
-    @staticmethod
-    def _table(headers):
-        table = QTableWidget(0, len(headers))
-        table.setHorizontalHeaderLabels(headers)
-        table.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
-        return table
 
     def _names(self, box, rules):
         row = QHBoxLayout()
@@ -178,15 +142,18 @@ class NameRulesDialog(QDialog):
         tree_box = QVBoxLayout(left)
         tree_box.setContentsMargins(0, 0, 0, 0)
         tree_box.addWidget(QLabel("OBJECTS AND THEIR FACES"))
-        self.tree = QTreeWidget()
+        self.tree = QTreeView()
         self.tree.setHeader(_RulesHeader(Qt.Horizontal, self.tree))
         self.tree.setItemDelegate(_RuleItemEditor(self.tree))
-        self.tree.setHeaderLabels(["object › face", "{sym}/{face}", "{num} numbers", "markers"])
+        self.rules_view = ObjectsProxy(self.catalogue, self.tree, view=CatalogueView.RULES)
+        self.tree.setModel(self.rules_view)
         self.tree.header().setSectionResizeMode(0, QHeaderView.Stretch)
         for col in range(1, 4):
             self.tree.header().setSectionResizeMode(col, QHeaderView.ResizeToContents)
         self.tree.header().setStretchLastSection(False)
-        self.tree_sort = _HeaderSort(self.tree, self.tree.header())
+        self.tree.header().setFocusPolicy(Qt.NoFocus)
+        self.tree.setSortingEnabled(True)
+        self.tree.sortByColumn(-1, Qt.AscendingOrder)
         tree_box.addWidget(self.tree)
         buttons = QHBoxLayout()
         add = QPushButton("Add object")
@@ -214,11 +181,8 @@ class NameRulesDialog(QDialog):
         self.name_error.setWordWrap(True)
         box.addWidget(self.name_error)
 
-        self.preview_timer = QTimer(self, singleShot=True, interval=50)
-        self.preview_timer.timeout.connect(self.preview)
-        self.pattern.textChanged.connect(self.preview_timer.start)
-        self.tree.itemChanged.connect(self.preview_timer.start)
-        self.tree.currentItemChanged.connect(self._selection_changed)
+        self.pattern.textChanged.connect(self.preview)
+        self.tree.selectionModel().currentChanged.connect(self._rule_selected)
         self.fill(rules)
 
     def _build_preview(self):
@@ -232,198 +196,156 @@ class NameRulesDialog(QDialog):
         self.result_label.setWordWrap(True)
         title.addWidget(self.result_label)
         preview_box.addLayout(title)
-        self.preview_table = self._table(["marker", "object › face", "number", "set by", "note"])
+        records = RecordTableModel(("marker", "object › face", "number", "set by", "note"))
+        self.preview_table = RecordTable(records, sortable=True)
         self.preview_table.setSelectionBehavior(QAbstractItemView.SelectRows)
         self.preview_table.setSelectionMode(QAbstractItemView.ExtendedSelection)
-        self.preview_table.itemSelectionChanged.connect(self._preview_selection_changed)
+        self.preview_table.selectionModel().selectionChanged.connect(self._point_selected)
         self.preview_table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeToContents)
         self.preview_table.horizontalHeader().setSectionResizeMode(4, QHeaderView.Stretch)
-        self.preview_sort = _HeaderSort(self.preview_table, self.preview_table.horizontalHeader())
+        self.preview_table.horizontalHeader().setFocusPolicy(Qt.NoFocus)
         preview_box.addWidget(self.preview_table, 1)
         note = QLabel("Rows assigned by hand are kept. Apply fills only empty rows.")
         note.setWordWrap(True)
         preview_box.addWidget(note)
         return right
 
-    def _preview_selection_changed(self):
-        item = self.preview_table.currentItem()
-        if item is None or not self.preview_table.selectedItems():
+    @contextmanager
+    def _reflect_choices(self):
+        previous, self._mirroring = self._mirroring, True
+        try:
+            yield
+        finally:
+            self._mirroring = previous
+
+    def _rule_row(self, key):
+        return self.rules_view.mapFromSource(self.catalogue.draft_index(key))
+
+    def _point_selected(self):
+        if self._mirroring or not self.preview_table.selectionModel().hasSelection():
             return
-        target = self.preview_table.item(item.row(), 1).text()
-        face = next((parent.child(i) for parent in self._object_items() for i in range(parent.childCount())
-                     if f"{parent.text(0)} › {parent.child(i).text(0)}" == target), None)
-        with QSignalBlocker(self.preview_table):
-            self.tree.setCurrentItem(face)
-        if face is not None:
-            self.tree.scrollToItem(face)
+        current = self.preview_table.currentIndex().data(KEY_ROLE)
+        location = self.preview_table.records.payload_for_record(current)
+        matching = next((face.identity for obj in self.draft.objects for face in obj.faces
+                         if (obj.name, face.name) == location), None)
+        index = self._rule_row(matching)
+        with self._reflect_choices():
+            self.tree.setCurrentIndex(index)
+            if index.isValid():
+                self.tree.expand(index.parent())
+                self.tree.scrollTo(index)
+        self._update_rule_buttons()
 
-    def _object_items(self):
-        return (self.tree.topLevelItem(i) for i in range(self.tree.topLevelItemCount()))
+    def _rule_selected(self, _current, _previous):
+        if not self._mirroring:
+            self._update_rule_buttons()
+            self._highlight_points()
 
-    def _highlight_preview(self, item):
-        if self.preview_table.signalsBlocked():
-            return
-        target = f"{item.parent().text(0)} › {item.text(0)}" if item and item.parent() else None
-        first = None
-        with QSignalBlocker(self.preview_table):
-            self.preview_table.clearSelection()
-            for i in range(self.preview_table.rowCount()):
-                cell = self.preview_table.item(i, 1)
-                if cell.text() == target:
-                    for col in range(self.preview_table.columnCount()):
-                        self.preview_table.item(i, col).setSelected(True)
-                    if first is None:
-                        first = cell
-            if first is not None:
-                self.preview_table.scrollToItem(first)
+    def _highlight_points(self):
+        owner, row = self.draft.locate(self.tree.currentIndex().data(KEY_ROLE))
+        table = self.preview_table
+        selected = []
+        records = table.records
+        if owner is not None and owner is not row:
+            location = (owner.name, row.name)
+            for number in range(records.rowCount()):
+                source = records.index(number, 0)
+                if records.payload_for_record(source.data(KEY_ROLE)) == location:
+                    selected.append(table.proxy.mapFromSource(source))
+        with self._reflect_choices():
+            select_rows(table.selectionModel(), selected)
+            if selected:
+                table.scrollTo(selected[0])
 
-    def _selection_changed(self):
-        item = self.tree.currentItem()
-        self._highlight_preview(item)
-        obj = (item.parent() or item) if item else None
-        self.add_face_button.setEnabled(obj is not None)
-        self.delete_button.setEnabled(item is not None)
-        name = obj.text(0) if obj is not None else ""
+    def _update_rule_buttons(self):
+        owner, row = self.draft.locate(self.tree.currentIndex().data(KEY_ROLE))
+        self.add_face_button.setEnabled(owner is not None)
+        self.delete_button.setEnabled(row is not None)
+        name = owner.name if owner is not None else ""
         self.add_face_button.setToolTip(f"Add a face to {name}" if name else "Choose an object to add a face.")
 
     def _add_object(self):
-        parent = self._tree_row(self.tree, "", "", "", None)
-        self.tree.setCurrentItem(parent)
-        self.tree.editItem(parent, 0)
-        self.preview_timer.start()
+        self._edit_added_rule(self.draft.create_object())
 
     def _add_face(self):
-        item = self.tree.currentItem()
-        if item is None:
-            return
-        parent = item.parent() or item
-        child = self._tree_row(parent, "", "", "rest", "{face}")
-        parent.setExpanded(True)
-        self.tree.setCurrentItem(child)
-        self.tree.editItem(child, 0)
-        self.preview_timer.start()
+        key = self.draft.create_face(self.tree.currentIndex().data(KEY_ROLE))
+        if key is not None:
+            self._edit_added_rule(key)
+
+    def _edit_added_rule(self, key):
+        self.preview(preferred=key)
+        index = self._rule_row(key)
+        self.tree.expand(index.parent())
+        self.tree.edit(index)
 
     def _delete(self):
-        item = self.tree.currentItem()
-        if item is not None:
-            if item.parent():
-                item.parent().removeChild(item)
-            else:
-                self.tree.takeTopLevelItem(self.tree.indexOfTopLevelItem(item))
-        self.preview_timer.start()
+        self.draft.remove_rule(self.tree.currentIndex().data(KEY_ROLE))
+        self.preview()
 
     def add_token(self, token):
+        """Insert one pattern part at the cursor."""
         self.pattern.insertPlainText("{" + token + "}")
         self.pattern.setFocus()
 
-    def _tree_row(self, parent, name, symbol, numbers, face):
-        item = QTreeWidgetItem(parent, [name, symbol, numbers, ""])
-        item.setData(0, Qt.UserRole + 1, next(self._row_order))
-        item.setFlags(item.flags() | Qt.ItemIsEditable)
-        item.setBackground(1, QColor(PART_COLOURS[face or "{sym}"]))
-        if face:
-            item.setBackground(2, QColor(PART_COLOURS["{num}"]))
-        return item
-
     def fill(self, rules):
-        self.pattern.setPlainText(rules.pattern)
-        self.tree.clear()
-        for obj in rules.objects:
-            parent = self._tree_row(self.tree, obj.name, ", ".join(obj.symbols), "", None)
-            for face in obj.faces:
-                self._tree_row(parent, face.name, face.letter, face.numbers, "{face}")
-            parent.setExpanded(self.tree.topLevelItemCount() <= 2)
-        self.refresh_context(self.photo_names, self.objects)
+        """Populate the editor with supplied rules and current saved names."""
+        self.draft.load_rules(rules)
+        self.draft.match_catalogue(self.catalogue.saved_objects)
+        if self.pattern.toPlainText() == rules.pattern:
+            self.preview()
+        else:
+            self.pattern.setPlainText(rules.pattern)
+        for obj in self.draft.objects[:2]:
+            self.tree.expand(self._rule_row(obj.identity))
 
-    def refresh_context(self, photo_names, objects):
+    def refresh_context(self, photo_names):
+        """Refresh the editor from the shared catalogue and current photo names."""
         self.photo_names = photo_names
-        self.objects = objects if objects is not None else Objects()
-        catalog = {obj.name: {face.name for face in obj.faces} for obj in self.objects.objects}
-        with QSignalBlocker(self.tree):
-            for parent in list(self._object_items()):
-                actual = catalog.get(parent.text(0))
-                for i in reversed(range(parent.childCount())):
-                    face = parent.child(i)
-                    if (face.data(0, Qt.UserRole) == face.text(0) and not face.text(1).strip()
-                            and (actual is None or face.text(0) not in actual)):
-                        parent.takeChild(i)
-                if (parent.data(0, Qt.UserRole) == parent.text(0) and actual is None and not parent.text(1).strip()
-                        and not parent.childCount()):
-                    self.tree.takeTopLevelItem(self.tree.indexOfTopLevelItem(parent))
-            parents = {item.text(0): item for item in self._object_items()}
-            for name, faces in catalog.items():
-                parent = parents.get(name)
-                if parent is None:
-                    parent = self._tree_row(self.tree, name, "", "", None)
-                    parent.setData(0, Qt.UserRole, name)
-                listed = {parent.child(i).text(0) for i in range(parent.childCount())}
-                for face_name in sorted(faces - listed):
-                    row = self._tree_row(parent, face_name, "", "", "{face}")
-                    row.setData(0, Qt.UserRole, face_name)
-        self._selection_changed()
+        self.draft.match_catalogue(self.catalogue.saved_objects)
         self.preview()
 
     def read_names(self):
+        """Read and validate the rules before previewing or applying them."""
         pattern = self.pattern.toPlainText()
         try:
-            if pattern or self.settings.name_rules.pattern or any(
-                    not item.data(0, Qt.UserRole) or item.text(1).strip() for item in self._object_items()):
+            if pattern or self.settings.name_rules.pattern or self.draft.has_authored_rules:
                 pattern_parts(pattern)
-        except ValueError as e:
-            self.pattern_error.setText(str(e))
+        except ValueError as error:
+            self.pattern_error.setText(str(error))
             raise
         self.pattern_error.clear()
-        rules = []
-        for obj in sorted(self._object_items(), key=_created_order):
-            name = obj.text(0).strip()
-            symbols = tuple(dict.fromkeys(s for s in re.split(r"[,\s]+", obj.text(1).strip()) if s))
-            if obj.data(0, Qt.UserRole) and not symbols and not any(
-                    obj.child(j).text(1).strip() for j in range(obj.childCount())):
-                continue
-            faces = tuple(FaceRule(face.text(0).strip(), face.text(1).strip(),
-                                   face.text(2).strip() or "rest")
-                          for face in sorted((obj.child(j) for j in range(obj.childCount())), key=_created_order)
-                          if not face.data(0, Qt.UserRole) or face.text(1).strip())
-            rules.append(ObjectRule(name, symbols, faces))
-        return NameRules(tuple(rules), pattern)
+        return self.draft.read_rules(pattern)
 
-    def preview(self):
-        self.preview_table.setRowCount(0)
+    def _edit_rule(self, key, column, value):
+        if not self.draft.edit_rule(key, column, value):
+            return False
+        self.preview(preferred=key)
+        return True
+
+    def preview(self, *, preferred=None):
+        """Update the result cells and counts while retaining the chosen draft row."""
+        key = self.tree.currentIndex().data(KEY_ROLE) if preferred is None else preferred
         try:
             rules = self.read_names()
-        except ValueError as e:
-            self.name_error.setText("" if self.pattern_error.text() else str(e))
+        except ValueError as error:
+            self.name_error.setText("" if self.pattern_error.text() else str(error))
             self.result_label.clear()
-            return
-        self.name_error.clear()
-        rows = name_rule_marker_rows(rules, self.photo_names, self.objects)
-        self.preview_table.setRowCount(len(rows))
-        counts = Counter()
-        for i, row in enumerate(rows):
-            counts[row.source or row.problem] += 1
-            values = row.name, row.target or "—", "" if row.number is None else row.number, row.source, row.note
-            for j, value in enumerate(values):
-                item = _item(value)
-                if row.problem or row.source == "hand" and row.note:
-                    item.setForeground(QBrush(QColor(CAUTION_COLOUR)))
-                if j == 4:
-                    item.setToolTip(row.note)
-                self.preview_table.setItem(i, j, item)
-        self.result_label.setText(f"{len(rows)} points · {counts['rule']} by rule · {counts['hand']} by hand · "
-                                  f"{counts['not read']} not read · {counts['two faces']} in two faces")
-        totals = Counter(row.target for row in rows)
-        with QSignalBlocker(self.tree):
-            for parent in self._object_items():
-                total = 0
-                for j in range(parent.childCount()):
-                    child = parent.child(j)
-                    count = totals[f"{parent.text(0).strip()} › {child.text(0).strip()}"]
-                    total += count
-                    child.setData(3, Qt.DisplayRole, count)
-                parent.setData(3, Qt.DisplayRole, total)
-        self.tree_sort.apply()
-        self.preview_sort.apply()
-        self._highlight_preview(self.tree.currentItem())
+            rows = ()
+        else:
+            self.name_error.clear()
+            rows = name_rule_marker_rows(rules, self.photo_names, self.catalogue.saved_objects)
+            counts = Counter(row.source or row.problem for row in rows)
+            self.result_label.setText(f"{len(rows)} points · {counts['rule']} by rule · {counts['hand']} by hand · "
+                                      f"{counts['not read']} not read · {counts['two faces']} in two faces")
+        totals = Counter(row.target_face for row in rows)
+        backgrounds = {part: QBrush(QColor(colour)) for part, colour in PART_COLOURS.items()}
+        draft_rows = self.draft.visible_rows(self.catalogue.saved_objects, totals, backgrounds)
+        with self._reflect_choices():
+            self.catalogue.show_rule_rows(draft_rows, self._edit_rule)
+            self.preview_table.records.present_records(_preview_record(row) for row in rows)
+            self.tree.setCurrentIndex(self._rule_row(key))
+        self._update_rule_buttons()
+        self._highlight_points()
 
     def accept(self):
         try:
@@ -431,7 +353,7 @@ class NameRulesDialog(QDialog):
         except ValueError as e:
             self.name_error.setText("" if self.pattern_error.text() else str(e))
             return
-        self.rows_to_apply = tuple(row for row in name_rule_marker_rows(names, self.photo_names, self.objects)
+        self.rows_to_apply = tuple(row for row in name_rule_marker_rows(names, self.photo_names, self.catalogue.saved_objects)
                                    if row.suggestion is not None)
         after = replace(self.settings, name_rules=names)
         if self.apply_rules is not None and not self.apply_rules(self.settings, after):
@@ -440,5 +362,9 @@ class NameRulesDialog(QDialog):
         super().accept()
 
 
-def _created_order(item):
-    return item.data(0, Qt.UserRole + 1)
+def _preview_record(row):
+    values = (row.name, row.target or "—", "" if row.number is None else row.number, row.source, row.note)
+    colour = QColor(CAUTION_COLOUR) if row.problem or row.source == "hand" and row.note else None
+    cells = tuple(RecordCell(value, row.note if column == 4 else "", colour=colour)
+                  for column, value in enumerate(values))
+    return RecordRow(row.name, cells, payload=row.target_face)

@@ -219,8 +219,8 @@ def test_rule_editor_adds_face_to_object(register):
     register.rules_action.trigger()
     dialog = register.name_rules.dialog
     button(dialog, "Add object").click()
-    owner = dialog.tree.currentItem()
-    owner.setText(0, "Rack")
+    owner = QPersistentModelIndex(dialog.tree.currentIndex())
+    dialog.tree.model().setData(dialog.tree.currentIndex(), "Rack")
     dialog.add_face_button.click()
-    assert owner.childCount() == 1
-    assert dialog.tree.currentItem() is owner.child(0)
+    assert dialog.tree.model().rowCount(owner) == 1
+    assert dialog.tree.currentIndex().parent() == owner

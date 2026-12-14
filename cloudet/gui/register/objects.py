@@ -22,7 +22,7 @@ from PySide6.QtWidgets import (
 from cloudet.gui.common.catalogue_selection import CATALOGUE_TYPES
 from cloudet.gui.common.item_selection import ItemSelectionBinding
 from cloudet.gui.common.jobs import JobAccess, JobPurpose, RequestOptions
-from cloudet.gui.common.objects_model import ObjectsProxy, REGISTER_ROW_ROLE
+from cloudet.gui.common.objects_model import CatalogueView, ObjectsProxy, REGISTER_ROW_ROLE
 from cloudet.gui.project_selection import FaceInputKey, FaceKey, PhotoPointKey
 from cloudet.gui.register.objects_ops import proposal_text
 from cloudet.gui.register.objects_rows import PURPLE, registration_rows
@@ -67,7 +67,7 @@ class ObjectsTab:
         lay.setContentsMargins(0, 4, 0, 0)
         self.tree = QTreeView()
         self.model = window.objects_model
-        self.proxy = ObjectsProxy(self.model, self.tree, registration=True)
+        self.proxy = ObjectsProxy(self.model, self.tree, view=CatalogueView.REGISTER)
         self.tree.setModel(self.proxy)
         self.tree.setColumnWidth(0, 158)
         self.tree.setSelectionMode(QAbstractItemView.ExtendedSelection)

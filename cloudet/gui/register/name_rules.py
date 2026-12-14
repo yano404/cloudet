@@ -4,7 +4,6 @@ from functools import partial
 
 from PySide6.QtCore import Qt
 
-from cloudet.data.objects import Objects
 from cloudet.data.settings import load_settings, save_settings_changes
 from cloudet.gui.common.errors import UserError
 from cloudet.gui.register.name_rules_dialog import NameRulesDialog
@@ -30,15 +29,13 @@ class NameRulesEditor:
         if self.dialog is not None:
             self.dialog.reject()
 
-    def _name_rules_context(self):
-        catalogue = self.window.project_state.view.catalogue
-        photo = catalogue.photo
-        return [point.name for point in photo.points] if photo else [], catalogue.objects
+    def _photo_names(self):
+        photo = self.window.project_state.view.catalogue.photo
+        return [point.name for point in photo.points] if photo else []
 
     def refresh(self):
         if self.dialog is not None:
-            names, objects = self._name_rules_context()
-            self.dialog.refresh_context(names, objects)
+            self.dialog.refresh_context(self._photo_names())
 
     def edit(self) -> None:
         self.window.files.require_editable()
@@ -52,9 +49,8 @@ class NameRulesEditor:
             self.dialog.activateWindow()
             return
         before = self.window.project_state.view.settings
-        names, objects = self._name_rules_context()
         dlg = self.dialog = NameRulesDialog(
-            self.window, before, names, objects=objects,
+            self.window, before, self.window.objects_model, self._photo_names(),
             apply_rules=self._rules_applied)
         dlg.setAttribute(Qt.WA_DeleteOnClose)
         dlg.finished.connect(lambda _: setattr(self, "dialog", None))
@@ -64,7 +60,7 @@ class NameRulesEditor:
         return self.window.guard(partial(self._apply_name_rules, before, after))
 
     def _apply_name_rules(self, before, after):
-        names, objects = self._name_rules_context()
+        names = self._photo_names()
         current = load_settings(self.window.project_state.view.root, warn=partial(self.window.status, workspace="register"))
         if before.name_rules != after.name_rules:
             if current.name_rules not in (before.name_rules, after.name_rules):
@@ -73,7 +69,7 @@ class NameRulesEditor:
         state = self.window.project_state
         state.update(settings=current)
         view = state.view
-        root, snapshot = view.root, objects or Objects()
+        root, snapshot = view.root, self.window.objects_model.saved_objects
         rows = name_rule_marker_rows(current.name_rules, names, snapshot)
         apply = partial(apply_marker_rows, root, rows, snapshot, set(names),
                         expected_photo_digest=view.catalogue.photo_digest)

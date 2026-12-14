@@ -7,7 +7,7 @@ from PySide6.QtWidgets import QWidget
 
 from cloudet.data.object_faces import Face, Obj
 from cloudet.data.objects import Objects
-from cloudet.gui.common.objects_model import CatalogueNote, ObjectsModel, ObjectsProxy, RegisteredRow
+from cloudet.gui.common.objects_model import CatalogueNote, CatalogueView, ObjectsModel, ObjectsProxy, RegisteredRow
 from cloudet.gui.measure.browser import MeasureBrowser
 from cloudet.gui.project_selection import FaceKey, ObjectKey, PhotoPointKey
 from cloudet.gui.project_state import ProjectState
@@ -82,7 +82,7 @@ def test_registration_evidence_is_filtered(browser):
     point = RegisteredRow(photo, photo, ("photo", "P1", None), CatalogueNote("P1"))
     panel = RegisteredRow(face, face, ("face", "top"), CatalogueNote(""), children=(point,))
     catalogue.show_registration((RegisteredRow(owner, owner, ("object", "box"), CatalogueNote(""), children=(panel,)),))
-    registration = ObjectsProxy(catalogue, view, registration=True)
+    registration = ObjectsProxy(catalogue, view, view=CatalogueView.REGISTER)
 
     fitted_face = view.catalogue_index(face)
     register_face = registration.mapFromSource(catalogue.registration_index(face))
@@ -100,7 +100,7 @@ def test_registration_sorts_photo_names(browser):
                    for name in ("P1", "P2"))
     panel = RegisteredRow(face, face, ("face", "top"), CatalogueNote(""), children=photos)
     catalogue.show_registration((RegisteredRow(owner, owner, ("object", "box"), CatalogueNote(""), children=(panel,)),))
-    registration = ObjectsProxy(catalogue, view, registration=True)
+    registration = ObjectsProxy(catalogue, view, view=CatalogueView.REGISTER)
 
     registration.sort(0, Qt.DescendingOrder)
     register_face = registration.mapFromSource(catalogue.registration_index(face))
@@ -117,7 +117,7 @@ def test_registration_sorts_scan_counts(browser):
     panels = tuple(RegisteredRow(FaceKey(name), FaceKey(name), ("face", name), CatalogueNote(""),
                                  CatalogueNote(f"{count} scans", sort_value=count)) for name, count in counts)
     catalogue.show_registration((RegisteredRow(owner, owner, ("object", "box"), CatalogueNote(""), children=panels),))
-    registration = ObjectsProxy(catalogue, view, registration=True)
+    registration = ObjectsProxy(catalogue, view, view=CatalogueView.REGISTER)
 
     registration.sort(1, Qt.AscendingOrder)
     register_owner = registration.mapFromSource(catalogue.registration_index(owner))
@@ -134,7 +134,7 @@ def test_repeated_photo_has_two_rows(browser):
     point = RegisteredRow(photo, photo, ("photo", "P1", None), CatalogueNote("P1"))
     panel = RegisteredRow(face, face, ("face", "top"), CatalogueNote(""), children=(point, point))
     catalogue.show_registration((RegisteredRow(owner, owner, ("object", "box"), CatalogueNote(""), children=(panel,)),))
-    registration = ObjectsProxy(catalogue, view, registration=True)
+    registration = ObjectsProxy(catalogue, view, view=CatalogueView.REGISTER)
     register_face = registration.mapFromSource(catalogue.registration_index(face))
     first, second = (registration.index(row, 0, register_face) for row in range(2))
 

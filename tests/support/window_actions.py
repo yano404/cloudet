@@ -30,16 +30,25 @@ def stage_caption(page, stage):
 
 def table_rows(table):
     """Read the text in the table's current row and column order."""
+    model = table.model()
     return [
-        [item.text() if (item := table.item(row, column)) is not None else ""
-         for column in range(table.columnCount())]
-        for row in range(table.rowCount())
+        ["" if (value := model.index(row, column).data()) is None else str(value)
+         for column in range(model.columnCount())]
+        for row in range(model.rowCount())
     ]
 
 
 def headers(table):
     """Read the displayed column labels."""
-    return [table.horizontalHeaderItem(column).text() for column in range(table.columnCount())]
+    model = table.model()
+    return [model.headerData(column, Qt.Horizontal) for column in range(model.columnCount())]
+
+
+def click_column(header, column):
+    """Click a header section as the operator does."""
+    point = header.viewport().rect().center()
+    point.setX(header.sectionViewportPosition(column) + header.sectionSize(column) // 2)
+    QTest.mouseClick(header.viewport(), Qt.LeftButton, pos=point)
 
 
 def tree_command(tree, row, caption):

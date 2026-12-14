@@ -2,6 +2,7 @@
 
 from collections import Counter
 from dataclasses import dataclass, field, replace
+from enum import Enum, auto
 
 from PySide6.QtCore import QAbstractItemModel, QModelIndex, QSortFilterProxyModel, Qt, Signal
 from PySide6.QtGui import QBrush
@@ -19,6 +20,29 @@ REGISTER_ROW_ROLE = Qt.UserRole + 2
 _REGISTER_PRESENTATION = Qt.UserRole + 3
 _MEASURE_ROW = Qt.UserRole + 4
 _REGISTER_SORT = Qt.UserRole + 5
+_RULE_ROW = Qt.UserRole + 6
+_RULE_SORT = Qt.UserRole + 7
+_RULE_ORDER = Qt.UserRole + 8
+
+
+class CatalogueView(Enum):
+    """The evidence or editable rules shown with the saved object tree."""
+
+    MEASURE = auto()
+    REGISTER = auto()
+    RULES = auto()
+
+
+_VIEW_ROLES = {
+    CatalogueView.MEASURE: (_MEASURE_ROW, SORT_ROLE),
+    CatalogueView.REGISTER: (_REGISTER_PRESENTATION, _REGISTER_SORT),
+    CatalogueView.RULES: (_RULE_ROW, _RULE_SORT),
+}
+_VIEW_HEADERS = {
+    CatalogueView.MEASURE: ("object › face", "found"),
+    CatalogueView.REGISTER: ("object › face › sticker › observation", "flag"),
+    CatalogueView.RULES: ("object › face", "{sym}/{face}", "{num} numbers", "markers"),
+}
 
 
 @dataclass(frozen=True)
@@ -55,6 +79,18 @@ class RegisteredRow:
 
 
 @dataclass(frozen=True)
+class RuleRow:
+    """The draft rule fields attached to a saved object or an unsaved proposal."""
+
+    identity: object
+    key: int
+    values: tuple
+    colours: tuple
+    children: tuple["RuleRow", ...] = field(default=(), compare=False)
+    order: int = 0
+
+
+@dataclass(frozen=True)
 class _Entry:
     key: object
     name: str | None
@@ -62,6 +98,7 @@ class _Entry:
     children: tuple = ()
     registration: RegisteredRow | None = None
     selection: object = None
+    rule: RuleRow | None = None
 
 
 @dataclass(frozen=True)
@@ -84,6 +121,10 @@ def _unique_entries(entries):
         return replace(entry, children=children)
 
     return tuple(identify(entry) for entry in entries)
+
+
+def _ordered_rules(rows):
+    return tuple(replace(row, order=index, children=_ordered_rules(row.children)) for index, row in enumerate(rows))
 
 
 @dataclass(eq=False)
@@ -112,6 +153,10 @@ class ObjectsModel(QAbstractItemModel):
         self._registered = ()
         self._register_by_id = {}
         self._register_key = {}
+        self._rule_rows = ()
+        self._rules_by_id = {}
+        self._draft_keys = {}
+        self._edit_rule = None
         state.subscribe(self._records_changed)
         self._records_changed({"project"})
 
@@ -123,13 +168,19 @@ class ObjectsModel(QAbstractItemModel):
         if fields & {"project", "catalogue_objects", "scans"}:
             self._refresh_rows()
 
+    @property
+    def saved_objects(self):
+        """Return the open project's shared object records."""
+        return self._state.view.catalogue.objects or self._empty
+
     def _refresh_rows(self):
         view = self._state.view
-        objects = view.catalogue.objects or self._empty
+        objects = self.saved_objects
         self._scan_order = {scan.id: rank for rank, scan in enumerate(view.scans.scans)}
         identities = tuple(owner.id for owner in objects.objects)
         entries = tuple(self._scope_entry(scope, identities) for scope in objects.scopes(include_empty=True))
-        self._publish_rows(self._join_registration(entries, self._registered))
+        entries = self._with_presentation(entries, self._registered, self._register_by_id, "registration")
+        self._publish_rows(self._with_presentation(entries, self._rule_rows, self._rules_by_id, "rule"))
 
     def show_registration(self, rows):
         """Add registration evidence to the shared object and face rows."""
@@ -145,18 +196,33 @@ class ObjectsModel(QAbstractItemModel):
             pending.extend(reversed(row.children))
         self._refresh_rows()
 
-    def _join_registration(self, entries, registered):
+    def show_rule_rows(self, rows, edit=None):
+        """Publish draft columns while the Name rules editor is open."""
+        self._rule_rows = _ordered_rules(rows)
+        self._edit_rule = edit
+        self._rules_by_id.clear()
+        self._draft_keys.clear()
+        pending = list(self._rule_rows)
+        while pending:
+            row = pending.pop()
+            self._rules_by_id[row.identity] = row
+            self._draft_keys[row.key] = row.identity
+            pending.extend(row.children)
+        self._refresh_rows()
+
+    def _with_presentation(self, entries, rows, by_id, field_name):
         display = []
         for entry in entries:
-            row = self._register_by_id.get(entry.key)
-            children = self._join_registration(entry.children, row.children if row else ())
-            display.append(replace(entry, children=children, registration=row))
-        display.extend(self._register_only(row) for row in registered if not isinstance(row.identity, (ObjectKey, FaceKey)))
+            row = by_id.get(entry.key)
+            children = self._with_presentation(entry.children, row.children if row else (), by_id, field_name)
+            display.append(replace(entry, children=children, **{field_name: row}))
+        display.extend(self._presentation_only(row, field_name) for row in rows
+                       if not isinstance(row.identity, (ObjectKey, FaceKey)))
         return tuple(display)
 
-    def _register_only(self, row):
-        children = tuple(self._register_only(child) for child in row.children)
-        return _Entry(row.identity, None, children=children, registration=row)
+    def _presentation_only(self, row, field_name):
+        children = tuple(self._presentation_only(child, field_name) for child in row.children)
+        return _Entry(row.identity, None, children=children, **{field_name: row})
 
     @property
     def reconciling(self):
@@ -210,11 +276,11 @@ class ObjectsModel(QAbstractItemModel):
                 self.endInsertRows()
             else:
                 self._move_to(row, parent, offset)
-                shown = (entry.name, entry.colour, entry.registration)
-                before = (row.entry.name, row.entry.colour, row.entry.registration)
+                shown = (entry.name, entry.colour, entry.registration, entry.rule)
+                before = (row.entry.name, row.entry.colour, row.entry.registration, row.entry.rule)
                 row.entry = entry
                 if shown != before:
-                    self.dataChanged.emit(self._row_index(row), self._row_index(row, 1))
+                    self.dataChanged.emit(self._row_index(row), self._row_index(row, self.columnCount() - 1))
             self._reconcile(row, entry.children)
 
     def _move_to(self, row, parent, offset):
@@ -260,6 +326,10 @@ class ObjectsModel(QAbstractItemModel):
         """Locate the first registration row for a selected project record."""
         return self.source_index(self._register_key.get(key))
 
+    def draft_index(self, key):
+        """Locate the record carrying an editor row."""
+        return self.source_index(self._draft_keys.get(key))
+
     def colour_icon(self, colour):
         """Reuse the same decoration for rows showing the same scan colour."""
         if colour not in self._icons:
@@ -283,8 +353,8 @@ class ObjectsModel(QAbstractItemModel):
         return len(row.children)
 
     def columnCount(self, parent=QModelIndex()):
-        """Provide the item name and its current measurement note."""
-        return 2
+        """Provide columns for the widest catalogue presentation."""
+        return len(_VIEW_HEADERS[CatalogueView.RULES])
 
     def index(self, row, column, parent=QModelIndex()):
         """Create the requested item index with a stable row identity."""
@@ -309,6 +379,12 @@ class ObjectsModel(QAbstractItemModel):
             return None
         row = index.internalPointer()
         entry = row.entry
+        if role == _RULE_ROW:
+            return entry.rule
+        if role == _RULE_SORT and entry.rule is not None:
+            return entry.rule.values[index.column()]
+        if role == _RULE_ORDER and entry.rule is not None:
+            return entry.rule.order
         if role == _REGISTER_PRESENTATION:
             return entry.registration
         if role == _MEASURE_ROW:
@@ -320,39 +396,61 @@ class ObjectsModel(QAbstractItemModel):
         if role == KEY_ROLE:
             if entry.name is not None:
                 return entry.key if entry.selection is None else entry.selection
-            return entry.registration.selection
+            return entry.registration.selection if entry.registration is not None else None
         if index.column() == 0:
             if role == Qt.DecorationRole and entry.colour is not None:
                 return self.colour_icon(entry.colour)
             return entry.name if role in (Qt.DisplayRole, Qt.ToolTipRole, SORT_ROLE) else None
         return row.note.for_role(role)
 
+    def setData(self, index, value, role=Qt.EditRole):
+        """Apply edited rule text to the active draft."""
+        if not index.isValid() or role != Qt.EditRole or self._edit_rule is None:
+            return False
+        rule = index.internalPointer().entry.rule
+        return rule is not None and self._edit_rule(rule.key, index.column(), value)
+
 
 class ObjectsProxy(QSortFilterProxyModel):
     """Show the evidence appropriate to one view of the same object catalogue."""
 
-    def __init__(self, objects, parent, *, registration=False):
+    def __init__(self, objects, parent, *, view=CatalogueView.MEASURE):
         super().__init__(parent)
-        self._registration = registration
+        self._view = view
+        self._row_role, sort_role = _VIEW_ROLES[view]
         self.setSourceModel(objects)
-        self.setSortRole(_REGISTER_SORT if registration else SORT_ROLE)
+        self.setSortRole(sort_role)
 
     def filterAcceptsRow(self, row, parent):
         """Show only rows with evidence available in the selected view."""
         source = self.sourceModel().index(row, 0, parent)
-        return bool(source.data(_REGISTER_PRESENTATION if self._registration else _MEASURE_ROW))
+        return bool(source.data(self._row_role))
+
+    def filterAcceptsColumn(self, column, _parent):
+        """Show the columns belonging to this catalogue view."""
+        return column < len(_VIEW_HEADERS[self._view])
+
+    def sort(self, column, order=Qt.AscendingOrder):
+        """Keep the draft order until the user requests a sorted column."""
+        if self._view is CatalogueView.RULES:
+            self.setSortRole(_RULE_ORDER if column < 0 else _RULE_SORT)
+            column = max(0, column)
+        super().sort(column, order)
 
     def headerData(self, section, orientation, role=Qt.DisplayRole):
-        """Name the extra column shown by the registration view."""
-        if self._registration and orientation == Qt.Horizontal and role == Qt.DisplayRole and 0 <= section < 2:
-            return ("object › face › sticker › observation", "flag")[section]
+        """Name the columns shown by this presentation."""
+        headers = _VIEW_HEADERS[self._view]
+        if orientation == Qt.Horizontal and role == Qt.DisplayRole and 0 <= section < len(headers):
+            return headers[section]
         return super().headerData(section, orientation, role)
 
     def data(self, index, role=Qt.DisplayRole):
         """Show the name and details appropriate to the registration view."""
-        if not self._registration or not index.isValid():
+        if self._view is CatalogueView.MEASURE or not index.isValid():
             return super().data(index, role)
         source = self.mapToSource(index)
+        if self._view is CatalogueView.RULES:
+            return self._draft_value(source, role)
         row = source.data(_REGISTER_PRESENTATION)
         if row is None:
             return None
@@ -368,9 +466,23 @@ class ObjectsProxy(QSortFilterProxyModel):
         cell = row.name if index.column() == 0 else row.detail
         return cell.for_role(role)
 
+    @staticmethod
+    def _draft_value(index, role):
+        row = index.data(_RULE_ROW)
+        if row is None:
+            return None
+        column = index.column()
+        if role == KEY_ROLE:
+            return row.key
+        if role == Qt.BackgroundRole and row.colours[column] is not None:
+            return row.colours[column]
+        return row.values[column] if role in (Qt.DisplayRole, Qt.EditRole, SORT_ROLE) else None
+
     def flags(self, index):
         """Allow the registration headings without a record to stay unselectable."""
         valid = super().flags(index)
-        if self._registration and index.data(KEY_ROLE) is None:
+        if self._view is CatalogueView.REGISTER and index.data(KEY_ROLE) is None:
             return valid & ~Qt.ItemIsSelectable
+        if self._view is CatalogueView.RULES and index.isValid() and index.column() < 3:
+            return valid | Qt.ItemIsEditable
         return valid

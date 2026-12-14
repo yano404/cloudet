@@ -43,6 +43,7 @@ class NameRuleRow:
     note: str = ""
     suggestion: NameMatch | None = None
     problem: str = ""
+    target_face: tuple[str, str] | None = None
 
 
 def name_rule_marker_rows(rules, names, objects):
@@ -66,10 +67,11 @@ def name_rule_marker_rows(rules, names, objects):
             if suggestion and (suggestion.object_name, suggestion.face_name) != (object_name, label):
                 note = f"The rule reads {suggestion.object_name} › {suggestion.face_name}; kept as assigned."
             name_number = match.marker if match else None
-            rows.append(NameRuleRow(name, f"{object_name} › {label}", name_number, source, note))
+            rows.append(NameRuleRow(name, f"{object_name} › {label}", name_number, source, note,
+                                    target_face=(object_name, label)))
         elif suggestion:
             rows.append(NameRuleRow(name, f"{match.object_name} › {match.face_name}", match.marker,
-                                  "rule", match.note, suggestion))
+                                  "rule", match.note, suggestion, target_face=(match.object_name, match.face_name)))
         elif match:
             rows.append(NameRuleRow(name, match.object_name, match.marker, note="The pattern reads an object only."))
         else:
