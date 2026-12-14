@@ -7,6 +7,7 @@ import numpy as np
 
 from cloudet.data.operations.catalogue_changes import apply_catalogue_changes, catalogue_changes, catalogue_face_rows
 from cloudet.data.operations.catalogue_operations import is_catalogue_command, replay_catalogue_command
+from cloudet.data.operations.catalogue_photos import APPLY_NAME_RULES
 from cloudet.data.operations.catalogue_retarget import CatalogueTarget, rebase_catalogue_target
 from cloudet.data.object_faces import Source
 from cloudet.data.object_face_records import face_from_record, face_to_record, source_from_record
@@ -115,6 +116,8 @@ def catalogue_operands(operation, objects):
             return _photo_use_operand(operation, objects)
         except KeyError:
             return ()
+    if operation.kind == APPLY_NAME_RULES:
+        return ()
     if is_catalogue_command(operation):
         return _command_operands(operation, objects)
     faces = _face_choices(objects)

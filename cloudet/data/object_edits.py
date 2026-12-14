@@ -1,11 +1,10 @@
 """Write hand and name-rule assignments in the project catalogue."""
 
 from copy import deepcopy
-from dataclasses import asdict
 
 from cloudet.data.files import project_writer
 from cloudet.data.object_faces import Face
-from cloudet.data.operations.catalogue_operations import CatalogueAction
+from cloudet.data.operations.catalogue_rule_assignments import record_rule_assignments
 from cloudet.data.object_storage import require_saved_object_version, save_objects
 from cloudet.data.photo_edits import photogrammetry_digest
 from cloudet.data.photogrammetry import load_photogrammetry
@@ -28,45 +27,10 @@ def apply_marker_rows(root, rows, objects, point_names, *, expected_photo_digest
         if photogrammetry_digest(root) != expected_photo_digest:
             raise ValueError("The photogrammetry points changed. Open the project again before assigning them.")
         updated = deepcopy(objects)
-        count = _assign_named_points(updated, rows, point_names, at=at)
-        if count:
-            rules = load_settings(root).name_rules
-            action = CatalogueAction("apply_name_rules", {"name_rules": asdict(rules)})
+        action = record_rule_assignments(updated, rows, point_names, load_settings(root).name_rules, at=at)
+        if action is not None:
             save_objects(root, updated, action=action)
-        return updated, count
-
-
-def _assign_named_points(objects, rows, known, *, at=None):
-    filled = {name for _, face in objects.faces() for name in face.photo}
-    by_object = {o.name: o for o in objects.objects}
-    by_face = {}
-    for obj, face in objects.faces():
-        if obj:
-            by_face[obj.id, face.name] = face
-    count = 0
-    for row in rows:
-        target = row.suggestion
-        if not target or row.name not in known or row.name in filled:
-            continue
-        obj = by_object.get(target.object_name)
-        if obj is None:
-            obj = objects.add_object(target.object_name, oid=objects.allocate_object_id(),
-                                     symbol=target.symbol, at=at)
-            by_object[obj.name] = obj
-        face = by_face.get((obj.id, target.face_name))
-        if face is None:
-            face = objects.add_face(Face(objects.allocate_face_id(), target.face_name, target.direction,
-                                         made={"by": "photo-names", "at": at or edit_timestamp()}), obj.id)
-            by_face[obj.id, target.face_name] = face
-        face.photo = tuple(sorted((*face.photo, row.name), key=lambda name: (len(name), name)))
-        filled.add(row.name)
-        objects.edits.append(edit_entry("assign photogrammetry by name rule", row.name, None, face.id, at))
-        objects.photo_assignment_methods[row.name] = "rule"
-        proposal = objects.proposal(face.id)
-        if proposal is not None:
-            proposal["status"] = "stale (a point moved)"
-        count += 1
-    return count
+        return updated, 0 if action is None else len(action.values["assignments"])
 
 
 def photo_owners(objects, names):

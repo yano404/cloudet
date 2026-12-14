@@ -6,7 +6,8 @@ from pathlib import PurePosixPath
 
 from cloudet.data.operations.catalogue_changes import apply_catalogue_changes, catalogue_changes
 from cloudet.data.operations.catalogue_marks import MARK_COMMANDS, apply_mark_command
-from cloudet.data.operations.catalogue_photos import MOVE_PHOTO, apply_photo_move
+from cloudet.data.operations.catalogue_photos import APPLY_NAME_RULES, MOVE_PHOTO, apply_photo_move
+from cloudet.data.operations.catalogue_rule_assignments import apply_rule_assignments
 from cloudet.data.files import json_digest
 from cloudet.data.object_face_records import face_source_records, split_face_records, stored_object_faces
 from cloudet.data.object_faces import Face
@@ -56,8 +57,8 @@ def has_catalogue_command(name):
 def is_catalogue_command(operation):
     """Recognize an action that is applied by the catalogue model."""
     kind = operation.kind
-    return "faces" not in operation.values and (kind in _COMMANDS or kind in _CREATIONS or kind in MARK_COMMANDS
-                                                or kind == MOVE_PHOTO)
+    return "faces" not in operation.values and (kind in _COMMANDS or kind in _CREATIONS
+                                                or kind in (*MARK_COMMANDS, MOVE_PHOTO, APPLY_NAME_RULES))
 
 
 def record_catalogue_command(objects, name, identity, value, *, workspace=None, at=None):
@@ -120,6 +121,9 @@ def _create_catalogue_entity(objects, operation):
 
 
 def _apply_catalogue_command(objects, operation):
+    if operation.kind == APPLY_NAME_RULES:
+        apply_rule_assignments(objects, operation.values)
+        return
     if operation.kind in _CREATIONS:
         _create_catalogue_entity(objects, operation)
         return

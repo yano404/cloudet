@@ -7,6 +7,7 @@ from cloudet.data.operations.operation_updates import record_operation
 
 
 MOVE_PHOTO = "catalogue.move_photo"
+APPLY_NAME_RULES = "catalogue.apply_name_rules"
 _EDIT_METHODS = {"move photogrammetry point": "hand", "assign photogrammetry by name rule": "rule"}
 
 
@@ -48,6 +49,8 @@ def photo_assignment_methods(history, outcomes):
             continue
         if operation.kind == MOVE_PHOTO and "previous_faces" in operation.values:
             methods.update(dict.fromkeys(operation.values["previous_faces"], "hand"))
+        elif operation.kind == APPLY_NAME_RULES and "assignments" in operation.values:
+            methods.update(dict.fromkeys(operation.values["assignments"], "rule"))
         else:
             methods.update(methods_from_photo_edits(_recorded_photo_edits(operation)))
     return methods

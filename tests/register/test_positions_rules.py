@@ -199,6 +199,16 @@ def test_recorded_move_keeps_hand_origin(marker_project):
     assert name_rule_marker_rows(rules, [name], load_objects(project))[0].source == "hand"
 
 
+def test_reads_rule_origin_on_hand_face(marker_project, marker_preview):
+    project, rules, names, _ = marker_project
+    rows, _ = marker_preview
+    apply_saved_rows(project, rows)
+
+    saved = load_objects(project)
+
+    assert name_rule_marker_rows(rules, names, saved)[2].source == "rule"
+
+
 @pytest.fixture
 def changed_rules(tmp_path):
     edit_objects(tmp_path, "new object", "rail", "Rail")
