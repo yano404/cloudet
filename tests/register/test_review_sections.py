@@ -23,7 +23,7 @@ def moved_review_section(overlap_window, qtbot):
     window.register_panes.select_overlap(("a", "b"))
     qtbot.waitUntil(lambda: window.register_panes.card_table.model().rowCount() > 0 and not window.job_queue.active, timeout=120_000)
     window.register_panes.card_table.selectRow(0)
-    qtbot.waitUntil(lambda: window.register_panes.face_review.current and not window.job_queue.active, timeout=120_000)
+    qtbot.waitUntil(lambda: window.register_panes.face_review.matches_selection and not window.job_queue.active, timeout=120_000)
     review = window.register_panes.face_review.review
     legend = review.plots.legend_list.item(0)
     maps = [item for item in review.plots.proj_plot.items() if isinstance(item, ImageItem)]
@@ -94,7 +94,7 @@ def test_new_unreviewable_face_wins(overlap_window, monkeypatch, qtbot):
     finally:
         release.set()
     qtbot.waitUntil(lambda: not window.job_queue.active, timeout=120_000)
-    assert not window.register_panes.face_review.current
+    assert not window.register_panes.face_review.matches_selection
     assert not window.placed_view.overlay_lines
 
 
@@ -166,7 +166,7 @@ def _open_review_face(window, qtbot):
     window.register_panes.select_overlap(("a", "b"))
     qtbot.waitUntil(lambda: window.register_panes.card_table.model().rowCount() > 0 and not window.job_queue.active, timeout=120_000)
     window.register_panes.card_table.selectRow(0)
-    qtbot.waitUntil(lambda: window.register_panes.face_review.current and not window.job_queue.active, timeout=120_000)
+    qtbot.waitUntil(lambda: window.register_panes.face_review.matches_selection and not window.job_queue.active, timeout=120_000)
 
 
 def test_open_prepares_missing_blocks(overlap_window, tmp_path, qtbot):
@@ -397,7 +397,7 @@ def test_return_shows_waiting_review(review_ready_while_in_mark, qtbot):
     window = review_ready_while_in_mark
     window.set_workspace("register")
 
-    qtbot.waitUntil(lambda: window.register_panes.face_review.current, timeout=120_000)
+    qtbot.waitUntil(lambda: window.register_panes.face_review.matches_selection, timeout=120_000)
     assert window.register_panes.face_review.review.face is not None
 
 
