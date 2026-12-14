@@ -10,15 +10,19 @@ OOM a 60 M-point survey on save or load.
 
 from __future__ import annotations
 
+from functools import partial
 from pathlib import Path
+import re
+from uuid import uuid4
 
 import numpy as np
 
 from cloudet.data.cache_paths import cache_dir
 from cloudet.core.neighbors import VoxelHashGrid
 from cloudet.data.cloud_identity import cloud_identity, legacy_record_matches
-from cloudet.data.files import write_npy_atomic
+from cloudet.data.files import FileLock, write_npy_atomic
 from cloudet.data.formats import load_cache, store_cache
+from cloudet.data.osfiles import glob_files
 
 __all__ = [
     "CACHE_VERSION",
@@ -32,6 +36,9 @@ __all__ = [
 ]
 
 CACHE_VERSION = 3
+_GRID_FIELDS = ("origin", "dims", "cell_keys", "cell_starts", "order")
+_DISPLAY_FIELDS = ("xyz",)
+_GENERATION = re.compile(r"[0-9a-f]{32}")
 
 
 def grid_cache_path(project_dir: str | Path, cell_size: float) -> Path:
@@ -124,6 +131,65 @@ def _read_meta(directory: Path) -> dict | None:
     return load_cache(meta_path, _kind(directory), CACHE_VERSION)
 
 
+def _array_files(directory, fields, generation=None):
+    """Locate the complete array set named by one cache header."""
+    if generation is not None and (not isinstance(generation, str) or not _GENERATION.fullmatch(generation)):
+        raise ValueError("Invalid cache generation")
+    suffix = ".npy" if generation is None else f".{generation}.npy"
+    return {field: directory / f"{field}{suffix}" for field in fields}
+
+
+def _load_cached_arrays(directory, source, fields, fingerprint, *, mmap_mode=None):
+    saved = _read_meta(directory)
+    if saved is None:
+        return None
+    files = _array_files(directory, fields, saved.pop("generation", None))
+    if not _fingerprint_matches(saved, fingerprint(), source):
+        return None
+    return {field: np.load(path, mmap_mode=mmap_mode, allow_pickle=False) for field, path in files.items()}
+
+
+def _discard_old_arrays(directory, fields, current):
+    """Remove older files made by this cache, leaving unrelated files alone."""
+    for path in glob_files(directory, "*.npy"):
+        field, *generation = path.stem.split(".")
+        if path not in current and field in fields and (not generation or
+                len(generation) == 1 and _GENERATION.fullmatch(generation[0])):
+            try:
+                path.unlink()
+            except OSError:
+                pass
+
+
+def _save_cached_arrays(directory, fingerprint, arrays, should_stop):
+    if should_stop is not None and should_stop():
+        return None
+    directory.mkdir(parents=True, exist_ok=True)
+    lock = FileLock(directory / ".publish.lock")
+    if not lock.acquire(wait=False):
+        return None
+    generation = uuid4().hex
+    files = _array_files(directory, arrays, generation)
+    try:
+        for field, path in files.items():
+            write_npy_atomic(path, arrays[field])
+            if should_stop is not None and should_stop():
+                raise InterruptedError("Cache publication was stopped")
+        _atomic_write_json(directory / "meta.json", {**fingerprint, "generation": generation})
+    except (OSError, ValueError, TypeError, KeyError):
+        for path in files.values():
+            try:
+                path.unlink(missing_ok=True)
+            except OSError:
+                pass
+        raise
+    else:
+        _discard_old_arrays(directory, arrays, set(files.values()))
+        return directory
+    finally:
+        lock.release()
+
+
 def _display_fingerprint(
     source_path: str | Path,
     n_points: int,
@@ -155,12 +221,29 @@ def voxel_grid_cache_fresh(
     n_points: int,
     cell_size: float,
 ) -> bool:
-    """Whether a cached grid matches the source (fingerprint only; the arrays are not read)."""
+    """Whether the grid matches the source and its mapped arrays are usable."""
     try:
-        got = _read_meta(grid_cache_path(project_dir, cell_size))
-        return got is not None and _fingerprint_matches(got, source_fingerprint(source_path, n_points, cell_size, memo_dir=_memo_dir(project_dir)), source_path)
+        return _load_grid_arrays(project_dir, source_path, n_points, cell_size) is not None
     except (OSError, ValueError, TypeError, KeyError):
         return False
+
+
+def _load_grid_arrays(project_dir, source_path, n_points, cell_size, should_stop=None):
+    fingerprint = partial(source_fingerprint, source_path, n_points, cell_size, memo_dir=_memo_dir(project_dir),
+                          should_stop=should_stop)
+    arrays = _load_cached_arrays(grid_cache_path(project_dir, cell_size), source_path, _GRID_FIELDS,
+                                 fingerprint, mmap_mode="r")
+    if arrays is None:
+        return None
+    origin, dims, keys, starts, order = (arrays[field] for field in _GRID_FIELDS)
+    if (origin.shape != (3,) or not np.isfinite(origin).all() or dims.shape != (3,) or np.any(dims < 1)
+            or dims.dtype.kind not in "iu" or keys.ndim != 1 or starts.shape != keys.shape
+            or keys.dtype.kind not in "iu" or starts.dtype.kind not in "iu"
+            or order.shape != (n_points,) or order.dtype.kind not in "iu"
+            or (starts.size and not (starts[0] == 0 and 0 <= starts[-1] < n_points))
+            or bool(starts.size) != bool(n_points)):
+        return None
+    return arrays
 
 
 def load_voxel_grid(
@@ -173,29 +256,9 @@ def load_voxel_grid(
 ) -> VoxelHashGrid | None:
     """Return a cached grid if the fingerprint matches; otherwise ``None``."""
     try:
-        directory = grid_cache_path(project_dir, cell_size)
-        got = _read_meta(directory)
-        if got is None:
-            return None
-        want = source_fingerprint(source_path, len(points), cell_size, memo_dir=_memo_dir(project_dir),
-                                  should_stop=should_stop)
-        if not _fingerprint_matches(got, want, source_path):
-            return None
-        origin = np.load(directory / "origin.npy")
-        dims = np.load(directory / "dims.npy")
-        cell_keys = np.load(directory / "cell_keys.npy", mmap_mode="r")
-        cell_starts = np.load(directory / "cell_starts.npy", mmap_mode="r")
-        order = np.load(directory / "order.npy", mmap_mode="r")
-        return VoxelHashGrid.from_arrays(
-            points,
-            cell_size=float(got["cell_size"]),
-            origin=origin,
-            dims=dims,
-            cell_keys=cell_keys,
-            cell_starts=cell_starts,
-            order=order,
-            validate_range=False,
-        )
+        arrays = _load_grid_arrays(project_dir, source_path, len(points), cell_size, should_stop)
+        return None if arrays is None else VoxelHashGrid.from_arrays(
+            points, cell_size=cell_size, validate_range=False, **arrays)
     except InterruptedError:
         if should_stop is not None and should_stop():
             raise
@@ -216,12 +279,8 @@ def save_voxel_grid(
         fp = source_fingerprint(source_path, len(grid.points), grid.cell_size, memo_dir=_memo_dir(project_dir),
                                 write_memo=True, should_stop=should_stop)
         directory = grid_cache_path(project_dir, grid.cell_size)
-        directory.mkdir(parents=True, exist_ok=True)
         arrays = grid.index_arrays()
-        for field in ("origin", "dims", "cell_keys", "cell_starts", "order"):
-            write_npy_atomic(directory / f"{field}.npy", arrays[field])
-        _atomic_write_json(directory / "meta.json", fp)
-        return directory
+        return _save_cached_arrays(directory, fp, {field: arrays[field] for field in _GRID_FIELDS}, should_stop)
     except (OSError, ValueError, TypeError, KeyError):
         return None
 
@@ -246,17 +305,13 @@ def load_display_xyz(
             backend=backend,
             seed=seed,
         )
-        got = _read_meta(directory)
-        if got is None:
+        fingerprint = partial(_display_fingerprint, source_path, n_points, voxel_size=voxel_size,
+                              max_points=max_points, backend=backend, seed=seed, memo_dir=_memo_dir(project_dir),
+                              should_stop=should_stop)
+        arrays = _load_cached_arrays(directory, source_path, _DISPLAY_FIELDS, fingerprint)
+        if arrays is None:
             return None
-        want = _display_fingerprint(
-            source_path, n_points, voxel_size=voxel_size, max_points=max_points, backend=backend, seed=seed,
-            memo_dir=_memo_dir(project_dir), should_stop=should_stop,
-        )
-        if not _fingerprint_matches(got, want, source_path):
-            return None
-        xyz = np.load(directory / "xyz.npy")
-        xyz = np.asarray(xyz, dtype=np.float64)
+        xyz = np.asarray(arrays["xyz"], dtype=np.float64)
         if xyz.ndim != 2 or xyz.shape[1] != 3:
             return None
         return xyz
@@ -303,10 +358,7 @@ def save_display_xyz(
             backend=backend,
             seed=seed,
         )
-        directory.mkdir(parents=True, exist_ok=True)
-        write_npy_atomic(directory / "xyz.npy", xyz)
-        _atomic_write_json(directory / "meta.json", fp)
-        return directory
+        return _save_cached_arrays(directory, fp, {"xyz": xyz}, should_stop)
     except (OSError, ValueError, TypeError, KeyError):
         return None
 

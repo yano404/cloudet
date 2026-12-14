@@ -7,6 +7,11 @@ import numpy as np
 import pytest
 
 from cloudet.core.plyio import write_ply_xyz
+from cloudet.data.files import track_publications
+from cloudet.data.layout import scan_dir
+from cloudet.data.scan_projects import build_scan_caches
+from cloudet.data.scans import Scan
+from cloudet.data.settings import load_settings
 from cloudet.data.spatial_cache import (
     display_cache_path,
     grid_cache_path,
@@ -15,6 +20,7 @@ from cloudet.data.spatial_cache import (
     save_display_xyz,
     save_voxel_grid,
     source_fingerprint,
+    voxel_grid_cache_fresh,
 )
 from cloudet.core.neighbors import VoxelHashGrid, display_xyz
 from tests.support.project_records import read_project_json
@@ -99,8 +105,6 @@ def relocated_cloud(tmp_path):
 
 
 def test_relocated_cloud_keeps_grid_cache(relocated_cloud):
-    from cloudet.data.spatial_cache import voxel_grid_cache_fresh
-
     project, cloud, points, _ = relocated_cloud
     assert voxel_grid_cache_fresh(project, cloud, len(points), 8.0)
     assert load_voxel_grid(project, points, cloud, 8.0) is not None
@@ -127,6 +131,9 @@ def test_absolute_cache_matches_in_place(tmp_path):
     meta = grid_cache_path(project, 8.0) / "meta.json"
     doc = read_project_json(meta)
     doc.pop("content_sha1")
+    token = doc.pop("generation")
+    for attachment in meta.parent.glob(f"*.{token}.npy"):
+        attachment.rename(attachment.with_name(attachment.name.replace(f".{token}", "")))
     st = ply.stat()
     doc |= {"source_path": str(ply.resolve()), "mtime_ns": st.st_mtime_ns}  # how it used to be written
     meta.write_text(json.dumps(doc))
@@ -151,6 +158,38 @@ def test_missing_cache_returns_none(tmp_path):
     pts = rng.uniform(-5, 5, size=(100, 3))
     ply = _write_cloud(tmp_path, pts)
     assert load_voxel_grid(tmp_path / "proj", pts, ply, 10.0) is None
+
+
+def test_preparation_rebuilds_missing_array(relocated_cloud):
+    project, cloud, points, _ = relocated_cloud
+    scan = Scan("sample", str(cloud))
+    cell = VoxelHashGrid.cell_size_for_radius(load_settings(project).detection.local_radius_mm)
+    directory = scan_dir(project, scan.id)
+    build_scan_caches(project, scan)
+    order, = grid_cache_path(directory, cell).glob("order.*.npy")
+    order.unlink()
+
+    assert not voxel_grid_cache_fresh(directory, cloud, len(points), cell)
+    assert load_voxel_grid(directory, points, cloud, cell) is None
+    assert build_scan_caches(project, scan)["grid"] == "built"
+    assert load_voxel_grid(directory, points, cloud, cell) is not None
+
+
+def test_interrupted_save_keeps_loaded_grid(relocated_cloud):
+    project, cloud, points, _ = relocated_cloud
+    grid = VoxelHashGrid(points, cell_size=8.0)
+    directory = grid_cache_path(project, grid.cell_size)
+    previous = {path: path.read_bytes() for path in directory.iterdir()}
+
+    def interrupt(_source, target):
+        if target.name.startswith("order."):
+            raise OSError("interrupted before writing the grid")
+
+    with track_publications(interrupt):
+        assert save_voxel_grid(project, grid, cloud) is None
+
+    assert {path: path.read_bytes() for path in directory.iterdir()} == previous
+    assert load_voxel_grid(project, points, cloud, grid.cell_size) is not None
 
 
 def test_source_fingerprint_tracks_file(tmp_path):
