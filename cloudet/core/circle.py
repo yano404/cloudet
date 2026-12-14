@@ -51,7 +51,6 @@ from cloudet.core.circle_features import (
 from cloudet.core.circle_refinement import (
     Circle,
     CircleFitResult,
-    _sample_indices,
     fit_circle_2d_lsq,
     marker_circle_stats,
     plane_uv_basis,

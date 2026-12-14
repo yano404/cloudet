@@ -24,10 +24,10 @@ __all__ = [
 
 from cloudet.core.plane_pick_candidates import (
     PickParams,
-    _connected_indices,
-    _fit_local_plane,
-    _sample_indices,
-    _select_candidates,
+    connected_pick_indices,
+    fit_pick_seed_plane,
+    sample_pick_indices,
+    select_plane_pick_candidates,
 )
 
 _EXPAND_MAX_CELLS = 160
@@ -49,7 +49,7 @@ def _fit_plane_on_indices(
     if n <= cap:
         return fit_plane_lsq(points[idx], compute_backend=compute_backend)
     rng = np.random.default_rng(params.seed)
-    sub = _sample_indices(n, cap, rng)
+    sub = sample_pick_indices(n, cap, rng)
     return fit_plane_lsq(points[idx[sub]], compute_backend=compute_backend)
 
 
@@ -66,7 +66,7 @@ def _refine_subset(
 
     rng = np.random.default_rng(params.seed)
     pool = min(n, max(cap * 4, cap))
-    cand = _sample_indices(n, pool, rng)
+    cand = sample_pick_indices(n, pool, rng)
     clicked = np.asarray(clicked, dtype=np.float64)
     d = np.linalg.norm(points[cand] - clicked, axis=1)
     order = np.argsort(d)
@@ -75,7 +75,7 @@ def _refine_subset(
     far = cand[order[n_near:]]
     n_far = cap - len(near)
     if len(far) > n_far:
-        far = far[_sample_indices(len(far), n_far, rng)]
+        far = far[sample_pick_indices(len(far), n_far, rng)]
     return points[np.concatenate([near, far])]
 
 
@@ -105,7 +105,7 @@ def _progressive_refine_plane(
         max_R = R
 
     def candidates(radius):
-        return _select_candidates(
+        return select_plane_pick_candidates(
             work, plane, clicked, _expand_params(params, radius),
             inplane_radius_mm=radius, connect=False, compute_backend=compute_backend,
         )
@@ -227,7 +227,7 @@ def _accumulate_with_refit(
 
     if params.connect and len(idx):
         t3 = time.perf_counter()
-        idx = _connected_indices(
+        idx = connected_pick_indices(
             points,
             idx,
             plane,
@@ -258,7 +258,7 @@ def _accumulation_candidates(points, clicked, plane, params, compute_backend, de
         return pool, pool.first, pool.select
 
     def select(candidate):
-        return _select_candidates(
+        return select_plane_pick_candidates(
             points, candidate, clicked, params, inplane_radius_mm=cap, connect=False,
             compute_backend=compute_backend, device_points=device_points,
         )
@@ -306,7 +306,7 @@ def pick_plane_region(
     device_points = DevicePoints.create(points, compute_backend)
 
     t0 = time.perf_counter()
-    plane = _fit_local_plane(
+    plane = fit_pick_seed_plane(
         points[neighbor_idx], params, compute_backend=compute_backend
     )
     local_s = time.perf_counter() - t0

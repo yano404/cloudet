@@ -15,7 +15,7 @@ ALLOWED = {
     "data": {"core", "data"},
     "surfaces": {"core", "data", "surfaces"},
     "mark": {"core", "data", "surfaces", "mark"},
-    "register": {"core", "data", "surfaces", "mark", "register"},
+    "register": {"core", "data", "surfaces", "register"},
     "measure": {"core", "data", "surfaces", "measure"},
     "migrate": {"core", "data", "migrate"},
     "gui": {"core", "data", "mark", "register", "measure", "migrate", "surfaces", "gui"},

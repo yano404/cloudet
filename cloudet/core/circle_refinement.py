@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 import numpy as np
 from cloudet.core.circle_geometry import circle_from_three_points
+from cloudet.core.plane_geometry import project_plane_coordinates
 from cloudet.core.plane import PlaneFitOptions, Plane, fit_plane_lsq, mad_sigma, residual_stats, robust_fit_plane
 
 
@@ -25,11 +26,6 @@ def plane_uv_basis(normal: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     u = u / np.linalg.norm(u)
     v = np.cross(n, u)
     return u, v
-
-
-def _to_uv(points: np.ndarray, origin: np.ndarray, u: np.ndarray, v: np.ndarray) -> np.ndarray:
-    w = np.asarray(points, dtype=np.float64) - np.asarray(origin, dtype=np.float64)
-    return np.column_stack([w @ u, w @ v])
 
 
 def fit_circle_2d_lsq(
@@ -119,7 +115,7 @@ class Circle:
         """In-plane radial residual (ignores out-of-plane for the signed value)."""
         pts = np.asarray(points, dtype=np.float64)
         u, v = plane_uv_basis(self.normal)
-        xy = _to_uv(pts, self.center, u, v)
+        xy = project_plane_coordinates(pts, self.center, u, v)
         return np.linalg.norm(xy, axis=1) - self.radius_mm
 
     def distances(self, points: np.ndarray) -> np.ndarray:
@@ -183,7 +179,7 @@ def marker_circle_stats(
     pts = np.asarray(points, dtype=np.float64)
     mask = np.asarray(inlier_mask, dtype=bool)
     u, v = plane_uv_basis(circle.normal)
-    xy = _to_uv(pts, circle.center, u, v)
+    xy = project_plane_coordinates(pts, circle.center, u, v)
     rim = xy[mask]
     centers = []
     if len(rim) >= 3:
@@ -228,7 +224,7 @@ def sticker_height(
     h = (hp - circle.center) @ circle.normal
     near = np.abs(h) <= slab_mm
     hp, h = hp[near], h[near]
-    r = np.linalg.norm(_to_uv(hp, circle.center, u, v), axis=1)
+    r = np.linalg.norm(project_plane_coordinates(hp, circle.center, u, v), axis=1)
     inside = h[r < inside_frac * R]
     outside = h[(r > ring[0] * R) & (r < ring[1] * R)]
     offset = None
@@ -255,7 +251,7 @@ def ransac_circle(
         plane = fit_plane_lsq(pts)
     u, v = plane_uv_basis(plane.normal)
     origin = -plane.d * plane.normal
-    xy = _to_uv(pts, origin, u, v)
+    xy = project_plane_coordinates(pts, origin, u, v)
 
     thresh = float(threshold)
     diam_tol = float(2.0 * thresh if diameter_tol_mm is None else diameter_tol_mm)
@@ -417,7 +413,7 @@ def _refine_circle_on_plane(pts, plane, diameter_mm, fixed, cir, mask, threshold
             status = "fail"
             break
         inliers = pts[mask]
-        xy = _to_uv(inliers, origin, u, v)
+        xy = project_plane_coordinates(inliers, origin, u, v)
         try:
             c_xy, r = fit_circle_2d_lsq(
                 xy, diameter_mm=diameter_mm, diameter_fixed=fixed

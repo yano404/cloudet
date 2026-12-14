@@ -6,12 +6,12 @@ from dataclasses import dataclass
 
 import numpy as np
 from cloudet.core.plane import Plane
+from cloudet.core.plane_geometry import project_plane_coordinates
 from cloudet.core.circle_refinement import (
     Circle,
     CircleFitResult,
     RIM_FINISH_BAND_MM,
     RIM_SEED_BANDS_MM,
-    _to_uv,
     plane_uv_basis,
     robust_fit_circle,
 )
@@ -260,7 +260,7 @@ def _local_marker_face(points, circle, up, options, report):
     h0 = (points - c0) @ cn
     near = points[np.abs(h0) <= options.slab_mm]
     u, v = plane_uv_basis(cn)
-    xy = _to_uv(near, c0, u, v)
+    xy = project_plane_coordinates(near, c0, u, v)
     r = np.linalg.norm(xy, axis=1)
     in_ring = (r >= options.ring[0] * R) & (r <= options.ring[1] * R)
     report["n_ring"] = int(in_ring.sum())
@@ -306,7 +306,7 @@ def scan_line_coverage(
            "n_lines": 0}
     u, v = plane_uv_basis(circle.normal)
     h = (pts - circle.center) @ circle.normal
-    xy = _to_uv(pts, circle.center, u, v)
+    xy = project_plane_coordinates(pts, circle.center, u, v)
     sel = (np.abs(h) <= slab_mm) & (np.linalg.norm(xy, axis=1) < radius_ratio * R)
     if sel.sum() < min_points:
         return out

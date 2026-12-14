@@ -9,6 +9,13 @@ from cloudet.core.array_backend import ArrayContext, get_context
 from cloudet.core.constants import PLANE_SCATTER_CHUNK_POINTS
 
 
+def project_plane_coordinates(points: np.ndarray, origin: np.ndarray,
+                              u: np.ndarray, v: np.ndarray) -> np.ndarray:
+    """Project points onto the two axes of a plane."""
+    offsets = np.asarray(points, dtype=np.float64) - np.asarray(origin, dtype=np.float64)
+    return np.column_stack([offsets @ u, offsets @ v])
+
+
 def inplane_basis(normal: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     """Return a deterministic orthonormal basis for a plane with a unit normal."""
     axis = np.array([1.0, 0.0, 0.0])

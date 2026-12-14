@@ -10,24 +10,6 @@ from cloudet.core.array_backend import ArrayContext, DevicePoints, cupy_availabl
 from cloudet.core.plane_geometry import (Plane)
 
 
-def _sample_indices(n: int, size: int, rng: np.random.Generator) -> np.ndarray:
-    """Sample ``size`` distinct indices from ``0..n-1`` without huge ``choice(n, ...)``."""
-    size = int(min(size, n))
-    if size <= 0:
-        return np.empty(0, dtype=np.int64)
-    if size >= n:
-        return np.arange(n, dtype=np.int64)
-    if size * 8 < n:
-        buf = np.empty(0, dtype=np.int64)
-        while len(buf) < size:
-            need = size - len(buf)
-            draw = rng.integers(0, n, size=max(need * 2, need + 1024), dtype=np.int64)
-            buf = np.unique(np.concatenate([buf, draw]))
-        rng.shuffle(buf)
-        return buf[:size]
-    return rng.choice(n, size=size, replace=False).astype(np.int64, copy=False)
-
-
 def ransac_plane(
     points: np.ndarray,
     threshold: float,

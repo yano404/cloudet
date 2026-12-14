@@ -94,9 +94,10 @@ def _slab_candidate_indices(
     return np.flatnonzero(mask)
 
 
-def _fit_local_plane(
+def fit_pick_seed_plane(
     neighbors: np.ndarray, params: PickParams, *, compute_backend: str = "auto"
 ) -> Plane:
+    """Fit the clicked neighborhood after checking its point support."""
     if len(neighbors) < params.min_neighbor_points:
         raise SurfaceExtractionRefused(
             f"too few neighbor points: {len(neighbors)} < {params.min_neighbor_points}"
@@ -125,7 +126,7 @@ def _inplane_radius(points: np.ndarray, plane: Plane, clicked: np.ndarray) -> np
     return np.hypot(uu, vv)
 
 
-def _connected_indices(
+def connected_pick_indices(
     points: np.ndarray,
     candidate_idx: np.ndarray,
     plane: Plane,
@@ -205,7 +206,7 @@ def _device_cell_counts(points, candidate_idx, basis, cell_size, context, device
             context.asnumpy(iu), context.asnumpy(iv), u_min, v_min)
 
 
-def _select_candidates(
+def select_plane_pick_candidates(
     points: np.ndarray,
     plane: Plane,
     clicked: np.ndarray,
@@ -230,7 +231,7 @@ def _select_candidates(
         return candidate_idx
     do_connect = params.connect if connect is None else bool(connect)
     if do_connect:
-        candidate_idx = _connected_indices(
+        candidate_idx = connected_pick_indices(
             points,
             candidate_idx,
             plane,
@@ -242,7 +243,7 @@ def _select_candidates(
     return candidate_idx
 
 
-def _sample_indices(n: int, size: int, rng: np.random.Generator) -> np.ndarray:
+def sample_pick_indices(n: int, size: int, rng: np.random.Generator) -> np.ndarray:
     """Sample ``size`` distinct indices from ``0..n-1`` without ``choice`` on huge n."""
     size = int(min(size, n))
     if size <= 0:
