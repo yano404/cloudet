@@ -42,7 +42,7 @@ from cloudet.register.constants import (
     SYMMETRY_SHARE,
 )
 from cloudet.core.se3 import transform_point
-from cloudet.data.files import capture_reads
+from cloudet.data.files import capture_reads, project_writer, read_bytes
 from cloudet.data.constants import PHOTO_MATCH_MM, PHOTO_SAME_POINT_MM
 from cloudet.data.photo_matches import (
     MatchPair,
@@ -54,7 +54,7 @@ from cloudet.data.photo_matches import (
     save_matches,
 )
 from cloudet.data.photogrammetry import PhotoPoint, PhotoSet, load_photogrammetry
-from cloudet.data.records import record_inputs
+from cloudet.data.records import edit_timestamp, record_inputs
 
 __all__ = [
     "checked_pairs",
@@ -403,11 +403,8 @@ def match_from_pairs(
     A = np.array([llp[n] for n in names_a], dtype=np.float64).reshape(-1, 3)
     B = np.array([photo[n] for n in names_b], dtype=np.float64).reshape(-1, 3)
     ia, ib = {n: i for i, n in enumerate(names_a)}, {n: j for j, n in enumerate(names_b)}
-    given_p, given_m = {p for _, p in pairs}, {m for m, _ in pairs}
-    _, kept = _split_previous(previous, llp, photo)
-    # the hand-given pairs replace what the previous matches said about their points and stickers
-    kept = [p for p in kept if p.photo not in given_p and p.marker not in given_m]
-    fixed_idx = [(ia[m], ib[p]) for m, p in pairs]
+    retained, kept = _merge_fixed_pairs(previous, llp, photo, pairs)
+    fixed_idx = [(ia[marker], ib[point]) for marker, point in retained]
     S = fit_similarity(B[[b for _, b in fixed_idx]], A[[a for a, _ in fixed_idx]], fixed_scale=options.fixed_scale)
     free_a = set(range(len(A))) - {a for a, _ in fixed_idx} - {ia[p.marker] for p in kept if p.marker in ia}
     free_b = set(range(len(B))) - {b for _, b in fixed_idx} - {ib[p.photo] for p in kept if p.photo in ib}
@@ -415,7 +412,38 @@ def match_from_pairs(
     res = _result(names_a, names_b, A, B, S, options.tolerance_mm, found, fixed_idx, kept, options.fixed_scale,
                   len(found) + len(fixed_idx), 0, _notes(previous), options.near_mm)
     res.edits = list(previous.edits) if previous else []
+    _record_manual_pins(res, previous, pairs)
     return res
+
+
+def _merge_fixed_pairs(previous, stickers, photos, given):
+    fixed, unresolved = _split_previous(previous, stickers, photos)
+    by_sticker = dict(given)
+    by_photo = {point: marker for marker, point in given}
+    supplied = set(given)
+    for pair in (*fixed, *(pair for pair in unresolved if pair.fixed and not pair.excluded)):
+        if (pair.marker in by_sticker and by_sticker[pair.marker] != pair.photo
+                or pair.photo in by_photo and by_photo[pair.photo] != pair.marker):
+            raise ValueError(f"The given pair conflicts with the fixed pair {pair.photo}–{pair.marker}. "
+                             "Unfix that pair first.")
+    retained = list(dict.fromkeys([*((pair.marker, pair.photo) for pair in fixed), *given]))
+    kept = [pair for pair in unresolved if (pair.marker, pair.photo) not in supplied
+            and (not pair.excluded or (pair.photo not in by_photo and pair.marker not in by_sticker))]
+    return retained, kept
+
+
+def _record_manual_pins(result, previous, given):
+    old = {pair.photo: pair for pair in previous.pairs} if previous is not None else {}
+    supplied = set(given)
+    changed = [pair for pair in result.pairs if (pair.marker, pair.photo) in supplied and pair != old.get(pair.photo)]
+    if changed:
+        result.edits.append({"at": edit_timestamp(), "op": "fix pairs", "target": [row.photo for row in changed],
+                             "before": [None if row.photo not in old else _pair_edit_values(old[row.photo]) for row in changed],
+                             "after": [_pair_edit_values(row) for row in changed]})
+
+
+def _pair_edit_values(pair):
+    return {"photo": pair.photo, "marker": pair.marker, "state": pair.state}
 
 
 def _notes(previous: MatchResult | None) -> dict:
@@ -436,7 +464,7 @@ def match_project(root: str | Path, params, *, pairs=None, near_mm=None, save=Tr
     :class:`cloudet.data.settings.RegistrationParams`.
     """
 
-    with capture_reads() as records:
+    with capture_reads(include_missing=True) as records:
         points = load_photogrammetry(root)
         if points is None or not points.used():
             raise ValueError("no photogrammetry points (import them first)")
@@ -460,7 +488,15 @@ def match_project(root: str | Path, params, *, pairs=None, near_mm=None, save=Tr
         noise = float(np.hypot(params.photogrammetry_sigma_mm, LLP_POINT_SIGMA_MM))
         res = match_auto(llp, photo, options=replace(options, sigma_mm=noise), previous=previous)
     if save:
-        save_matches(root, res, inputs=record_inputs(root, records))
+        with project_writer(root):
+            for record, previous_bytes in records.items():
+                try:
+                    current = read_bytes(record)
+                except FileNotFoundError:
+                    current = None
+                if current != previous_bytes:
+                    raise ValueError(f"{record.name} changed during matching. Match again.")
+            save_matches(root, res, inputs=record_inputs(root, records))
     return res
 
 

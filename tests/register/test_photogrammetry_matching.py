@@ -214,6 +214,32 @@ def test_three_pairs_by_hand_in_a_project(tmp_path):
 
 
 @pytest.fixture
+def manual_photo_project(tmp_path):
+    root, truth = write_photo_network(tmp_path)
+    adjust_project(root, PHOTO_SETTINGS)
+    known = [(marker, point) for point, marker in truth.items()]
+    match_project(root, PHOTO_SETTINGS, pairs=known[:3])
+    return root, known
+
+
+def test_hand_matches_keep_earlier_pins(manual_photo_project):
+    root, known = manual_photo_project
+    match_project(root, PHOTO_SETTINGS, pairs=known[3:6])
+    result = load_matches(root)
+    assert {(pair.marker, pair.photo) for pair in result.pairs if pair.fixed} == set(known[:6])
+
+
+def test_conflicting_pin_preserves_record(manual_photo_project):
+    root, known = manual_photo_project
+    path = root / "registration" / "photogrammetry_matches.json"
+    original = path.read_bytes()
+    conflicting = [(known[0][0], known[3][1]), *known[4:6]]
+    with pytest.raises(ValueError, match="conflicts with the fixed pair"):
+        match_project(root, PHOTO_SETTINGS, pairs=conflicting)
+    assert path.read_bytes() == original
+
+
+@pytest.fixture
 def old_correspondences(tmp_path):
     root, _ = write_photo_network(tmp_path)
     adjust_project(root, PHOTO_SETTINGS)
