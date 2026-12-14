@@ -2,6 +2,7 @@
 
 from PySide6.QtGui import QColor, QPalette
 from PySide6.QtWidgets import QApplication
+import pyqtgraph as pg
 
 
 SEPARATOR_PX = 7  # Width of the drag target for dock and Review separators.
@@ -68,3 +69,8 @@ def install_appearance():
     if not app.property("cloudetAppearance"):
         app.setStyleSheet(_appearance(app.palette()))
         app.setProperty("cloudetAppearance", True)
+
+
+def difference_colormap():
+    """Map negative geometric differences to blue and positive ones to red about zero."""
+    return pg.colormap.get("CET-D1")

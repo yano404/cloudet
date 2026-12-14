@@ -6,7 +6,7 @@ from PySide6.QtCore import QRectF, Qt
 from PySide6.QtGui import QColor, QFont, QIcon, QPixmap
 from PySide6.QtWidgets import QFrame, QListWidget, QListWidgetItem
 
-from cloudet.gui.common.appearance import CAUTION_COLOUR
+from cloudet.gui.common.appearance import CAUTION_COLOUR, difference_colormap
 from cloudet.core.constants import MICROMETRES_PER_MILLIMETRE
 from cloudet.core.surface_sections import bin_spread, height_range, thin
 
@@ -224,7 +224,7 @@ class ReviewPlots:
         if source is not None:
             values = source.comparison_mm * MICROMETRES_PER_MILLIMETRE
             title = f"{self.data.source_label(source.key)}: {labels.comparison} ({labels.units})"
-            cmap = pg.colormap.get("CET-D1")
+            cmap = difference_colormap()
             limit = float(np.nanpercentile(np.abs(values), 98)) if np.isfinite(values).any() else 1.0
             levels = (-max(limit, 1.0), max(limit, 1.0))
         else:

@@ -6,8 +6,9 @@ import numpy as np
 import pyqtgraph as pg
 from PySide6.QtCore import QRectF, QSignalBlocker, Qt
 
+from .appearance import difference_colormap
 from .commands import REGION_GESTURE
-from .uv_plot import UVSelectViewBox, rdbu_r_colormap
+from .uv_plot import UVSelectViewBox
 
 
 FIT_REGION_TEXT = "Fit plane in region"
@@ -28,7 +29,7 @@ class ResidualPlots:
 
     def __init__(self, apply_region, click_map, half_range_mm, *, histogram_beside=False):
         pg.setConfigOptions(imageAxisOrder="row-major", antialias=True)
-        self._palette = rdbu_r_colormap()
+        self._palette = difference_colormap()
         self.histogram_beside = histogram_beside
         self.widget = pg.GraphicsLayoutWidget()
         self.widget.setBackground("#f7f7f5")
@@ -135,12 +136,11 @@ class ResidualPlots:
             counts = np.asarray(hist["counts"], dtype=np.float64)
             centers = 0.5 * (edges_um[:-1] + edges_um[1:])
             width = float(edges_um[1] - edges_um[0]) if len(edges_um) > 1 else 1.0
-            cmap = self._palette or rdbu_r_colormap()
             brushes = []
             pens = []
             for c in centers:
                 t = 0.5 + 0.5 * float(np.clip(c / max(vlim_um, 1e-9), -1.0, 1.0))
-                qcol = cmap.map(t, mode="qcolor")
+                qcol = self._palette.map(t, mode="qcolor")
                 brushes.append(pg.mkBrush(qcol))
                 pens.append(pg.mkPen("#4a4a4a", width=0.5))
             self._hist_bar = pg.BarGraphItem(

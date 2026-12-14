@@ -2,25 +2,9 @@
 
 from __future__ import annotations
 
-import numpy as np
 from PySide6.QtCore import Qt
 import pyqtgraph as pg
 from cloudet.gui.common.selection import region_modifier
-
-def rdbu_r_colormap():
-    """Diverging blue–white–red map matching the former matplotlib RdBu_r."""
-    pos = np.array([0.0, 0.25, 0.5, 0.75, 1.0], dtype=np.float64)
-    colors = np.array(
-        [
-            [5, 48, 97, 255],
-            [67, 147, 195, 255],
-            [247, 247, 247, 255],
-            [214, 96, 77, 255],
-            [103, 0, 31, 255],
-        ],
-        dtype=np.ubyte,
-    )
-    return pg.ColorMap(pos, colors)
 
 
 class UVSelectViewBox:
