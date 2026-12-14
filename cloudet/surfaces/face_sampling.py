@@ -7,6 +7,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 import numpy as np
+
+from cloudet.core.plane_geometry import inplane_basis
 from cloudet.core.surface_sections import bin_medians_dense
 from cloudet.core.calculation_errors import DegenerateGeometry, SurfaceExtractionRefused
 from cloudet.surfaces.constants import (
@@ -163,7 +165,11 @@ def view_axes(normal, view_dir, view_up):
     u = right - (right @ n) * n
     if np.linalg.norm(u) < 1e-9:
         u = np.cross(up - (up @ n) * n, n)
-    u = u / np.linalg.norm(u)
+    length = np.linalg.norm(u)
+    if length < 1e-9:
+        u, v = inplane_basis(n)
+        return n, u, v
+    u = u / length
     return n, u, np.cross(n, u)
 
 

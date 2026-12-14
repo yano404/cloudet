@@ -7,10 +7,11 @@ from dataclasses import dataclass, field, replace
 import numpy as np
 from cloudet.core.surface_sections import bin_spread
 from cloudet.register.constants import FEW_BINS
-from cloudet.core.plane_uncertainty import GapTiltSupport, gap_fit_uncertainty
+from cloudet.core.plane_uncertainty import gap_height_sigmas
 from cloudet.core.pose_uncertainty import PoseCovariance, scan_block
 from cloudet.register.face_descriptions import words
-from cloudet.register.gap_uncertainty import MedianGapSampler, median_reference_weights
+from cloudet.register.gap_tilt import fit_gap_tilt, gap_tilt_sigmas
+from cloudet.register.gap_uncertainty import MedianGapSampler, median_reference_shares
 from cloudet.surfaces.face_sampling import (OverlapFaceSamples, region_size, scan_heights)
 
 
@@ -55,7 +56,8 @@ def gap_summary(d: np.ndarray, grid: GapGrid, uncertainty: GapUncertainty, *,
     the difference is the height of b minus the height of a.
     """
     coeffs = {b: 1.0, a: -1.0} if coeffs is None else dict(coeffs)
-    c2 = float(sum(c * c for c in coeffs.values()))
+    averaged = {scan: float(np.mean(weights)) for scan, weights in coeffs.items()}
+    coefficient_norm = float(sum(weight ** 2 for weight in averaged.values()))
     origin, n, u, v = (np.asarray(x, dtype=np.float64) for x in (grid.origin, grid.normal, grid.u, grid.v))
     has = np.isfinite(d)
     out: dict = {"n_bins": int(has.sum()), "few_bins": bool(has.sum() < FEW_BINS)}
@@ -67,33 +69,24 @@ def gap_summary(d: np.ndarray, grid: GapGrid, uncertainty: GapUncertainty, *,
     out.update(median_um=med * 1e3, spread_um=1.4826 * float(np.median(np.abs(dd - med))) * 1e3)
     cu = (grid.bins_i[has] + 0.5) * grid.bin_mm
     cv = (grid.bins_j[has] + 0.5) * grid.bin_mm
-    X = np.c_[np.ones(len(dd)), cu - cu.mean(), cv - cv.mean()]
-    use = np.ones(len(dd), dtype=bool)
-    if len(dd) >= 3 and np.linalg.matrix_rank(X) == 3:
-        for _ in range(3):  # robust: bins off the fitted plane by > 3 × 1.4826 MAD are left out
-            coef = np.linalg.lstsq(X[use], dd[use], rcond=None)[0]
-            res = dd - X @ coef
-            mad = 1.4826 * float(np.median(np.abs(res[use] - np.median(res[use]))))
-            new = np.abs(res) <= max(3.0 * mad, 1e-6)
-            if new.sum() < 3 or np.linalg.matrix_rank(X[new]) < 3 or (new == use).all():
-                break
-            use = new
-        out.update(tilt_u_urad=float(coef[1]) * 1e6, tilt_v_urad=float(coef[2]) * 1e6,
-                   tilt_urad=float(np.hypot(coef[1], coef[2])) * 1e6, tilt_bins=int(use.sum()))
+    tilt = fit_gap_tilt(np.column_stack((cu, cv)), dd)
+    if tilt is not None:
+        tilt_u, tilt_v = tilt.slopes * 1e6
+        out.update(tilt_u_urad=float(tilt_u), tilt_v_urad=float(tilt_v),
+                   tilt_urad=float(np.hypot(tilt_u, tilt_v)), tilt_bins=int(tilt.kept.sum()))
     centre = origin + cu.mean() * u + cv.mean() * v
     out["centre"] = centre.tolist()
     if (pose := uncertainty.pose) is not None:
-        jc = np.r_[np.cross(centre - pose.origin, n), n]
-        Q = _combination(pose, coeffs)
-        tilt = None
-        if "tilt_urad" in out:
-            uv = np.c_[cu, cv][use]
-            points = origin + uv[:, :1] * u + uv[:, 1:] * v
-            tilt = GapTiltSupport(X[use], uv, points, n, pose.origin)
-        out.update(gap_fit_uncertainty(jc, Q, c2, uncertainty.surface_sigma_mm, uncertainty.block_mm, tilt=tilt))
+        jacobian = np.r_[np.cross(centre - pose.origin, n), n]
+        covariance = _combination(pose, averaged)
+        out.update(gap_height_sigmas(jacobian, covariance, coefficient_norm, uncertainty.surface_sigma_mm))
+        if tilt is not None:
+            out.update(gap_tilt_sigmas(tilt, grid, uncertainty, coeffs))
         if median_sigma_mm is not None:
             out["sigma_um"] = median_sigma_mm * 1e3
-            out["sigma_with_surface_um"] = float(np.hypot(median_sigma_mm, np.sqrt(c2) * uncertainty.surface_sigma_mm)) * 1e3
+            out["sigma_with_surface_um"] = float(np.hypot(median_sigma_mm, np.sqrt(coefficient_norm) *
+                                                        uncertainty.surface_sigma_mm)) * 1e3
+
     return out
 
 
@@ -142,8 +135,8 @@ def _difference_from_consensus(heights, scan, index, others, order, matrix, vali
         has = valid[index] & (supported > 0)
         difference[has] = heights[has] - median[has]
         if has.any():
-            shares = median_reference_weights(nearby[:, has])
-            weights.update((order[other], -float(share)) for other, share in zip(others, shares))
+            shares = median_reference_shares(nearby[:, has])
+            weights.update((order[other], -share) for other, share in zip(others, shares))
     return difference, weights
 
 

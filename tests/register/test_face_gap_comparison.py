@@ -17,6 +17,14 @@ def test_reference_uses_expected_axes(scene):
     assert face.n_points > 150_000 and len(face.bins_i) > 3000
 
 
+def test_top_view_keeps_horizontal_bins():
+    coordinates = np.linspace(-120., 120., 241)
+    points = np.stack(np.meshgrid(coordinates, coordinates), axis=-1).reshape(-1, 2)
+    surface = np.column_stack((points, np.zeros(len(points))))
+    face = pick_face(surface, np.arange(len(surface)), [0, 0, 0], DOWN, [0, 0, 1], PickParams(), scan="S")
+    assert np.all(np.isfinite(face.uvh)) and len(face.bins_i) > 1
+
+
 def test_parallel_surfaces_have_uniform_gap(scene):
     """Parallel faces report the uniform gap."""
     S, s, face = scene

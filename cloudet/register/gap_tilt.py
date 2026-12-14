@@ -1,0 +1,76 @@
+"""Fit the tilt of bin differences and propagate errors over the retained bins."""
+
+from dataclasses import dataclass
+
+import numpy as np
+
+from cloudet.core.pose_uncertainty import scan_block
+
+MAX_REJECTIONS = 3  # Limit the rounds of outlying-bin rejection.
+OUTLIER_SIGMAS = 3.0  # Reject bins above this multiple of the robust residual spread.
+ROBUST_SPREAD = 1.4826  # Convert median absolute deviation to Gaussian spread.
+RESIDUAL_FLOOR_MM = 1e-6  # Keep numerically exact residuals in the fitted set.
+
+
+@dataclass(frozen=True)
+class GapTiltFit:
+    """The coefficients, estimator and indices of the bins in the same fit."""
+
+    slopes: np.ndarray
+    estimator: np.ndarray
+    kept: np.ndarray
+    uv_mm: np.ndarray
+
+
+def fit_gap_tilt(uv, heights):
+    """Fit the slope using the final set of bins after outlier rejection."""
+    if len(heights) < 3:
+        return None
+    design = np.column_stack((np.ones(len(heights)), uv - uv.mean(axis=0)))
+    if np.linalg.matrix_rank(design) < 3:
+        return None
+    kept = np.ones(len(heights), dtype=bool)
+    for _ in range(MAX_REJECTIONS):
+        coefficients = np.linalg.lstsq(design[kept], heights[kept], rcond=None)[0]
+        residuals = heights - design @ coefficients
+        typical = np.median(residuals[kept])
+        spread = ROBUST_SPREAD * float(np.median(np.abs(residuals[kept] - typical)))
+        next_kept = np.abs(residuals) <= max(OUTLIER_SIGMAS * spread, RESIDUAL_FLOOR_MM)
+        if np.array_equal(next_kept, kept) or next_kept.sum() < 3 or np.linalg.matrix_rank(design[next_kept]) < 3:
+            break
+        kept = next_kept
+    estimator = np.linalg.pinv(design[kept])
+    return GapTiltFit(estimator[1:] @ heights[kept], estimator[1:], kept, uv[kept])
+
+
+def gap_tilt_sigmas(fit, grid, uncertainty, scan_weights):
+    """Propagate pose and surface errors through each fit bin's scan coefficients."""
+    pose = uncertainty.pose
+    uv = fit.uv_mm
+    points = grid.origin + uv[:, :1] * grid.u + uv[:, 1:] * grid.v
+    jacobians = np.column_stack((np.cross(points - pose.origin, grid.normal),
+                                 np.broadcast_to(grid.normal, (len(points), 3))))
+    cell = np.floor(uv / uncertainty.block_mm).astype(np.int64)
+    blocks, ids = np.unique(cell, axis=0, return_inverse=True)
+    pose_estimators = {}
+    surface_covariance = np.zeros((2, 2))
+    for scan, weights in scan_weights.items():
+        weights = np.broadcast_to(weights, fit.kept.shape)[fit.kept]
+        if not np.any(weights):
+            continue
+        estimator = fit.estimator * weights
+        pose_estimators[scan] = estimator @ jacobians
+        block_estimator = np.zeros((len(blocks), 2))
+        np.add.at(block_estimator, ids.ravel(), estimator.T)
+        surface_covariance += block_estimator.T @ block_estimator
+    covariance = np.zeros((2, 2))
+    for scan, left in pose_estimators.items():
+        for other, right in pose_estimators.items():
+            covariance += left @ scan_block(pose, scan, other) @ right.T
+    combined = covariance + uncertainty.surface_sigma_mm ** 2 * surface_covariance
+    return {"tilt_sigma_urad": _max_slope_sigma(covariance),
+            "tilt_sigma_with_surface_urad": _max_slope_sigma(combined)}
+
+
+def _max_slope_sigma(covariance):
+    return float(np.sqrt(max(np.linalg.eigvalsh((covariance + covariance.T) * 0.5)[-1], 0.0))) * 1e6

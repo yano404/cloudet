@@ -4,8 +4,6 @@ from __future__ import annotations
 
 from typing import Protocol
 
-from dataclasses import dataclass
-
 import numpy as np
 from cloudet.core.cell_means import cell_means
 from cloudet.core.constants import DEFAULT_SURFACE_SIGMA_MM
@@ -157,38 +155,9 @@ def region_offsets(points: np.ndarray, plane: _FaceGeometry, *, grid: int = 3, m
     return means[:, 0], counts
 
 
-@dataclass(frozen=True, eq=False)
-class GapTiltSupport:
-    """Design and positions of the bins retained in the measured tilt."""
-
-    design: np.ndarray
-    uv_mm: np.ndarray
-    points_mm: np.ndarray
-    normal: np.ndarray
-    pose_origin_mm: np.ndarray
-
-
-def gap_fit_uncertainty(center_jacobian, pose_covariance, coefficient_norm_squared, surface_sigma_mm,
-                        surface_block_mm, *, tilt: GapTiltSupport | None = None):
-    """Gap and tilt errors from the relative pose and correlated surface bins."""
+def gap_height_sigmas(center_jacobian, pose_covariance, coefficient_norm_squared, surface_sigma_mm):
+    """Propagate the height of a face gap with pose and surface errors."""
     variance = max(float(center_jacobian @ pose_covariance @ center_jacobian), 0.0)
     surface_variance = coefficient_norm_squared * surface_sigma_mm ** 2
-    out = {}
-    out["sigma_um"] = float(np.sqrt(variance)) * 1e3
-    out["sigma_with_surface_um"] = float(np.sqrt(variance + surface_variance)) * 1e3
-    if tilt is not None:
-        # Apply the linear estimator without forming the full covariance of the bins.
-        estimator = np.linalg.pinv(tilt.design)
-        jacobians = np.c_[np.cross(tilt.points_mm - tilt.pose_origin_mm, tilt.normal),
-                          np.tile(tilt.normal, (len(tilt.points_mm), 1))]
-        pose_estimator = estimator @ jacobians
-        covariance = pose_estimator @ pose_covariance @ pose_estimator.T
-        # Share the surface variance across bins in the same square block.
-        cell = np.floor(tilt.uv_mm / surface_block_mm).astype(np.int64)
-        blocks, ids = np.unique(cell, axis=0, return_inverse=True)
-        block_estimator = np.zeros((3, len(blocks)))
-        np.add.at(block_estimator.T, ids.ravel(), estimator.T)
-        with_surface = covariance + surface_variance * (block_estimator @ block_estimator.T)
-        for name, matrix in (("tilt_sigma_urad", covariance), ("tilt_sigma_with_surface_urad", with_surface)):
-            out[name] = float(np.sqrt(max(np.linalg.eigvalsh(matrix[1:, 1:]).max(), 0.0))) * 1e6
-    return out
+    return {"sigma_um": float(np.sqrt(variance)) * 1e3,
+            "sigma_with_surface_um": float(np.sqrt(variance + surface_variance)) * 1e3}

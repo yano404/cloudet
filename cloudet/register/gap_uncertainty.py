@@ -6,11 +6,10 @@ from cloudet.core.pose_uncertainty import scan_block
 from cloudet.register.constants import REVIEW_POSE_SAMPLE_POWER, REVIEW_POSE_SAMPLE_SEED, REVIEW_SAMPLE_BATCH_VALUES
 
 
-def median_reference_weights(heights: np.ndarray) -> np.ndarray:
-    """Average each scan's share of the median across bins.
+def median_reference_shares(heights: np.ndarray) -> np.ndarray:
+    """Return each scan's contribution to each bin's median reference height.
 
-    Each middle value contributes half. When heights tie, divide the
-    contribution equally among the scans with that height.
+    Each middle value contributes half. When heights tie, share that contribution equally.
     """
     counts = np.isfinite(heights).sum(axis=0)
     ranked = np.sort(heights, axis=0)
@@ -20,7 +19,7 @@ def median_reference_weights(heights: np.ndarray) -> np.ndarray:
     lower_members = heights == lower
     upper_members = heights == upper
     shares = (lower_members / lower_members.sum(axis=0) + upper_members / upper_members.sum(axis=0)) / 2
-    return shares.mean(axis=1)
+    return shares
 
 
 
