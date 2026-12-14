@@ -129,5 +129,7 @@ class WindowActions:
         self.errors.append(text)
         self.status(f"error: {text}")
         box = QMessageBox(QMessageBox.Warning, "cloudet", text, QMessageBox.Ok, self.window)
+        if isinstance(error, UserError) and error.details:
+            box.setDetailedText(error.details)
         box.setAttribute(Qt.WA_DeleteOnClose)
         box.open()

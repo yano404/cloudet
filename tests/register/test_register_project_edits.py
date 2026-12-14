@@ -139,8 +139,8 @@ def test_close_waits_for_workers(qapp, tmp_path, qtbot):
 
 
 @pytest.mark.rendering
-def test_opening_legacy_keeps_records(qapp, tmp_path):
-    """Opening a legacy project leaves its records unchanged."""
+def test_refused_open_keeps_records(qapp, tmp_path):
+    """A project that needs conversion stays closed and keeps its records."""
     from cloudet.gui.window import ProjectWindow
     from cloudet.core.plyio import write_ply_xyz
 
@@ -159,11 +159,9 @@ def test_opening_legacy_keeps_records(qapp, tmp_path):
     before = snapshot()
     window = ProjectWindow(project)
     try:
-        assert not window.files.read_only
-        scans = window.project_state.view.scans
-        assert list(scans) == []
-        problems = window.project_state.view.read_problems
-        assert "cloudet migrate" in problems["scans.json"].original
+        assert window.project_state.view.root is None
+        assert "cloudet migrate" in window.statusBar().currentMessage()
+        assert set(window.statusBar().toolTip().splitlines()) == {"scans.json", "settings.json"}
         assert not window.actions.errors
     finally:
         window.close()

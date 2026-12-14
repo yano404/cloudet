@@ -67,7 +67,8 @@ class ProjectFiles(QObject):
         if notice is not None:
             self.presence.close()
             self.state.open(None)
-            self.window.status(notice, workspace="register")
+            summary, _, details = notice.partition("\n")
+            self.window.status(summary, workspace="register", details=details)
             return False
         self.state.open(root)
         self.refresh_from_disk(precheck=False, opening=True)

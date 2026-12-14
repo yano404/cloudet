@@ -15,7 +15,7 @@ from cloudet.data.mark_planes.availability import previous_mark_record_number, r
 from cloudet.data.mark_planes.paths import parse_name
 from cloudet.data.mark_planes.reader import read_plane_record
 from cloudet.data.operations.catalogue_records import object_region_attachments
-from cloudet.data.osfiles import glob_files, list_dir
+from cloudet.data.osfiles import glob_files
 from cloudet.data.operations.project_seed import initialize_project_history
 from cloudet.data.project_updates import require_committed_update
 from cloudet.data.records import conversion_backup_path
@@ -26,7 +26,7 @@ from cloudet.data.settings import settings_from_document
 from cloudet.data.survey.paths import FACE_RECIPE_EXPORT, MEASURE_GEOMETRY_EXPORT
 from cloudet.data.survey.result_format import MEASURE_RESULTS, validate_survey_record
 from cloudet.migrate.check_locations import migrate_check_locations, require_consistent_check_index
-from cloudet.migrate.conversion_notice import project_conversion_notice
+from cloudet.migrate.conversion_notice import mark_conversion_notice
 from cloudet.migrate.geometry_records import geometry_needs_migrate, migrate_geometry, migrate_saved_plane
 from cloudet.migrate.input_backups import convert_input_backups, migrate_matching
 from cloudet.migrate.marker_records import migrate_markers_doc
@@ -38,7 +38,7 @@ from cloudet.migrate.record_conversion import (
     ConversionPreview, decode_conversion_record, preview_conversion, preview_export_conversion,
     publish_conversion, publish_export_conversion,
 )
-from cloudet.migrate.record_locations import project_records
+from cloudet.migrate.record_locations import project_records, scan_record_directories
 from cloudet.migrate.recipe_records import migrate_recipe
 from cloudet.migrate.result_versions import migrate_result_versions
 from cloudet.migrate.solution_locations import migrate_solution_locations
@@ -88,7 +88,7 @@ def migrate_project(
         migration.convert_directory(root, explicit)
         migration.convert_related_records()
         needs_history = operation_history or scans_path(root).is_file()
-        if needs_history and not migration.errors and project_conversion_notice(root) is None:
+        if needs_history and not migration.errors and mark_conversion_notice(root) is None:
             if (history := initialize_project_history(root, dry_run=dry_run)) is not None:
                 migration.changed.append(str(history))
     if migration.errors:
@@ -122,10 +122,9 @@ class _ProjectMigration:
     def convert_directory(self, root: Path, explicit):
         for path, kind in project_records(root):
             self.convert_file(path, kind)
-        if (root / "scans.json").is_file() and (folder := root / "scans").is_dir():
-            for scan in list_dir(folder):
-                if scan.is_dir() and scan.resolve().is_relative_to(self.root):
-                    self.convert_directory(scan, {})
+        if scans_path(root).is_file():
+            for scan in scan_record_directories(root):
+                self.convert_directory(scan, {})
         groups = root / "groups"
         for path in sorted(glob_files(groups, "group_*.json")):
             if previous_mark_record_number(path) is not None and path.is_file():

@@ -6,10 +6,11 @@ from cloudet.data.formats import (
     CHECK, EDGES, EXCLUSIONS, EXPORT_PENDING, MANIFEST, MARKERS, MARK_PLANE, MARK_PLANE_CONVERSION, MATCHES,
     OBJECTS, PHOTOGRAMMETRY, REFERENCES, RECIPE, SCANS, SETTINGS, SOLUTION, SOLUTION_NAMES, TRANSFORMS,
 )
+from cloudet.data.layout import SCANS_SUBDIR
 from cloudet.data.mark_planes.paths import parse_name, planes_dir
 from cloudet.data.markers import markers_path
 from cloudet.data.object_storage import objects_path
-from cloudet.data.osfiles import glob_files
+from cloudet.data.osfiles import glob_files, list_dir
 from cloudet.data.overlap_exclusions import exclusions_path
 from cloudet.data.photo_matches import matches_path
 from cloudet.data.photogrammetry import photogrammetry_path
@@ -21,6 +22,14 @@ from cloudet.data.sticker_export_status import pending_path
 from cloudet.data.survey.paths import SURVEY_RECIPE, SURVEY_RESULTS
 from cloudet.data.survey.result_format import MEASURE_RESULTS
 from cloudet.migrate.previous_mark_records import MARK_CONVERSION_INDEX
+
+
+def scan_record_directories(root: Path):
+    """Locate scan projects owned by the project directory."""
+    folder = root / SCANS_SUBDIR
+    if not folder.is_dir():
+        return ()
+    return tuple(scan for scan in list_dir(folder) if scan.is_dir() and scan.resolve().is_relative_to(root))
 
 
 def project_records(root: Path):

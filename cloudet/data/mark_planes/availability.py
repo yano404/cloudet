@@ -20,14 +20,16 @@ def previous_mark_record_number(path):
     return None if match is None else int(match[1])
 
 
-def _has_records(folder):
-    return (any(previous_mark_record_number(path) is not None for path in glob_files(folder, "group_*.json"))
-            or next(glob_files(folder, "group_*_s*.json.tmp"), None) is not None)
+def previous_group_record_paths(folder):
+    """List the previous layout's group records and interrupted saves."""
+    yield from (path for path in glob_files(folder, "group_*.json") if previous_mark_record_number(path) is not None)
+    yield from glob_files(folder, "group_*_s*.json.tmp")
 
 
 def previous_mark_folders(scan):
     """Find the active group folders, including files left by an interrupted save."""
-    return tuple(folder for name in ("groups", ".groups-old") if _has_records(folder := Path(scan) / name))
+    return tuple(folder for name in ("groups", ".groups-old")
+                 if next(previous_group_record_paths(folder := Path(scan) / name), None) is not None)
 
 
 class MarkConversionRequired(ValueError):

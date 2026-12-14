@@ -5,7 +5,8 @@ from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QApplication, QLabel, QLineEdit, QMenuBar, QMessageBox, QPushButton, QTreeView, QWidget
 
 from cloudet.cli import main
-from cloudet.data.scans import ScanSet, save_scans
+from cloudet.data.layout import scan_dir
+from cloudet.data.scans import Scan, ScanSet, save_scans
 from cloudet.gui import window as window_module
 from tests.support.project_menu_testbed import choose, windows
 
@@ -191,23 +192,46 @@ def test_reports_unreadable_saved_solution(windows, tmp_path, qtbot):
     qtbot.waitUntil(shows_filename)
 
 
-@pytest.mark.parametrize("entry_point", ["startup", "menu"])
-def test_warns_before_unconverted_mark(windows, tmp_path, monkeypatch, entry_point):
-    """Opening unconverted mark shows a warning."""
-    from cloudet.data.layout import scan_dir
-    from cloudet.data.scans import Scan
-
+@pytest.fixture
+def sample_project(tmp_path):
     save_scans(tmp_path, ScanSet([Scan("sample", "sample.ply")]))
-    groups = scan_dir(tmp_path, "sample") / "groups"
+    return tmp_path
+
+
+@pytest.mark.parametrize("entry_point", ["startup", "menu"])
+def test_warns_before_unconverted_mark(windows, sample_project, monkeypatch, entry_point):
+    """Opening unconverted mark shows a warning."""
+    groups = scan_dir(sample_project, "sample") / "groups"
     groups.mkdir(parents=True)
     (groups / "group_000.json").write_text('{"group_id": 0}')
 
     if entry_point == "startup":
-        windows.start(tmp_path)
+        windows.start(sample_project)
     else:
         windows.start(None)
-        choose(windows, tmp_path, monkeypatch, "Open Project…")
+        choose(windows, sample_project, monkeypatch, "Open Project…")
 
     warning = windows.current.findChild(QMessageBox)
     assert warning.isVisible()
     assert "Run cloudet convert-project" in warning.text()
+
+
+@pytest.mark.parametrize("entry", ["startup", "menu"])
+def test_lists_all_records_to_convert(windows, sample_project, monkeypatch, entry):
+    records = {"settings.json": '{"version": 1}', "registration/transforms.json": '{"transforms": {}}',
+               "scans/sample/manifest.json": '{"version": 1}',
+               "objects/runs/s0001.json": '{"id": "s0001", "inputs": {}}'}
+    for filename, contents in records.items():
+        path = sample_project / filename
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(contents)
+    if entry == "startup":
+        windows.start(sample_project)
+    else:
+        windows.start(None)
+        choose(windows, sample_project, monkeypatch, "Open Project…")
+
+    assert windows.current.project_state.view.root is None
+    warning = windows.current.findChild(QMessageBox)
+    assert "Run cloudet migrate" in warning.text()
+    assert set(warning.detailedText().splitlines()) == set(records)

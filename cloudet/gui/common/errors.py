@@ -20,6 +20,10 @@ class UserError(CalculationRefused):
     """A refusal shown to the user ("select a group first"); not a bug, so not
     reported. A ValueError, so code that catches those keeps catching it."""
 
+    def __init__(self, message, *, details=""):
+        super().__init__(message)
+        self.details = details
+
 
 # Shown to the user without a traceback; not a bug of cloudet.
 EXPECTED = (CalculationRefused, OSError, MemoryError)

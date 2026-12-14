@@ -11,8 +11,8 @@ from cloudet.data.solutions import NAMES_FILE, solutions_dir
 from cloudet.migrate.record_conversion import decode_conversion_record
 
 
-def migrate_solution_locations(root: Path, *, dry_run: bool) -> tuple[Path, ...]:
-    """Copy earlier solution records where no current record takes precedence."""
+def unmoved_solution_records(root: Path):
+    """Identify saved solutions and display names still at their earlier locations."""
     folder = root / "objects"
     current = solutions_dir(root)
     records = {
@@ -23,10 +23,13 @@ def migrate_solution_locations(root: Path, *, dry_run: bool) -> tuple[Path, ...]
     names = folder / "run_names.json"
     if names.is_file():
         records[names] = (current / NAMES_FILE, SOLUTION_NAMES)
+    return {source: (target, kind) for source, (target, kind) in records.items() if not target.is_file()}
+
+
+def migrate_solution_locations(root: Path, *, dry_run: bool) -> tuple[Path, ...]:
+    """Copy earlier solution records where no current record takes precedence."""
     prepared = []
-    for source, (target, kind) in records.items():
-        if target.is_file():
-            continue
+    for source, (target, kind) in unmoved_solution_records(root).items():
         if not source.resolve().is_relative_to(root) or not target.resolve().is_relative_to(root):
             raise ValueError(f"{source.name}: the solution record points outside the project")
         document, _ = decode_conversion_record(kind, read_bytes(source), source)

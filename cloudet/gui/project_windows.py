@@ -170,6 +170,8 @@ class ProjectWindows:
                 except Exception:
                     self._dispose_prepared(successor)
                     raise
+        except UserError:
+            raise
         except (OSError, ValueError) as error:
             raise UserError(str(error)) from error
         self._replace(current, successor)
@@ -178,7 +180,8 @@ class ProjectWindows:
         successor = self._window_type(root, projects=self, workspace_layout=layout)
         try:
             if successor.project_state.view.root is None:
-                raise UserError(successor.statusBar().currentMessage() or "The project could not be opened.")
+                status = successor.statusBar()
+                raise UserError(status.currentMessage() or "The project could not be opened.", details=status.toolTip())
             if current is not None and current.project_state.view.root is not None:
                 successor.setGeometry(current.geometry())
                 if current.isMaximized():
