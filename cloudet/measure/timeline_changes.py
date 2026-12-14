@@ -11,7 +11,7 @@ from cloudet.data.object_storage import (
 from cloudet.data.objects import Objects
 from cloudet.data.operations.catalogue_operations import replay_catalogue_operations
 from cloudet.data.operations.operation_controls import (
-    DELETE_OPERATION, EDIT_OPERATION, SUPPRESS_OPERATION, deleted_actions, effective_actions, is_timeline_change,
+    DELETE_OPERATION, EDIT_OPERATION, SUPPRESS_OPERATION, is_timeline_change,
 )
 from cloudet.data.operations.operation_history import OperationHistory, read_operation_history
 from cloudet.data.operations.operation_replay import OperationStatus
@@ -27,6 +27,7 @@ from cloudet.measure.recipe_operations import replay_recipe
 from cloudet.measure.survey_reads import RecipeLocation
 from cloudet.measure.survey_workflow import run_survey
 from cloudet.measure.timeline import is_find_action, is_measure_action, timeline_find_key
+from cloudet.measure.timeline_retarget import require_timeline_action, timeline_replacement_values
 
 
 @dataclass(frozen=True)
@@ -51,16 +52,23 @@ def change_measure_action(root, version, identity, kind, values=None):
     """Apply a confirmed timeline edit to the version the operator examined."""
     root = Path(root).resolve(strict=True)
     with project_writer(root):
-        history = read_operation_history(root)
-        if history is None or history.history_version != version:
-            raise InvalidMeasurement("The operation history changed. Select the timeline row again.")
-        action = effective_actions(history).get(identity)
-        if action is None or not is_measure_action(action) or identity in deleted_actions(history):
+        history, action = require_timeline_action(root, version, identity)
+        if not is_measure_action(action):
             raise InvalidMeasurement("The Measure action is no longer on the timeline.")
         if kind not in (DELETE_OPERATION, EDIT_OPERATION, SUPPRESS_OPERATION):
             raise InvalidMeasurement("Choose a timeline edit, suppression or deletion.")
         change = record_operation(kind, targets=(identity,), values=values)
         return _commit_timeline_change(root, history, change)
+
+
+def retarget_measure_action(root, version, identity, location, destination):
+    """Replay the action with a different operand and save the revised timeline."""
+    root = Path(root).resolve(strict=True)
+    with project_writer(root):
+        history, action = require_timeline_action(root, version, identity)
+        values = timeline_replacement_values(root, history, action, location, destination)
+        edit = record_operation(EDIT_OPERATION, targets=(identity,), values=values)
+        return _commit_timeline_change(root, history, edit)
 
 
 def undo_measure_action(root, identity):

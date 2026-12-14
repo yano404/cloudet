@@ -5,15 +5,15 @@ import pytest
 from cloudet.core.plyio import read_ply_xyz, write_ply_xyz
 from cloudet.data import object_storage
 from cloudet.data.object_storage import load_objects
-from cloudet.data.operations.operation_controls import DELETE_OPERATION, EDIT_OPERATION, SUPPRESS_OPERATION
+from cloudet.data.operations.operation_controls import DELETE_OPERATION, SUPPRESS_OPERATION
 from cloudet.data.operations.operation_history import read_operation_history
 from cloudet.data.operations.operation_replay import OperationStatus
-from cloudet.measure.editable_recipe import available_geometry
+from cloudet.measure.editable_recipe import add_operation, available_geometry, recipe_from_result
 from cloudet.measure.measure_records import load_active_survey
 from cloudet.measure.timeline import measure_timeline, preview_measure_action
-from cloudet.measure.timeline_changes import change_measure_action, undo_measure_action
-from cloudet.measure.timeline_retarget import build_face_edit
-from cloudet.measure.survey_workflow import run_survey
+from cloudet.measure.timeline_changes import change_measure_action, retarget_measure_action, undo_measure_action
+from cloudet.measure.timeline_retarget import timeline_replacements
+from cloudet.measure.survey_workflow import run_survey, save_survey_recipe
 from cloudet.register.solution_commands import use_in_measure
 from cloudet.surfaces.catalogue_edits import edit_objects
 from tests.measure.test_measure_assembly import _save_offset, fitted
@@ -81,12 +81,38 @@ def test_can_rebind_an_unavailable_face(fitted):
     edit_objects(root, "delete face", "left", authored=True)
     history, rows = measure_timeline(root)
     assert rows[0].status is OperationStatus.UNAVAILABLE
-    replacement = build_face_edit(rows[0].operation, "right")
+    request = root, history.history_version, rows[0].operation.identity
+    operand, = timeline_replacements(*request)
 
-    updated = change_measure_action(root, history.history_version, rows[0].operation.identity, EDIT_OPERATION, replacement)
+    updated = retarget_measure_action(*request, operand.location, "right")
 
     assert "Clearance" in updated.record.body["assembly"]["planes"]
     assert all(not name.startswith("face:left") for name in updated.record.body["assembly"]["planes"])
+
+
+def test_rebinds_one_of_two_planes(fitted):
+    root, record, faces = fitted
+    _save_offset(root, record, faces["left"], "Datum")
+    record = load_active_survey(root)
+    recipe = add_operation(recipe_from_result(record), action="angle_planes", name="Included angle",
+                           choices={"plane_a": faces["left"], "plane_b": faces["right"]}, measurement=True)
+    save_survey_recipe(root, record, recipe)
+    history, rows = measure_timeline(root)
+    request = root, history.history_version, rows[-1].operation.identity
+    _, second = timeline_replacements(*request)
+
+    updated = retarget_measure_action(*request, second.location, "Datum")
+
+    step, = updated.record.body["assembly"]["recipe"]["measures"]
+    assert (step["id"], step["plane_a"], step["plane_b"]) == ("Included_angle", "face:left", "Datum")
+
+
+def test_later_geometry_is_not_offered(dependent_build):
+    root, history, rows = dependent_build
+
+    operand, = timeline_replacements(root, history.history_version, rows[0].operation.identity)
+
+    assert {choice.identity for choice in operand.choices} == {"right"}
 
 
 @pytest.fixture

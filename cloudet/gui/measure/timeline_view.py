@@ -10,15 +10,16 @@ from PySide6.QtWidgets import QAbstractItemView, QHBoxLayout, QHeaderView, QLabe
 
 from cloudet.data.solution_catalogue import solution_label, solution_names
 
-from cloudet.data.operations.operation_controls import DELETE_OPERATION, EDIT_OPERATION, SUPPRESS_OPERATION
+from cloudet.data.operations.operation_controls import DELETE_OPERATION, SUPPRESS_OPERATION
 from cloudet.data.operations.operation_replay import OperationStatus
 from cloudet.gui.common.jobs import JobAccess, RequestOptions
-from cloudet.gui.common.object_dialogs import choose_face_destination
+from cloudet.gui.common.object_dialogs import Destination, choose_destination
 from cloudet.gui.common.action_menu import action_menu
 from cloudet.gui.common.status_marks import test_colour
 from cloudet.measure.timeline import measure_timeline, preview_measure_action
-from cloudet.measure.timeline_changes import change_measure_action
-from cloudet.measure.timeline_retarget import build_face_edit, can_retarget_build
+from cloudet.measure.timeline_changes import change_measure_action, retarget_measure_action
+from cloudet.measure.recipe_operations import is_build_edit
+from cloudet.measure.timeline_retarget import timeline_replacements
 
 
 @dataclass(frozen=True)
@@ -185,8 +186,8 @@ class TimelineView(QWidget):
         entries = (
             ("Show the state after this", partial(self.window.guard, partial(self._read_row, index.row()), workspace="measure"), ""),
             ("Edit…", partial(self.window.guard, partial(self._offer_edit, row), workspace="measure")
-             if editable and can_retarget_build(row.operation) else None,
-             "Choose a replacement face for a Build operand."),
+             if editable and is_build_edit(row.operation) else None,
+             "Choose a replacement for an operand of this operation."),
             ("Unsuppress" if suppressed else "Suppress",
              command(SUPPRESS_OPERATION, {"suppressed": not suppressed}) if editable else None, ""),
             ("Delete", command(DELETE_OPERATION) if editable else None, ""),
@@ -194,12 +195,31 @@ class TimelineView(QWidget):
         action_menu(self.table, self.table.viewport().mapToGlobal(point), entries)
 
     def _offer_edit(self, row):
-        catalogue = self.window.project_state.view.catalogue.objects
-        selected = choose_face_destination(self.window, catalogue.faces() if catalogue is not None else (),
-                                           title="Edit Build operation", prompt="Replacement face")
-        if selected is not None:
-            values = build_face_edit(row.operation, selected)
-            self.window.guard(partial(self._apply_change, row, EDIT_OPERATION, values), workspace="measure")
+        view = self.window.project_state.view
+        request = _TimelineRequest(view.root, self.history.history_version, row.operation.identity, row.number)
+        self.page.run_edit("Reading the operation’s available targets …", self._retarget_steps(request))
+
+    def _retarget_steps(self, request):
+        keys = (request.root, request.version, request.operation)
+        operands = yield partial(timeline_replacements, *keys)
+        if not operands:
+            self.window.status("No replacement is available at this point in the timeline.", workspace="measure")
+            return
+        title = "Edit Measure operation"
+        selected = 0
+        if len(operands) > 1:
+            options = [Destination(index, item.label) for index, item in enumerate(operands)]
+            choice = choose_destination(self.window, title, "Target to replace", options, confirm="Choose")
+            if choice is None:
+                return
+            selected = choice.identity
+        operand = operands[selected]
+        options = [Destination(choice.identity, choice.label) for choice in operand.choices]
+        choice = choose_destination(self.window, title, f"Replacement for {operand.label}", options, confirm="Apply")
+        if choice is not None:
+            self.show_current_state(reload=False)
+            updated = yield partial(retarget_measure_action, *keys, operand.location, choice.identity)
+            self.present_timeline_change(updated)
 
     def _apply_change(self, row, kind, values):
         root = self.window.project_state.view.root

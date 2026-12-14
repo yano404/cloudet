@@ -67,7 +67,7 @@ def face_options(faces):
 
 def choose_face_destination(window, faces, *, title="Move points to", prompt="Destination face"):
     """Ask which face should receive the chosen points."""
-    choice = _choose_destination(window, title, prompt, face_options(faces), {})
+    choice = choose_destination(window, title, prompt, face_options(faces), {})
     return choice.identity if choice is not None else None
 
 
@@ -77,10 +77,12 @@ def choose_object_destination(window, scopes, blocked):
         (Destination(scope.identity, scope.name), f"Object: {scope.name} [{scope.identity}]")
         for scope in scopes
     ])
-    return _choose_destination(window, "Move face to another object", "Destination object", options, blocked)
+    return choose_destination(window, "Move face to another object", "Destination object", options, blocked)
 
 
-def _choose_destination(window, title, prompt, options, blocked):
+def choose_destination(window, title, prompt, options, blocked=None, *, confirm="Move"):
+    """Choose one available project entry, leaving blocked entries visible."""
+    blocked = blocked or {}
     first = next((choice for choice in options if choice.identity not in blocked), None)
     if first is None:
         return None
@@ -88,7 +90,7 @@ def _choose_destination(window, title, prompt, options, blocked):
     dialog.setWindowTitle(title)
     dialog.setLabelText(prompt)
     dialog.setComboBoxItems([option.label for option in options])
-    dialog.setOkButtonText("Move")
+    dialog.setOkButtonText(confirm)
     if blocked:
         model = dialog.findChild(QComboBox).model()
         for index, option in enumerate(options):

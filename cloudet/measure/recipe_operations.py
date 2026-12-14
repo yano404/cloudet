@@ -34,7 +34,8 @@ def _changes(before, after):
     }
 
 
-def _recipe_delta(before, after):
+def recipe_edit_values(before, after):
+    """Describe the changed entries without rewriting unrelated recipe data."""
     fields = _changes({key: value for key, value in before.items() if key not in _FIELDS_OUTSIDE_EDITS},
                       {key: value for key, value in after.items() if key not in _FIELDS_OUTSIDE_EDITS})
     sections = {}
@@ -68,7 +69,8 @@ def _apply_entries(original, change):
     return {**ordered, **{key: value for key, value in values.items() if key not in ordered}}
 
 
-def _apply_recipe_edit(recipe, operation):
+def apply_recipe_edit(recipe, operation):
+    """Apply a recorded edit to the recipe at its original place in the sequence."""
     fields = operation.values["fields"]
     edits = {"add": {key: value for key, value in fields["add"].items() if key != "version"},
              "edit": {key: value for key, value in fields["edit"].items() if key != "version"},
@@ -130,7 +132,8 @@ def _revised_ids(change):
     return change.get("add", {}).keys() | change.get("edit", {}).keys()
 
 
-def _edit_face_targets(recipe, delta):
+def recipe_edit_face_targets(recipe, delta):
+    """Find the catalogue faces used directly or through the edited geometry."""
     faces = recipe["faces"]
     sections = delta["sections"]
     rows = {step["id"]: step for kind in _ROW_SECTIONS for step in recipe.get(kind) or ()}
@@ -163,7 +166,7 @@ def replay_recipe(history, available_faces):
     def apply_edit(recipe, operation):
         if operation.kind in _RECIPE_BASES:
             return _seed_recipe(operation, available_faces)
-        updated = _apply_recipe_edit(recipe, operation)
+        updated = apply_recipe_edit(recipe, operation)
         _require_usable_recipe(updated, available_faces)
         return updated
 
@@ -199,8 +202,8 @@ def prepare_recipe_edit(previous, proposed, history, available_faces):
         operations = (record_operation(_SEED, values={"recipe": before}),)
     else:
         before = replay_recipe(history, available_faces).state
-    delta = _recipe_delta(before, proposed)
-    targets = _edit_face_targets(proposed, delta)
+    delta = recipe_edit_values(before, proposed)
+    targets = recipe_edit_face_targets(proposed, delta)
     operation = record_operation(_EDIT, targets=targets, values={
         **delta, "adjustment": previous.solution.identity, "survey_inputs": list(previous.inputs),
     })

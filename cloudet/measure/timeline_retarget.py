@@ -1,47 +1,53 @@
-"""Replace the face operand of a saved Build step while keeping the step ID."""
+"""Resolve a timeline action's replacement operands at its place in history."""
 
-from copy import deepcopy
-
+from cloudet.data.files import project_reader
+from cloudet.data.object_storage import load_objects, objects_from_payload, objects_path
+from cloudet.data.objects import Objects
+from cloudet.data.operations.catalogue_operations import catalogue_seed_document, replay_catalogue_operations
+from cloudet.data.operations.operation_controls import deleted_actions, effective_actions
+from cloudet.data.operations.operation_history import read_operation_history
 from cloudet.measure.measurement_errors import InvalidMeasurement
-from cloudet.measure.ops import RECIPE_OPERAND_KEYS
 from cloudet.measure.recipe_operations import is_build_edit
+from cloudet.measure.timeline_build_edit import build_operand_edit, build_operands
 
 
-def can_retarget_build(operation):
-    """Tell whether this Build edit has one explicit face operand to replace."""
-    return _direct_face_binding(operation) is not None
+def require_timeline_action(root, version, identity):
+    """Read the selected action only if it is still at the version the user saw."""
+    history = read_operation_history(root)
+    if history is None or history.history_version != version:
+        raise InvalidMeasurement("The operation history changed. Select the timeline row again.")
+    action = effective_actions(history).get(identity)
+    if action is None or identity in deleted_actions(history):
+        raise InvalidMeasurement("The Measure action is no longer on the timeline.")
+    return history, action
 
 
-def build_face_edit(operation, destination):
-    """Bind the selected face while preserving the Build step and its downstream references."""
-    binding = _direct_face_binding(operation)
-    if binding is None:
-        raise InvalidMeasurement("This Build edit has no single face operand to replace.")
-    source, alias = binding
-    values = deepcopy(operation.values)
-    faces = values["sections"].setdefault("faces", {"add": {}, "edit": {}, "remove": []})
-    faces["add"].pop(alias, None)
-    replacement = f"face:{destination}:{operation.identity}"
-    faces["add"][replacement] = {"face_id": destination}
-    for step in _changed_geometry(values):
-        for field in RECIPE_OPERAND_KEYS.keys() & step.keys():
-            if step[field] == alias:
-                step[field] = replacement
-    return {"targets": [destination if target == source else target for target in operation.targets], "values": values}
+def _before_action(history, identity):
+    earlier = {operation.identity for operation in history.through(identity).operations[:-1]}
+    return history.for_replay(lambda operation: operation.identity in earlier)
 
 
-def _direct_face_binding(operation):
-    if not is_build_edit(operation) or len(operation.targets) != 1:
-        return None
-    source = operation.targets[0]
-    stem = f"face:{source}"
-    aliases = {step[field] for step in _changed_geometry(operation.values) for field in RECIPE_OPERAND_KEYS.keys() & step.keys()
-               if step[field] == stem or step[field].startswith(f"{stem}:")}
-    return (source, next(iter(aliases))) if len(aliases) == 1 else None
+def _edit_context(root, history, action):
+    prefix = _before_action(history, action.identity)
+    document = replay_catalogue_operations(prefix).state or catalogue_seed_document(history)
+    objects = (load_objects(root) or Objects() if document is None else
+               objects_from_payload(document, objects_path(root).parent, listing=True))
+    return prefix, objects
 
 
-def _changed_geometry(values):
-    for section in ("construct", "measures"):
-        changes = values["sections"].get(section, {})
-        for name in ("add", "edit"):
-            yield from changes.get(name, {}).values()
+def timeline_replacements(root, version, identity):
+    """Offer compatible destinations available before the selected operation."""
+    with project_reader(root):
+        history, action = require_timeline_action(root, version, identity)
+        prefix, objects = _edit_context(root, history, action)
+        if is_build_edit(action):
+            return build_operands(prefix, action, objects)
+        return ()
+
+
+def timeline_replacement_values(root, history, action, location, destination):
+    """Revalidate a replacement against the history held by the project writer."""
+    prefix, objects = _edit_context(root, history, action)
+    if is_build_edit(action):
+        return build_operand_edit(prefix, action, objects, location, destination)
+    raise InvalidMeasurement("This action has no replaceable operand.")
