@@ -11,7 +11,8 @@ from cloudet.data.object_edits import apply_marker_rows
 from cloudet.surfaces.catalogue_edits import edit_objects
 from cloudet.register.position_edits import edit_position, move_scans
 from cloudet.data.objects import Objects
-from cloudet.data.object_storage import load_objects
+from cloudet.data.object_faces import Face
+from cloudet.data.object_storage import load_objects, save_objects
 from cloudet.data.formats import MARKERS, SCANS
 from tests.support.project_records import sample_name_rules
 from tests.support.project_records import read_project_json
@@ -132,18 +133,25 @@ def test_unrecognized_parts_are_reported(name, issue):
 
 
 @pytest.fixture
-def marker_preview(tmp_path):
+def marker_project(tmp_path):
+    project = tmp_path
     rules = NameRules((ObjectRule("Block One", ("BL1",), (
         FaceRule("downstream", "D"), FaceRule("flange", "D", "21–24"), FaceRule("bracket", "D", "22, 29"),
     )),), PATTERN)
     names = ("ZBL1D21", "ZBL1D22", "ZBL1D25", "ZBL1D26")
-    save_photogrammetry(tmp_path, PhotoSet([PhotoPoint(name, (i, 0, 0)) for i, name in enumerate(names)]))
-    edit_objects(tmp_path, "new object", "BL1", "Block One")
-    edit_objects(tmp_path, "new face", "BL1", "downstream")
-    catalogue = edit_objects(tmp_path, "new face", "BL1", "hand-picked")
+    save_photogrammetry(project, PhotoSet([PhotoPoint(name, (i, 0, 0)) for i, name in enumerate(names)]))
+    edit_objects(project, "new object", "BL1", "Block One")
+    edit_objects(project, "new face", "BL1", "downstream")
+    catalogue = edit_objects(project, "new face", "BL1", "hand-picked")
     face_ids = {face.name: face.id for face in catalogue.object("BL1").faces}
-    catalogue = edit_objects(tmp_path, "move photo", ("ZBL1D21",), face_ids["hand-picked"])
-    return name_rule_marker_rows(rules, names, catalogue), face_ids
+    edit_objects(project, "move photo", ("ZBL1D21",), face_ids["hand-picked"])
+    return project, rules, names, face_ids
+
+
+@pytest.fixture
+def marker_preview(marker_project):
+    project, rules, names, face_ids = marker_project
+    return name_rule_marker_rows(rules, names, load_objects(project)), face_ids
 
 
 def test_preview_shows_hand_assignment(marker_preview):
@@ -176,6 +184,19 @@ def test_apply_fills_only_clear_empty_rows(tmp_path, marker_preview):
     assert saved.face(face_ids["downstream"]).photo == ("ZBL1D25",)
     assert saved.face_of_photo("ZBL1D22") is None
     assert apply_saved_rows(tmp_path, rows) == 0
+
+
+def test_recorded_move_keeps_hand_origin(marker_project):
+    project, rules, names, _ = marker_project
+    name = names[-1]
+    catalogue = load_objects(project)
+    face = Face("target", "Target", made={"by": "photo-names"})
+    catalogue.add_face(face)
+    save_objects(project, catalogue)
+
+    edit_objects(project, "move photo", name, face.id, authored=True)
+
+    assert name_rule_marker_rows(rules, [name], load_objects(project))[0].source == "hand"
 
 
 @pytest.fixture

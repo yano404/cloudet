@@ -6,6 +6,7 @@ from pathlib import PurePosixPath
 
 from cloudet.data.operations.catalogue_changes import apply_catalogue_changes, catalogue_changes
 from cloudet.data.operations.catalogue_marks import MARK_COMMANDS, apply_mark_command
+from cloudet.data.operations.catalogue_photos import MOVE_PHOTO, apply_photo_move
 from cloudet.data.files import json_digest
 from cloudet.data.object_face_records import face_source_records, split_face_records, stored_object_faces
 from cloudet.data.object_faces import Face
@@ -55,7 +56,8 @@ def has_catalogue_command(name):
 def is_catalogue_command(operation):
     """Recognize an action that is applied by the catalogue model."""
     kind = operation.kind
-    return "faces" not in operation.values and (kind in _COMMANDS or kind in _CREATIONS or kind in MARK_COMMANDS)
+    return "faces" not in operation.values and (kind in _COMMANDS or kind in _CREATIONS or kind in MARK_COMMANDS
+                                                or kind == MOVE_PHOTO)
 
 
 def record_catalogue_command(objects, name, identity, value, *, workspace=None, at=None):
@@ -122,10 +124,13 @@ def _apply_catalogue_command(objects, operation):
         _create_catalogue_entity(objects, operation)
         return
     entity, _, identity = next(iter(operation.targets), "").partition(":")
-    if operation.kind in MARK_COMMANDS:
+    if operation.kind in (*MARK_COMMANDS, MOVE_PHOTO):
         if entity != "face" or not identity:
             raise ValueError("The edit needs its original face identity.")
-        apply_mark_command(objects, operation, identity)
+        if operation.kind == MOVE_PHOTO:
+            apply_photo_move(objects, identity, operation.values["previous_faces"])
+        else:
+            apply_mark_command(objects, operation, identity)
         return
     expected, fields, apply = _COMMANDS[operation.kind]
     if entity != expected or not identity:

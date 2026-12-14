@@ -7,10 +7,11 @@ from copy import deepcopy
 from pathlib import Path
 
 from cloudet.data.files import project_writer
-from cloudet.data.object_edits import add_catalogue_face, move_photo_points, photo_owners
+from cloudet.data.object_edits import add_catalogue_face, move_photo_points, photo_owners, require_current_photo_points
 from cloudet.data.objects import Objects
 from cloudet.data.object_storage import ANY_OBJECTS_VERSION, load_objects, require_saved_object_version, save_objects
 from cloudet.data.operations.catalogue_operations import CatalogueAction, has_catalogue_command, record_catalogue_command
+from cloudet.data.operations.catalogue_photos import record_photo_move
 from cloudet.data.photogrammetry import load_photogrammetry
 
 
@@ -26,13 +27,16 @@ def edit_objects(root: str | Path, op: str, target: str, value=None, *, at: str 
             require_saved_object_version(root, snapshot.saved_version)
             objects = deepcopy(snapshot)
         workspace = authored if isinstance(authored, str) else None
-        if authored and has_catalogue_command(op):
+        if authored and op == "move photo":
+            names = (target,) if isinstance(target, str) else tuple(target)
+            require_current_photo_points(root, objects, names, from_face)
+            action = record_photo_move(objects, names, value, workspace=workspace)
+        elif authored and has_catalogue_command(op):
             action = record_catalogue_command(objects, op, target, value, workspace=workspace, at=at)
-            save_objects(root, objects, action=action)
-            return objects
-        _edit_objects(root, objects, op, target, value, at, from_face=from_face,
-                      notices=[] if notices is None else notices)
-        action = CatalogueAction(op.replace(" ", "_"), workspace=workspace) if authored else None
+        else:
+            _edit_objects(root, objects, op, target, value, at, from_face=from_face,
+                          notices=[] if notices is None else notices)
+            action = CatalogueAction(op.replace(" ", "_"), workspace=workspace) if authored else None
         save_objects(root, objects, action=action)
         return objects
 

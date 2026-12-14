@@ -61,6 +61,7 @@ def _assign_named_points(objects, rows, known, *, at=None):
         face.photo = tuple(sorted((*face.photo, row.name), key=lambda name: (len(name), name)))
         filled.add(row.name)
         objects.edits.append(edit_entry("assign photogrammetry by name rule", row.name, None, face.id, at))
+        objects.photo_assignment_methods[row.name] = "rule"
         proposal = objects.proposal(face.id)
         if proposal is not None:
             proposal["status"] = "stale (a point moved)"
@@ -88,10 +89,16 @@ def add_catalogue_face(objects, owner, name, at):
 
 def move_photo_points(root, objects, names, destination, at, from_face=None):
     """Move photo points after checking that the selected points still exist."""
+    require_current_photo_points(root, objects, names, from_face)
+    for name in names:
+        objects.move_photo(name, destination, at=at, allow_unassigned=True)
+
+
+def require_current_photo_points(root, objects, names, from_face):
+    """Reject points that have disappeared or left the face shown when selected."""
     if from_face is not None and not set(objects.face(from_face).photo).issuperset(names):
         raise ValueError("The photogrammetry points have moved. Select their current face.")
     photo = load_photogrammetry(root)
     for name in names:
         if photo is None or photo.get(name) is None:
             raise ValueError(f"{name} is no longer a photogrammetry point.")
-        objects.move_photo(name, destination, at=at, allow_unassigned=True)

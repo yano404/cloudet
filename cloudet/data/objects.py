@@ -77,6 +77,7 @@ class Objects:
     # Attachments referenced by saved split history, including faces since removed.
     split_regions: dict[str, np.ndarray] = field(default_factory=dict, repr=False, compare=False)
     saved_version: FileVersion | None = field(default=None, repr=False, compare=False)
+    photo_assignment_methods: dict[str, str] = field(default_factory=dict, init=False, repr=False, compare=False)
 
     # ------------------------------------------------------------------ finding
 
@@ -334,6 +335,7 @@ class Objects:
         self.place_photo(name, fid, allow_unassigned=allow_unassigned)
         if from_mark is None:
             self.edits.append(edit_entry("move photogrammetry point", name, previous.id if previous else None, fid, at))
+            self.photo_assignment_methods[name] = "hand"
         else:
             entry = edit_entry("assign photogrammetry from Mark plane", name, None, fid, at)
             self.edits.append({**entry, "mark": list(from_mark)})

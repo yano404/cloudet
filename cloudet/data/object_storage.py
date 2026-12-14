@@ -18,6 +18,7 @@ from cloudet.data.operations.catalogue_operations import (
     CatalogueAction, is_catalogue_edit, prepare_catalogue_operation, replay_catalogue_operations,
     retained_catalogue_regions,
 )
+from cloudet.data.operations.catalogue_photos import photo_assignment_methods
 from cloudet.data.operations.catalogue_records import (
     object_catalogue_payload, objects_from_payload, objects_path, read_catalogue_projection,
 )
@@ -106,8 +107,10 @@ def undo_catalogue_action(root, identity):
             raise ValueError("The catalogue action is not applied.")
         if json_digest(_catalogue_payload(root, path)) != json_digest(before.state):
             raise ValueError("The catalogue has changes outside the saved actions. Undo would replace them.")
-        after = replay_catalogue_operations(OperationHistory((*history.operations, operation)), base=path.parent)
+        revised = OperationHistory((*history.operations, operation))
+        after = replay_catalogue_operations(revised, base=path.parent)
         objects = objects_from_payload(after.state, path.parent)
+        objects.photo_assignment_methods = photo_assignment_methods(revised, after.outcomes)
         _publish_catalogue(root, path, after.state, {}, history, (operation,))
         objects.saved_version = objects_version(root)
         return objects
@@ -167,7 +170,7 @@ def _preserve_equivalent_measurement_input(path, document):
         write_atomic(backup, lambda file: file.write(previous), sync=True)
 
 
-def _catalogue_payload(root, path):
+def _catalogue_payload(root, path, *, assignment_methods=None):
     projected, provenance = read_catalogue_projection(path)
     if projected is not None and provenance is None:
         return projected
@@ -180,16 +183,23 @@ def _catalogue_payload(root, path):
         if (first is not None and first.kind == PROJECT_SEED and not first.values["catalogue_saved"]
                 and not any(is_catalogue_edit(operation) for operation in history.operations)):
             return None
-        return replay_catalogue_operations(history, base=path.parent).state or None
+        return _replay_saved_catalogue(path, history, assignment_methods).state or None
     if history is None:
         raise ValueError("The catalogue's operation history is missing.")
     recorded = history.through(provenance["operation"])
     if recorded.history_version != provenance["history_version"]:
         raise ValueError("The catalogue belongs to a different operation history.")
-    rebuilt = replay_catalogue_operations(recorded, base=path.parent).state
+    rebuilt = _replay_saved_catalogue(path, recorded, assignment_methods).state
     if json_digest(rebuilt) != json_digest(projected):
         raise ValueError("The saved catalogue does not match its operations.")
     return rebuilt
+
+
+def _replay_saved_catalogue(path, history, assignment_methods):
+    replay = replay_catalogue_operations(history, base=path.parent)
+    if assignment_methods is not None:
+        assignment_methods.update(photo_assignment_methods(history, replay.outcomes))
+    return replay
 
 
 def load_objects(root: str | Path, *, expected_version=ANY_OBJECTS_VERSION) -> Objects | None:
@@ -199,10 +209,12 @@ def load_objects(root: str | Path, *, expected_version=ANY_OBJECTS_VERSION) -> O
         if expected_version is not ANY_OBJECTS_VERSION and version != expected_version:
             raise ValueError("The object list changed. Read it again before editing.")
         path = objects_path(root)
-        document = _catalogue_payload(root, path)
+        methods = {}
+        document = _catalogue_payload(root, path, assignment_methods=methods)
         if document is None:
             return None
         objects = objects_from_payload(document, path.parent)
+        objects.photo_assignment_methods = methods
         objects.saved_version = version
         return objects
 

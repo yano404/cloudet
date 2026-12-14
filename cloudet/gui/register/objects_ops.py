@@ -6,6 +6,7 @@ from collections import Counter
 from dataclasses import dataclass
 
 from cloudet.data.name_rules import NameMatch
+from cloudet.data.operations.catalogue_photos import methods_from_photo_edits
 from cloudet.surfaces.level_proposals import largest_level_angle
 
 __all__ = ["OPS", "name_rule_marker_rows", "proposal_flag", "proposal_text"]
@@ -50,14 +51,10 @@ class NameRuleRow:
 
 
 def name_rule_marker_rows(rules, names, objects):
+    """Show current assignments and the rules' suggestions for empty rows."""
     assigned = {name: (obj, face) for obj, face in objects.faces() for name in face.photo}
     object_names = Counter(obj.name for obj in objects.objects)
-    provenance = {}
-    for edit in objects.edits:
-        if edit.get("op") == "move photogrammetry point":
-            provenance[edit["target"]] = "hand"
-        elif edit.get("op") == "assign photogrammetry by name rule":
-            provenance[edit["target"]] = "rule"
+    provenance = {**methods_from_photo_edits(objects.edits), **objects.photo_assignment_methods}
     rows = []
     for name in dict.fromkeys(names):
         match, issue = rules.interpret(name)
