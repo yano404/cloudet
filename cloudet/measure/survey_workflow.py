@@ -11,6 +11,7 @@ from cloudet.data.object_storage import load_objects
 from cloudet.data.operations.operation_history import OperationHistory, read_operation_history
 from cloudet.data.operations.operation_replay import OperationStatus
 from cloudet.data.operations.operation_updates import publish_operations, record_operation_undo
+from cloudet.data.operations.project_seed import starting_operations
 from cloudet.data.pose_files import active_adjustment_id
 from cloudet.data.records import previous_record_path
 from cloudet.data.registration_files import load_registration
@@ -168,8 +169,10 @@ def save_survey_recipe(project, previous, recipe):
         if active is None or not active.is_current or active != previous:
             raise InvalidMeasurement("The measured inputs changed. Open Build again before saving the recipe.")
         history = read_operation_history(root)
-        recipe, operations = prepare_recipe_edit(previous, recipe, history, _catalogue_face_ids(root))
-        return _publish_recipe(root, _RecipePublication(recipe, checked), history, operations)
+        starting = starting_operations(root, history)
+        base = history if not starting else OperationHistory(starting)
+        recipe, actions = prepare_recipe_edit(previous, recipe, base, _catalogue_face_ids(root))
+        return _publish_recipe(root, _RecipePublication(recipe, checked), history, (*starting, *actions))
 
 
 def undo_build_action(project, identity):

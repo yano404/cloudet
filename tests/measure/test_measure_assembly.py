@@ -9,7 +9,7 @@ from cloudet.data.formats import RECIPE, store_payload
 from cloudet.surfaces.catalogue_edits import edit_objects
 from cloudet.data.object_undo import reversible_object_edit
 from cloudet.data.object_storage import undo_catalogue_action
-from cloudet.data.operations.operation_history import OperationHistory, read_operation_history
+from cloudet.data.operations.operation_history import PROJECT_SEED, OperationHistory, read_operation_history
 from cloudet.data.operations.operation_replay import OperationStatus
 
 from cloudet.measure.assembly_rows import assembly_rows
@@ -166,6 +166,7 @@ def test_skips_edit_with_missing_operand(fitted):
     geometry = {choice.identity: choice for choice in available_geometry(saved, {})}
     _save_offset(root, saved, geometry["Clearance"], "Allowance")
     seed, clearance, allowance = read_operation_history(root).operations
+    assert seed.kind == PROJECT_SEED
     history = OperationHistory((seed, replace(clearance, suppressed=True), allowance))
 
     result = replay_recipe(history, {"left", "right"})
@@ -182,7 +183,7 @@ def test_keeps_independent_edit(fitted):
     history = read_operation_history(root)
     replayed = replay_recipe(history, {"right"})
     outcomes = {row.identity: row.status for row in replayed.outcomes}
-    _seed, left, right = (item for item in history.operations if item.kind.startswith("measure.recipe"))
+    left, right = (item for item in history.operations if item.kind.startswith("measure.recipe"))
 
     assert outcomes[left.identity] is OperationStatus.UNAVAILABLE
     assert outcomes[right.identity] is OperationStatus.APPLIED
