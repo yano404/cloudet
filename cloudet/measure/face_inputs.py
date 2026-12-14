@@ -38,7 +38,8 @@ def owned_faces(root, solution, objects, *, only=None, snapshot=None):
     else:
         pose = snapshot if snapshot is not None else read_project_pose_snapshot(root)
         inputs = AcquisitionInputs.read(root, pose, objects)
-        versions = inputs.acquisition_versions(objects, pairs=pairs)
+        cloud_version = inputs.scans.cloud_content_version(root)
+        versions = inputs.acquisition_versions(objects, cloud_version, pairs=pairs)
         acquisition = load_face_acquisition(root, solution, only=only, versions=versions)
     if acquisition is None:
         return pairs

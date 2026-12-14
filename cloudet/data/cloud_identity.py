@@ -9,8 +9,7 @@ A cloud is identified by its size and the SHA-1 of its whole content: moving
 or copying it keeps them, any change of a point changes them. Hashing a large
 cloud takes seconds, so the hash is remembered beside the caches
 (``<memo_dir>/cloud_identity.json``) with the file's resolved path, size and
-mtime: it is computed again only when one of them changes (after a move:
-once).
+mtime, inode and change time. Compute it again when that file state changes.
 
 A remembered hash made within ``RACY_NS`` of the file's mtime is not trusted (git's "racy git"):
 the file may have been rewritten with the same size within the file system's time resolution
@@ -25,6 +24,7 @@ from __future__ import annotations
 
 import time
 from dataclasses import dataclass
+from functools import lru_cache
 from pathlib import Path
 from cloudet.data.files import FileVersion, file_digest
 from cloudet.data.formats import load_cache, store_cache
@@ -45,7 +45,8 @@ def _read_memo(memo: Path) -> dict:
 
 
 def _source_state(resolved, info):
-    return {"path": str(resolved), "size_bytes": int(info.st_size), "mtime_ns": int(info.st_mtime_ns)}
+    return {"path": str(resolved), "size_bytes": info.st_size, "mtime_ns": info.st_mtime_ns,
+            "device": info.st_dev, "inode": info.st_ino, "changed_ns": info.st_ctime_ns}
 
 
 def _matching_identity(memo, state):
@@ -87,6 +88,12 @@ class _PreparedCloudIdentity:
             pass
 
 
+
+@lru_cache(maxsize=256)
+def _cloud_digest_for_file_state(path, version):
+    """Reuse the digest in a read-only session only while the file state matches."""
+    return file_digest(path, algorithm="sha1", chunk_bytes=_CHUNK)
+
 def prepare_cloud_identity(path: str | Path, *, memo_dir: str | Path | None = None,
                            should_stop=None) -> _PreparedCloudIdentity:
     """Read the source identity and stage its memo entry without writing a cache."""
@@ -101,7 +108,8 @@ def prepare_cloud_identity(path: str | Path, *, memo_dir: str | Path | None = No
         if identity is not None:
             return _PreparedCloudIdentity(identity, path, version, memo)
     hashed_ns = time.time_ns()  # a rewrite during the read must leave the record racy
-    sha1 = file_digest(resolved, algorithm="sha1", chunk_bytes=_CHUNK, should_stop=should_stop)
+    sha1 = (_cloud_digest_for_file_state(resolved, version) if should_stop is None else
+            file_digest(resolved, algorithm="sha1", chunk_bytes=_CHUNK, should_stop=should_stop))
     identity = {"size_bytes": state["size_bytes"], "content_sha1": sha1}
     entry = {**state, "content_sha1": sha1, "hashed_ns": hashed_ns}
     return _PreparedCloudIdentity(identity, path, version, memo, entry)

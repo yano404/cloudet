@@ -26,7 +26,7 @@ class FindRecording:
     @classmethod
     def capture_discovery(cls, solution, objects, inputs, cloud_key):
         """Record the search settings and the fixed face IDs in search order."""
-        versions = inputs.acquisition_versions(objects)
+        versions = inputs.acquisition_versions(objects, cloud_key)
         scans = [source.scan for source in inputs.scans.sources]
         rules = inputs.settings.rules
         values = {"adjustment": solution, "assignments": versions.ownership, "scans": scans, "scan_inputs": cloud_key,

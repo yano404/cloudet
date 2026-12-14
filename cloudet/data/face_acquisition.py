@@ -65,6 +65,7 @@ class AcquisitionVersions:
     ownership: str
     scan_inputs: str | None = None
     mark_claims: dict = field(default_factory=dict)
+    stat_scan_inputs: str | None = None
 
 
 def face_acquisition_path(root, solution):
@@ -95,7 +96,8 @@ def load_face_acquisition(root, solution, *, listing=False, only=None, versions=
         raise ValueError("face acquisition belongs to another search")
     saved_ownership = body.get("ownership_version")
     saved_scans = body.get("scan_input_version")
-    stale_scans = versions is not None and versions.scan_inputs != saved_scans
+    stale_scans = (versions is not None and versions.scan_inputs != saved_scans
+                   and (saved_scans is None or versions.stat_scan_inputs != saved_scans))
     saved_claims = body.get("mark_claims", {})
     changed_claims = _changed_mark_claims(versions, saved_claims)
     faces = {}

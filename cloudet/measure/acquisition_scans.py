@@ -34,7 +34,7 @@ class AcquisitionScans:
     """Resolved scan paths and the file versions from one placement."""
 
     sources: tuple[_ScanSource, ...]
-    version: str
+    stat_token: str
 
     @classmethod
     def capture_placed_files(cls, root, scans, placed):
@@ -54,20 +54,23 @@ class AcquisitionScans:
         """Use the captured paths for the search itself."""
         return {source.scan: source.path for source in self.sources}
 
-    def find_key(self, root, cancelled):
-        """Identify the point data for reuse, using the same memos as point blocks."""
+    def cloud_content_version(self, root, *, cancelled=None, remember=False):
+        """Identify each scan's point data independently of its path and file metadata."""
         identities = []
         for source in self.sources:
-            if cancelled():
-                raise InterruptedError("Find was stopped")
+            if cancelled is not None and cancelled():
+                raise InterruptedError("Point cloud verification was stopped")
+            identity = None
             if source.version is not None:
                 memo = scan_cache_dir(root, source.scan)
                 with capture_reads(isolated=True):
                     prepared = prepare_cloud_identity(source.path, memo_dir=memo, should_stop=cancelled)
-                    source.verify_file_version("Find")
-                    prepared.remember()
-                identities.append((source.scan, prepared.identity))
-        return json_digest((self.version, identities))
+                    source.verify_file_version("point cloud verification")
+                    if remember:
+                        prepared.remember()
+                identity = prepared.identity
+            identities.append((source.scan, identity))
+        return json_digest(identities)
 
     def verify_cloud_versions(self, action="Find"):
         """Refuse to publish numbers read from a different source file."""

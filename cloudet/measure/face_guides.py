@@ -3,7 +3,7 @@
 from dataclasses import dataclass
 
 from cloudet.data.photo_matches import current_matches
-from cloudet.data.face_acquisition import load_face_acquisition
+from cloudet.data.face_acquisition import face_acquisition_path, load_face_acquisition
 from cloudet.data.files import capture_reads, project_reader
 from cloudet.data.object_storage import load_object_listing
 from cloudet.data.pose_files import read_project_pose_snapshot
@@ -62,7 +62,10 @@ def read_face_guides(root, *, display: DisplayGuideInputs | None = None, cancell
         else:
             identity = display.identity
             objects, inputs = display.from_open_records(root)
-        versions = inputs.acquisition_versions(objects)
+        versions = None
+        if face_acquisition_path(root, identity).is_file():
+            cloud_version = inputs.scans.cloud_content_version(root, cancelled=cancelled)
+            versions = inputs.acquisition_versions(objects, cloud_version)
         acquired = load_face_acquisition(root, identity, listing=True, versions=versions)
     if display is not None:
         outlines = display.outlines.place_guides(display.catalogue.mark_planes, display.transforms, cancelled=cancelled)

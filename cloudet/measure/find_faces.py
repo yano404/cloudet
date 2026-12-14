@@ -167,7 +167,7 @@ def find_faces(root, *, cancelled, progress, found=None, solution=None, reuse=Fa
             raise InvalidMeasurement("The adjustment changed before acquiring faces.")
         scans = inputs.acquisition.scans
         try:
-            cloud_key = scans.find_key(root, cancelled)
+            cloud_key = scans.cloud_content_version(root, cancelled=cancelled, remember=True)
         except InterruptedError:
             if cancelled():
                 return None
@@ -221,7 +221,7 @@ def find_faces(root, *, cancelled, progress, found=None, solution=None, reuse=Fa
             found(face.id, result, outlines)
         progress(index, len(pairs))
     acquisition = FaceAcquisition(inputs.solution, results, notices, recording.versions.ownership, recording.key,
-                                  scan_input_version=scans.version, mark_claims=recording.versions.mark_claims)
+                                  scan_input_version=cloud_key, mark_claims=recording.versions.mark_claims)
     with project_writer(root):
         if cancelled():
             return None

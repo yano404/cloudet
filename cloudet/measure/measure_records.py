@@ -198,7 +198,10 @@ def _changed_survey_clouds(root, inputs):
     if scans is None:
         return "scan point files changed"
     current = AcquisitionScans.capture_placed_files(root, scans, set(identities))
-    return "scan point files changed" if current.version != saved["scan_input_version"] else None
+    expected = saved["scan_input_version"]
+    if expected == current.stat_token or expected == current.cloud_content_version(root):
+        return None
+    return "scan point files changed"
 
 
 def _read_measure_record(project, solution):

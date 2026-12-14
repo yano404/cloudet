@@ -81,7 +81,7 @@ class AcquisitionInputs:
         return cls(placed_photo_points(root, snapshot), by_plane, settings,
                    {surface.mark.key: surface for surface in surfaces}, point_files)
 
-    def acquisition_versions(self, objects, *, pairs=None):
+    def acquisition_versions(self, objects, cloud_version, *, pairs=None):
         """Identify the acquisition inputs shared by Find, the guide and Measure."""
         selected = objects.faces() if pairs is None else pairs
         faces = {face.id: json_digest(self.for_face(face)) for _, face in selected}
@@ -91,7 +91,7 @@ class AcquisitionInputs:
                 if source.mark_key is not None:
                     claims[source.scan].append((face.id, source.mark_key, self._mark_version(source.mark_key)))
         versions = {scan: json_digest(sorted(assigned)) for scan, assigned in claims.items()}
-        return AcquisitionVersions(faces, self.ownership_version(objects), self.scans.version, versions)
+        return AcquisitionVersions(faces, self.ownership_version(objects), cloud_version, versions, self.scans.stat_token)
 
     def mark_vertex_rows(self, keys=None):
         """Read original vertex indices for the marked surfaces used in point ownership."""

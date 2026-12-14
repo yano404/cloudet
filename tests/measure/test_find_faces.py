@@ -1,6 +1,8 @@
 """Acquire a connected region without changing the operator's object file."""
 
 from dataclasses import replace
+from os import utime
+from shutil import copytree
 
 import numpy as np
 import pytest
@@ -26,9 +28,8 @@ from cloudet.measure.survey_workflow import refit_after_switch, run_survey
 from cloudet.register.solution_commands import use_in_measure
 from cloudet.surfaces import coarse_face_search
 from cloudet.surfaces.mark_guides import MarkGuideChange
-from cloudet.data.mark_assignment import mark_links
+from cloudet.data.mark_assignment import MarkPlane, mark_links
 from cloudet.measure.photogrammetry_seed import photogrammetry_seed
-from cloudet.data.mark_assignment import MarkPlane
 from tests.support.survey_testbed import photogrammetry_search_project
 from tests.support.project_records import save_plane
 
@@ -464,3 +465,36 @@ def test_preview_includes_acquired_extent(tmp_path):
 
     assert outlines.keys() == {"first", "second"}
     assert all(np.ptp(points[:, 0]) > 90 for points in outlines.values())
+
+
+def test_copy_keeps_acquired_vertices(search_project):
+    original = find(search_project)
+    destination = search_project.with_name(f"{search_project.name}-copy")
+    copytree(search_project, destination)
+
+    acquired = read_face_guides(destination).acquired
+    assert acquired.result_key == original.result_key
+    assert acquired.faces["top"].scans == ("first", "second")
+
+
+def test_rename_keeps_saved_measurement(search_project):
+    find(search_project)
+    run_survey(search_project)
+    destination = search_project.with_name(f"{search_project.name}-moved")
+    search_project.rename(destination)
+
+    assert load_active_survey(destination).is_current
+    assert read_face_guides(destination).acquired.faces["top"].scans == ("first", "second")
+
+
+def test_restored_mtime_does_not_keep_points(search_project):
+    find(search_project)
+    cloud = search_project / "first.ply"
+    original = cloud.stat()
+    substitute = search_project / "substitute.ply"
+    write_ply_xyz(substitute, read_ply_xyz(cloud) + (7000.0, 0.0, 0.0))
+    utime(substitute, ns=(original.st_atime_ns, original.st_mtime_ns))
+    substitute.replace(cloud)
+
+    assert (cloud.stat().st_size, cloud.stat().st_mtime_ns) == (original.st_size, original.st_mtime_ns)
+    assert find(search_project).faces["top"].scans == ("second",)

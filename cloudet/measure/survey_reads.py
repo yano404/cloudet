@@ -62,7 +62,7 @@ class SurveyReadSet:
             if self.recipe is not None and version["path"] == Path(relpath(self.recipe.target, self.root)).as_posix():
                 version["recipe_selection"] = Path(relpath(self.recipe.selected, self.root)).as_posix()
             if self.cloud_files is not None and self.root / version["path"] == scans_path(self.root):
-                version["scan_input_version"] = self.cloud_files.version
+                version["scan_input_version"] = self.cloud_files.cloud_content_version(self.root)
                 version["placed_scans"] = [source.scan for source in self.cloud_files.sources]
         return versions
 
