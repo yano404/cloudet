@@ -9,6 +9,8 @@ from cloudet.data.formats import RECIPE, TRANSFORMS, store_payload
 from cloudet.data.input_versions import InputSnapshot
 from cloudet.data.photogrammetry import PhotoPoint, PhotoSet, photogrammetry_path, save_photogrammetry
 from cloudet.data.registration_files import load_registration, transforms_path
+from cloudet.data.object_storage import load_objects, save_objects
+from cloudet.core.plyio import read_ply_xyz, write_ply_xyz
 from cloudet.measure.assembly_rows import assembly_rows
 from cloudet.measure.measure_records import compare_measure_results, load_active_survey
 from cloudet.measure.survey_workflow import refit_after_switch, run_survey
@@ -16,13 +18,19 @@ from cloudet.register.solution_commands import use_in_measure
 from tests.support.survey_testbed import fixed_adjustment, opposing_scans_project, picked_project
 
 
-def test_switch_back_reuses_recipe(tmp_path):
-    """Switching back reuses the explicit recipe."""
+@pytest.fixture
+def opposing_project(tmp_path):
     project = tmp_path / "project"
     project.mkdir()
     opposing_scans_project(project)
     use_in_measure(project, "s0001")
-    recipe = tmp_path / "inspection.json"
+    return project
+
+
+def test_switch_back_reuses_recipe(opposing_project):
+    """Switching back reuses the explicit recipe."""
+    project = opposing_project
+    recipe = project.parent / "inspection.json"
     store_payload(recipe, RECIPE, {
         "faces": {"left": {"face_id": "left"}, "right": {"face_id": "right"}},
         "construct": [{"op": "intersect_normal_plane", "id": "limit",
@@ -128,3 +136,27 @@ def test_switch_reacquires_automatic_faces(tmp_path):
     assert result.solution.identity == "second"
     assert load_face_acquisition(tmp_path, "second").faces["top"].scans == ("first", "second")
     assert face_acquisition_path(tmp_path, "placed").read_bytes() == before
+
+
+def test_unreadable_scan_keeps_other_fit(opposing_project):
+    cloud = opposing_project / "right.ply"
+    cloud.unlink()
+    cloud.mkdir()
+
+    result = run_survey(opposing_project)
+    saved = load_active_survey(opposing_project)
+    assert saved.face("left").plane is not None
+    assert saved.face("right").plane is None
+    assert result.saved.exists()
+
+
+def test_unassigned_scan_does_not_expire_fit(opposing_project):
+    objects = load_objects(opposing_project)
+    objects.face("right").sources = []
+    save_objects(opposing_project, objects)
+    run_survey(opposing_project)
+
+    cloud = opposing_project / "right.ply"
+    write_ply_xyz(cloud, read_ply_xyz(cloud) + (5.0, 2.0, 1.0))
+
+    assert load_active_survey(opposing_project).is_current

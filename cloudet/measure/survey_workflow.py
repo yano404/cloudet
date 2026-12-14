@@ -1,6 +1,6 @@
 """Calculate and publish a complete survey result for a project."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from copy import deepcopy
 from pathlib import Path
 
@@ -20,7 +20,7 @@ from cloudet.measure.find_faces import find_faces
 from cloudet.measure.measure_survey import SurveyMeasurement, measure_survey
 from cloudet.measure.measurement_errors import InvalidMeasurement
 from cloudet.measure.recipe_checks import check_recipe
-from cloudet.measure.recipe_operations import prepare_recipe_edit, replay_recipe
+from cloudet.measure.recipe_operations import prepare_recipe_edit, replay_recipe, unavailable_recipe_edits
 from cloudet.measure.source_comparison import compare_survey
 from cloudet.measure.survey_assembly import SurveyAssembly, build_survey
 from cloudet.measure.survey_reads import RecipeLocation, SurveyReadSet
@@ -53,8 +53,9 @@ def _assembly_recipe(root, location, *, project_recipe):
         if history is not None:
             replayed = replay_recipe(history, _catalogue_face_ids(root))
             if replayed.outcomes:
-                return replayed.state if replayed.state.get("faces") else None
-    return projected
+                recipe = replayed.state if replayed.state.get("faces") else None
+                return recipe, tuple(unavailable_recipe_edits(history, replayed))
+    return projected, ()
 
 
 def _catalogue_face_ids(root):
@@ -75,7 +76,7 @@ def run_survey(project, *, solution=ACTIVE_SOLUTION, recipe_path=None, required_
                 return None
             selected = root / SURVEY_RECIPE if recipe_path is None else Path(recipe_path)
             location = RecipeLocation.capture(selected)
-            recipe = _assembly_recipe(root, location, project_recipe=recipe_path is None)
+            recipe, build_notices = _assembly_recipe(root, location, project_recipe=recipe_path is None)
             if recipe is not None and any(not isinstance(spec, dict) or "face_id" not in spec
                                           for spec in recipe.get("faces", {}).values()):
                 objects = load_objects(root)
@@ -89,6 +90,8 @@ def run_survey(project, *, solution=ACTIVE_SOLUTION, recipe_path=None, required_
             if required_face is not None and not any(face.face_id == required_face for face, _ in comparisons):
                 raise InvalidMeasurement(f"no face {required_face!r}")
             assembly = build_survey(measured, recipe)
+            if build_notices:
+                assembly = replace(assembly, warnings=(*assembly.warnings, *build_notices))
             reads = SurveyReadSet(root, records, location, measured.reads.cloud_files)
             if cancelled is not None and cancelled():
                 return None

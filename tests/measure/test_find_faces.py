@@ -161,13 +161,13 @@ def test_changed_cloud_marks_result_stale(changed_cloud):
     assert not measured_faces(root, "placed", load_objects(root))[0][1].sources
 
 
-def test_unknown_source_version_is_stale(search_project):
+def test_versionless_sources_warn_before_fit(search_project):
     latest = find(search_project)
     save_face_acquisition(search_project, replace(latest, scan_input_version=None))
-    result = read_face_guides(search_project).acquired.faces["top"]
+    result = run_survey(search_project)
 
-    assert result.stale
-    assert result.reason == "source cloud versions were not recorded"
+    warning = "Find again to use the scan sources (source cloud versions were not recorded)."
+    assert warning in result.measurement.faces[0].warnings and any(warning in message for message in result.assembly.warnings)
 
 
 def test_refuses_results_for_replaced_points(search_project):

@@ -1,10 +1,12 @@
 """Create survey geometry from explicit saved face choices."""
 
 from dataclasses import replace
+from functools import partial
 
 import pytest
 
 from cloudet.surfaces.catalogue_edits import edit_objects
+from cloudet.data.object_undo import reversible_object_edit
 from cloudet.data.operations.operation_history import OperationHistory, read_operation_history
 from cloudet.data.operations.operation_replay import OperationStatus
 
@@ -165,3 +167,31 @@ def test_keeps_referenced_centre_geometry(fitted):
         save_survey_recipe(root, saved, replacement)
 
     assert (root / SURVEY_RECIPE).read_bytes() == previous
+
+
+@pytest.fixture
+def left_face_deleted(fitted):
+    root, record, choices = fitted
+    _save_offset(root, record, choices["left"], "Left limit")
+    remove = partial(edit_objects, root, "delete face", "left", authored=True)
+    _, restore = reversible_object_edit(root, remove, authored=True)
+    run_survey(root)
+    return root, choices["right"], restore
+
+
+def test_restored_face_keeps_right_limit(left_face_deleted):
+    root, right, restore = left_face_deleted
+    _save_offset(root, load_active_survey(root), right, "Right limit")
+    restore(root)
+
+    result = run_survey(root)
+    assert {"Left limit", "Right limit"} <= result.assembly.planes.keys()
+
+
+def test_discloses_conflicting_step(left_face_deleted):
+    root, right, restore = left_face_deleted
+    _save_offset(root, load_active_survey(root), right, "Left limit")
+    restore(root)
+
+    result = run_survey(root)
+    assert any(warning.startswith("Left limit: not applied") for warning in result.assembly.warnings)

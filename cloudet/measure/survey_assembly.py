@@ -163,6 +163,7 @@ def build_survey(result, recipe=None):
         raise InvalidMeasurement("the recipe must bind at least one face ID")
     if result.frame != "photogrammetry":
         warnings.append("laser only — for diagnosis")
+    warnings.extend(getattr(result, "acquisition_notices", ()))
     geometry = ConstructionGeometry(checked.frame if checked is not None else None)
     measured = {face.face_id: face for face in result.faces}
     values, anchors, faces = _bind_faces(geometry, recipe["faces"], measured, warnings)

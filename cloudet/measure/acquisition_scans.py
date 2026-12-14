@@ -17,6 +17,11 @@ def _point_file_stamp(path):
         return None
 
 
+def _point_file_scope(sources):
+    return json_digest([(source.scan, str(source.path), asdict(source.version) if source.version else None)
+                        for source in sources])
+
+
 @dataclass(frozen=True)
 class _ScanSource:
     scan: str
@@ -45,9 +50,12 @@ class AcquisitionScans:
                 selected = resolve_cloud_path(root, scan)
                 path = selected.resolve()
                 sources.append(_ScanSource(scan.id, selected, path, _point_file_stamp(path)))
-        version = json_digest([(source.scan, str(source.path), asdict(source.version) if source.version else None)
-                               for source in sources])
-        return cls(tuple(sources), version)
+        return cls(tuple(sources), _point_file_scope(sources))
+
+    def only_fit_sources(self, scan_ids):
+        """Keep only the point files that can contribute to the fitted faces."""
+        selected = tuple(source for source in self.sources if source.scan in scan_ids)
+        return AcquisitionScans(selected, _point_file_scope(selected))
 
     @property
     def cloud_paths(self):
@@ -64,11 +72,18 @@ class AcquisitionScans:
             if source.version is not None:
                 memo = scan_cache_dir(root, source.scan)
                 with capture_reads(isolated=True):
-                    prepared = prepare_cloud_identity(source.path, memo_dir=memo, should_stop=cancelled)
-                    source.verify_file_version("point cloud verification")
-                    if remember:
-                        prepared.remember()
-                identity = prepared.identity
+                    try:
+                        prepared = prepare_cloud_identity(source.path, memo_dir=memo, should_stop=cancelled)
+                    except InterruptedError:
+                        raise
+                    except OSError:
+                        # A missing or unreadable scan is a measured input state.
+                        source.verify_file_version("point cloud verification")
+                    else:
+                        source.verify_file_version("point cloud verification")
+                        if remember:
+                            prepared.remember()
+                        identity = prepared.identity
             identities.append((source.scan, identity))
         return json_digest(identities)
 

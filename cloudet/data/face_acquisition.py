@@ -110,7 +110,7 @@ def load_face_acquisition(root, solution, *, listing=False, only=None, versions=
         stale_claims = any(row["scan"] in changed_claims for row in sources)
         if versions is not None and (stale_scans or stale_claims or (limited and saved_ownership != versions.ownership)
                                      or not isinstance(inputs, dict) or versions.faces.get(identity) != json_digest(inputs)):
-            if listing and identity in versions.faces:
+            if identity in versions.faces and (listing or value["sources"]):
                 reason = _stale_reason(stale_scans, saved_scans, stale_claims)
                 faces[identity] = AcquiredFace(reason=reason, stale=True)
             continue

@@ -13,21 +13,21 @@ from cloudet.measure.face_scope import restricted_face
 from cloudet.measure.measurement_errors import InvalidMeasurement
 
 
-def measured_faces(root, solution, objects, *, only=None, snapshot=None, on_unavailable=None):
+def measured_faces(root, solution, objects, *, only=None, snapshot=None, on_issue=None):
     """Resolve each face's fit selections, reporting failures to the survey when requested."""
     pairs = []
-    for owner, face in owned_faces(root, solution, objects, only=only, snapshot=snapshot):
+    for owner, face in owned_faces(root, solution, objects, only=only, snapshot=snapshot, on_issue=on_issue):
         try:
             face = restricted_face(root, face)
         except (OSError, InvalidMeasurement) as error:
-            if on_unavailable is None:
+            if on_issue is None:
                 raise
-            on_unavailable(face.id, str(error))
+            on_issue(face.id, str(error), unavailable=True)
         pairs.append((owner, face))
     return pairs
 
 
-def owned_faces(root, solution, objects, *, only=None, snapshot=None):
+def owned_faces(root, solution, objects, *, only=None, snapshot=None, on_issue=None):
     """Resolve acquired and assigned sources before any limits on fitting."""
     all_faces = objects.faces()
     pairs = all_faces if only is None else [(owner, face) for owner, face in all_faces if face.id == only]
@@ -48,8 +48,14 @@ def owned_faces(root, solution, objects, *, only=None, snapshot=None):
     claims = FacePointClaims()
     for _, face in all_faces:
         claims.add_sources(face.id, face.sources, mark_rows)
-    return [(owner, _with_found_sources(face, acquisition.faces.get(face.id), manual_marks, claims))
-            for owner, face in pairs]
+    resolved = []
+    for owner, face in pairs:
+        found = acquisition.faces.get(face.id)
+        if found is not None and found.stale and on_issue is not None:
+            reason = found.reason.rstrip(".")
+            on_issue(face.id, f"Find again to use the scan sources ({reason}).", unavailable=False)
+        resolved.append((owner, _with_found_sources(face, found, manual_marks, claims)))
+    return resolved
 
 
 def _with_found_sources(face, result, manual_marks, claims):

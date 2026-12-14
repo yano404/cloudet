@@ -43,6 +43,7 @@ class SurveyMeasurement:
     point_samples: tuple
     warnings: tuple[str, ...]
     photo_frame_version: str | None = None
+    acquisition_notices: tuple[str, ...] = ()
 
     @property
     def solution_id(self) -> str:
@@ -78,8 +79,8 @@ def _scan_source(sample, fitted, chart, inputs):
                               outline=fitted.outline, members=members)
 
 
-def _face_measurement(face, inputs, point_samples, owner):
-    warnings, fitted_sources = [], []
+def _face_measurement(face, inputs, point_samples, owner, initial_warnings=()):
+    warnings, fitted_sources = list(initial_warnings), []
     pose = inputs.pose
     placed = []
     for source in face.sources:
@@ -152,8 +153,11 @@ def _measure_saved_survey(root, suffix, cancelled, progress):
         snapshot = read_project_pose_snapshot(root, suffix, scans=scans)
         reference = identify_adjustment(root, suffix, snapshot.registration, records)
         clouds = AcquisitionScans.capture_placed_files(root, scans, snapshot.pose.transforms)
-        unavailable = {}
-        pairs = measured_faces(root, reference.identity, objects, snapshot=snapshot, on_unavailable=unavailable.__setitem__)
+        missing, acquisition_warnings = {}, {}
+
+        def input_issue(identity, message, *, unavailable: bool):
+            (missing if unavailable else acquisition_warnings)[identity] = message
+        pairs = measured_faces(root, reference.identity, objects, snapshot=snapshot, on_issue=input_issue)
         owners = {face.id: None if obj is None else (obj.id, obj.name, face.direction) for obj, face in pairs}
         adjusted_photos = None
         if (snapshot.registration.get("reference") or {}).get("kind") == "photogrammetry":
@@ -168,14 +172,18 @@ def _measure_saved_survey(root, suffix, cancelled, progress):
         for index, (owner, face) in enumerate(pairs, 1):
             if cancelled is not None and cancelled():
                 return None
-            if face.id in unavailable:
-                estimate.append(combine_face(face, None, [], [unavailable[face.id]], shared))
+            if face.id in missing:
+                estimate.append(combine_face(face, None, [], [missing[face.id]], shared))
             else:
-                estimate.append(_face_measurement(face, values, samples, owner))
+                initial_warnings = (acquisition_warnings[face.id],) if face.id in acquisition_warnings else ()
+                estimate.append(_face_measurement(face, values, samples, owner, initial_warnings))
             if progress is not None:
                 progress(index, len(pairs))
     frame = (snapshot.registration.get("reference") or {}).get("kind", "unknown")
     warnings = () if frame == "photogrammetry" else ("laser only — for diagnosis",)
-    return SurveyMeasurement(reference, frame, tuple(estimate), owners, shared, SurveyReadSet(root, records, cloud_files=clouds),
+    acquisition_notices = tuple(f"{face.name}: {acquisition_warnings[face.id]}" for _, face in pairs
+                                if face.id in acquisition_warnings)
+    fit_files = clouds.only_fit_sources({source.scan for _, face in pairs for source in face.sources})
+    return SurveyMeasurement(reference, frame, tuple(estimate), owners, shared, SurveyReadSet(root, records, cloud_files=fit_files),
                              tuple(samples), warnings,
-                             photogrammetry_frame_version(root, suffix, snapshot.registration, records))
+                             photogrammetry_frame_version(root, suffix, snapshot.registration, records), acquisition_notices)

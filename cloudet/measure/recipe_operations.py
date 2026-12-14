@@ -16,6 +16,7 @@ _SEED = "measure.recipe.seed"
 _EDIT = "measure.recipe.edit"
 _ROW_SECTIONS = ("construct", "measures")
 _SECTIONS = ("faces", "centre_sizes", "automatic_dimensions", *_ROW_SECTIONS)
+_FIELDS_OUTSIDE_EDITS = {"version", *_SECTIONS}
 
 
 def _entries(recipe, section):
@@ -32,8 +33,8 @@ def _changes(before, after):
 
 
 def _recipe_delta(before, after):
-    fields = _changes({key: value for key, value in before.items() if key not in _SECTIONS},
-                      {key: value for key, value in after.items() if key not in _SECTIONS})
+    fields = _changes({key: value for key, value in before.items() if key not in _FIELDS_OUTSIDE_EDITS},
+                      {key: value for key, value in after.items() if key not in _FIELDS_OUTSIDE_EDITS})
     sections = {}
     for section in _SECTIONS:
         original, edited = _entries(before, section), _entries(after, section)
@@ -66,7 +67,11 @@ def _apply_entries(original, change):
 
 
 def _apply_recipe_edit(recipe, operation):
-    updated = _apply_entries(recipe, operation.values["fields"])
+    fields = operation.values["fields"]
+    edits = {"add": {key: value for key, value in fields["add"].items() if key != "version"},
+             "edit": {key: value for key, value in fields["edit"].items() if key != "version"},
+             "remove": [key for key in fields["remove"] if key != "version"]}
+    updated = _apply_entries(recipe, edits)
     for section, change in operation.values["sections"].items():
         values = _apply_entries(_entries(recipe, section), change)
         if change.get("present", True):
@@ -155,6 +160,21 @@ def replay_recipe(history, available_faces):
 
     return replay_operations({}, recipe_history, dict.fromkeys(kinds, apply_edit))
 
+
+
+def unavailable_recipe_edits(history, replayed):
+    """Explain Build steps that could not be replayed in the current catalogue."""
+    refused = {item.identity: item.reason for item in replayed.outcomes if item.reason}
+    for operation in history.operations:
+        if operation.identity not in refused:
+            continue
+        names = set()
+        for section in _ROW_SECTIONS:
+            edits = operation.values.get("sections", {}).get(section, {})
+            names.update(_revised_ids(edits))
+            names.update(edits.get("remove", ()))
+        label = ", ".join(sorted(names)) or "Build edit"
+        yield f"{label}: not applied ({refused[operation.identity]})"
 
 def prepare_recipe_edit(previous, proposed, history, available_faces):
     """Capture the changed Build steps, then compute what the edit will project."""
