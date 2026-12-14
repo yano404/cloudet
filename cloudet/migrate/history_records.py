@@ -7,7 +7,7 @@ from uuid import NAMESPACE_URL, uuid5
 from cloudet.data.files import json_digest, read_bytes
 from cloudet.data.formats import OBJECTS, RECIPE, validate_payload
 from cloudet.data.objects import Objects
-from cloudet.data.operations.catalogue_operations import replay_catalogue_operations, retained_catalogue_regions
+from cloudet.data.operations.catalogue_operations import has_catalogue_actions, replay_catalogue_operations, retained_catalogue_regions
 from cloudet.data.operations.catalogue_records import object_catalogue_payload, objects_path
 from cloudet.data.operations.operation_history import (
     CATALOGUE_START_RECORD, CATALOGUE_UPDATE_RECORD, OPERATION_HISTORY, PROJECT_INPUT, PROJECT_SEED,
@@ -64,10 +64,7 @@ def migrate_operation_history(root, *, dry_run, preview=None):
     attachments = _history_attachments(root, revised)
     changes = [_Publication(path, OPERATION_HISTORY, converted, attachments)]
     if catalogue is not None:
-        changes.extend(_updated_projection(catalogue_path, OBJECTS, catalogue, previous, revised, proof))
-        for entry in catalogue["inputs"]:
-            if entry["role"] == "operations":
-                _verify_catalogue(catalogue_path, projected, revised.through(entry["operation"]))
+        changes.extend(_catalogue_publication(catalogue_path, catalogue, projected, previous, revised, proof))
     recipe_path = root / SURVEY_RECIPE
     recipe = _source_projection(root, recipe_path, RECIPE, preview)
     if recipe is not None:
@@ -152,6 +149,20 @@ def _updated_projection(path, kind, document, previous, revised, proof):
         if entry["role"] == "operations" else entry for entry in document["inputs"]
     ]
     return (_Publication(path, kind, {**document, "inputs": inputs}),)
+
+
+def _catalogue_publication(path, document, projected, previous, revised, proof):
+    changes = _updated_projection(path, OBJECTS, document, previous, revised, proof)
+    if changes:
+        for entry in document["inputs"]:
+            if entry["role"] == "operations":
+                _verify_catalogue(path, projected, revised.through(entry["operation"]))
+        return changes
+    if not has_catalogue_actions(revised):
+        return ()
+    _verify_catalogue(path, projected, revised)
+    evidence = {**proof, "operation": revised.operations[-1].identity, "history_version": revised.history_version}
+    return (_Publication(path, OBJECTS, {**document, "inputs": [*document["inputs"], evidence]}),)
 
 
 def _verify_catalogue(path, projected, history):

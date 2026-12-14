@@ -14,7 +14,7 @@ from cloudet.data.formats import (
 from cloudet.data.mark_planes.availability import previous_mark_record_number, require_mark_planes
 from cloudet.data.mark_planes.paths import parse_name
 from cloudet.data.mark_planes.reader import read_plane_record
-from cloudet.data.operations.catalogue_records import object_region_attachments
+from cloudet.data.operations.catalogue_records import object_region_attachments, objects_path
 from cloudet.data.operations.operation_history import operation_history_path
 from cloudet.data.osfiles import glob_files
 from cloudet.data.operations.project_seed import initialize_project_history
@@ -24,12 +24,12 @@ from cloudet.data.registration_files import pending_previous
 from cloudet.data.scans import scans_path
 from cloudet.data.schema import recipe_needs_conversion
 from cloudet.data.settings import settings_from_document
-from cloudet.data.survey.paths import FACE_RECIPE_EXPORT, MEASURE_GEOMETRY_EXPORT
+from cloudet.data.survey.paths import FACE_RECIPE_EXPORT, MEASURE_GEOMETRY_EXPORT, SURVEY_RECIPE
 from cloudet.data.survey.result_format import MEASURE_RESULTS, validate_survey_record
 from cloudet.migrate.check_locations import migrate_check_locations, require_consistent_check_index
 from cloudet.migrate.conversion_notice import mark_conversion_notice
 from cloudet.migrate.geometry_records import geometry_needs_migrate, migrate_geometry, migrate_saved_plane
-from cloudet.migrate.history_records import migrate_operation_history
+from cloudet.migrate.history_records import history_conversion_path, migrate_operation_history
 from cloudet.migrate.input_backups import convert_input_backups, migrate_matching
 from cloudet.migrate.marker_records import migrate_markers_doc
 from cloudet.migrate.overlap_generations import migrate_overlap_generation
@@ -82,19 +82,34 @@ def migrate_project(
         for kind, path in selected.items():
             if path.resolve() != explicit[kind]:
                 raise ValueError(f"{path.name}: the selected file changed before conversion; choose it again.")
-        if operation_history:
+        if operation_history and not operation_history_path(root).is_file():
             require_mark_planes(root)
         if pending_previous(root):
             raise ValueError("A solution save was interrupted. Recover it before converting this project.")
         require_consistent_check_index(root)
+        if not dry_run and history_conversion_path(root) is not None:
+            _verify_history_conversion(root)
         migration.convert_directory(root, explicit)
         migration.convert_related_records()
         needs_history = operation_history or scans_path(root).is_file() or operation_history_path(root).is_file()
-        if needs_history and not migration.errors and mark_conversion_notice(root) is None:
-            migration.convert_history()
+        if needs_history and not migration.errors:
+            migration.convert_history(allow_seed=mark_conversion_notice(root) is None)
     if migration.errors:
         raise MigrationError(migration.changed, migration.errors)
     return migration.changed
+
+
+
+def _verify_history_conversion(root):
+    # Check the linked records before replacing any independent project files.
+    preview = _ProjectMigration(root, dry_run=True)
+    for path, kind in ((objects_path(root), OBJECTS), (root / SURVEY_RECIPE, RECIPE)):
+        if path.is_file():
+            preview.convert_file(path, kind)
+    if not preview.errors:
+        preview.convert_history(allow_seed=False)
+    if preview.errors:
+        raise MigrationError([], preview.errors)
 
 
 @dataclass
@@ -107,12 +122,13 @@ class _ProjectMigration:
     seen: set[Path] = field(default_factory=set)
     preview: dict[Path, ConversionPreview] = field(default_factory=dict)
 
-    def convert_history(self):
+    def convert_history(self, *, allow_seed):
         """Convert stored operations, or seed an already converted project."""
         try:
             paths = migrate_operation_history(self.root, dry_run=self.dry_run, preview=self.preview)
-            if not paths and (seed := initialize_project_history(self.root, dry_run=self.dry_run)) is not None:
-                paths = (seed,)
+            if not paths and allow_seed:
+                seed = initialize_project_history(self.root, dry_run=self.dry_run)
+                paths = () if seed is None else (seed,)
         except (OSError, ValueError, KeyError, TypeError) as error:
             self.errors.append(f"operations.json: {error}")
         else:

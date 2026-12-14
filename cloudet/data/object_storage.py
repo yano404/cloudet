@@ -14,7 +14,7 @@ from cloudet.data.files import (
 from cloudet.data.formats import OBJECTS, store_payload
 from cloudet.data.objects import Objects
 from cloudet.data.operations.catalogue_operations import (
-    CatalogueWriteInputs, catalogue_operation_history, is_catalogue_edit, prepare_catalogue_operation,
+    CatalogueWriteInputs, catalogue_operation_history, has_catalogue_actions, is_catalogue_edit, prepare_catalogue_operation,
     replay_catalogue_operations,
     retained_catalogue_regions,
 )
@@ -152,8 +152,6 @@ def _discard_unused_regions(picks, retained):
 
 def _catalogue_payload(root, path, *, assignment_methods=None, regions=None):
     projected, provenance = read_catalogue_projection(path)
-    if projected is not None and provenance is None:
-        return projected
     with capture_reads(isolated=True):
         history = read_operation_history(root)
     if projected is None:
@@ -161,16 +159,20 @@ def _catalogue_payload(root, path, *, assignment_methods=None, regions=None):
             return None
         first = history.operations[0] if history.operations else None
         if (first is not None and first.kind == PROJECT_SEED and not first.values["catalogue_saved"]
-                and not any(is_catalogue_edit(operation) for operation in history.operations)):
+                and not has_catalogue_actions(history)):
             return None
         return _replay_saved_catalogue(path, history, assignment_methods, regions=regions).state or None
+    if provenance is None and (history is None or not has_catalogue_actions(history)):
+        return projected
     if history is None:
         raise ValueError("The catalogue's operation history is missing.")
-    recorded = history.through(provenance["operation"])
-    if recorded.history_version != provenance["history_version"]:
+    recorded = history if provenance is None else history.through(provenance["operation"])
+    if provenance is not None and recorded.history_version != provenance["history_version"]:
         raise ValueError("The catalogue belongs to a different operation history.")
     rebuilt = _replay_saved_catalogue(path, recorded, assignment_methods, current=history, regions=regions).state
     if json_digest(rebuilt) != json_digest(projected):
+        if provenance is None:
+            raise ValueError("The catalogue has changes outside the saved actions.")
         raise ValueError("The saved catalogue does not match its operations.")
     return rebuilt
 

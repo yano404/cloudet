@@ -9,7 +9,7 @@ import numpy as np
 
 from cloudet.core.multiplane import plane_region_rows
 from cloudet.core.plyio import iter_ply_xyz, read_ply_count, read_ply_xyz_rows, write_ply_xyz
-from cloudet.data.files import copy_atomic, file_digest, project_writer, read_bytes, write_atomic, write_npy_atomic
+from cloudet.data.files import copy_atomic, file_digest, project_writer, read_bytes, write_atomic, write_json_atomic, write_npy_atomic
 from cloudet.data.formats import (
     MARKERS, MARK_PLANE, MARK_PLANE_CONVERSION, OBJECTS, encode_payload, load_payload, store_payload, validate_payload,
 )
@@ -20,6 +20,7 @@ from cloudet.data.sticker_correspondence import StickerPoint, correspond_sticker
 from cloudet.data.markers import markers_path
 from cloudet.data.object_face_records import face_source_records, stored_object_faces
 from cloudet.data.object_storage import load_objects, objects_path
+from cloudet.data.operations.operation_history import operation_history_path
 from cloudet.data.osfiles import glob_files, list_dir
 from cloudet.data.mark_planes.availability import old_mark_work, previous_mark_folders, require_mark_planes
 from cloudet.migrate.marker_records import migrate_markers_doc
@@ -134,6 +135,7 @@ def convert_mark_planes(root):
         if not old_mark_work(root):
             require_mark_planes(root)
             return ()
+        _require_catalogue_history(root)
         report = _conversion_report(root)
         sources, archives = _scan_conversions(root, report)
         if not sources:
@@ -144,6 +146,18 @@ def convert_mark_planes(root):
         mapping = tuple(entry for scan, (_, rows) in sources.items() for entry in _scan_mapping(scan, rows))
         _publish_conversion(root, sources, planes, mapping, archives, report)
     return mapping
+
+
+def _require_catalogue_history(root):
+    path = objects_path(root)
+    if not path.is_file():
+        return
+    record, _ = decode_conversion_record(OBJECTS, read_bytes(path), path)
+    if operation_history_path(root).is_file() or any(entry["role"] == "operations" for entry in record["inputs"]):
+        try:
+            load_objects(root)
+        except KeyError as error:
+            raise ValueError("The saved object assignments cannot be verified before converting their Mark sources.") from error
 
 
 def _conversion_report(root):
@@ -397,10 +411,14 @@ def _publish_conversion(root, sources, planes, mapping, archives, report):
 
 def _publish_reference(root, path, kind, document):
     original, version = decode_conversion_record(kind, read_bytes(path), path)
-    if version is None:
-        store_payload(path, kind, document, root=root)
-        return
     body = encode_payload(kind, document)
     validate_payload(path, kind, body)
-    publish_conversion(path, kind, {**original, "body": body}, version,
-                       backup=root / _BACKUP / path.relative_to(root))
+    if version is None and original["body"] == body:
+        return
+    if kind is OBJECTS and any(entry["role"] == "operations" for entry in original["inputs"]):
+        raise ValueError("The saved operation history refers to earlier Mark sources. The assignments were kept.")
+    updated = {**original, "body": body}
+    if version is None:
+        write_json_atomic(path, updated, sync=True)
+    else:
+        publish_conversion(path, kind, updated, version, backup=root / _BACKUP / path.relative_to(root))

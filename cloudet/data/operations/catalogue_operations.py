@@ -236,6 +236,11 @@ def is_catalogue_edit(operation):
     return operation.kind.startswith(_CATALOGUE_ACTION) and operation.kind != "catalogue.undo"
 
 
+def has_catalogue_actions(history):
+    """Tell whether the saved history has changed the initial catalogue."""
+    return any(is_catalogue_edit(operation) or is_catalogue_input(operation) for operation in history.operations)
+
+
 def catalogue_action_label(operation):
     """Name the saved catalogue action for display."""
     if operation.kind in _CREATIONS:

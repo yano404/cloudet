@@ -33,9 +33,10 @@ def test_refuses_edits_outside_history(renamed):
     root, action = renamed
     catalogue = load_objects(root)
     catalogue.rename_face("top", "Top plate")
-    save_objects(root, catalogue)
+    saved = save_objects(root, catalogue)
+    original = saved.read_bytes()
 
     with pytest.raises(ValueError, match="changes outside the saved actions"):
         undo_catalogue_action(root, action)
 
-    assert load_objects(root).face("top").name == "Top plate"
+    assert saved.read_bytes() == original

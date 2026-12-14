@@ -14,15 +14,18 @@ from cloudet.data.layout import scan_dir
 from cloudet.migrate.mark_plane_conversion import convert_mark_planes, unassigned_markers
 from cloudet.data.mark_planes.files import scan_plane_files
 from cloudet.data.markers import markers_path
-from cloudet.data.object_face_records import face_source_records
+from cloudet.data.object_face_records import face_source_records, stored_object_faces
 from cloudet.data.object_storage import load_objects, objects_path
 from cloudet.data.mark_planes.availability import old_mark_work
+from cloudet.data.records import read_record
+from cloudet.migrate.conversion_notice import project_conversion_notice
 from cloudet.migrate.previous_mark_records import MARK_CONVERSION_INDEX
 from cloudet.migrate.project_formats import migrate_project
 from cloudet.data.scans import Scan, ScanSet, save_scans
 from cloudet.measure.face_source_points import read_source_points
 from cloudet.measure.measurement_errors import InvalidMeasurement
 from cloudet.surfaces.mark_surfaces import mark_planes
+from tests.migrate.test_history_inputs import recorded_project
 from tests.support.survey_testbed import fixed_adjustment, picked_project
 
 
@@ -415,3 +418,37 @@ def test_reexport_keeps_rounded_decision(repeated_marker_names):
     assert by_name["S002"].circle_key == ("a", 1, 0)
     assert by_name["S002"].use
     assert matches.read_bytes() == before
+
+
+def test_keeps_catalogue_evidence(recorded_project):
+    root, _, _ = recorded_project
+    _old_group(scan_dir(root, "scan"), 8, [2.5])
+    catalogue = objects_path(root)
+    migrate_project(root)
+    verified = catalogue.read_bytes()
+
+    convert_mark_planes(root)
+
+    assert catalogue.read_bytes() == verified
+    assert project_conversion_notice(root) is None
+    assert migrate_project(root) == []
+
+
+@pytest.mark.parametrize("retain_receipt", [True, False])
+def test_refuses_unrecorded_catalogue(recorded_project, retain_receipt):
+    root, history_path, _ = recorded_project
+    group_path = _old_group(scan_dir(root, "scan"), 8, [2.5])
+    catalogue = objects_path(root)
+    receipts = read_record(catalogue, OBJECTS)["inputs"] if retain_receipt else ()
+    payload = load_payload(catalogue, OBJECTS)
+    faces = stored_object_faces(payload)
+    next(face for face in faces if face["id"] == "right")["name"] = "Outside the history"
+    store_payload(catalogue, OBJECTS, payload, root=root, inputs=receipts)
+    protected = {path: path.read_bytes() for path in (catalogue, history_path, group_path)}
+
+    with pytest.raises(ValueError, match="operations.json"):
+        migrate_project(root)
+    with pytest.raises(ValueError, match="migrate"):
+        convert_mark_planes(root)
+
+    assert all(path.read_bytes() == contents for path, contents in protected.items())
