@@ -8,7 +8,6 @@ import numpy as np
 from cloudet.core.block_plane_fit import MIN_SURFACE_POINTS
 from cloudet.core.calculation_errors import CalculationRefused, SurfaceExtractionRefused
 from cloudet.core.se3 import transform_rows
-from cloudet.data.scans import scan_cloud_path
 from cloudet.surfaces.constants import GAP_EDGE_MM, GAP_MAX_CUBE_MM, PICK_SLAB_MM
 from cloudet.surfaces.face_crops import read_slab
 from cloudet.surfaces.face_sampling import pick_face, scan_region
@@ -46,8 +45,9 @@ class _FaceSlab:
 class CoarseFaceSearch:
     """Search within the spatial blocks near a face, then refine with original vertices."""
 
-    def __init__(self, root, transforms, detection, crops):
+    def __init__(self, root, scan_paths, transforms, detection, crops):
         self.root = root
+        self.scan_paths = scan_paths
         self.transforms = transforms
         self.crops = crops
         self.scans = {}
@@ -62,7 +62,7 @@ class CoarseFaceSearch:
     def _scan(self, scan):
         if scan not in self.scans:
             try:
-                source = scan_cloud_path(self.root, scan)
+                source = self.scan_paths[scan]
                 blocks = self.crops.blocks_for(self.root, scan, source)
             except FileNotFoundError as error:
                 raise SurfaceExtractionRefused("the scan's original points are missing") from error

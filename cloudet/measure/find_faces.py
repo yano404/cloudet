@@ -12,7 +12,7 @@ from cloudet.data.files import capture_reads, json_digest, project_reader, proje
 from cloudet.data.object_faces import Source
 from cloudet.data.object_storage import load_objects
 from cloudet.data.pose_files import read_project_pose_snapshot
-from cloudet.data.scans import load_scans
+from cloudet.data.scans import load_scans, resolve_cloud_path
 from cloudet.data.settings import load_settings
 from cloudet.measure.acquisition_inputs import AcquisitionInputs
 from cloudet.core.calculation_errors import SurfaceExtractionRefused
@@ -37,8 +37,13 @@ class _Inputs:
     transforms: dict
     settings: object
     acquisition: AcquisitionInputs
-    scans: tuple
+    scan_paths: dict[str, Path]
     mark_indices: dict
+
+    @property
+    def placed_scan_ids(self):
+        """Return the scan keys in their saved order."""
+        return tuple(self.scan_paths)
 
 
 def _read_inputs(root, records):
@@ -51,7 +56,7 @@ def _read_inputs(root, records):
     settings = load_settings(root)
     acquisition = AcquisitionInputs.read(root, snapshot, objects, settings, scans=scans)
     transforms = snapshot.pose.transforms
-    placed = tuple(scan.id for scan in scans.enabled() if scan.id in transforms)
+    placed = {scan.id: resolve_cloud_path(root, scan) for scan in scans.enabled() if scan.id in transforms}
     indices = {
         key: np.load(path, allow_pickle=False)
         for key, surface in acquisition.surfaces.items()
@@ -75,7 +80,7 @@ def _claim_sources(claims, identity, sources, mark_indices):
 def _find_points(inputs, seed, search, excluded_scans, cancelled, preview):
     rules = inputs.settings.rules
     collected, refusals, references = {}, {}, []
-    pending = [scan for scan in inputs.scans if scan not in excluded_scans]
+    pending = [scan for scan in inputs.scan_paths if scan not in excluded_scans]
     band_mm, angle_mrad = rules.pick_same_face_mm, rules.pick_angle_mrad
     while pending and not cancelled():
         missed = []
@@ -110,7 +115,7 @@ def _find_points(inputs, seed, search, excluded_scans, cancelled, preview):
         if result is not None:
             collected[scan] = (result[1].index, result if preview else None)
     reasons = [f"{scan}: {error}" for scan, error in refusals.items()]
-    return {scan: collected[scan] for scan in inputs.scans if scan in collected}, reasons
+    return {scan: collected[scan] for scan in inputs.scan_paths if scan in collected}, reasons
 
 
 def _preview_outline(region, available):
@@ -135,7 +140,7 @@ def _face_search(inputs, face, links):
     stickers = tuple(sorted({name for mark in links for name in mark.photo if name in face.photo}))
     blocked = frozenset(source.scan for source in (*face.sources, *marks) if source.kind == "mark")
     key = json_digest({"face_inputs": inputs.acquisition.for_face(face), "photo_order": names,
-                       "scans": inputs.scans, "blocked": sorted(blocked), "version": FIND_CALCULATION_VERSION})
+                       "scans": inputs.placed_scan_ids, "blocked": sorted(blocked), "version": FIND_CALCULATION_VERSION})
     return _FaceSearch(marks, key, names, stickers, blocked)
 
 
@@ -175,7 +180,8 @@ def find_faces(root, *, cancelled, progress, found=None, solution=None, reuse=Fa
         inputs = _read_inputs(root, records)
         if solution is not None and solution != inputs.solution:
             raise InvalidMeasurement("The adjustment changed before acquiring faces.")
-        recording = FindRecording.capture_discovery(inputs.solution, inputs.objects, inputs.acquisition, inputs.scans)
+        recording = FindRecording.capture_discovery(inputs.solution, inputs.objects, inputs.acquisition,
+                                                    inputs.placed_scan_ids)
         retained = None
         if reuse:
             existing = recording.reusable(root)
@@ -202,7 +208,7 @@ def find_faces(root, *, cancelled, progress, found=None, solution=None, reuse=Fa
     crops = surface_crops(cancelled)
     results = {}
     progress(0, len(pairs))
-    search = CoarseFaceSearch(root, inputs.transforms, inputs.settings.detection, crops)
+    search = CoarseFaceSearch(root, inputs.scan_paths, inputs.transforms, inputs.settings.detection, crops)
     for index, (_, face) in enumerate(pairs, 1):
         if cancelled():
             return None
