@@ -15,7 +15,7 @@ from cloudet.data.formats import OBJECTS, load_payload, store_payload
 from cloudet.data.object_face_records import measured_object_values
 from cloudet.data.objects import Objects
 from cloudet.data.operations.catalogue_operations import (
-    CatalogueAction, is_catalogue_edit, prepare_catalogue_operation, replay_catalogue_operations,
+    CatalogueAction, catalogue_operation_history, is_catalogue_edit, prepare_catalogue_operation, replay_catalogue_operations,
     retained_catalogue_regions,
 )
 from cloudet.data.operations.catalogue_photos import photo_assignment_methods
@@ -189,15 +189,21 @@ def _catalogue_payload(root, path, *, assignment_methods=None):
     recorded = history.through(provenance["operation"])
     if recorded.history_version != provenance["history_version"]:
         raise ValueError("The catalogue belongs to a different operation history.")
-    rebuilt = _replay_saved_catalogue(path, recorded, assignment_methods).state
+    rebuilt = _replay_saved_catalogue(path, recorded, assignment_methods, current=history).state
     if json_digest(rebuilt) != json_digest(projected):
         raise ValueError("The saved catalogue does not match its operations.")
     return rebuilt
 
 
-def _replay_saved_catalogue(path, history, assignment_methods):
+def _replay_saved_catalogue(path, history, assignment_methods, *, current=None):
     replay = replay_catalogue_operations(history, base=path.parent)
     if assignment_methods is not None:
+        candidate = None if current is None else catalogue_operation_history(current)
+        if candidate is not None and len(candidate.operations) > len(replay.outcomes):
+            latest = replay_catalogue_operations(candidate, base=path.parent)
+            if json_digest(latest.state) == json_digest(replay.state):
+                assignment_methods.update(photo_assignment_methods(candidate, latest.outcomes))
+                return replay
         assignment_methods.update(photo_assignment_methods(history, replay.outcomes))
     return replay
 

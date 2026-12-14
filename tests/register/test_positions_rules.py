@@ -13,11 +13,14 @@ from cloudet.register.position_edits import edit_position, move_scans
 from cloudet.data.objects import Objects
 from cloudet.data.object_faces import Face
 from cloudet.data.object_storage import load_objects, save_objects
+from cloudet.data.operations.operation_controls import SUPPRESS_OPERATION
 from cloudet.data.formats import MARKERS, SCANS
 from tests.support.project_records import sample_name_rules
 from tests.support.project_records import read_project_json
 from cloudet.data.records import UnsupportedRecord
 from cloudet.migrate.project_formats import migrate_project
+from cloudet.measure.timeline import measure_timeline
+from cloudet.measure.timeline_changes import change_measure_action
 from cloudet.data.input_versions import input_versions
 from cloudet.data.name_rules import FaceRule, NameRules, ObjectRule, PATTERN
 from cloudet.data.rules import RuleValues
@@ -207,6 +210,22 @@ def test_reads_rule_origin_on_hand_face(marker_project, marker_preview):
     saved = load_objects(project)
 
     assert name_rule_marker_rows(rules, names, saved)[2].source == "rule"
+
+
+def test_suppression_restores_rule_origin(marker_project, marker_preview):
+    project, rules, names, faces = marker_project
+    rows, _ = marker_preview
+    apply_saved_rows(project, rows)
+    point = names[2]
+    edit_objects(project, "move photo", point, faces["hand-picked"], authored="measure")
+    edit_objects(project, "move photo", point, faces["downstream"], authored="measure")
+
+    history, moves = measure_timeline(project)
+    change_measure_action(project, history.history_version, moves[0].operation.identity,
+                          SUPPRESS_OPERATION, {"suppressed": True})
+
+    row, = name_rule_marker_rows(rules, [point], load_objects(project))
+    assert row.source == "rule"
 
 
 @pytest.fixture

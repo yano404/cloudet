@@ -164,9 +164,14 @@ def _apply_catalogue_operation(document, operation, *, base, regions):
         raise OperationUnavailable(str(error)) from error
 
 
+def catalogue_operation_history(history):
+    """Keep the actions and timeline changes that can affect the catalogue."""
+    return history.for_replay(lambda operation: operation.kind == PROJECT_SEED or operation.kind.startswith(_CATALOGUE_ACTION))
+
+
 def replay_catalogue_operations(history, *, base=None, regions=None):
     """Rebuild the catalogue at the history's current or selected version."""
-    catalogue = history.for_replay(lambda operation: operation.kind == PROJECT_SEED or operation.kind.startswith(_CATALOGUE_ACTION))
+    catalogue = catalogue_operation_history(history)
     actions = dict.fromkeys((operation.kind for operation in catalogue.operations),
                             partial(_apply_catalogue_operation, base=base, regions=regions))
     return replay_operations({}, catalogue, actions)
