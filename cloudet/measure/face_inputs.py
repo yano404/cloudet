@@ -11,12 +11,21 @@ from cloudet.data.pose_files import read_project_pose_snapshot
 from cloudet.measure.acquisition_inputs import AcquisitionInputs
 from cloudet.measure.face_point_claims import FacePointClaims
 from cloudet.measure.face_scope import restricted_face
+from cloudet.measure.measurement_errors import InvalidMeasurement
 
 
-def measured_faces(root, solution, objects, *, only=None, snapshot=None):
-    """Read the points and photos currently used by each face's fit."""
-    return [(owner, restricted_face(root, face))
-            for owner, face in owned_faces(root, solution, objects, only=only, snapshot=snapshot)]
+def measured_faces(root, solution, objects, *, only=None, snapshot=None, on_unavailable=None):
+    """Resolve each face's fit selections, reporting failures to the survey when requested."""
+    pairs = []
+    for owner, face in owned_faces(root, solution, objects, only=only, snapshot=snapshot):
+        try:
+            face = restricted_face(root, face)
+        except (OSError, InvalidMeasurement) as error:
+            if on_unavailable is None:
+                raise
+            on_unavailable(face.id, str(error))
+        pairs.append((owner, face))
+    return pairs
 
 
 def owned_faces(root, solution, objects, *, only=None, snapshot=None):

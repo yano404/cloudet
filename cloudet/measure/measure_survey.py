@@ -151,7 +151,8 @@ def _measure_saved_survey(root, suffix, cancelled, progress):
         snapshot = read_project_pose_snapshot(root, suffix, scans=scans)
         reference = identify_adjustment(root, suffix, snapshot.registration, records)
         clouds = {scan.id: resolve_cloud_path(root, scan) for scan in scans.enabled()}
-        pairs = measured_faces(root, reference.identity, objects, snapshot=snapshot)
+        unavailable = {}
+        pairs = measured_faces(root, reference.identity, objects, snapshot=snapshot, on_unavailable=unavailable.__setitem__)
         owners = {face.id: None if obj is None else (obj.id, obj.name, face.direction) for obj, face in pairs}
         adjusted_photos = None
         if (snapshot.registration.get("reference") or {}).get("kind") == "photogrammetry":
@@ -166,7 +167,10 @@ def _measure_saved_survey(root, suffix, cancelled, progress):
         for index, (owner, face) in enumerate(pairs, 1):
             if cancelled is not None and cancelled():
                 return None
-            estimate.append(_face_measurement(face, values, samples, owner))
+            if face.id in unavailable:
+                estimate.append(combine_face(face, None, [], [unavailable[face.id]], shared))
+            else:
+                estimate.append(_face_measurement(face, values, samples, owner))
             if progress is not None:
                 progress(index, len(pairs))
     frame = (snapshot.registration.get("reference") or {}).get("kind", "unknown")

@@ -8,9 +8,9 @@ import pytest
 
 from cloudet.core.plyio import read_ply_xyz
 from cloudet.data.face_decisions import FaceDecisions, FaceExclusion
-from cloudet.data.files import capture_reads
+from cloudet.data.files import capture_reads, content_digest
 from cloudet.data.layout import scan_dir
-from cloudet.data.object_faces import Source, SourceIdentity
+from cloudet.data.object_faces import Face, Source, SourceIdentity
 from cloudet.data.object_storage import load_objects, objects_version, save_objects
 from cloudet.data.rules import RuleValues
 from cloudet.measure.face_inputs import measured_faces
@@ -170,6 +170,43 @@ def test_undo_scope_restores_vertices(fitted_project):
 
     effective = measured_faces(root, record.solution.identity, load_objects(root))[0][1]
     np.testing.assert_array_equal(effective.picks()[0].region, np.arange(2500))
+
+
+@pytest.fixture
+def changed_scoped_mark(fitted_project):
+    root = fitted_project
+    objects = load_objects(root)
+    front = objects.face("front")
+    left, right = np.array_split(front.picks()[0].region, 2)
+    points = read_ply_xyz(root / "sample.ply")
+    directory = scan_dir(root, "scan")
+    fit = {"plane": {"normal": [0., 0., 1.], "d": 0., "inlier_source": left}}
+    record_path = save_plane(directory, 1, "Side", points[left], left, None, None, fit_summary=fit)
+    digest = content_digest(record_path.read_bytes())
+    front.sources = [Source("mark", "scan", plane_id=1, fingerprint=digest)]
+    objects.unassigned.append(Face("other", "Other", sources=[Source("pick", "scan", region=right)]))
+    save_objects(root, objects)
+    record = run_survey(root)
+    fit_in_region(root, "front", load_active_survey(root), lambda uv: uv[:, 0] < np.median(uv[:, 0]),
+                  expected_version=objects_version(root))
+    save_plane(directory, 1, "Renamed side", points[left], left, None, None, fit_summary=fit)
+    return root, record.measurement.faces[1]
+
+
+def test_scope_reports_changed_mark(changed_scoped_mark):
+    root, _ = changed_scoped_mark
+    affected = measure_survey(root).faces[0]
+
+    assert affected.value is None
+    assert any("Mark plane changed after assignment" in warning for warning in affected.warnings)
+
+
+def test_scope_failure_keeps_other_fit(changed_scoped_mark):
+    root, before = changed_scoped_mark
+    unaffected = measure_survey(root).faces[1]
+
+    assert before.value is not None
+    np.testing.assert_array_equal(unaffected.value, before.value)
 
 
 def test_exclusion_records_scan_difference(fitted_project):
