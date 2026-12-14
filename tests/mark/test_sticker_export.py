@@ -1,23 +1,23 @@
 from __future__ import annotations
 
 from dataclasses import replace
-import json
 from types import SimpleNamespace
 
 import numpy as np
 import pytest
 
+from cloudet.data.formats import MARK_PLANE
 from cloudet.data.markers import MarkerSet, Observation, load_markers, save_markers
 from cloudet.mark.sticker_undo import StickerUndo
 from cloudet.mark.stickers import StickerCircle, detect_marker_point, merge_stickers, rim_check, select_features
-from tests.support.project_records import sticker_observations
+from tests.support.project_records import sticker_observations, write_project_record
 from tests.support.sticker_testbed import STICKER_RADIUS_MM, sticker_circle, dot_record, _lined_sticker
 
 
 def write_sticker_project(path, circles):
     (path / "planes").mkdir(parents=True)
     doc = {"plane_id": 0, "files": 2, "name": "face", "fit": {"plane": None, "circles": circles}}
-    (path / "planes" / "plane_000.json").write_text(json.dumps(doc))
+    write_project_record(path / "planes" / "plane_000.json", MARK_PLANE, doc)
     return path
 
 
