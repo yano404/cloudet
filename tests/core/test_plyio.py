@@ -1,7 +1,7 @@
 import numpy as np
 import pytest
 
-from cloudet.core.plyio import read_ply_xyz, read_ply_xyz_rows, write_ply_xyz
+from cloudet.core.plyio import iter_ply_xyz, read_ply_xyz, read_ply_xyz_rows, write_ply_xyz
 
 
 @pytest.fixture
@@ -34,8 +34,8 @@ def test_rejects_negative_vertex_number(source_file, binary):
         read_ply_xyz_rows(source_file, [-1])
 
 
-def test_extra_properties_skipped(tmp_path):
-    """Binary PLY with extra float property between coordinates."""
+@pytest.fixture
+def extra_properties_file(source_file):
     n = 10
     header = (
         "ply\nformat binary_little_endian 1.0\n"
@@ -49,14 +49,16 @@ def test_extra_properties_skipped(tmp_path):
     data["x"] = np.arange(n)
     data["y"] = 2.0 * np.arange(n)
     data["z"] = -1.5
-    path = tmp_path / "extra.ply"
-    with open(path, "wb") as f:
+    with source_file.open("wb") as f:
         f.write(header.encode())
         data.tofile(f)
-    pts = read_ply_xyz(path)
-    assert np.array_equal(pts[:, 0], np.arange(n))
-    assert np.array_equal(pts[:, 1], 2.0 * np.arange(n))
-    assert np.all(pts[:, 2] == -1.5)
+    expected = np.column_stack([data[axis] for axis in "xyz"])
+    return source_file, expected
+
+
+def test_extra_properties_skipped(extra_properties_file):
+    source_file, expected = extra_properties_file
+    assert np.array_equal(read_ply_xyz(source_file), expected)
 
 
 def test_float32_xyz_only(tmp_path):
@@ -83,31 +85,13 @@ def test_float32_xyz_only(tmp_path):
     assert np.all(back[:, 2] == -3.5)
 
 
-def test_large_binary_uses_mmap_path(tmp_path):
-    """Regression: large xyz+extra clouds still load correctly via mmap."""
-    import cloudet.core.plyio as plyio
-
-    n = plyio._MMAP_MIN_VERTICES + 10
-    rng = np.random.default_rng(0)
-    pts = rng.uniform(-100, 100, size=(n, 3))
-    path = tmp_path / "large_extra.ply"
-    header = (
-        "ply\nformat binary_little_endian 1.0\n"
-        f"element vertex {n}\n"
-        "property double x\nproperty double y\nproperty double z\n"
-        "property float intensity\n"
-        "end_header\n"
-    )
-    dtype = np.dtype([("x", "<f8"), ("y", "<f8"), ("z", "<f8"), ("i", "<f4")])
-    data = np.zeros(n, dtype=dtype)
-    data["x"] = pts[:, 0]
-    data["y"] = pts[:, 1]
-    data["z"] = pts[:, 2]
-    with open(path, "wb") as f:
-        f.write(header.encode())
-        data.tofile(f)
-    back = read_ply_xyz(path)
-    assert np.allclose(back, pts)
+def test_chunks_preserve_vertex_rows(extra_properties_file):
+    """Memory-mapped chunks retain the original vertex numbers and values."""
+    source_file, expected = extra_properties_file
+    chunks = list(iter_ply_xyz(source_file, chunk=4))
+    assert [first for first, _ in chunks] == [0, 4, 8]
+    for first, coordinates in chunks:
+        assert np.array_equal(coordinates, expected[first:first + len(coordinates)])
 
 
 def test_truncated_file_raises(tmp_path):

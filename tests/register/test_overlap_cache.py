@@ -80,9 +80,9 @@ def test_saved_covariance_covers_free_scans(adjusted_overlaps):
         assert covariance["covariance"].shape[0] >= 12
 
 
-def test_cache_validates_its_inputs(project, monkeypatch):
+def test_cache_validates_its_inputs(overlap_copy, monkeypatch):
     """Cached edges are reused until a cloud or icp setting changes."""
-    root, _ = project
+    root = overlap_copy
     calls = []
     real = edges_mod.pair_icp
 

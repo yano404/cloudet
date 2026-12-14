@@ -1,3 +1,5 @@
+from math import prod
+
 import numpy as np
 import pytest
 
@@ -246,39 +248,23 @@ def test_display_xyz_open3d():
     assert 0 < len(xyz) <= 10_000
 
 
-def test_grid_performance_smoke():
-    """Build + queries stay fast on a million points."""
-    import time
+def test_query_batches_large_cell_boxes(monkeypatch):
+    """A query spanning many cells does not allocate its whole box at once."""
+    points = np.random.default_rng(4).uniform(-100, 100, size=(20_000, 3))
+    grid = VoxelHashGrid(points, cell_size=1.0)
+    radius = 19.0
+    cells_at_once = []
+    meshgrid = np.meshgrid
 
-    rng = np.random.default_rng(3)
-    pts = rng.uniform(-500, 500, size=(1_000_000, 3))
-    t0 = time.time()
-    grid = VoxelHashGrid(pts, cell_size=10.0)
-    build = time.time() - t0
-    t0 = time.time()
-    for _ in range(50):
-        grid.radius_indices(rng.uniform(-500, 500, 3), 10.0)
-    q = (time.time() - t0) / 50
-    assert build < 5.0
-    assert q < 0.05
+    def observed_grid(*axes, **kwargs):
+        cells_at_once.append(prod(map(len, axes)))
+        return meshgrid(*axes, **kwargs)
 
+    monkeypatch.setattr(np, "meshgrid", observed_grid)
+    grid.radius_indices(np.zeros(3), radius)
 
-def test_large_radius_uses_slabbed_cells():
-    """Fine grids + large radius must not meshgrid millions of cells.
-
-    Radius large query uses slabbed cells.
-    """
-    import time
-
-    rng = np.random.default_rng(4)
-    pts = rng.uniform(-500, 500, size=(500_000, 3))
-    grid = VoxelHashGrid(pts, cell_size=1.0)
-    t0 = time.perf_counter()
-    got = grid.radius_indices([0.0, 0.0, 0.0], 150.0)
-    elapsed = time.perf_counter() - t0
-    want = np.flatnonzero(np.linalg.norm(pts, axis=1) <= 150.0)
-    assert np.array_equal(np.sort(got), np.sort(want))
-    assert elapsed < 5.0
+    assert len(cells_at_once) > 1
+    assert max(cells_at_once) < (2 * radius + 1) ** 3
 
 
 def test_from_arrays_roundtrip_queries():

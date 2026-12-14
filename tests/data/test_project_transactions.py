@@ -8,7 +8,13 @@ from threading import Barrier, Event
 
 import numpy as np
 import pytest
+from cloudet.data.files import FileLock, project_write_lock_path, track_publications
+from cloudet.data.markers import load_markers
+from cloudet.data.references import references_path
+from cloudet.register.reference_points import load_reference_points, save_reference_points
+from cloudet.register.use_switch import set_use
 from tests.support.adjustment_window_testbed import project, qapp, walls, window  # noqa: F401
+from tests.support.overlap_testbed import project_with_cones
 from tests.support.window_actions import wait_for_result
 
 
@@ -99,33 +105,37 @@ def test_compare_completion_enables_buttons(qtbot, window, qapp):
 
 def test_concurrent_marker_edits_merge(project, tmp_path, monkeypatch):
     """Concurrent marker edits do not overwrite each other."""
-    from cloudet.register import reference_points
-    from cloudet.register.use_switch import _set_sticker
-    from cloudet.data.markers import load_markers
-    from tests.support.overlap_testbed import project_with_cones
-
     root, sticker = project_with_cones((project,), tmp_path)
-    state = reference_points.load_reference_points(root)
+    assert next(row for row in load_markers(root).observations if row.marker == sticker.marker).use
+    state = load_reference_points(root)
     state.references.set_observation("NEW", "a", (10., 20., 30.))
-    entered, resume, sticker_done = Event(), Event(), Event()
-    save = reference_points.save_references
+    cones_publishing, resume, sticker_waiting = Event(), Event(), Event()
+    acquire = FileLock.acquire
+    record = references_path(root)
+    writer_lock = project_write_lock_path(root)
 
-    def paused(*args, **kwargs):
-        entered.set()
-        assert resume.wait(10)
-        return save(*args, **kwargs)
+    def pause_cones(_source, target):
+        if target == record:
+            cones_publishing.set()
+            assert resume.wait(10)
 
-    def use_sticker():
-        _set_sticker(root, sticker.scan, sticker.marker, use=False, note=None)
-        sticker_done.set()
+    def save_cones():
+        with track_publications(pause_cones):
+            save_reference_points(root, state.references, based_on=state.based_on)
 
-    monkeypatch.setattr(reference_points, "save_references", paused)
+    def observe_writer(lock, *, wait=True, shared=False):
+        if lock.path == writer_lock and cones_publishing.is_set() and not resume.is_set():
+            assert not acquire(lock, wait=False, shared=shared)
+            sticker_waiting.set()
+        return acquire(lock, wait=wait, shared=shared)
+
+    monkeypatch.setattr(FileLock, "acquire", observe_writer)
     with ThreadPoolExecutor(2) as executor:
-        cones = executor.submit(reference_points.save_reference_points, root, state.references, based_on=state.based_on)
+        cones = executor.submit(save_cones)
         try:
-            assert entered.wait(10)
-            stickers = executor.submit(use_sticker)
-            sticker_done.wait(0.2)
+            assert cones_publishing.wait(10)
+            stickers = executor.submit(set_use, root, ("sticker", sticker.scan, sticker.marker), False)
+            assert sticker_waiting.wait(10)
         finally:
             resume.set()
         cones.result(timeout=10)

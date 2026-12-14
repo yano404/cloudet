@@ -7,8 +7,6 @@ import pytest
 
 pytest.importorskip("open3d")
 
-pytest.importorskip("open3d")
-
 from cloudet.core.plyio import write_ply_xyz
 from cloudet.data.settings import RegistrationParams
 from cloudet.data.scans import Scan, ScanSet, save_scans

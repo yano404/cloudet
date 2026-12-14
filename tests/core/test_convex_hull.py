@@ -35,22 +35,35 @@ def _reference(xy):
     return np.asarray(lower[:-1] + upper[:-1], dtype=np.float64)
 
 
-def _clouds():
-    rng = np.random.default_rng(0)
-    yield rng.uniform(-100, 100, (80_000, 2))  # square face
-    yield rng.normal(0, 30, (50_000, 2))  # blob
-    t = rng.uniform(0, 2 * np.pi, 20_000)
-    yield np.c_[np.cos(t), np.sin(t)] * 50 + rng.normal(0, 0.01, (20_000, 2))  # ring: many hull points
-    g = np.stack(np.meshgrid(np.arange(200.0), np.arange(100.0)), -1).reshape(-1, 2)
-    yield g  # grid: collinear edges, exact ties
-    yield np.r_[g, g]  # duplicates
-    a = rng.uniform(0, 1, (40_000, 1))
-    yield np.c_[a * 300, a * 300 * 0.2 + rng.normal(0, 1e-3, (40_000, 1))]  # thin sliver
-    yield rng.uniform(0, 1, (10, 2))  # tiny
+def _ring(rng):
+    angles = rng.uniform(0, 2 * np.pi, 20_000)
+    return 50 * np.c_[np.cos(angles), np.sin(angles)] + rng.normal(0, 0.01, (20_000, 2))
 
 
-@pytest.mark.parametrize("k", range(7))
-def test_matches_monotone_chain(k):
+def _grid(_rng):
+    return np.stack(np.meshgrid(np.arange(200.0), np.arange(100.0)), -1).reshape(-1, 2)
+
+
+def _duplicated_grid(rng):
+    grid = _grid(rng)
+    return np.r_[grid, grid]
+
+
+def _sliver(rng):
+    along = rng.uniform(0, 300, (40_000, 1))
+    return np.c_[along, along * 0.2 + rng.normal(0, 1e-3, along.shape)]
+
+
+@pytest.mark.parametrize("make_points", [
+    pytest.param(lambda rng: rng.uniform(-100, 100, (80_000, 2)), id="square"),
+    pytest.param(lambda rng: rng.normal(0, 30, (50_000, 2)), id="blob"),
+    pytest.param(_ring, id="ring"),
+    pytest.param(_grid, id="grid"),
+    pytest.param(_duplicated_grid, id="duplicates"),
+    pytest.param(_sliver, id="sliver"),
+    pytest.param(lambda rng: rng.uniform(0, 1, (10, 2)), id="small"),
+])
+def test_matches_monotone_chain(make_points):
     """Hull matches the plain monotone chain."""
-    xy = list(_clouds())[k]
+    xy = make_points(np.random.default_rng(0))
     assert np.array_equal(_convex_hull_2d(xy), _reference(xy))
