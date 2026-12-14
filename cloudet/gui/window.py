@@ -10,7 +10,7 @@ from typing import Callable
 
 from PySide6.QtCore import QCoreApplication, QObject, Qt
 from PySide6.QtGui import QGuiApplication
-from PySide6.QtWidgets import QApplication, QMainWindow, QToolButton
+from PySide6.QtWidgets import QApplication, QMainWindow
 
 from cloudet.gui.project_selection import ScanKey
 from cloudet.gui.project_state import ProjectState
@@ -26,7 +26,7 @@ from cloudet.gui.common.frame import (
 )
 from cloudet.gui.common.icons import app_icon
 from cloudet.gui.common.messages import WindowActions, WindowStatus
-from cloudet.gui.common.notices import Notice
+from cloudet.gui.common.notices import StatusNotices
 from cloudet.gui.common.objects_model import ObjectsModel
 from cloudet.gui.common.position_visibility import PositionVisibility
 from cloudet.gui.common.preferences import DISPLAY_FIELDS, POINT_SIZE_FIELDS
@@ -74,16 +74,9 @@ class ProjectWindow(QMainWindow):
 
     def _build_window(self, projects, workspace_layout, dialogs):
         self.status_line = WindowStatus(self.statusBar())
-        self.read_problem_notice = Notice()
-        self.read_problem_notice.setWordWrap(False)
-        self.statusBar().addPermanentWidget(self.read_problem_notice)
-        self.read_problem_notice.hide()
+        self.notice_area = StatusNotices(self.statusBar())
         self.sticker_warning = command(self, "", self._show_sticker_warning,
                                        tip="Show the stickers in 3D. Click one of the red rings to rename it.")
-        self.sticker_warning_button = QToolButton()
-        self.sticker_warning_button.setDefaultAction(self.sticker_warning)
-        self.statusBar().addPermanentWidget(self.sticker_warning_button)
-        self.sticker_warning_button.hide()
         self.projects = projects if projects is not None else ProjectWindows(type(self), current=self)
         self.preferences = self.projects.preferences
         self.dockset = DockSet(self, PROJECT_LAYOUTS)
@@ -238,7 +231,7 @@ class ProjectWindow(QMainWindow):
             if warning is not None:
                 name = warning.name.replace("&", "&&")
                 self.sticker_warning.setText(f"{warning.count} stickers named {name} in {warning.scan}")
-            self.sticker_warning_button.setVisible(warning is not None)
+            self.notice_area.set_notice_action("stickers", self.sticker_warning if warning is not None else None)
         if "mark" in fields and self.workspace == "mark" and self.mark_page is not None:
             self.mark_page.show_workspace_caption()
         if "registration" in fields:
@@ -253,7 +246,7 @@ class ProjectWindow(QMainWindow):
         problems = {problem.record: problem.detail for problem in self.project_state.view.read_problems.values()}
         text = "Could not read: " + ", ".join(problems) if problems else ""
         details = "\n".join(f"{name}: {reason}" for name, reason in problems.items())
-        self.read_problem_notice.set_notice(text, details=details)
+        self.notice_area.set_notice_text("files", text, details=details)
 
     def show_solution_caption(self):
         """Show the active solution and, in Measure, the previously used name."""

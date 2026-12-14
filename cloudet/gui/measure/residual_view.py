@@ -7,6 +7,7 @@ from PySide6.QtWidgets import QLabel, QPushButton, QVBoxLayout, QWidget
 
 from cloudet.core.constants import MICROMETRES_PER_MILLIMETRE
 from cloudet.core.residual_histogram import residual_histogram
+from cloudet.gui.common.commands import REGION_GESTURE
 from cloudet.gui.common.action_row import ActionRow
 from cloudet.gui.common.residual_plots import FIT_REGION_TEXT, REGION_TIP, RegionOverlay, ResidualPlots
 
@@ -41,7 +42,7 @@ class ResidualView(QWidget):
         self.clear_region = QPushButton("Clear region")
         self.clear_region.clicked.connect(self.reset_region)
         controls = ActionRow((self.fit_region, self.clear_region), equal=True)
-        hint = QLabel("⌘/Ctrl+drag")
+        hint = QLabel(REGION_GESTURE)
         hint.setObjectName("muted")
         hint.setToolTip(REGION_TIP)
         controls.addWidget(hint, 0, 2)
