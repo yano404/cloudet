@@ -36,6 +36,7 @@ from pathlib import Path
 
 import numpy as np
 from cloudet.data.markers import MarkerSet, load_markers
+from cloudet.data.observation_ownership import resolve_position_cones
 from cloudet.data.photo_matches import checked_pairs, load_matches
 from cloudet.data.photogrammetry import load_photogrammetry
 from cloudet.data.scans import load_scans
@@ -84,7 +85,7 @@ def _cones_edges(root: Path, params, markers):
     edges = load_edges(root, scans)
     use, _status = accepted_edges(edges, params, exclusions=exclusions_for(root))
     cones = MarkerSet([o for o in markers.observations if o.kind != "sticker"], sigma_mm=markers.sigma_mm)
-    a = adjust(scans, cones, use, options=AdjustOptions(centers=(edges.centers if edges else None) or None,
+    a = adjust(scans, resolve_position_cones(cones, scans), use, options=AdjustOptions(centers=(edges.centers if edges else None) or None,
                variance_components=params.variance_components, fixed_variance=held_classes(params)))
     return a.transforms, {s: d.translation_std_max_mm * 1e3 for s, d in a.scans.items()}
 

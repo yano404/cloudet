@@ -30,6 +30,7 @@ from zipfile import BadZipFile
 
 import numpy as np
 from cloudet.data.markers import MarkerSet, load_markers
+from cloudet.data.observation_ownership import resolve_position_cones
 from cloudet.data.pose_files import centre_sigmas, read_pose_snapshot, with_centre_sigmas
 from cloudet.data.registration_files import load_registration
 from cloudet.data.scans import ScanSet, load_scans
@@ -159,9 +160,10 @@ def _leave_out_stickers(scans, markers, edges, centers, params, common):
     from cloudet.register.adjustment_inputs import held_classes
 
     loo = []
+    resolved = resolve_position_cones(markers, scans)
     for m in sorted(common):
         obs_m = [o for o in markers.observations if o.kind == "sticker" and o.use and o.marker == m and o.normal is not None]
-        rest = [o for o in markers.observations if not (o.kind == "sticker" and o.marker == m)]
+        rest = [o for o in resolved.observations if not (o.kind == "sticker" and o.marker == m)]
         try:
             a = adjust(scans, MarkerSet(rest, sigma_mm=markers.sigma_mm), edges, options=AdjustOptions(centers=centers,
                        variance_components=params.variance_components, fixed_variance=held_classes(params)))

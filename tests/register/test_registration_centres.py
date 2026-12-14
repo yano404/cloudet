@@ -10,9 +10,9 @@ import pytest
 
 from cloudet.data.settings import RegistrationParams
 from cloudet.register.centres import compare_centres, format_comparison
-from cloudet.data.markers import MarkerSet, load_markers, save_markers
+from cloudet.data.markers import MarkerSet, Observation, load_markers, save_markers
 from cloudet.register.photo_matching import match_project
-from cloudet.register.report import centre_differences
+from cloudet.register.report import centre_differences, registration_report
 from cloudet.register.results import adjust_project
 
 from tests.support.photo_network_testbed import TRUE_POSES, write_photo_network
@@ -192,3 +192,33 @@ def test_export_protects_saved_input(compared_marker_centres, capsys):
     assert main(["photogrammetry", str(root), "compare-centres", "--json", str(destination)]) == 1
     assert "outside the project records" in capsys.readouterr().err
     assert destination.read_bytes() == previous
+
+
+@pytest.fixture
+def unassigned_cone():
+    return Observation("unassigned", "T99", (5., 10., 15.), source="markers_位置9.txt")
+
+
+def test_common_frame_omits_unassigned(compared_marker_centres, unassigned_cone):
+    root, markers = compared_marker_centres
+    expected = compare_centres(root, PARAMS).common
+    assert expected
+    save_markers(root, replace(markers, observations=[*markers.observations, unassigned_cone]))
+
+    assert compare_centres(root, PARAMS).common == expected
+
+
+def test_leave_out_omits_unassigned(compared_marker_centres, unassigned_cone):
+    root, markers = compared_marker_centres
+    first = next(row for row in markers if row.marker == "Sa0")
+    rotation, translation = TRUE_POSES["b"][:3, :3], TRUE_POSES["b"][:3, 3]
+    shared = replace(first, scan="b", xyz=tuple(rotation.T @ (first.xyz - translation)),
+                     normal=tuple(rotation.T @ first.normal), face_xyz=tuple(rotation.T @ (first.face_xyz - translation)),
+                     xyz_detect=None)
+    rows = [*markers.observations, shared]
+    save_markers(root, replace(markers, observations=rows))
+    expected = registration_report(root, PARAMS)["loo"]
+    assert expected["n_obs"] == 2
+    save_markers(root, replace(markers, observations=[*rows, unassigned_cone]))
+
+    assert registration_report(root, PARAMS)["loo"] == expected
