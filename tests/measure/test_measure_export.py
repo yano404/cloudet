@@ -18,7 +18,8 @@ from cloudet.measure.centre_size_recipe import OppositeFaces, add_centre_sizes
 from cloudet.measure.editable_recipe import add_operation, available_geometry, recipe_from_result
 from cloudet.measure.measure_export import export_choices, export_measure, measure_requirements
 from cloudet.measure.measure_records import load_active_survey
-from cloudet.measure.survey_workflow import run_survey, save_survey_recipe
+from cloudet.measure import survey_workflow
+from cloudet.measure.survey_workflow import SURVEY_RECIPE, run_survey, save_survey_recipe
 from tests.support.survey_testbed import fixed_adjustment, opposing_faces_project, opposing_scans_project
 
 
@@ -265,3 +266,21 @@ def test_kept_results_ignore_active_switch(dimensions):
     export_measure(project, destination, solution="Renamed")
     exported = json.loads(destination.read_text())["body"]
     assert exported["solution"]["adjustment_id"] == "first"
+
+
+def test_recipe_survives_failed_publication(dimensions, monkeypatch):
+    project, result, _ = dimensions
+    active = load_active_survey(project)
+    destination = project / SURVEY_RECIPE
+    original = destination.read_bytes(), result.read_bytes()
+    recipe = recipe_from_result(active)
+    recipe["construct"] = [step for step in recipe["construct"] if step["id"] != "raised"]
+
+    def fail(*args):
+        raise OSError("publication interrupted")
+
+    monkeypatch.setattr(survey_workflow, "save_measure_results", fail)
+    with pytest.raises(OSError, match="publication interrupted"):
+        save_survey_recipe(project, active, recipe)
+    assert (destination.read_bytes(), result.read_bytes()) == original
+    assert load_active_survey(project).is_current

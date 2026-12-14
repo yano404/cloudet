@@ -28,7 +28,7 @@ from cloudet.measure.editable_recipe import (
 from cloudet.measure.recipe_checks import build_frame_spec
 from cloudet.measure.measure_export import measure_requirements
 from cloudet.measure.measure_records import load_active_survey
-from cloudet.measure.survey_workflow import refit_after_edit, run_survey, save_survey_recipe
+from cloudet.measure.survey_workflow import refit_after_edit, save_survey_recipe
 
 
 class BuildOperations:
@@ -348,19 +348,14 @@ class BuildOperations:
         self.page.run_edit("Saving the assembly recipe and measuring …", self._fitting(root, recipe, show_frame))
 
     def _fitting(self, root, recipe=None, show_frame=None):
-        saved_recipe = False
         try:
             if recipe is not None:
                 yield partial(save_survey_recipe, root, self.record, recipe)
-                saved_recipe = True
-                self.page.faces.show_record(None)
-                yield partial(run_survey, root)
                 record = yield partial(load_active_survey, root)
             else:
                 record = yield partial(refit_after_edit, root)
         except (OSError, ValueError) as error:
-            lead = "Recipe saved. " if saved_recipe else ""
-            self.window.status(f"{lead}Measure could not finish: {error}", workspace="measure")
+            self.window.status(f"Measure could not finish: {error}", workspace="measure")
             return
         if show_frame is not None:
             self.wants_display_axes = show_frame

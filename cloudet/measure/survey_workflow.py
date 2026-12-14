@@ -5,10 +5,12 @@ from copy import deepcopy
 from pathlib import Path
 
 from cloudet.data.registration_files import ACTIVE_SOLUTION
-from cloudet.data.files import capture_reads, project_writer
+from cloudet.data.files import capture_reads, project_writer, read_bytes
 from cloudet.data.formats import RECIPE, store_payload
 from cloudet.data.object_storage import load_objects
 from cloudet.data.pose_files import active_adjustment_id
+from cloudet.data.project_updates import project_update
+from cloudet.data.records import previous_record_path
 from cloudet.data.registration_files import load_registration
 from cloudet.measure.recipe_files import load_recipe, scoped_face_recipe
 from cloudet.measure.measure_records import has_recorded_survey, load_active_survey, read_recorded_survey, save_measure_results
@@ -19,7 +21,7 @@ from cloudet.measure.recipe_checks import check_recipe
 from cloudet.measure.source_comparison import compare_survey
 from cloudet.measure.survey_assembly import SurveyAssembly, build_survey
 from cloudet.measure.survey_reads import RecipeLocation, SurveyReadSet
-from cloudet.measure.survey_solution import resolve_survey_solution
+from cloudet.measure.survey_solution import resolve_survey_solution, result_path
 
 SURVEY_RECIPE = Path("objects", "measure_recipe.json")
 
@@ -127,18 +129,43 @@ def _refit(project, record):
 
 
 def save_survey_recipe(project, previous, recipe):
-    """Save the project recipe if the unchanged displayed result is still active."""
+    """Build with the proposed recipe and commit the two records together."""
     root = Path(project).resolve(strict=True)
+    location = RecipeLocation.capture(root / SURVEY_RECIPE)
+    destination = location.target
+    if not destination.is_relative_to(root):
+        raise InvalidMeasurement("The project recipe points outside the project.")
+    recipe = deepcopy(recipe)
+    checked = check_recipe(recipe)
     with project_writer(root):
         active = load_active_survey(root)
         if active is None or not active.is_current or active != previous:
             raise InvalidMeasurement("The measured inputs changed. Open Build again before saving the recipe.")
-        recipe = deepcopy(recipe)
-        check_recipe(recipe)
-        destination = root / SURVEY_RECIPE
-        if not destination.parent.resolve().is_relative_to(root):
-            raise InvalidMeasurement("The project recipe folder points outside the project.")
-        return store_payload(destination, RECIPE, recipe, root=root, backup_previous=True)
+        with capture_reads(include_missing=True) as records:
+            measured = measure_survey(root)
+            assembly = build_survey(measured, recipe)
+            comparisons = compare_survey(measured)
+        _require_built_quantities(checked, assembly)
+        result = result_path(root, measured.solution.identity)
+        location.require_current()
+        with project_update(root, (destination, previous_record_path(destination), result)):
+            store_payload(destination, RECIPE, recipe, root=root, backup_previous=True)
+            reads = SurveyReadSet(root, {**records, location.target: read_bytes(location.target)}, location)
+            save_measure_results(root, measured, comparisons, assembly, reads)
+    return destination
+
+
+def _require_built_quantities(checked, assembly):
+    expected = {step.recorded["id"] for step in checked.constructions}
+    expected.update(step["id"] for step in checked.measurements)
+    actual = set(assembly.planes) | set(assembly.lines) | set(assembly.points)
+    actual.update(row["id"] for row in assembly.measurements)
+    missing = sorted(expected - actual)
+    if checked.frame is not None and assembly.frame is None:
+        missing.append("the selected coordinate frame")
+    if missing:
+        detail = "; ".join(assembly.warnings)
+        raise InvalidMeasurement(f"Could not build {', '.join(missing)}." + (f" {detail}" if detail else ""))
 
 
 def _stored_recipe(project, record):
