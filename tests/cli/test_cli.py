@@ -95,10 +95,12 @@ def test_default_dispatches_to_app():
     assert called == {"project_dir": "myproj", "cloud": "c.ply"}
 
 
-def test_cache_prepares_what_the_app_loads(project_directory, capsys):
+def test_cache_prepares_what_the_app_loads(project_directory, capsys, monkeypatch):
     """cloudet cache writes display points and the pick index where a scan switch looks."""
     from cloudet.core.neighbors import VoxelHashGrid
     from cloudet.core.plyio import read_ply_xyz
+    from cloudet.data.cloud_identity import CloudSource
+    from cloudet.data import display_points
     from cloudet.data.spatial_cache import load_display_xyz, load_voxel_grid
     from cloudet.data.settings import ViewSettings, load_settings
     from cloudet.data.scans import resolve_cloud_path
@@ -122,28 +124,21 @@ def test_cache_prepares_what_the_app_loads(project_directory, capsys):
                                 max_points=int(v.display_max_points),
                                 backend=v.display_downsample_backend) is not None
         assert load_voxel_grid(d, pts, cloud, cell) is not None
-    import cloudet.data.scan_projects as multiscan
+    def unexpected_read(_source):
+        pytest.fail("A current cache must not decode the source cloud")
 
-    real_read = multiscan.read_ply_xyz
-    multiscan.read_ply_xyz = lambda *a, **k: (_ for _ in ()).throw(AssertionError("read the PLY"))
-    try:  # up-to-date caches: the cloud is not read
+    with monkeypatch.context() as patches:
+        patches.setattr(CloudSource, "read_points", unexpected_read)
         assert main(["cache", str(project_directory), "--scan", "b"]) == 0
-    finally:
-        multiscan.read_ply_xyz = real_read
     assert "b: display cached, pick index cached" in capsys.readouterr().out
     assert main(["cache", str(project_directory), "--scan", "zz"]) == 1
     save_scans(project_directory, ScanSet([Scan("a", "ply/a.ply", fixed=True), Scan("b", "ply/b.ply", enabled=False)]))
     assert main(["cache", str(project_directory), "--scan", "b"]) == 1
     assert "disabled" in capsys.readouterr().err
 
-    from cloudet.data import display_points
-
-    real_save = display_points.save_display_xyz
-    display_points.save_display_xyz = lambda *a, **k: None  # what a write failure returns
-    try:
+    with monkeypatch.context() as patches:
+        patches.setattr(display_points, "save_display_xyz", lambda *_args, **_options: None)
         assert main(["cache", str(project_directory), "--scan", "a", "--force"]) == 1
-    finally:
-        display_points.save_display_xyz = real_save
     assert "could not write the display points" in capsys.readouterr().err
 
 
