@@ -4,7 +4,9 @@ import json
 
 import pytest
 
+from cloudet.data.exports import write_export
 from cloudet.data.files import content_digest
+from cloudet.data.survey.paths import FACE_RECIPE_EXPORT
 from cloudet.data.formats import RECIPE, store_payload
 from cloudet.data.input_versions import measurement_version_changes
 from cloudet.data.records import conversion_backup_path, previous_record_path
@@ -59,3 +61,25 @@ def test_keeps_both_restoration_copies(project_root, former_recipe):
     assert before_conversion.read_bytes() == original
     assert ordinary_backup.read_bytes() == earlier
     assert migrate_project(project_root) == []
+
+
+def test_upgrades_portable_face_operands(project_root, former_recipe):
+    path = project_root.parent / "design.json"
+    former_recipe["version"] = 2
+    former_recipe["faces"]["base"] = {"object": "Frame", "face": "Upper"}
+    write_export(path, FACE_RECIPE_EXPORT, former_recipe, project=project_root)
+    original = path.read_bytes()
+    provenance = [{"path": "../design.json", "digest": content_digest(original)}]
+
+    assert migrate_project(project_root, recipe_path=path, dry_run=True) == [str(path)]
+    assert path.read_bytes() == original
+    migrate_project(project_root, recipe_path=path)
+
+    document = json.loads(path.read_bytes())
+    before = json.loads(original)
+    assert document["format"] == before["format"]
+    assert document["created"] == before["created"]
+    assert conversion_backup_path(path, original).read_bytes() == original
+    assert load_recipe(path)["construct"][0]["plane"] == "base"
+    assert not measurement_version_changes(project_root, provenance)
+    assert migrate_project(project_root, recipe_path=path) == []

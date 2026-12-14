@@ -3,6 +3,7 @@
 from dataclasses import replace
 from datetime import datetime, timezone
 
+from cloudet.data.exports import EXPORT_CONVERSION_SOURCE, export_record_format
 from cloudet.data.files import copy_atomic, read_bytes, write_json_atomic
 from cloudet.data.formats import MARKERS, MARK_PLANE, TRANSFORMS, encode_payload, payload_versions, validate_payload
 from cloudet.data.mark_planes.paths import PLANE_CONVERSION_ORIGIN
@@ -64,6 +65,12 @@ def publish_conversion(path, kind, document, version, *, attachments=(), backup=
         origin = conversion_origin(PLANE_CONVERSION_ORIGIN, path, document["body"], original)
         document = _with_origin(document, origin)
     return write_json_atomic(path, document, sync=True)
+
+
+def publish_export_conversion(path, kind, document, updated, original):
+    """Keep the export header and its original bytes while converting the payload."""
+    origin = conversion_origin(EXPORT_CONVERSION_SOURCE, path, updated, original)
+    return publish_conversion(path, export_record_format(kind), _with_origin({**document, "body": updated}, origin), None)
 
 
 def _with_origin(document, origin):

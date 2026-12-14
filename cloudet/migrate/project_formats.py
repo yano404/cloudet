@@ -3,7 +3,7 @@
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from cloudet.data.exports import export_payload
+from cloudet.data.exports import export_record
 from cloudet.data.files import project_reader, project_writer, read_bytes
 from cloudet.data.formats import GEOMETRY, GROUP, MARKERS, MARK_PLANE, OBJECTS, RECIPE, SETTINGS, TRANSFORMS, encode_payload, validate_payload
 from cloudet.data.mark_planes.availability import previous_mark_record_number, require_mark_planes
@@ -26,7 +26,7 @@ from cloudet.migrate.operation_seed import initialize_project_history
 from cloudet.migrate.position_records import migrate_position_records
 from cloudet.migrate.previous_adjustment import migrate_previous_adjustment
 from cloudet.migrate.previous_mark_records import group_doc_needs_migrate, migrate_group_doc, previous_mark_attachments
-from cloudet.migrate.record_conversion import decode_conversion_record, publish_conversion
+from cloudet.migrate.record_conversion import decode_conversion_record, publish_conversion, publish_export_conversion
 from cloudet.migrate.record_locations import project_records
 from cloudet.migrate.recipe_records import migrate_recipe
 from cloudet.migrate.solution_locations import migrate_solution_locations
@@ -122,7 +122,9 @@ class _ProjectMigration:
                 raise ValueError("the record points outside the project")
             contents = read_bytes(path)
             export = {RECIPE: FACE_RECIPE_EXPORT, GEOMETRY: MEASURE_GEOMETRY_EXPORT}.get(kind)
-            if export is not None and export_payload(path, export, contents) is not None:
+            portable = export_record(path, export, contents) if export is not None else None
+            if portable is not None:
+                self.convert_export(path, kind, export, portable, contents)
                 return
             source, previous_version = decode_conversion_record(kind, contents, path)
             payload = validate_payload(path, kind, source["body"], units=source["units"], version=source["version"])
@@ -135,6 +137,16 @@ class _ProjectMigration:
             self.changed.extend(str(archive) for archive in archives)
         except (OSError, ValueError, KeyError, TypeError) as error:
             self.errors.append(f"{path}: {type(error).__name__}: {error}")
+
+    def convert_export(self, path, kind, export, document, original):
+        updated = _upgraded_payload(path, kind, document["body"])
+        if updated is None:
+            return
+        if not self.dry_run:
+            writer_root = self.root if path.is_relative_to(self.root) else path.parent
+            with project_writer(writer_root):
+                publish_export_conversion(path, export, document, updated, original)
+        self.changed.append(str(path))
 
     def convert_payload(self, path, kind, source, previous_version, changed):
         body = source["body"] if changed is None else encode_payload(kind, changed)

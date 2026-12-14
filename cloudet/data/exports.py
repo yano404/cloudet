@@ -18,7 +18,11 @@ _PROJECT_FOLDERS = {"cache", "groups", "measure", "objects", "planes", "ply", "r
 _PROJECT_RECORDS = {"manifest.json", "mark_plane_conversion.json", "scans.json", "settings.json"}
 
 
-def _export_format(kind: str) -> RecordFormat:
+EXPORT_CONVERSION_SOURCE = "export_conversion_source"
+
+
+def export_record_format(kind: str) -> RecordFormat:
+    """Use the common header for the named type of export."""
     return RecordFormat(f"cloudet.export.{kind}", 1)
 
 
@@ -61,7 +65,7 @@ def _require_same_export(target: Path, kind: RecordFormat) -> None:
 
 def json_export(path, kind, body, *, inputs=()):
     """Prepare a versioned JSON export and recognize its earlier version."""
-    record_format = _export_format(kind)
+    record_format = export_record_format(kind)
     document = record_document(record_format, body, inputs=inputs)
     return ExportFile(Path(path), lambda target: write_json_atomic(target, document, mkdir=False, sync=True),
                       lambda target: _require_same_export(target, record_format))
@@ -132,14 +136,14 @@ def read_export_or_record(path: str | Path, kind: str, record: RecordFormat) -> 
     """Read a CLI export or the equivalent project record at an explicit path."""
     path = Path(path)
     contents = read_bytes(path)
-    body = export_payload(path, kind, contents)
-    return load_payload(path, record, contents=contents) if body is None else body
+    document = export_record(path, kind, contents)
+    return load_payload(path, record, contents=contents) if document is None else document["body"]
 
 
-def export_payload(path: Path, kind: str, contents: bytes) -> dict | None:
-    """Read the checked body when the provided record is an export of this kind."""
-    export = _export_format(kind)
+def export_record(path: Path, kind: str, contents: bytes) -> dict | None:
+    """Read the checked envelope if the file is an export of this kind."""
+    export = export_record_format(kind)
     document = record_json(export, contents, path)
     if document.get("format") == export.name:
-        return validate_envelope(export, document)["body"]
+        return validate_envelope(export, document)
     return None

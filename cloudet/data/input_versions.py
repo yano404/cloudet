@@ -11,6 +11,7 @@ from pathlib import Path
 
 from cloudet.core.calculation_errors import CalculationRefused
 from cloudet.data.calculation_values import VALUE_VERSION, calculation_input_version, registered_matching_frame
+from cloudet.data.exports import EXPORT_CONVERSION_SOURCE, export_record, export_record_format
 from cloudet.data.files import content_digest, json_bytes, read_bytes
 from cloudet.data.formats import MARK_PLANE, MATCHES, OBJECTS, PHOTOGRAMMETRY, RECIPE, SETTINGS, load_payload
 from cloudet.data.mark_planes.paths import PLANE_CONVERSION_ORIGIN, is_saved_plane_record
@@ -19,6 +20,7 @@ from cloudet.data.device_positions import same_converted_position_input
 from cloudet.data.record_backups import backup_contents
 from cloudet.data.records import UnsupportedRecord, original_record_digest, record_backup_paths, record_inputs
 from cloudet.data.registration_files import load_registration
+from cloudet.data.survey.paths import FACE_RECIPE_EXPORT
 
 
 # input -> the file (or folder) it is read from
@@ -297,6 +299,9 @@ def _same_converted_geometry(root, relative, data, expected):
         return False
     if is_saved_plane_record(path):
         original = original_record_digest(path, MARK_PLANE, data, PLANE_CONVERSION_ORIGIN)
+        return original is not None and expected in (original, VALUE_VERSION + original)
+    if export_record(path, FACE_RECIPE_EXPORT, data) is not None:
+        original = original_record_digest(path, export_record_format(FACE_RECIPE_EXPORT), data, EXPORT_CONVERSION_SOURCE)
         return original is not None and expected in (original, VALUE_VERSION + original)
     try:
         current = load_payload(path, RECIPE, contents=data)
