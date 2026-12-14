@@ -2,12 +2,13 @@
 
 from collections import defaultdict
 from dataclasses import asdict, dataclass
+from io import BytesIO
 
 import numpy as np
 
 from cloudet.data.face_acquisition import AcquisitionVersions
 from cloudet.data.markers import load_markers
-from cloudet.data.files import json_digest
+from cloudet.data.files import json_digest, read_bytes
 from cloudet.data.object_face_records import source_to_record
 from cloudet.measure.adjusted_photogrammetry import resolve_adjusted_photogrammetry
 from cloudet.data.photo_matches import current_matches, load_matches
@@ -84,7 +85,24 @@ class AcquisitionInputs:
         """Identify the acquisition inputs shared by Find, the guide and Measure."""
         selected = objects.faces() if pairs is None else pairs
         faces = {face.id: json_digest(self.for_face(face)) for _, face in selected}
-        return AcquisitionVersions(faces, self.ownership_version(objects), self.scans.version)
+        claims = defaultdict(list)
+        for _, face in objects.faces():
+            for source in face.sources:
+                if source.mark_key is not None:
+                    claims[source.scan].append((face.id, source.mark_key, self._mark_version(source.mark_key)))
+        versions = {scan: json_digest(sorted(assigned)) for scan, assigned in claims.items()}
+        return AcquisitionVersions(faces, self.ownership_version(objects), self.scans.version, versions)
+
+    def mark_vertex_rows(self, keys=None):
+        """Read original vertex indices for the marked surfaces used in point ownership."""
+        selected = self.surfaces.keys() if keys is None else keys
+        rows = {}
+        for key in selected:
+            surface = self.surfaces.get(key)
+            path = surface.files.inliers.get(("plane", None)) if surface is not None else None
+            if path is not None:
+                rows[key] = np.load(BytesIO(read_bytes(path)), allow_pickle=False)
+        return rows
 
     def for_face(self, face):
         """Collect the inputs to this face without depending on labels or manual regions."""

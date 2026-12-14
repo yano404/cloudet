@@ -9,6 +9,7 @@ from cloudet.data.face_acquisition import face_acquisition_path, load_face_acqui
 from cloudet.core.plyio import read_ply_xyz, write_ply_xyz
 from cloudet.data import block_cache
 from cloudet.data.formats import TRANSFORMS, store_payload
+from cloudet.data.layout import scan_dir
 from cloudet.data.object_faces import Face, Source
 from cloudet.data.object_storage import load_objects, objects_path, save_objects
 from cloudet.data.operations.operation_history import read_operation_history
@@ -23,10 +24,12 @@ from cloudet.measure.measurement_errors import InvalidMeasurement
 from cloudet.measure.survey_workflow import refit_after_switch
 from cloudet.register.solution_commands import use_in_measure
 from cloudet.surfaces import coarse_face_search
+from cloudet.surfaces.mark_guides import MarkGuideChange
 from cloudet.data.mark_assignment import mark_links
 from cloudet.measure.photogrammetry_seed import photogrammetry_seed
 from cloudet.data.mark_assignment import MarkPlane
 from tests.support.survey_testbed import photogrammetry_search_project
+from tests.support.project_records import save_plane
 
 
 def find(root, *, cancelled=lambda: False):
@@ -322,6 +325,43 @@ def test_reuse_returns_released_vertices(released_vertices, monkeypatch):
     assert current.faces["top"].scans == ("first", "second")
 
 
+@pytest.fixture
+def manually_claimed_mark(search_project):
+    root = search_project
+    points = read_ply_xyz(root / "first.ply")
+    rows = np.arange(len(points))
+    fit = {"plane": {"normal": [0., 0., 1.], "d": 0., "n_points": len(points), "inlier_local": rows}}
+    save_plane(scan_dir(root, "first"), 7, "Marked", points, rows, None, None, fit_summary=fit)
+    objects = load_objects(root)
+    objects.add_face(Face("other", "Other"), "fixture")
+    save_objects(root, objects)
+    assert find(root).faces["top"].scans == ("first", "second")
+    guide, = (entry for entry in read_face_guides(root).marks if entry.key == ("first", 7))
+    MarkGuideChange(guide, "other", True).save(root, load_objects(root).saved_version, authored=True)
+    return root, guide
+
+
+def test_manual_mark_invalidates_old_region(manually_claimed_mark):
+    root, _ = manually_claimed_mark
+    old = read_face_guides(root).acquired.faces["top"]
+    assert old.stale and old.reason == "Mark plane assignments changed since Find"
+
+    measured = {face.id: face for _, face in measured_faces(root, "placed", load_objects(root))}
+    assert not measured["top"].picks("first")
+    assert [source.mark_key for source in measured["other"].sources] == [("first", 7)]
+
+
+def test_unlink_reuses_candidate_points(manually_claimed_mark):
+    root, guide = manually_claimed_mark
+    assigned = find_faces(root, cancelled=lambda: False, progress=lambda *_: None, reuse=True)
+    assert assigned.faces["top"].scans == ("second",)
+
+    MarkGuideChange(guide, "other", False).save(root, load_objects(root).saved_version, authored=True)
+    released = find_faces(root, cancelled=lambda: False, progress=lambda *_: None, reuse=True)
+
+    assert released.faces["top"].scans == ("first", "second")
+
+
 def test_records_completed_search(tmp_path):
     project = tmp_path
     photogrammetry_search_project(project)
@@ -366,10 +406,8 @@ def test_search_rules_version_cached_fit(tmp_path):
 
 def test_mark_refit_expires_only_its_face(tmp_path):
     """Refitting a paired mark plane invalidates only its face."""
-    from cloudet.data.layout import scan_dir
     from cloudet.data.markers import MarkerSet, Observation, save_markers
     from cloudet.data.photo_matches import MatchPair, MatchResult, Similarity, save_matches
-    from tests.support.project_records import save_plane
 
     photogrammetry_search_project(tmp_path)
     objects = load_objects(tmp_path)

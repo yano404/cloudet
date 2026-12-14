@@ -43,10 +43,10 @@ def owned_faces(root, solution, objects, *, only=None, snapshot=None):
     if acquisition is None:
         return pairs
     manual_marks = {source.mark_key for _, face in all_faces for source in face.sources if source.kind == "mark"}
+    mark_rows = inputs.mark_vertex_rows(manual_marks)
     claims = FacePointClaims()
     for _, face in all_faces:
-        for source in face.sources:
-            claims.add(face.id, source.scan, source.region)
+        claims.add_sources(face.id, face.sources, mark_rows)
     return [(owner, _with_found_sources(face, acquisition.faces.get(face.id), manual_marks, claims))
             for owner, face in pairs]
 

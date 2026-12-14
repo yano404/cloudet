@@ -53,24 +53,11 @@ def _read_inputs(root, records):
     acquisition = AcquisitionInputs.read(root, snapshot, objects, settings, scans=scans)
     transforms = snapshot.pose.transforms
     placed = acquisition.scans.cloud_paths
-    indices = {
-        key: np.load(path, allow_pickle=False)
-        for key, surface in acquisition.surfaces.items()
-        if (path := surface.files.inliers.get(("plane", None))) is not None
-    }
-    return _Inputs(objects, solution, transforms, settings, acquisition, placed, indices)
+    return _Inputs(objects, solution, transforms, settings, acquisition, placed, acquisition.mark_vertex_rows())
 
 
 def _mark_source(mark):
     return Source("mark", mark.scan, plane_id=mark.plane_id, plane=mark.plane, fingerprint=mark.fingerprint)
-
-
-def _claim_sources(claims, identity, sources, mark_indices):
-    for source in sources:
-        rows = source.region
-        if rows is None and source.kind == "mark":
-            rows = mark_indices.get(source.mark_key)
-        claims.add(identity, source.scan, rows)
 
 
 def _find_points(inputs, seed, search, excluded_scans, cancelled, preview):
@@ -210,7 +197,7 @@ def find_faces(root, *, cancelled, progress, found=None, solution=None, reuse=Fa
     claims = FacePointClaims()
     for _, face in pairs:
         sources = (*face.sources, *intents[face.id].marks)
-        _claim_sources(claims, face.id, sources, inputs.mark_indices)
+        claims.add_sources(face.id, sources, inputs.mark_indices)
     crops = surface_crops(cancelled)
     results = {}
     progress(0, len(pairs))
@@ -229,12 +216,12 @@ def find_faces(root, *, cancelled, progress, found=None, solution=None, reuse=Fa
                 return None
             raise
         results[face.id] = result
-        _claim_sources(claims, face.id, result.sources, inputs.mark_indices)
+        claims.add_sources(face.id, result.sources, inputs.mark_indices)
         if found is not None and not cancelled():
             found(face.id, result, outlines)
         progress(index, len(pairs))
     acquisition = FaceAcquisition(inputs.solution, results, notices, recording.versions.ownership, recording.key,
-                                  scan_input_version=scans.version)
+                                  scan_input_version=scans.version, mark_claims=recording.versions.mark_claims)
     with project_writer(root):
         if cancelled():
             return None

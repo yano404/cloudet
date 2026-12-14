@@ -18,6 +18,12 @@ class FacePointClaims:
             return rows
         return rows[~np.isin(rows, np.concatenate(occupied))]
 
+    def add_sources(self, face, sources, mark_rows):
+        """Reserve the points defined by hand-picked regions and saved Mark fits."""
+        for source in sources:
+            rows = mark_rows.get(source.mark_key) if source.region is None and source.kind == "mark" else source.region
+            self.add(face, source.scan, rows)
+
     def add(self, face, scan, rows):
         """Reserve these original scan vertices for this face."""
         if rows is not None:

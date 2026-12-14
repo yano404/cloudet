@@ -54,6 +54,7 @@ class FaceAcquisition:
     ownership_version: str | None = None
     result_key: str | None = None
     scan_input_version: str | None = None
+    mark_claims: dict = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -63,6 +64,7 @@ class AcquisitionVersions:
     faces: dict[str, str]
     ownership: str
     scan_inputs: str | None = None
+    mark_claims: dict = field(default_factory=dict)
 
 
 def face_acquisition_path(root, solution):
@@ -94,16 +96,20 @@ def load_face_acquisition(root, solution, *, listing=False, only=None, versions=
     saved_ownership = body.get("ownership_version")
     saved_scans = body.get("scan_input_version")
     stale_scans = versions is not None and versions.scan_inputs != saved_scans
+    saved_claims = body.get("mark_claims", {})
+    changed_claims = _changed_mark_claims(versions, saved_claims)
     faces = {}
     for identity, value in body["faces"].items():
         if only is not None and identity != only:
             continue
         inputs = value.get("inputs")
         limited = value.get("limited_by_assignments", False)
-        if versions is not None and (stale_scans or (limited and saved_ownership != versions.ownership)
+        sources = (*value["sources"], *(value.get("candidates") or {}).get("sources", ()))
+        stale_claims = any(row["scan"] in changed_claims for row in sources)
+        if versions is not None and (stale_scans or stale_claims or (limited and saved_ownership != versions.ownership)
                                      or not isinstance(inputs, dict) or versions.faces.get(identity) != json_digest(inputs)):
             if listing and identity in versions.faces:
-                reason = _stale_reason(stale_scans, saved_scans)
+                reason = _stale_reason(stale_scans, saved_scans, stale_claims)
                 faces[identity] = AcquiredFace(reason=reason, stale=True)
             continue
         faces[identity] = AcquiredFace(
@@ -111,12 +117,22 @@ def load_face_acquisition(root, solution, *, listing=False, only=None, versions=
             value["reason"], tuple(value["stickers"]), tuple(value["photogrammetry"]),
             inputs if isinstance(inputs, dict) else {}, limited_by_assignments=limited,
         )
-    return FaceAcquisition(solution, faces, tuple(body["notices"]), saved_ownership, body.get("result_key"), saved_scans)
+    return FaceAcquisition(solution, faces, tuple(body["notices"]), saved_ownership, body.get("result_key"),
+                           saved_scans, saved_claims)
 
 
-def _stale_reason(stale_scans, saved_scans):
+def _changed_mark_claims(versions, saved):
+    if versions is None:
+        return set()
+    current = versions.mark_claims
+    return {scan for scan in saved.keys() | current.keys() if saved.get(scan) != current.get(scan)}
+
+
+def _stale_reason(stale_scans, saved_scans, stale_claims):
     if stale_scans:
         return "source cloud versions were not recorded" if saved_scans is None else "source clouds changed since Find"
+    if stale_claims:
+        return "Mark plane assignments changed since Find"
     return "not found · find again after inputs changed"
 
 
@@ -162,6 +178,8 @@ def save_face_acquisition(root, acquisition, *, inputs=()):
     }
     if acquisition.scan_input_version is not None:
         body["scan_input_version"] = acquisition.scan_input_version
+    if acquisition.mark_claims:
+        body["mark_claims"] = acquisition.mark_claims
     with project_writer(root):
         for name, region in regions.items():
             target = path.parent / "picks" / name
