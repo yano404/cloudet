@@ -4,7 +4,7 @@ from threading import Event
 
 import pytest
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QApplication, QLabel, QMessageBox, QPushButton
+from PySide6.QtWidgets import QApplication, QDialog, QLabel, QMessageBox, QPushButton
 
 from cloudet.gui.common.jobs import JobName
 from cloudet.cli import main
@@ -13,6 +13,7 @@ from cloudet.data.scans import ScanSet, load_scans, save_scans
 from cloudet.gui.project_files import ProjectFiles
 from cloudet.gui.common.workers import ComputeWorker
 from cloudet.gui.project_selection import FaceKey
+from cloudet.register.position_edits import edit_position
 from tests.support.project_menu_testbed import choose, edited_mark, windows
 
 
@@ -100,14 +101,33 @@ def test_opens_a_saved_project(windows, tmp_path, monkeypatch):
     assert windows.current.project_state.view.root == folder.resolve()
 
 
-def test_open_records_the_starting_state(windows, empty_catalogue):
+def test_open_leaves_history_unwritten(windows, empty_catalogue):
+    path = empty_catalogue / "scans.json"
+    original = path.stat().st_mtime_ns, path.read_bytes()
     windows.start(empty_catalogue)
 
-    seed, = read_operation_history(empty_catalogue).operations
-    assert seed.kind == PROJECT_SEED
+    assert windows.current.close()
+    assert read_operation_history(empty_catalogue) is None
+    assert (path.stat().st_mtime_ns, path.read_bytes()) == original
+
+
+def test_first_edit_records_starting_state(windows, empty_catalogue, monkeypatch):
+    windows.start(empty_catalogue)
+    window = windows.current
+
+    def name_position(dialog):
+        dialog.setTextValue("Test position")
+        return QDialog.Accepted
+
+    monkeypatch.setattr(window.dialogs, "run", name_position)
+    window.register_panes.scans_tab.add_position.trigger()
+
+    seed, edit = read_operation_history(empty_catalogue).operations
+    assert (seed.kind, edit.kind) == (PROJECT_SEED, "register.position.create")
 
 
 def test_reopening_preserves_the_record(windows, empty_catalogue, monkeypatch):
+    edit_position(empty_catalogue, None, "Test position")
     windows.start(empty_catalogue)
     history = operation_history_path(empty_catalogue)
     before = history.read_bytes()

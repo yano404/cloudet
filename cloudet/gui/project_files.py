@@ -16,7 +16,7 @@ from cloudet.data.registration_files import ACTIVE_SOLUTION, covariance_path, tr
 from cloudet.data.files import project_reader, project_writer, track_publications
 from cloudet.data.mark_planes.catalogue import saved_mark_planes
 from cloudet.data.pose_files import with_centre_sigmas
-from cloudet.data.operations.project_seed import initialize_project_history
+from cloudet.data.operations.operation_history import read_operation_history
 from cloudet.data.operations.settings_edits import save_settings_changes
 from cloudet.data.project_updates import InterruptedProjectUpdate
 from cloudet.data.references import load_references
@@ -74,13 +74,9 @@ class ProjectFiles(QObject):
         self.state.open(root)
         self.refresh_from_disk(precheck=False, opening=True)
         self._check_saved_solutions(root)
-        self._initialize_history(root)
+        if not self.read_only and not self.state.view.read_problems and scans_path(root).is_file():
+            self.read_for_view("Operation history", partial(read_operation_history, root), keep_last=False)
         return True
-
-    def _initialize_history(self, root):
-        if self.read_only or self.state.view.read_problems or not scans_path(root).is_file():
-            return
-        self.read_for_view("Operation history", lambda: initialize_project_history(root), keep_last=False)
 
     def read_for_view(self, record, load, *, default=None, blocks_adjust=True, keep_last=True):
         """Show the last readable value and retain the reason for a failed read."""
