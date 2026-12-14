@@ -11,7 +11,8 @@ from cloudet.data.operations.operation_history import PROJECT_SEED, operation_hi
 from cloudet.data.records import read_record
 from cloudet.data.registration_files import registration_dir, transforms_path
 from cloudet.data.scans import ScanSet, save_scans
-from cloudet.data.settings import load_settings, save_settings, save_settings_changes
+from cloudet.data.operations.settings_edits import save_settings_changes
+from cloudet.data.settings import load_settings, save_settings
 from cloudet.data.solution_catalogue import rename_solution
 from cloudet.data.solutions import solutions_dir
 from cloudet.register.matching import rematch_project

@@ -10,7 +10,8 @@ from cloudet.data.formats import SETTINGS, TRANSFORMS
 from cloudet.data.input_versions import input_versions, measurement_version_changes, record_input_fingerprint
 from cloudet.data.records import UnsupportedRecord, read_record
 from cloudet.data.registration_files import load_registration, registration_identity, transforms_path
-from cloudet.data.settings import load_settings, save_settings_changes
+from cloudet.data.operations.settings_edits import save_settings_changes
+from cloudet.data.settings import load_settings
 from cloudet.data.solutions import SavedSolution, check_solution, load_solution_entry, save_solution
 from cloudet.data.survey.result_format import MEASURE_RESULTS
 from cloudet.migrate.project_formats import migrate_project

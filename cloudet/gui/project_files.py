@@ -17,10 +17,11 @@ from cloudet.data.files import project_reader, project_writer, track_publication
 from cloudet.data.mark_planes.catalogue import saved_mark_planes
 from cloudet.data.pose_files import with_centre_sigmas
 from cloudet.data.operations.project_seed import initialize_project_history
+from cloudet.data.operations.settings_edits import save_settings_changes
 from cloudet.data.project_updates import InterruptedProjectUpdate
 from cloudet.data.references import load_references
 from cloudet.data.scans import ScanSet, load_scans, scans_path
-from cloudet.data.settings import load_settings, save_settings_changes
+from cloudet.data.settings import load_settings
 from cloudet.data.solutions import load_solutions
 from cloudet.register.loo import load_leave_one_out
 from cloudet.register.overlaps import read_index

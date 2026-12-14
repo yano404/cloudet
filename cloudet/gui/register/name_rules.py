@@ -5,7 +5,8 @@ from functools import partial
 
 from PySide6.QtCore import Qt
 
-from cloudet.data.settings import load_settings, save_settings_changes
+from cloudet.data.operations.settings_edits import save_settings_changes
+from cloudet.data.settings import load_settings
 from cloudet.gui.common.errors import UserError
 from cloudet.gui.register.name_rules_dialog import NameRulesDialog
 from cloudet.gui.register.objects_ops import name_rule_marker_rows

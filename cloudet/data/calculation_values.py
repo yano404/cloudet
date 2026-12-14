@@ -8,6 +8,7 @@ from cloudet.data.formats import EDGES, MARKERS, MATCHES, OBJECTS, PHOTOGRAMMETR
 from cloudet.data.formats import load_payload
 from cloudet.data.object_face_records import measured_object_values
 from cloudet.data.photo_exclusions import photo_objects_from_document
+from cloudet.data.settings import CloudetSettings
 
 VALUE_VERSION = "values-v1:"
 FITTED_PHOTO_INPUT_VERSION = "fitted_photo_input_version"
@@ -118,8 +119,6 @@ def _objects(document, *, measurement):
 
 
 def _settings(document, *, acquisition=False):
-    from cloudet.data.settings import CloudetSettings
-
     defaults = CloudetSettings()
     values = {"photogrammetry_sigma_mm": document.get("registration", {}).get(
         "photogrammetry_sigma_mm", defaults.registration.photogrammetry_sigma_mm)}

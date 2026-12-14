@@ -2,12 +2,9 @@
 
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from typing import ClassVar
 from pathlib import Path
-from cloudet.data.files import project_writer
-from cloudet.data.operations.operation_updates import record_operation
-from cloudet.data.operations.project_seed import publish_project_actions
 from cloudet.data.record_validation import require_current_setting_fields, validate_settings_values
 from cloudet.data.constants import (
     FACE_GAP_BLOCK_MM,
@@ -140,8 +137,7 @@ def registration_values(values, *, warn=print):
 
 
 def with_registration_changes(params: RegistrationParams, changes: dict) -> RegistrationParams:
-    from dataclasses import replace
-
+    """Apply changes, retaining the position options when supplied."""
     if "cone_position_shifts" in changes and not isinstance(params, PositionRegistrationParams):
         return PositionRegistrationParams(**{**asdict(params), **changes})
     return replace(params, **changes)
@@ -184,71 +180,17 @@ def save_settings(project_dir: str | Path, settings: CloudetSettings, *, inputs=
         "name_rules": asdict(settings.name_rules),
         "rules": asdict(settings.rules),
     }
-    return _write_settings_document(path, doc, inputs=inputs)
+    return save_settings_document(path, doc, inputs=inputs)
 
 
-def _write_settings_document(path, doc, *, inputs):
+def save_settings_document(path, doc, *, inputs=()):
+    """Validate and write settings while retaining fields the editor did not manage."""
     settings_from_document(doc, warn=lambda _message: None)
     return store_payload(path, SETTINGS, doc, inputs=inputs)
 
 
-SETTINGS_SECTIONS = ("detection", "features", "registration", "markers", "name_rules", "rules")
-
-def _write_settings_fields(section, stored, changed, values):
-    serialized = asdict(values)
-    keys = set(changed)
-    if section == "rules" and "same_plane_mm" in keys and "pick_same_face_mm" not in stored:
-        keys.add("pick_same_face_mm")
-    stored.update({key: serialized[key] for key in serialized if key in keys})
-
-
-def save_settings_changes(project_dir: str | Path, before: CloudetSettings, after: CloudetSettings,
-                          warn=print, *, sections=None, workspace="register") -> CloudetSettings:
-    """Put on settings.json, as it is now (read just before), only the fields that differ between ``before``
-    and ``after`` (what this writer changed): two windows may have one project open, and what the other saved
-    is kept. Returns what was written."""
-    from dataclasses import fields, replace
-
-    with project_writer(project_dir):
-        now = load_settings(project_dir, warn=warn)
-        path = Path(project_dir) / "settings.json"
-        document = None
-        if sections is not None:
-            document = load_payload(path, SETTINGS) if path.exists() else {"version": 1, "units": "mm"}
-        out, edits = {}, {}
-        for sec in SETTINGS_SECTIONS:
-            baseline, requested, current = getattr(before, sec), getattr(after, sec), getattr(now, sec)
-            changed = {setting.name: value for setting in fields(requested)
-                       if (value := getattr(requested, setting.name)) != getattr(baseline, setting.name)
-                       and value != getattr(current, setting.name)}
-            if sections is not None and sec not in sections:
-                changed = {}
-            for name in changed:
-                if getattr(current, name) != getattr(baseline, name):
-                    raise ValueError(f"Settings changed while editing {sec}.{name}. Read them again before saving.")
-            if sec == "registration":
-                out[sec] = with_registration_changes(current, changed) if changed else current
-            else:
-                out[sec] = replace(current, **changed) if changed else current
-            if changed:
-                if document is not None:
-                    _write_settings_fields(sec, document.setdefault(sec, {}), changed, out[sec])
-                values = asdict(out[sec])
-                edits[sec] = {name: values[name] for name in changed}
-        if not edits:
-            return now
-        merged = CloudetSettings(**out)
-        action = record_operation(f"{workspace}.settings.apply", values={"settings": edits})
-        with publish_project_actions(project_dir, (action,), (path,)) as provenance:
-            inputs = (provenance,)
-            if document is None:
-                save_settings(project_dir, merged, inputs=inputs)
-            else:
-                _write_settings_document(path, document, inputs=inputs)
-        return merged
-
-
 def load_settings(project_dir: str | Path, warn=print) -> CloudetSettings:
+    """Read the project settings, or return the defaults when no record exists."""
     path = Path(project_dir) / "settings.json"
     try:
         document = load_payload(path, SETTINGS)
