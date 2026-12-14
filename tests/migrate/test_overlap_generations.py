@@ -3,10 +3,11 @@ import pytest
 
 from cloudet.core.plyio import write_ply_xyz
 from cloudet.data.cloud_identity import cloud_identity
-from cloudet.data.formats import EDGES, load_payload, store_payload
+from cloudet.data.formats import EDGES, TRANSFORMS, load_payload, store_payload
+from cloudet.data.input_versions import InputSnapshot
 from cloudet.data.overlap_files import IcpResult, overlap_generation_ready, write_overlap_result
-from cloudet.data.records import conversion_backup_path
-from cloudet.data.registration_files import edges_dir
+from cloudet.data.records import conversion_backup_path, record_inputs
+from cloudet.data.registration_files import edges_dir, load_registration, registration_provenance, transforms_path
 from cloudet.data.scans import Scan, ScanSet, save_scans
 from cloudet.migrate.project_formats import migrate_project
 from cloudet.register.overlaps import compute_edges, edge_freshness, edge_key
@@ -91,3 +92,32 @@ def test_refuses_missing_attachment(saved_pair):
     migrate_project(root)
 
     assert index.read_bytes() == original
+
+
+@pytest.fixture
+def saved_observations(saved_pair):
+    root, index, attachment = saved_pair
+    records = {path: path.read_bytes() for path in (index, attachment)}
+    store_payload(transforms_path(root), TRANSFORMS, {"transforms": {"left": np.eye(4).tolist()}}, root=root,
+                  inputs=record_inputs(root, records))
+    return root, records
+
+
+def test_preserves_saved_observations(saved_observations):
+    root, originals = saved_observations
+
+    migrate_project(root)
+
+    current = InputSnapshot(root, {path: path.read_bytes() for path in originals})
+    current.require(registration_provenance(root), observations=load_registration(root)["observation_versions"])
+
+
+def test_keeps_a_changed_input_unverified(saved_observations):
+    root, originals = saved_observations
+    attachment = next(path for path in originals if path.suffix == ".npz")
+    with attachment.open("ab") as handle:
+        handle.write(b"changed after Adjust")
+
+    migrate_project(root)
+
+    assert "observation_versions" not in load_registration(root)

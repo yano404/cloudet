@@ -126,7 +126,8 @@ def input_versions(root: str | Path, *, recorded=None, index_only: bool = False,
 _OBSERVATION_PATHS = set(INPUTS.values()) - {INPUTS["overlaps"], INPUTS["settings"], INPUTS["edge_exclusions"]}
 
 
-def _is_observation(relative: str) -> bool:
+def is_observation_input(relative: str) -> bool:
+    """Whether a project-relative record is an input to observation prediction."""
     return relative in _OBSERVATION_PATHS or relative.startswith(INPUTS["overlaps"] + "/")
 
 
@@ -333,7 +334,7 @@ class InputSnapshot:
         root = self.root.resolve()
         return {path.relative_to(root).as_posix(): data
                 for path, data in self.records.items()
-                if path.is_relative_to(root) and _is_observation(path.relative_to(root).as_posix())}
+                if path.is_relative_to(root) and is_observation_input(path.relative_to(root).as_posix())}
 
     def observation_versions(self) -> dict[str, str | None]:
         """Return the versions of precisely the observation records this calculation read."""
@@ -344,7 +345,7 @@ class InputSnapshot:
         """Verify the observation versions needed to reproduce an adjustment."""
         if observations is None:
             expected = {entry["path"]: entry["digest"] if entry.get("present", True) else None
-                        for entry in provenance if _is_observation(entry["path"])}
+                        for entry in provenance if is_observation_input(entry["path"])}
             actual = {relative: None if data is None else content_digest(data)
                       for relative, data in self._observations().items()}
         else:

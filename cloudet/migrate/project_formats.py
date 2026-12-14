@@ -28,6 +28,7 @@ from cloudet.migrate.conversion_notice import project_conversion_notice
 from cloudet.migrate.geometry_records import geometry_needs_migrate, migrate_geometry, migrate_saved_plane
 from cloudet.migrate.input_backups import convert_input_backups
 from cloudet.migrate.marker_records import migrate_markers_doc
+from cloudet.migrate.observation_versions import migrate_observation_versions
 from cloudet.migrate.overlap_generations import migrate_overlap_generation
 from cloudet.migrate.position_records import migrate_position_records
 from cloudet.migrate.previous_adjustment import migrate_previous_adjustment
@@ -101,8 +102,9 @@ class _ProjectMigration:
 
     def convert_related_records(self):
         """Convert record sets after the individual records have been validated."""
-        for operation in (migrate_position_records, migrate_solution_locations, migrate_previous_adjustment,
-                          migrate_check_locations, partial(migrate_overlap_generation, warn=self.warn)):
+        for operation in (migrate_position_records, migrate_solution_locations, migrate_check_locations,
+                          partial(migrate_overlap_generation, warn=self.warn), migrate_previous_adjustment,
+                          migrate_observation_versions):
             try:
                 paths = operation(self.root, dry_run=self.dry_run)
             except (OSError, ValueError, KeyError, TypeError) as error:
