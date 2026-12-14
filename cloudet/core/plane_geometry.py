@@ -118,9 +118,7 @@ def mad_sigma(
     """
     if ctx is not None and ctx.name == "cupy":
         xp = ctx.xp
-        import cupy as cp
-
-        if isinstance(signed_residuals, cp.ndarray):
+        if isinstance(signed_residuals, xp.ndarray):
             r = signed_residuals.ravel()
         else:
             r = ctx.to_device(signed_residuals).ravel()

@@ -7,6 +7,14 @@ from dataclasses import dataclass
 
 import numpy as np
 
+try:
+    import cupy
+except ImportError as error:
+    cupy = None
+    _cupy_import_error = error
+else:
+    _cupy_import_error = None
+
 __all__ = [
     "COMPUTE_BACKENDS",
     "DISPLAY_BACKENDS",
@@ -38,17 +46,15 @@ def cupy_unavailable_reason() -> str | None:
 def _probe_cupy() -> bool:
     """True only if CuPy can compile and run a tiny reduction kernel."""
     global _cupy_probe_reason
-    try:
-        import cupy as cp
-    except ImportError:
+    if cupy is None:
         _cupy_probe_reason = "cupy is not installed (pip install cupy-cuda12x[ctk])"
         return False
-    if not cp.cuda.is_available():
+    if not cupy.cuda.is_available():
         _cupy_probe_reason = "CUDA device not available to CuPy"
         return False
     try:
         # Runtime kernel compile needs CUDA headers on Linux/WSL unless [ctk] is installed.
-        probe = cp.asarray([1.0, 2.0, 3.0], dtype=cp.float64)
+        probe = cupy.asarray([1.0, 2.0, 3.0], dtype=cupy.float64)
         float(probe.min())
         _ = float((probe @ probe).sum())
     except RuntimeError as e:
@@ -71,11 +77,15 @@ def cupy_available() -> bool:
 def device_name() -> str | None:
     if not cupy_available():
         return None
-    import cupy as cp
-
-    props = cp.cuda.runtime.getDeviceProperties(0)
+    props = _require_cupy().cuda.runtime.getDeviceProperties(0)
     name = props["name"]
     return name.decode() if isinstance(name, bytes) else str(name)
+
+
+def _require_cupy():
+    if cupy is None:
+        raise ImportError(str(_cupy_import_error)) from _cupy_import_error
+    return cupy
 
 
 def _resolve_name(name: str, *, n_points: int | None, required: str) -> str:
@@ -120,17 +130,13 @@ class ArrayContext:
     @property
     def xp(self):
         if self.name == "cupy":
-            import cupy as cp
-
-            return cp
+            return _require_cupy()
         return np
 
     def to_device(self, x):
         xp = self.xp
         if self.name == "cupy":
-            import cupy as cp
-
-            if isinstance(x, cp.ndarray):
+            if isinstance(x, xp.ndarray):
                 return x if x.dtype == xp.float64 else x.astype(xp.float64)
             arr = np.asarray(x, dtype=np.float64)
             return xp.asarray(arr)
@@ -139,9 +145,7 @@ class ArrayContext:
     def to_device_bool(self, x):
         xp = self.xp
         if self.name == "cupy":
-            import cupy as cp
-
-            if isinstance(x, cp.ndarray):
+            if isinstance(x, xp.ndarray):
                 return x if x.dtype == bool else x.astype(bool)
             return xp.asarray(np.asarray(x, dtype=bool))
         return np.asarray(x, dtype=bool)
@@ -149,10 +153,9 @@ class ArrayContext:
     def asnumpy(self, x) -> np.ndarray:
         if self.name == "numpy":
             return np.asarray(x, dtype=np.float64)
-        import cupy as cp
-
-        if isinstance(x, cp.ndarray):
-            return cp.asnumpy(x)
+        backend = _require_cupy()
+        if isinstance(x, backend.ndarray):
+            return backend.asnumpy(x)
         return np.asarray(x, dtype=np.float64)
 
     def asbool(self, x) -> np.ndarray:
