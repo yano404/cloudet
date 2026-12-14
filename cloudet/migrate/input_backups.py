@@ -1,17 +1,20 @@
 """Prepare saved inputs for comparison without altering the restoration copies."""
 
 from cloudet.data.files import read_bytes, write_json_atomic
-from cloudet.data.formats import MATCHES, OBJECTS, PHOTOGRAMMETRY, REFERENCES, validate_payload
+from cloudet.data.formats import MATCHES, OBJECTS, PHOTOGRAMMETRY, REFERENCES, SETTINGS, encode_payload, validate_payload
 from cloudet.data.record_backups import backup_input, converted_backup_path
-from cloudet.data.records import format_backup_path, record_backup_paths, validate_record_document
+from cloudet.data.records import format_backup_path, previous_record_path, record_backup_paths, validate_record_document
 from cloudet.migrate.record_conversion import decode_conversion_record
+from cloudet.migrate.settings_records import migrate_settings
 
 
-def convert_input_backups(path, kind, contents, version, *, dry_run):
+def convert_input_backups(path, kind, contents, version, *, converted=False, dry_run):
     """Yield the current-format archives needed for comparison with saved inputs."""
-    if kind not in (MATCHES, OBJECTS, PHOTOGRAMMETRY, REFERENCES):
+    if kind not in (MATCHES, OBJECTS, PHOTOGRAMMETRY, REFERENCES, SETTINGS):
         return
     pending = format_backup_path(path, version) if version is not None else None
+    if converted and pending is None:
+        pending = previous_record_path(path)
     backups = record_backup_paths(path)
     if pending is not None and pending not in backups:
         backups = (*backups, pending)
@@ -23,7 +26,11 @@ def convert_input_backups(path, kind, contents, version, *, dry_run):
         else:
             continue
         document, previous = decode_conversion_record(kind, original, source)
-        if previous is None:
+        payload = validate_payload(path, kind, document["body"], units=document["units"], version=document["version"])
+        updated = migrate_settings(path.parent, payload) if kind is SETTINGS else None
+        if updated is not None:
+            document = {**document, "body": encode_payload(kind, updated)}
+        if previous is None and updated is None:
             continue
         target = converted_backup_path(backup)
         if backup.is_symlink() or target.resolve() != target:

@@ -1,11 +1,9 @@
 """Resolve photogrammetry exclusions against the project's object assignments."""
 
 from dataclasses import dataclass
-import re
 
 from cloudet.data.formats import OBJECTS, load_payload
 from cloudet.data.object_storage import objects_path
-from cloudet.data.photogrammetry import load_photogrammetry
 
 
 @dataclass(frozen=True)
@@ -69,34 +67,3 @@ def photo_object_ids(root, names):
             raise ValueError(f"{issue} {name!r}. Choose a name from the project's Objects.")
         selected.append(matching[0])
     return tuple(dict.fromkeys(selected))
-
-
-# Only former exclusion settings used this spelling to infer ownership.
-_OLD_POINT_NAME = re.compile(r"^([A-Za-z]+\d*[A-Za-z]+?)\d+$")
-
-
-def migrate_photo_groups(root, groups):
-    """Match each former group to exactly one object with the same recorded points."""
-    if not groups or root is None:
-        return (), groups
-    try:
-        photos = load_photogrammetry(root)
-        objects = read_photo_objects(root)
-    except (OSError, ValueError, KeyError, TypeError):
-        return (), groups
-    names = {point.name for point in photos.points} if photos is not None else set()
-    former = {}
-    for name in names:
-        match = _OLD_POINT_NAME.match(name)
-        group = match.group(1)[:-1] if match is not None else name
-        former.setdefault(group, set()).add(name)
-    kept = []
-    unmapped = []
-    for group in groups:
-        points = former.get(group)
-        matches = [obj.id for obj in objects if points and obj.points & names == points]
-        if len(matches) == 1:
-            kept.append(matches[0])
-        else:
-            unmapped.append(group)
-    return tuple(dict.fromkeys(kept)), tuple(unmapped)

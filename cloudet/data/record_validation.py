@@ -8,6 +8,7 @@ import math
 import numpy as np
 
 from cloudet.core.calculation_errors import CalculationRefused
+from cloudet.data.records import UnsupportedRecord
 
 
 # Allow for rounding when a rigid transform is serialized.
@@ -111,6 +112,25 @@ def _transforms(document):
                 and np.allclose(rotation.T @ rotation, np.eye(3), atol=_RIGID_TOLERANCE)
                 and np.isclose(np.linalg.det(rotation), 1.0, atol=_RIGID_TOLERANCE)):
             raise CalculationRefused(f"transforms.{scan}: expected a proper rigid transform")
+
+
+def require_current_setting_fields(document):
+    """Refuse obsolete project fields without interpreting their previous values."""
+    require_current_registration_fields(document.get("registration", {}))
+    detection = document.get("detection", {})
+    retired = {"cylinder_shell_half_width_mm", "cylinder_axial_half_length_mm", "compute_backend"}
+    if retired.intersection(detection) or detection.get("ransac_backend") == "numpy":
+        raise UnsupportedRecord("Detection from an earlier settings format. Run cloudet migrate.")
+    rules = document.get("rules", {})
+    if "inspect_split_sigma" in rules or ("same_plane_mm" in rules and "pick_same_face_mm" not in rules):
+        raise UnsupportedRecord("Rules from an earlier settings format. Run cloudet migrate.")
+
+
+def require_current_registration_fields(options):
+    """Refuse obsolete registration options in settings and saved adjustments."""
+    retired = {"long_sigma_mm", "block_mm", "hold_sticker_sigma"}
+    if retired.intersection(options) or isinstance(options.get("photogrammetry_exclude"), str):
+        raise UnsupportedRecord("Registration options from an earlier settings format. Run cloudet migrate.")
 
 
 def validate_record_payload(kind: str, document: dict) -> None:

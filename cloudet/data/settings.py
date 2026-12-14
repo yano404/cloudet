@@ -6,7 +6,7 @@ from dataclasses import asdict, dataclass, field
 from typing import ClassVar
 from pathlib import Path
 from cloudet.data.files import project_writer
-from cloudet.data.record_validation import validate_settings_values
+from cloudet.data.record_validation import require_current_setting_fields, validate_settings_values
 from cloudet.data.constants import (
     FACE_GAP_BLOCK_MM,
     FACE_GAP_SURFACE_SIGMA_MM,
@@ -121,32 +121,13 @@ class PositionRegistrationParams(RegistrationParams):
     cone_position_shifts: bool = False
 
 
-def registration_fields(values):
-    """Translate an older settings or solution record to the current names."""
+def registration_values(values, *, warn=print):
+    """Normalize lists of selected object IDs and names that need attention."""
     data = dict(values)
-    for old, names in (
-        ("long_sigma_mm", ("icp_shared_sigma_mm", "face_gap_surface_sigma_mm", "face_sigma_mm")),
-        ("block_mm", ("icp_block_mm", "face_gap_block_mm")),
-    ):
-        if old in data:
-            value = data.pop(old)
-            for name in names:
-                data.setdefault(name, value)
-    return data
-
-
-def resolved_registration_fields(root, values, *, warn=print):
-    """Read object IDs, or migrate former photogrammetry groups once at the settings boundary."""
-    data = registration_fields(values)
     key = "photogrammetry_exclude"
     warning_key = "unmapped_photogrammetry_groups"
     raw = data.get(key, ())
     unresolved = data.get(warning_key, ())
-    if isinstance(raw, str):
-        from cloudet.data.photo_exclusions import migrate_photo_groups
-
-        groups = tuple(dict.fromkeys(item.strip() for item in raw.split(",") if item.strip()))
-        raw, unresolved = migrate_photo_groups(root, groups)
     for name, items in ((key, raw), (warning_key, unresolved)):
         if not isinstance(items, (list, tuple)) or any(not isinstance(item, str) or not item for item in items):
             raise ValueError(f"settings.registration.{name}: expected a list of non-empty names")
@@ -204,27 +185,16 @@ def save_settings(project_dir: str | Path, settings: CloudetSettings) -> Path:
 
 
 def _write_settings_document(path, doc):
-    kind = SETTINGS
-    if "registration" in doc:
-        doc["registration"] = registration_fields(doc["registration"])
-    settings_from_document(doc, root=path.parent, warn=lambda _message: None)
-    return store_payload(path, kind, doc)
+    settings_from_document(doc, warn=lambda _message: None)
+    return store_payload(path, SETTINGS, doc)
 
 
 SETTINGS_SECTIONS = ("detection", "features", "registration", "markers", "name_rules", "rules")
 
-# A former single switch supplies both defaults until either independent value is written.
-_STICKER_HOLD_FIELDS = frozenset({"hold_sticker_normal", "hold_sticker_tangent"})
-
-
 def _write_settings_fields(section, stored, changed, values):
     serialized = asdict(values)
     keys = set(changed)
-    if (section == "registration" and keys & _STICKER_HOLD_FIELDS and "hold_sticker_sigma" in stored
-            and not _STICKER_HOLD_FIELDS & stored.keys()):
-        keys.update(_STICKER_HOLD_FIELDS)
     if section == "rules" and "same_plane_mm" in keys and "pick_same_face_mm" not in stored:
-        # Changing the Review distance must preserve the inherited Measure distance.
         keys.add("pick_same_face_mm")
     stored.update({key: serialized[key] for key in serialized if key in keys})
 
@@ -272,15 +242,15 @@ def load_settings(project_dir: str | Path, warn=print) -> CloudetSettings:
         document = load_payload(path, SETTINGS)
     except FileNotFoundError:
         return CloudetSettings()
-    return settings_from_document(document, root=path.parent, warn=warn)
+    return settings_from_document(document, warn=warn)
 
 
-def settings_from_document(doc: dict, *, root=None, warn=print) -> CloudetSettings:
+def settings_from_document(doc: dict, *, warn=print) -> CloudetSettings:
     """Validate settings against the same domain on read and before a save."""
     if doc.get("version", 1) != 1:
         warn(f"settings version {doc.get('version')} is newer than supported (1)")
 
-    from dataclasses import replace
+    require_current_setting_fields(doc)
 
     def build(cls, section: str, data: dict | None = None):
         raw = dict(data if data is not None else doc.get(section, {}))
@@ -291,35 +261,13 @@ def settings_from_document(doc: dict, *, root=None, warn=print) -> CloudetSettin
         validate_settings_values(section, known, {name: field.default for name, field in cls.__dataclass_fields__.items()})
         return cls(**known)
 
-    det_raw = dict(doc.get("detection", {}))
-    # Settings written before Mark was restricted to planar fits.
-    det_raw.pop("cylinder_shell_half_width_mm", None)
-    det_raw.pop("cylinder_axial_half_length_mm", None)
-    det_raw.pop("compute_backend", None)
-
-    detection = build(PickParams, "detection", det_raw)
-    if detection.ransac_backend == "numpy":
-        detection = replace(detection, ransac_backend="seeded")
-
-    reg_raw = resolved_registration_fields(root, doc.get("registration", {}), warn=warn)
-    # Legacy: one switch held both parts of the sticker noise (ignored once
-    # either new key is there: a file written since has both).
-    old_hold = reg_raw.pop("hold_sticker_sigma", None)
-    if old_hold is not None and not _STICKER_HOLD_FIELDS & reg_raw.keys():
-        validate_settings_values("registration", {"hold_sticker_sigma": old_hold}, {"hold_sticker_sigma": True})
-        reg_raw.update(dict.fromkeys(_STICKER_HOLD_FIELDS, old_hold))
-
-    rules_raw = dict(doc.get("rules", {}))
-    rules_raw.pop("inspect_split_sigma", None)
-    if "same_plane_mm" in rules_raw:
-        rules_raw.setdefault("pick_same_face_mm", rules_raw["same_plane_mm"])
-
+    reg_raw = registration_values(doc.get("registration", {}), warn=warn)
     return CloudetSettings(
-        detection=detection,
+        detection=build(PickParams, "detection"),
         features=build(CircleFeatureParams, "features"),
         registration=build(PositionRegistrationParams if "cone_position_shifts" in reg_raw else RegistrationParams,
                            "registration", reg_raw),
         markers=build(MarkerSettings, "markers"),
         name_rules=NameRules.from_document(doc.get("name_rules", {})),
-        rules=build(RuleValues, "rules", rules_raw),
+        rules=build(RuleValues, "rules"),
     )

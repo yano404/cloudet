@@ -8,7 +8,10 @@ from cloudet.data.objects import Objects
 from cloudet.data.object_storage import save_objects
 from cloudet.data.photo_exclusions import excluded_photo_points
 from cloudet.data.photogrammetry import PhotoPoint, PhotoSet, save_photogrammetry
-from cloudet.data.settings import load_settings, save_settings
+from cloudet.data.settings import load_settings
+from cloudet.data.records import UnsupportedRecord
+from cloudet.migrate.project_formats import migrate_project
+from tests.support.project_records import write_project_record
 from cloudet.data.input_versions import InputSnapshot, observation_version_changes
 from cloudet.data.files import capture_reads
 import pytest
@@ -27,8 +30,9 @@ def catalog(tmp_path):
 
 def test_old_group_matches_exact_object(catalog):
     """Earlier group resolves only to an exact object."""
-    store_payload(catalog / "settings.json", SETTINGS, {"registration": {"photogrammetry_exclude": "ZBOX"}})
+    write_project_record(catalog / "settings.json", SETTINGS, {"registration": {"photogrammetry_exclude": "ZBOX"}})
 
+    migrate_project(catalog)
     settings = load_settings(catalog)
     assert settings.registration.photogrammetry_exclude == ("box",)
     assert set(excluded_photo_points(catalog, settings.registration.photogrammetry_exclude)) == {"ZBOXL11", "ZBOXR22"}
@@ -36,9 +40,10 @@ def test_old_group_matches_exact_object(catalog):
 
 def test_unmatched_group_keeps_points(catalog):
     """Unmapped group leaves its points enabled."""
-    store_payload(catalog / "settings.json", SETTINGS, {"registration": {"photogrammetry_exclude": "ZRAIL"}})
+    write_project_record(catalog / "settings.json", SETTINGS, {"registration": {"photogrammetry_exclude": "ZRAIL"}})
     warnings = []
 
+    migrate_project(catalog)
     settings = load_settings(catalog, warn=warnings.append)
 
     assert settings.registration.photogrammetry_exclude == ()
@@ -49,18 +54,19 @@ def test_unmatched_group_keeps_points(catalog):
 def test_reading_old_setting_is_read_only(catalog):
     """Loading an earlier setting is read only."""
     path = catalog / "settings.json"
-    store_payload(path, SETTINGS, {"registration": {"photogrammetry_exclude": "ZBOX,ZRAIL"}})
+    write_project_record(path, SETTINGS, {"registration": {"photogrammetry_exclude": "ZBOX,ZRAIL"}})
     before = path.read_bytes()
 
-    load_settings(catalog)
+    with pytest.raises(UnsupportedRecord, match="cloudet migrate"):
+        load_settings(catalog)
 
     assert path.read_bytes() == before
 
 
 def test_rename_keeps_excluded_id(catalog):
     """Saved ids stay selected after an object rename."""
-    store_payload(catalog / "settings.json", SETTINGS, {"registration": {"photogrammetry_exclude": "ZBOX"}})
-    save_settings(catalog, load_settings(catalog))
+    write_project_record(catalog / "settings.json", SETTINGS, {"registration": {"photogrammetry_exclude": "ZBOX"}})
+    migrate_project(catalog)
     save_objects(catalog, Objects([Obj("box", "Housing", faces=[Face("side", "Side", photo=("ZBOXL11",))])]))
 
     settings = load_settings(catalog)
@@ -91,6 +97,7 @@ def test_ambiguous_earlier_group_is_unmapped(catalog):
         {"id": name, "name": name, "faces": [{"photo": ["ZBOXL11", "ZBOXR22"]}]}
         for name in ("Box", "Housing")
     ]})
-    store_payload(catalog / "settings.json", SETTINGS, {"registration": {"photogrammetry_exclude": "ZBOX"}})
+    write_project_record(catalog / "settings.json", SETTINGS, {"registration": {"photogrammetry_exclude": "ZBOX"}})
 
+    migrate_project(catalog)
     assert load_settings(catalog).registration.unmapped_photogrammetry_groups == ("ZBOX",)

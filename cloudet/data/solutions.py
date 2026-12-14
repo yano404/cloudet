@@ -7,7 +7,7 @@ from pathlib import Path
 
 from cloudet.data.files import project_writer
 from cloudet.data.calculation_values import VALUE_VERSION
-from cloudet.data.input_versions import INPUTS, input_versions, observation_version_changes
+from cloudet.data.input_versions import INPUTS, input_versions, observation_version_changes, same_converted_solution_settings
 from cloudet.data.records import UnsupportedRecord, edit_timestamp
 from cloudet.data.osfiles import glob_files
 from cloudet.data.formats import SOLUTION, load_payload, store_payload
@@ -153,6 +153,8 @@ def _same_input(root, kind, before, after):
     expected = before.get("sha256")
     if expected == after.get("sha256"):
         return True
+    if kind == "settings" and expected is not None:
+        return same_converted_solution_settings(root, expected, after.get("sha256"))
     return (kind in ("scans", "markers", "references", "photogrammetry", "photogrammetry_matches") and expected is not None
             and not observation_version_changes(root, {INPUTS[kind]: expected}))
 

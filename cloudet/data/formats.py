@@ -4,7 +4,9 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from cloudet.data.record_validation import validate_record_payload
+from cloudet.data.record_validation import (
+    require_current_registration_fields, require_current_setting_fields, validate_record_payload,
+)
 from cloudet.data.records import RecordFormat, UnsupportedRecord, read_record, write_record
 
 
@@ -180,6 +182,10 @@ def load_payload(path: Path, kind: RecordFormat, *, contents: bytes | None = Non
 
 
 def _require_current_values(path, kind, payload):
+    if kind is SETTINGS:
+        require_current_setting_fields(payload)
+    if kind is TRANSFORMS:
+        require_current_registration_fields(payload.get("params") or {})
     if kind is MARKERS and payload["version"] != MARKERS.version:
         raise UnsupportedRecord(f"{path.name}: convert the observation version with cloudet migrate.")
     if kind is SCANS:

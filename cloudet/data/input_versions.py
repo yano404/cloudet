@@ -12,7 +12,7 @@ from pathlib import Path
 from cloudet.core.calculation_errors import CalculationRefused
 from cloudet.data.calculation_values import VALUE_VERSION, calculation_input_version, registered_matching_frame
 from cloudet.data.files import content_digest, json_bytes, read_bytes
-from cloudet.data.formats import MARK_PLANE, MATCHES, OBJECTS, PHOTOGRAMMETRY
+from cloudet.data.formats import MARK_PLANE, MATCHES, OBJECTS, PHOTOGRAMMETRY, SETTINGS
 from cloudet.data.mark_planes.paths import PLANE_CONVERSION_ORIGIN, is_saved_plane_record
 from cloudet.data.osfiles import glob_files
 from cloudet.data.device_positions import same_converted_position_input
@@ -147,6 +147,41 @@ def _same_saved_input(root, relative, data, expected, kind, *, measurement=False
                                      == calculation_input_version(root, relative, previous, measurement=measurement))
 
 
+def _settings_backup_pairs(path):
+    for backup in record_backup_paths(path):
+        try:
+            original = read_bytes(backup)
+        except FileNotFoundError:
+            continue
+        converted = backup_contents(backup, SETTINGS, original=original)
+        if converted != original:
+            yield original, converted
+
+
+def same_converted_solution_settings(root, expected, current):
+    """Compare an earlier settings fingerprint against its converted values."""
+    path = Path(root) / INPUTS["settings"]
+    try:
+        return any(record_input_fingerprint(original, "settings") == expected
+                   and record_input_fingerprint(converted, "settings") == current
+                   for original, converted in _settings_backup_pairs(path))
+    except (OSError, ValueError, KeyError):
+        return False
+
+
+def _same_converted_measurement_settings(root, entry, data, acquisition):
+    if data is None:
+        return False
+    relative = INPUTS["settings"]
+    path = Path(root) / relative
+    options = {"measurement": True, "acquisition": acquisition}
+    for original, converted in _settings_backup_pairs(path):
+        if content_digest(original) == entry["digest"]:
+            return (calculation_input_version(root, relative, data, **options) ==
+                    calculation_input_version(root, relative, converted, **options))
+    return False
+
+
 def _matches_legacy_version(root, relative, data, expected):
     path = Path(root) / relative
     _, *backups = record_backup_paths(path)
@@ -238,6 +273,9 @@ def measurement_version_changes(root, provenance):
         if current != expected and same_converted_position_input(root, relative, data, expected,
                                                                  measurement=True, acquisition=acquisition):
             return expected
+        if current != expected and relative == INPUTS["settings"]:
+            if _same_converted_measurement_settings(root, entries[relative], data, acquisition):
+                return expected
         if current != expected and _same_converted_plane(root, relative, data, expected):
             return expected
         if current == expected or relative != INPUTS["photo_objects"] or data is None or expected is None:

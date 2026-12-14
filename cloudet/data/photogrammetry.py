@@ -156,6 +156,11 @@ def load_photogrammetry(root: str | Path, *, contents=None) -> PhotoSet | None:
         doc = load_payload(path, PHOTOGRAMMETRY, contents=contents)
     except FileNotFoundError:
         return None
+    return photogrammetry_from_payload(path, doc)
+
+
+def photogrammetry_from_payload(path, doc):
+    """Read validated photogrammetry values in millimetres."""
     if not isinstance(doc, dict):
         raise ValueError(f"{path}: top level must be an object")
     version = int(doc.get("version", 1))

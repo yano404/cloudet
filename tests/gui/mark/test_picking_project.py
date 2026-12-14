@@ -344,7 +344,7 @@ def test_project_settings_ignore_preferences(tmp_path):
     path = tmp_path / "settings.json"
     document = {
         "version": 1,
-        "detection": {"local_radius_mm": 12.0, "compute_backend": "cupy"},
+        "detection": {"local_radius_mm": 12.0},
         "view": {"display_max_points": 1_000_000, "axis_size_mm": 10.0},
     }
     store_payload(path, SETTINGS, document)

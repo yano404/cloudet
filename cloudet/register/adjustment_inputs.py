@@ -18,10 +18,11 @@ from cloudet.data.photogrammetry import load_photogrammetry
 from cloudet.data.registration_files import ACTIVE_SOLUTION
 from cloudet.core.se3 import rotate_vector, transform_point
 from cloudet.data.calculation_values import registered_matching_frame
+from cloudet.data.records import UnsupportedRecord
 from cloudet.data.settings import (
     PositionRegistrationParams,
     RegistrationParams,
-    resolved_registration_fields,
+    registration_values,
     with_registration_changes,
 )
 from cloudet.register.adjust import adjust
@@ -331,13 +332,15 @@ def in_use(root: str | Path, params: RegistrationParams, name: str = ACTIVE_SOLU
     ``transforms_<name>.json``), for the computations that adjust it again; ``params`` where it records none."""
     try:
         doc = load_registration(root, name)
+    except UnsupportedRecord:
+        raise
     except (OSError, ValueError):
         doc = None
     if not doc:
         return params, ()
 
     names = {f.name for f in fields(PositionRegistrationParams)}
-    saved = {k: v for k, v in resolved_registration_fields(root, doc.get("params") or {}).items() if k in names}
+    saved = {k: v for k, v in registration_values(doc.get("params") or {}).items() if k in names}
     if params.cone_position_shifts:
         saved.setdefault("cone_position_shifts", False)
     for _key, name, _label in OBSERVATION_KINDS[:3]:  # adjusted before the kinds were a choice: all used

@@ -8,7 +8,7 @@ from cloudet.data.formats import MARKERS, MARK_PLANE, TRANSFORMS, encode_payload
 from cloudet.data.mark_planes.paths import PLANE_CONVERSION_ORIGIN
 from cloudet.data.record_backups import backup_attachments
 from cloudet.data.records import (
-    UnsupportedRecord, conversion_origin, format_backup_path, previous_record_path, record_document, record_json,
+    UnsupportedRecord, conversion_origin, format_backup_path, original_record_digest, previous_record_path, record_document, record_json,
     record_timestamp, validate_envelope,
 )
 from cloudet.data.registration_files import TRANSFORMS_CONVERSION_ORIGIN
@@ -52,11 +52,23 @@ def publish_conversion(path, kind, document, version, *, attachments=(), backup=
         backup_attachments(path, backup, lambda: attachments)
     if version is None or not backup.exists():
         copy_atomic(path, backup)
+    if kind is TRANSFORMS and not document["body"].get("adjustment_id"):
+        previous = read_bytes(backup)
+        origin = conversion_origin(TRANSFORMS_CONVERSION_ORIGIN, path, document["body"], previous)
+        if version is None:
+            digest = original_record_digest(path, kind, previous, TRANSFORMS_CONVERSION_ORIGIN)
+            if digest is not None:
+                origin["digest"] = digest
+        document = _with_origin(document, origin)
     if kind is MARK_PLANE:
         origin = conversion_origin(PLANE_CONVERSION_ORIGIN, path, document["body"], read_bytes(backup))
-        provenance = [entry for entry in document["inputs"] if entry["role"] != PLANE_CONVERSION_ORIGIN]
-        document = {**document, "inputs": [*provenance, origin]}
+        document = _with_origin(document, origin)
     return write_json_atomic(path, document, sync=True)
+
+
+def _with_origin(document, origin):
+    provenance = [entry for entry in document["inputs"] if entry["role"] != origin["role"]]
+    return {**document, "inputs": [*provenance, origin]}
 
 
 def _created_time(document, path):

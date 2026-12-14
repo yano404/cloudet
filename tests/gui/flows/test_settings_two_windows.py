@@ -4,6 +4,9 @@ from __future__ import annotations
 
 from dataclasses import replace
 
+from cloudet.migrate.project_formats import migrate_project
+from tests.support.project_records import write_project_record
+
 
 def _new_window_saves_its_row(root):
     from cloudet.data.settings import load_settings, save_settings
@@ -29,42 +32,33 @@ def test_form_saves_only_its_sections(tmp_path):
     assert got.registration.use_edges is False
 
 
-def test_ignores_removed_cylinder_fields():
-    """Loading settings ignores removed cylinder controls."""
-    from cloudet.data.settings import CloudetSettings, settings_from_document
-
-    notices = []
-    settings = settings_from_document(
-        {"detection": {"cylinder_shell_half_width_mm": 2, "cylinder_axial_half_length_mm": 30}},
-        warn=notices.append,
-    )
-    assert settings.detection == CloudetSettings().detection
-    assert notices == []
-
-
 def test_split_hold_keeps_other_value(tmp_path):
     """Saving one hold value keeps the value inherited from the shared switch."""
-    from cloudet.data.formats import SETTINGS, store_payload
+    project = tmp_path
+    from cloudet.data.formats import SETTINGS
     from cloudet.data.settings import load_settings, save_settings_changes
 
-    store_payload(tmp_path / "settings.json", SETTINGS, {"registration": {"hold_sticker_sigma": True}})
-    before = load_settings(tmp_path)
+    write_project_record(project / "settings.json", SETTINGS, {"registration": {"hold_sticker_sigma": True}})
+    migrate_project(project)
+    before = load_settings(project)
     after = replace(before, registration=replace(before.registration, hold_sticker_normal=False))
 
-    save_settings_changes(tmp_path, before, after, sections=("registration",))
+    save_settings_changes(project, before, after, sections=("registration",))
 
-    assert load_settings(tmp_path).registration == after.registration
+    assert load_settings(project).registration == after.registration
 
 
 def test_review_save_keeps_measure_distance(tmp_path):
     """Saving the review distance keeps the inherited measure distance."""
-    from cloudet.data.formats import SETTINGS, store_payload
+    project = tmp_path
+    from cloudet.data.formats import SETTINGS
     from cloudet.data.settings import load_settings, save_settings_changes
 
-    store_payload(tmp_path / "settings.json", SETTINGS, {"rules": {"same_plane_mm": 4.0}})
-    before = load_settings(tmp_path)
+    write_project_record(project / "settings.json", SETTINGS, {"rules": {"same_plane_mm": 4.0}})
+    migrate_project(project)
+    before = load_settings(project)
     after = replace(before, rules=replace(before.rules, same_plane_mm=5.0))
 
-    save_settings_changes(tmp_path, before, after, sections=("rules",))
+    save_settings_changes(project, before, after, sections=("rules",))
 
-    assert load_settings(tmp_path).rules == after.rules
+    assert load_settings(project).rules == after.rules

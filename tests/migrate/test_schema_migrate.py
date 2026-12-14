@@ -250,7 +250,7 @@ def snapshot(root):
 @pytest.fixture
 def conversion_targets(current_payloads):
     archives = {converted_backup_path(format_backup_path(path, 1)) for path, kind in current_payloads.items()
-                if kind in (MATCHES, OBJECTS, PHOTOGRAMMETRY, REFERENCES)}
+                if kind in (MATCHES, OBJECTS, PHOTOGRAMMETRY, REFERENCES, SETTINGS)}
     return set(map(str, set(current_payloads) | archives))
 
 

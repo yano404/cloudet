@@ -8,6 +8,7 @@ pytest.importorskip("open3d")
 from cloudet.data.formats import SETTINGS
 from tests.support.project_records import write_project_record
 from cloudet.data.settings import RegistrationParams, load_settings, save_settings
+from cloudet.migrate.project_formats import migrate_project
 from cloudet.register.overlaps import estimate_overlap, voxel_downsample
 from tests.support.project_records import read_project_json
 
@@ -56,28 +57,33 @@ def test_registration_settings_round_trip(tmp_path):
 
 def test_old_sigmas_keep_their_roles(tmp_path):
     """Legacy error settings keep their numbers by role."""
-    path = tmp_path / "settings.json"
+    project = tmp_path
+    path = project / "settings.json"
     write_project_record(path, SETTINGS, {"registration": {
         "long_sigma_mm": 0.08, "block_mm": 120.0, "face_gap_block_mm": 90.0,
     }})
-    settings = load_settings(tmp_path)
+    migrate_project(project)
+    settings = load_settings(project)
     params = settings.registration
     assert params.icp_shared_sigma_mm == params.face_gap_surface_sigma_mm == params.face_sigma_mm == 0.08
     assert params.icp_block_mm == 120.0
     assert params.face_gap_block_mm == 90.0
-    save_settings(tmp_path, settings)
+    save_settings(project, settings)
     saved = read_project_json(path)["registration"]
     assert not {"long_sigma_mm", "block_mm"} & saved.keys()
-    assert load_settings(tmp_path).registration == params
+    assert load_settings(project).registration == params
 
 
 @pytest.mark.parametrize("held", [True, False])
 def test_old_sticker_hold_fixes_both_terms(tmp_path, held):
     """The old hold sticker sigma setting holds both parts."""
-    write_project_record(tmp_path / "settings.json", SETTINGS, {"version": 1, "registration": {"hold_sticker_sigma": held}})
+    project = tmp_path
+    write_project_record(project / "settings.json", SETTINGS, {"version": 1, "registration": {"hold_sticker_sigma": held}})
+    migrate_project(project)
     warned = []
-    r = load_settings(tmp_path, warn=warned.append).registration
-    assert (r.hold_sticker_normal, r.hold_sticker_tangent) == (held, held) and warned == []
-    write_project_record(tmp_path / "settings.json", SETTINGS, {"version": 1, "registration": {"hold_sticker_sigma": True, "hold_sticker_tangent": False}})
-    r = load_settings(tmp_path, warn=warned.append).registration  # the new keys win
-    assert (r.hold_sticker_normal, r.hold_sticker_tangent) == (False, False)
+    params = load_settings(project, warn=warned.append).registration
+    assert (params.hold_sticker_normal, params.hold_sticker_tangent) == (held, held) and warned == []
+    write_project_record(project / "settings.json", SETTINGS, {"version": 1, "registration": {"hold_sticker_sigma": True, "hold_sticker_tangent": False}})
+    migrate_project(project)
+    params = load_settings(project, warn=warned.append).registration
+    assert (params.hold_sticker_normal, params.hold_sticker_tangent) == (False, False)
