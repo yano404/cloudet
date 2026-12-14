@@ -9,8 +9,7 @@ from cloudet.data.registration_files import ACTIVE_SOLUTION
 from cloudet.data.files import capture_reads, project_writer, read_bytes
 from cloudet.data.object_storage import load_objects
 from cloudet.data.operations.operation_history import OperationHistory, read_operation_history
-from cloudet.data.operations.operation_replay import OperationStatus
-from cloudet.data.operations.operation_updates import publish_operations, record_operation_undo
+from cloudet.data.operations.operation_updates import publish_operations, undo_operation
 from cloudet.data.operations.project_seed import starting_operations
 from cloudet.data.pose_files import active_adjustment_id
 from cloudet.data.records import previous_record_path
@@ -184,17 +183,15 @@ def save_survey_recipe(project, previous, recipe, *, loaded_from=None):
 def undo_build_action(project, identity):
     """Rebuild from the saved recipe with one action removed from replay."""
     root = Path(project).resolve(strict=True)
-    with project_writer(root):
-        history = read_operation_history(root) or OperationHistory()
-        operation = record_operation_undo(history, identity, is_build_edit)
+    with undo_operation(root, identity, is_build_edit) as undo:
         available_faces = _catalogue_face_ids(root)
-        before = replay_recipe(history, available_faces)
-        if not any(result.identity == identity and result.status is OperationStatus.APPLIED for result in before.outcomes):
-            raise InvalidMeasurement("The Build action is not applied.")
-        revised = OperationHistory((*history.operations, operation))
+        before = replay_recipe(undo.history, available_faces)
+        undo.require_applied(before.outcomes, "The Build action is not applied.")
+        revised = undo.revised
         after = replay_recipe(revised, available_faces)
         notices = tuple(unavailable_recipe_edits(revised, after))
-        _publish_recipe(root, _RecipePublication(after.state, expected=before.state, notices=notices), history, (operation,))
+        _publish_recipe(root, _RecipePublication(after.state, expected=before.state, notices=notices),
+                        undo.history, (undo.reversal,))
         return load_active_survey(root)
 
 

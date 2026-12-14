@@ -24,8 +24,7 @@ from cloudet.data.operations.catalogue_records import (
     object_catalogue_payload, objects_from_payload, objects_path, projected_catalogue_regions, read_catalogue_projection,
 )
 from cloudet.data.operations.operation_history import PROJECT_SEED, Operation, OperationHistory, read_operation_history
-from cloudet.data.operations.operation_replay import OperationStatus
-from cloudet.data.operations.operation_updates import publish_operations, record_operation_undo
+from cloudet.data.operations.operation_updates import publish_operations, undo_operation
 from cloudet.data.operations.project_seed import starting_operations
 from cloudet.data.osfiles import glob_files
 from cloudet.data.record_backups import backup_contents
@@ -102,21 +101,18 @@ def _publish_catalogue(root, path, document, regions, history, operations):
 def undo_catalogue_action(root, identity):
     """Replay the catalogue without a saved action and publish the two records together."""
     path = objects_path(root)
-    with project_writer(root):
-        history = read_operation_history(root) or OperationHistory()
-        operation = record_operation_undo(history, identity, is_catalogue_edit)
-        before = replay_catalogue_operations(history, base=path.parent)
-        if not any(result.identity == identity and result.status is OperationStatus.APPLIED for result in before.outcomes):
-            raise ValueError("The catalogue action is not applied.")
+    with undo_operation(root, identity, is_catalogue_edit) as undo:
+        before = replay_catalogue_operations(undo.history, base=path.parent)
+        undo.require_applied(before.outcomes, "The catalogue action is not applied.")
         if json_digest(_catalogue_payload(root, path)) != json_digest(before.state):
             raise ValueError("The catalogue has changes outside the saved actions. Undo would replace them.")
-        revised = OperationHistory((*history.operations, operation))
+        revised = undo.revised
         available = {}
         after = replay_catalogue_operations(revised, base=path.parent, regions=available)
         regions = projected_catalogue_regions(path, after.state, available)
         objects = objects_from_payload(after.state, path.parent, regions=regions)
         objects.photo_assignment_methods = photo_assignment_methods(revised, after.outcomes)
-        _publish_catalogue(root, path, after.state, regions, history, (operation,))
+        _publish_catalogue(root, path, after.state, regions, undo.history, (undo.reversal,))
         objects.saved_version = objects_version(root)
         return objects
 

@@ -3,9 +3,8 @@
 from dataclasses import dataclass, replace
 
 from cloudet.core.calculation_errors import CalculationRefused
-from cloudet.data.files import project_writer, remove_file
-from cloudet.data.operations.operation_history import OperationHistory, read_operation_history
-from cloudet.data.operations.operation_updates import publish_operations, record_operation_undo
+from cloudet.data.files import remove_file
+from cloudet.data.operations.operation_updates import publish_operations, undo_operation
 from cloudet.data.photo_matches import load_matches, match_document, matches_from_document, matches_path, save_matches
 
 
@@ -28,16 +27,13 @@ class MatchingUndo:
     operation_id: str
 
     def __call__(self, root):
-        with project_writer(root):
-            history = read_operation_history(root) or OperationHistory()
-            reversal = record_operation_undo(history, self.operation_id, is_matching_edit)
-            action = history.through(self.operation_id).operations[-1]
-            values = action.values["matching"]
+        with undo_operation(root, self.operation_id, is_matching_edit) as undo:
+            values = undo.original.values["matching"]
             current = load_matches(root)
             if current is None or _match_values(match_document(current)) != _match_values(values["after"]):
                 raise CalculationRefused("The sticker matching changed after this edit.")
             path = matches_path(root)
-            with publish_operations(root, history, (reversal,), (path,)) as provenance:
+            with publish_operations(root, undo.history, (undo.reversal,), (path,)) as provenance:
                 if values["before"] is None:
                     remove_file(path)
                     return None

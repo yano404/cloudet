@@ -18,7 +18,7 @@ from cloudet.data.operations.operation_controls import (
 )
 from cloudet.data.operations.operation_history import OperationHistory, read_operation_history
 from cloudet.data.operations.operation_replay import OperationStatus
-from cloudet.data.operations.operation_updates import publish_operations, record_operation, record_operation_undo
+from cloudet.data.operations.operation_updates import publish_operations, record_operation, undo_operation
 from cloudet.data.pose_files import active_adjustment_id
 from cloudet.data.records import previous_record_path
 from cloudet.data.registration_files import load_registration
@@ -102,10 +102,8 @@ def retarget_measure_action(root, version, identity, location, destination, *, c
 def undo_measure_action(root, identity):
     """Put a timeline change back, or undo the selected explicit Find."""
     root = Path(root).resolve(strict=True)
-    with project_writer(root):
-        history = read_operation_history(root) or OperationHistory()
-        undo = record_operation_undo(history, identity, _can_undo_timeline)
-        return _commit_timeline_change(root, history, undo)
+    with undo_operation(root, identity, _can_undo_timeline) as undo:
+        return _commit_timeline_change(root, undo.history, undo.reversal)
 
 
 def _can_undo_timeline(operation):

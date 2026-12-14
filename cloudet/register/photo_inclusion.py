@@ -4,8 +4,7 @@ from dataclasses import asdict, dataclass, replace
 from functools import partial
 
 from cloudet.data.files import project_writer
-from cloudet.data.operations.operation_history import OperationHistory, read_operation_history
-from cloudet.data.operations.operation_updates import record_operation, record_operation_undo
+from cloudet.data.operations.operation_updates import record_operation, undo_operation
 from cloudet.data.photo_matches import MatchPair, photo_coordinate_tuple
 from cloudet.data.photogrammetry import PhotoPoint, load_photogrammetry
 from cloudet.register.matching import change_match, publish_pair_edit
@@ -23,17 +22,15 @@ class PhotoExclusionUndo:
     operation_id: str
 
     def __call__(self, root):
-        with project_writer(root):
-            history = read_operation_history(root) or OperationHistory()
-            reversal = record_operation_undo(history, self.operation_id, is_photo_exclusion)
-            values = history.through(self.operation_id).operations[-1].values
+        with undo_operation(root, self.operation_id, is_photo_exclusion) as undo:
+            values = undo.original.values
             previous = {row["name"]: PhotoPoint(**row) for row in values["points_before"]}
             saved = {name: replace(point, use=False) for name, point in previous.items()}
             before = tuple(_pair_from_row(row) for row in values["pairs_before"])
             after = tuple(_pair_from_row(row) for row in values["pairs_after"])
             use = {name: point.use for name, point in previous.items()}
             restore = partial(_restore_selected_pairs, saved, before, after)
-            publish_pair_edit(root, restore, photo_use=use, expected_points=saved, operation=reversal)
+            publish_pair_edit(root, restore, photo_use=use, expected_points=saved, operation=undo.reversal)
 
 
 def _pair_from_row(row):

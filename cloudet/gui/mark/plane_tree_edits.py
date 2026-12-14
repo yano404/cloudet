@@ -110,10 +110,15 @@ class PlaneTreeEdits:
                 available = {plane.id for plane in model.planes(scan)}
                 model.select_planes(view.selected_planes & available, view.active_plane_id, sid=scan)
 
+        def announce_restored_planes(_result, workspace):
+            if not replacements and workspace != "mark":
+                self.page.stickers.save_all_scans()
+            window.status(restored, workspace=workspace)
+
         window.edit_history.record_mark(UndoRecord(
             label, window.project_state.view.root,
             lambda _root: recording.restore_edit(sticker_edit, restore_planes),
-            lambda _result, workspace: window.status(restored, workspace=workspace),
+            announce_restored_planes,
             unavailable_reason=problem,
         ))
 

@@ -45,15 +45,20 @@ def test_undo_restores_saved_vertices(saved_deletion):
     assert restored.digest == original.digest
 
 
-def test_undo_preserves_sticker_review(saved_deletion, qtbot):
+@pytest.mark.parametrize("workspace", ["mark", "register"])
+def test_undo_preserves_sticker_review(saved_deletion, qtbot, workspace):
     root, mark, _ = saved_deletion
     window = mark.window()
+    if workspace == "register":
+        window.set_workspace("register")
     window.edit_history.action.trigger()
 
-    mark.browser.save_all_btn.click()
+    if workspace == "mark":
+        mark.browser.save_all_btn.click()
     wait_for_result(qtbot, lambda: not window.job_queue.sequence.busy)
 
     observation, = load_markers(root)
     assert (observation.marker, observation.use, observation.sigma_mm, observation.note) == (
         "Reference", False, 0.12, "Hand reviewed",
     )
+    assert tuple(window.project_state.view.catalogue.markers) == (observation,)
