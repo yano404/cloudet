@@ -202,6 +202,17 @@ def unavailable_recipe_edits(history, replayed):
         label = ", ".join(sorted(names)) or ("Saved recipe" if operation.kind in _RECIPE_BASES else "Build edit")
         yield f"{label}: not applied ({refused[operation.identity]})"
 
+
+    applied = {outcome.identity for outcome in replayed.outcomes if outcome.status is OperationStatus.APPLIED}
+    if not any(is_build_edit(action) and action.identity in applied for action in history.operations):
+        for seed in (action for action in history.operations if action.kind == PROJECT_SEED and action.identity in applied):
+            faces = seed.values["recipe"].get("faces", {})
+            for alias in sorted(seed.values.get("recipe_face_ids", {}).keys() - replayed.state.get("faces", {}).keys()):
+                face = faces[alias]
+                label = " › ".join(item for item in (face.get("object"), face.get("face") or alias) if item)
+                yield f"Saved recipe: {label} is no longer available."
+
+
 def _record_recipe_change(previous, before, proposed, source_name=None):
     delta = recipe_edit_values(before, proposed)
     values = {**delta, "adjustment": previous.solution.identity, "survey_inputs": list(previous.inputs)}

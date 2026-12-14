@@ -6,6 +6,7 @@ from cloudet.cli import main
 from cloudet.data.mark_planes.availability import MarkConversionRequired
 from cloudet.data.layout import scan_dir
 from cloudet.data.formats import RECIPE, store_payload
+from cloudet.data.object_faces import Face
 from cloudet.data.object_storage import load_objects, objects_path, save_objects, undo_catalogue_action
 from cloudet.data.operations.operation_history import PROJECT_SEED, operation_history_path, read_operation_history
 from cloudet.data.scans import ScanSet, save_scans
@@ -123,6 +124,31 @@ def test_unresolved_recipe_does_not_rebind(fitted):
     assembly = run_survey(root).assembly
     assert "Clearance" not in assembly.planes
     assert any("Missing is not in this project" in warning for warning in assembly.warnings)
+
+
+@pytest.mark.parametrize("moved", [False, True])
+def test_reused_name_does_not_rebind_recipe(fitted, moved):
+    root, _, _ = fitted
+    if moved:
+        catalogue = load_objects(root)
+        owner = catalogue.add_object("Other")
+        catalogue.add_face(Face("other-right", "Right", sources=list(catalogue.face("left").sources)), owner.id)
+        save_objects(root, catalogue)
+    _save_named_recipe(fitted)
+    assert "Clearance" in run_survey(root).assembly.planes
+
+    catalogue = load_objects(root)
+    catalogue.delete_face("right")
+    if moved:
+        catalogue.move_face("other-right", "housing")
+    save_objects(root, catalogue)
+    if not moved:
+        edit_objects(root, "new face", "housing", "Right")
+    edit_objects(root, "rename face", "left", "Boundary", authored="measure")
+
+    assembly = run_survey(root).assembly
+    assert "Clearance" not in assembly.planes
+    assert any("Housing › Right is no longer available" in warning for warning in assembly.warnings)
 
 
 @pytest.mark.parametrize("dry_run", [False, True], ids=["execute", "preview"])

@@ -201,12 +201,13 @@ def validate_survey_record(body, identity):
 MEASURE_RESULTS = RecordFormat("cloudet.measure_results", 2)
 
 
-def recorded_point_inputs(project, adjustment):
-    """Read the point cloud receipt of the result available when an action is saved."""
+def read_saved_measurement(project, adjustment):
+    """Read the saved result available when an operation is recorded."""
     if adjustment is None:
-        return ()
+        return None
     try:
         record = read_record(result_path(project, adjustment), MEASURE_RESULTS)
+        validate_survey_record(record["body"], adjustment)
+        return record
     except (OSError, ValueError):
-        return ()
-    return tuple(entry for entry in record["inputs"] if "scan_input_version" in entry)
+        return None
