@@ -5,9 +5,16 @@ from dataclasses import replace
 import numpy as np
 import pytest
 
+from cloudet.core.plyio import write_ply_xyz
+from cloudet.data.object_faces import Face
+from cloudet.data.object_storage import save_objects
+from cloudet.data.objects import Objects
 from cloudet.measure import pick_assignment
+from cloudet.measure.measurement_errors import InvalidMeasurement
 from cloudet.measure.pick_assignment import save_pick
 from cloudet.measure.pick_surface import RaySurface, collect_pick, find_ray_surfaces
+from cloudet.measure.survey_workflow import run_survey
+from cloudet.measure.timeline import measure_timeline, preview_measure_action
 from tests.support.project_records import save_plane
 from tests.support.survey_testbed import fixed_adjustment, placed_scan_project
 
@@ -147,3 +154,30 @@ def test_refuses_rows_on_multiple_faces(two_scans):
     assert "Left (first, second), Right (first, second)" in ambiguous.reason
     assert "Choose the destination" in ambiguous.reason
     assert len(ambiguous.objects.face("left").sources[0].region) == len(partial.face.index)
+
+
+def test_history_checks_added_scan(two_scans):
+    project, display = two_scans
+    save_objects(project, Objects(unassigned=[Face("left", "Left"), Face("right", "Right")]))
+    save_pick(project, _pick(project, {"first": display["first"]}), destination="left")
+    run_survey(project)
+    second = collect_pick(project, RaySurface("second", np.array([30., 0., 0.])), ("second",),
+                          {"second": display["second"]}, np.array([0., 0., -1.]), np.array([0., 1., 0.]),
+                          cancelled=lambda: False)
+    save_pick(project, second, destination="right")
+    history, rows = measure_timeline(project)
+    assert preview_measure_action(project, history.history_version, rows[-1].operation.identity).record is not None
+    write_ply_xyz(project / "second.ply", display["second"] + [0.0, 0.0, 0.5])
+    run_survey(project)
+
+    with pytest.raises(ValueError, match="scan point files changed"):
+        preview_measure_action(project, history.history_version, rows[-1].operation.identity)
+
+
+def test_point_change_cancels_save(two_scans):
+    project, display = two_scans
+    picked = _pick(project, display)
+    write_ply_xyz(project / "second.ply", display["second"] + [0.0, 0.0, 0.5])
+
+    with pytest.raises(InvalidMeasurement, match="scan points changed during Pick"):
+        save_pick(project, picked)

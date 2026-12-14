@@ -207,7 +207,9 @@ def survey_cloud_change(root, inputs):
         return "scan point files changed"
     current = AcquisitionScans.capture_placed_files(root, scans, set(identities))
     expected = saved["scan_input_version"]
-    if expected == current.stat_token or expected == current.cloud_content_version(root):
+    if expected == current.stat_token:
+        return None
+    if saved.get("scan_version_kind") != "file" and expected == current.cloud_content_version(root):
         return None
     return "scan point files changed"
 

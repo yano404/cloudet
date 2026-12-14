@@ -3,6 +3,7 @@
 import pytest
 
 from cloudet.core.plyio import read_ply_xyz, write_ply_xyz
+from cloudet.data import object_storage
 from cloudet.data.object_storage import load_objects
 from cloudet.data.operations.operation_controls import DELETE_OPERATION, EDIT_OPERATION, SUPPRESS_OPERATION
 from cloudet.data.operations.operation_history import read_operation_history
@@ -134,8 +135,9 @@ def test_catalogue_keeps_its_point_receipt(fitted):
         preview_measure_action(root, history.history_version, rows[0].operation.identity)
 
 
-def test_missing_receipt_hides_measurement(opposing_project):
+def test_missing_receipt_hides_measurement(opposing_project, monkeypatch):
     root = opposing_project
+    monkeypatch.setattr(object_storage, "placed_point_inputs", lambda _root: {"adjustment": "first"})
     edit_objects(root, "rename face", "left", "Boundary", authored="measure")
     edit_objects(root, "rename face", "left", "Working face", authored="measure")
     run_survey(root)

@@ -168,6 +168,8 @@ def save_pick(project, picked, *, destination=None, expected_version=ANY_OBJECTS
         if any(counts.values()) or replace_pick is not None:
             if picked.compute_backend is not None:
                 objects.record_pick_device(route.face, counts, picked.compute_backend)
+            if picked.point_files is not None:
+                picked.point_files.verify_cloud_versions("Pick")
             save_objects(project, objects, action="replace_pick" if replace_pick is not None else "pick")
             if destination is not None:
                 edit = PickEdit(before, objects_version(project))

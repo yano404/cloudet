@@ -1,54 +1,36 @@
 """Capture the point files that give acquired vertex numbers their meaning."""
 
-from dataclasses import asdict, dataclass
-from pathlib import Path
+from dataclasses import dataclass
 
 from cloudet.data.cache_paths import scan_cache_dir
 from cloudet.data.cloud_identity import prepare_cloud_identity
-from cloudet.data.files import FileVersion, capture_reads, json_digest
-from cloudet.data.scans import resolve_cloud_path
+from cloudet.data.files import capture_reads, json_digest
+from cloudet.data.survey.point_inputs import PointFile, capture_point_files, point_files_version
 from cloudet.measure.measurement_errors import InvalidMeasurement
 
 
-def _point_file_scope(sources):
-    return json_digest([(source.scan, str(source.path), asdict(source.version) if source.version else None)
-                        for source in sources])
-
-
-@dataclass(frozen=True)
-class _ScanSource:
-    scan: str
-    selected: Path
-    path: Path
-    version: FileVersion | None
-
-    def verify_file_version(self, action):
-        if self.selected.resolve() != self.path or FileVersion.at_path(self.path) != self.version:
-            raise InvalidMeasurement(f"{self.scan}: scan points changed during {action}; its result was not saved.")
+def _require_current(source, action):
+    if not source.matches_point_file():
+        raise InvalidMeasurement(f"{source.scan}: scan points changed during {action}; its result was not saved.")
 
 
 @dataclass(frozen=True)
 class AcquisitionScans:
     """Resolved scan paths and the file versions from one placement."""
 
-    sources: tuple[_ScanSource, ...]
+    sources: tuple[PointFile, ...]
     stat_token: str
 
     @classmethod
     def capture_placed_files(cls, root, scans, placed):
         """Resolve each enabled, placed scan once without reading point data."""
-        sources = []
-        for scan in scans:
-            if scan.enabled and scan.id in placed:
-                selected = resolve_cloud_path(root, scan)
-                path = selected.resolve()
-                sources.append(_ScanSource(scan.id, selected, path, FileVersion.at_path(path)))
-        return cls(tuple(sources), _point_file_scope(sources))
+        sources = capture_point_files(root, scans, placed)
+        return cls(sources, point_files_version(sources))
 
     def only_fit_sources(self, scan_ids):
         """Keep only the point files that can contribute to the fitted faces."""
         selected = tuple(source for source in self.sources if source.scan in scan_ids)
-        return AcquisitionScans(selected, _point_file_scope(selected))
+        return AcquisitionScans(selected, point_files_version(selected))
 
     @property
     def cloud_paths(self):
@@ -71,9 +53,9 @@ class AcquisitionScans:
                         raise
                     except OSError:
                         # A missing or unreadable scan is a measured input state.
-                        source.verify_file_version("point cloud verification")
+                        _require_current(source, "point cloud verification")
                     else:
-                        source.verify_file_version("point cloud verification")
+                        _require_current(source, "point cloud verification")
                         if remember:
                             prepared.remember()
                         identity = prepared.identity
@@ -83,4 +65,4 @@ class AcquisitionScans:
     def verify_cloud_versions(self, action="Find"):
         """Refuse to publish numbers read from a different source file."""
         for source in self.sources:
-            source.verify_file_version(action)
+            _require_current(source, action)

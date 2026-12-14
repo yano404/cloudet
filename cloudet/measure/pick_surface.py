@@ -10,8 +10,10 @@ from cloudet.core.se3 import transform_rows, untransform_rows
 from cloudet.data.block_cache import load_blocks, prepare_source_blocks
 from cloudet.data.files import capture_reads, project_reader
 from cloudet.data.pose_files import read_project_pose_snapshot
+from cloudet.data.scans import load_scans
 from cloudet.data.settings import load_settings
 from cloudet.core.depth_pick import depth_search_radius, pick_depth_layers
+from cloudet.measure.acquisition_scans import AcquisitionScans
 from cloudet.measure.measurement_errors import InvalidMeasurement
 from cloudet.measure.survey_solution import SurveySolution, identify_adjustment
 from cloudet.surfaces.constants import GAP_CUBE_MM, GAP_MAX_CUBE_MM, GAP_SCREEN_MIN
@@ -35,6 +37,7 @@ class PickedSurface:
     face: OverlapFaceSamples
     solution: SurveySolution
     compute_backend: str | None = None
+    point_files: AcquisitionScans | None = None
 
 
 def _points_near_ray(points, matrix, origin, direction, radius):
@@ -78,12 +81,14 @@ def collect_pick(project, surface, visible, display, direction, up, *, cancelled
     with project_reader(project), capture_reads() as reads:
         snapshot = read_project_pose_snapshot(project)
         solution = identify_adjustment(project, "", snapshot.registration, reads)
+        point_files = AcquisitionScans.capture_placed_files(project, load_scans(project), visible)
     settings = load_settings(project)
     crops = surface_crops(cancelled)
     seed = FaceSeed(surface.scan, surface.seed, direction, up)
     face = collect_connected_surface(project, seed, visible, snapshot.pose.transforms, settings, crops,
                                     display=display, compute_backend=compute_backend)
-    return PickedSurface(face, solution, compute_backend)
+    point_files.verify_cloud_versions("Pick")
+    return PickedSurface(face, solution, compute_backend, point_files)
 
 
 def surface_crops(cancelled):
