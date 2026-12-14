@@ -9,7 +9,7 @@ from cloudet.data.registration_files import (
     ADJUSTMENT_FILES, CHECK_FILENAME, COMPLETE_FILENAME, previous_dir, verify_previous_files,
 )
 from cloudet.migrate.record_conversion import decode_conversion_record, publish_conversion
-from cloudet.migrate.observation_versions import migrate_observation_document
+from cloudet.migrate.fitted_photo_versions import migrate_adjustment_document
 from cloudet.migrate.settings_records import migrate_adjustment_settings
 
 
@@ -36,7 +36,7 @@ def migrate_previous_adjustment(root: Path, *, dry_run: bool, preview=None) -> t
         upgraded = migrate_adjustment_settings(root, payload) if kind is TRANSFORMS else None
         if upgraded is not None:
             record = {**record, "body": encode_payload(kind, upgraded)}
-        versions = migrate_observation_document(root, record, kind, preview=preview) if kind is TRANSFORMS else None
+        versions = migrate_adjustment_document(root, path, record, preview=preview) if kind is TRANSFORMS else None
         if earlier is not None or upgraded is not None or versions is not None:
             if versions is not None:
                 record = versions

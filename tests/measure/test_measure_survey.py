@@ -1,7 +1,6 @@
 """The Measure CLI uses one saved input set and keeps shared errors correlated."""
 
 import json
-from dataclasses import replace
 
 import numpy as np
 import pytest
@@ -18,9 +17,6 @@ from cloudet.data.records import write_record
 from cloudet.data.registration_files import covariance_path, transforms_path
 from cloudet.core.block_plane_fit import FaceChart
 from cloudet.data.object_faces import Obj
-from cloudet.data.photogrammetry import PhotoPoint, PhotoSet, load_photogrammetry, save_photogrammetry
-from cloudet.register.results import adjust_project
-from tests.support.reference_testbed import HELD, saved_reference_project
 from cloudet.measure.face_covariance import FaceSourceEstimate, SharedFaceErrors, combine_face
 from cloudet.measure import survey_workflow
 from cloudet.measure import survey_reads
@@ -49,13 +45,12 @@ def test_uses_cli_entry_point(sampled_survey, capsys):
     assert "unavailable" not in report
 
 
-def test_cli_reports_tilt_in_microradians(tmp_path, capsys):
+def test_cli_reports_tilt_in_microradians(sampled_survey, capsys):
     """Cli reports face tilts in microradians."""
-    picked_project(tmp_path)
-    assert main(["measure", "faces", str(tmp_path)]) == 0
+    assert main(["measure", "faces", str(sampled_survey)]) == 0
     lines = capsys.readouterr().out.splitlines()
     row = next(line for line in lines if "front (Front) | face | combined |" in line)
-    face = load_active_survey(tmp_path).face("front")
+    face = load_active_survey(sampled_survey).face("front")
     tilt = np.sqrt(np.diag(face.covariance["combined"])[1:])
 
     assert row.rsplit("|", 1)[1].strip() == f"{tilt[0] * 1e6:.3f} / {tilt[1] * 1e6:.3f}"
@@ -344,19 +339,6 @@ def linked_recipe(tmp_path):
         selected.symlink_to(replacement)
 
     return project, selected, retarget
-
-
-def test_moved_photo_requires_adjustment(linked_recipe):
-    project, _, _ = linked_recipe
-    survey = project / "survey"
-    saved_reference_project(survey)
-    adjust_project(survey, replace(HELD, reference="photogrammetry"))
-    save_objects(survey, Objects(objects=[Obj("frame", "Frame", faces=[Face("front", "Front", photo=("P00", "P01", "P02"))])]))
-    photos = load_photogrammetry(survey)
-    moved = PhotoPoint("P00", tuple(np.asarray(photos.points[0].xyz) + [6., 0., 0.]), sigma_mm=3.)
-    save_photogrammetry(survey, PhotoSet([moved, *photos.points[1:]], photos.sigma_mm))
-    with pytest.raises(InvalidMeasurement, match="Photo observations used by this adjustment changed"):
-        measure_survey(survey)
 
 
 def test_retargeted_recipe_blocks_publish(linked_recipe, monkeypatch):

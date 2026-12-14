@@ -12,6 +12,7 @@ from cloudet.data.record_backups import backup_contents
 from cloudet.data.records import record_backup_paths
 
 VALUE_VERSION = "values-v1:"
+FITTED_PHOTO_INPUT_VERSION = "fitted_photo_input_version"
 
 
 def _fields(document, names):
@@ -45,6 +46,21 @@ def _photo(document):
             for row in document.get("points", ())
         ],
     }
+
+
+def fitted_photo_input_version(photos, names):
+    """Identify the observed coordinates and errors for the fitted photo points."""
+    if photos is None or not names:
+        return None
+    points = {point.name: point for point in photos.points}
+    if not set(names) <= points.keys():
+        return None
+    values = {}
+    for name in names:
+        point = points[name]
+        default_sigma = photos.sigma_mm if point.sigma_mm is None and point.covariance is None else None
+        values[name] = (point.use, point.xyz, point.sigma_mm, point.covariance, default_sigma)
+    return _digest_values(values)
 
 
 def matching_pair_values(document, *, measurement=False):

@@ -4,7 +4,9 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from cloudet.data.calculation_values import VALUE_VERSION, calculation_input_version
+from cloudet.data.calculation_values import (
+    FITTED_PHOTO_INPUT_VERSION, VALUE_VERSION, calculation_input_version, fitted_photo_input_version,
+)
 from cloudet.data.files import capture_reads, content_digest, read_bytes
 from cloudet.data.formats import PHOTOGRAMMETRY
 from cloudet.data.photogrammetry import PhotoPoint, PhotoSet, load_photogrammetry, photogrammetry_path
@@ -80,6 +82,11 @@ def resolve_adjusted_photogrammetry(project, snapshot: PoseSnapshot) -> Adjusted
 
 
 def _verify_fitted_photos(project, snapshot, photos, contents):
+    fitted_version = snapshot.registration.get(FITTED_PHOTO_INPUT_VERSION)
+    if fitted_version is not None:
+        if fitted_photo_input_version(photos, snapshot.photo_names) != fitted_version:
+            raise InvalidMeasurement("Photo observations used by this adjustment changed. Adjust again.")
+        return
     path = photogrammetry_path(project)
     relative = path.relative_to(project).as_posix()
     expected = _saved_photo_version(project, snapshot, relative)

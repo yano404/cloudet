@@ -10,6 +10,8 @@ from dataclasses import asdict
 from datetime import datetime, timezone
 from pathlib import Path
 import numpy as np
+
+from cloudet.data.calculation_values import FITTED_PHOTO_INPUT_VERSION
 from cloudet.core.pose_uncertainty import symmetric_covariance
 from cloudet.data.files import publish_generation, remove_file
 from cloudet.data.overlap_exclusions import exclusions_doc
@@ -149,6 +151,9 @@ def registration_doc(res: RegistrationResult) -> dict:
     }
     if a.photogrammetry is not None:
         doc["photogrammetry"] = _photogrammetry_record(a.photogrammetry)
+        photo_version = res.snapshot.fitted_photo_version(a.photo_names) if res.snapshot is not None else None
+        if photo_version is not None:
+            doc[FITTED_PHOTO_INPUT_VERSION] = photo_version
     if res.params.cone_position_shifts:
         doc["cone_shifts"] = a.cone_shifts
     if a.device_positions:

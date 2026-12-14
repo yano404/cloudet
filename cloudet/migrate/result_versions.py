@@ -6,34 +6,30 @@ from cloudet.data.files import read_bytes
 from cloudet.data.formats import SOLUTION, TRANSFORMS
 from cloudet.data.project_updates import project_update
 from cloudet.data.survey.result_format import MEASURE_RESULTS
+from cloudet.migrate.fitted_photo_versions import migrate_adjustment_document
 from cloudet.migrate.measurement_versions import migrate_measurement_document
-from cloudet.migrate.observation_versions import migrate_observation_document
 from cloudet.migrate.record_conversion import decode_conversion_record, publish_conversion
 from cloudet.migrate.record_locations import project_records
 from cloudet.migrate.solution_versions import migrate_solution_document
-
-
-_CONVERT_RESULT = {
-    TRANSFORMS: lambda root, document, preview=None: migrate_observation_document(
-        root, document, TRANSFORMS, preview=preview),
-    SOLUTION: migrate_solution_document,
-    MEASURE_RESULTS: migrate_measurement_document,
-}
 
 
 def migrate_result_versions(root: Path, *, dry_run: bool, preview=None) -> tuple[Path, ...]:
     """Preserve the proofs of input identity for all recognized saved results."""
     changes = []
     for path, kind in project_records(root):
-        convert = _CONVERT_RESULT.get(kind)
-        if convert is None:
+        if kind not in (TRANSFORMS, SOLUTION, MEASURE_RESULTS):
             continue
         if path.resolve() != path:
             raise ValueError(f"{path.name}: the saved result points outside its record location")
         prospective = None if preview is None else preview.get(path)
         contents = read_bytes(path) if prospective is None else prospective.converted
         document, version = decode_conversion_record(kind, contents, path)
-        updated = convert(root, document, preview=preview)
+        if kind is TRANSFORMS:
+            updated = migrate_adjustment_document(root, path, document, preview=preview)
+        elif kind is SOLUTION:
+            updated = migrate_solution_document(root, document, preview=preview)
+        else:
+            updated = migrate_measurement_document(root, document, preview=preview)
         if updated is not None:
             changes.append((path, kind, updated, version))
     targets = tuple(path for path, _, _, _ in changes)

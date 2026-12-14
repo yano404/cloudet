@@ -9,9 +9,10 @@ from os.path import abspath
 from pathlib import Path
 
 from cloudet.core.calculation_errors import CalculationRefused
-from cloudet.data.calculation_values import calculation_input_version, registration_settings_values
+from cloudet.data.calculation_values import calculation_input_version, fitted_photo_input_version, registration_settings_values
 from cloudet.data.files import content_digest, json_bytes, read_bytes
 from cloudet.data.osfiles import glob_files
+from cloudet.data.photogrammetry import load_photogrammetry, photogrammetry_path
 from cloudet.data.records import record_inputs
 
 
@@ -201,6 +202,13 @@ class InputSnapshot:
         """Return the versions of precisely the observation records this calculation read."""
         return {relative: calculation_input_version(self.root, relative, data)
                 for relative, data in self._observations().items()}
+
+    def fitted_photo_version(self, names):
+        """Identify the fitted photogrammetry without reading a later on-disk revision."""
+        contents = self.records.get(photogrammetry_path(self.root).resolve())
+        if contents is None:
+            return None
+        return fitted_photo_input_version(load_photogrammetry(self.root, contents=contents), names)
 
     def require_observations(self, expected: dict | None) -> None:
         """Verify the observation versions needed to reproduce an adjustment."""
