@@ -1,0 +1,153 @@
+"""Store the ordered operations of one project."""
+
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta
+import math
+from pathlib import Path
+
+from cloudet.core.calculation_errors import CalculationRefused
+from cloudet.data.files import json_digest, project_reader, project_writer
+from cloudet.data.records import InvalidRecord, RecordFormat, read_record, write_record
+
+
+OPERATION_HISTORY = RecordFormat("cloudet.operations", 1)
+
+
+def _required_operation_identity(value, field_name):
+    if not isinstance(value, str) or not value.strip():
+        raise InvalidRecord(f"{field_name}: expected a nonempty identity")
+    return value
+
+
+def _operation_identity_list(values, field_name):
+    if not isinstance(values, (list, tuple)):
+        raise InvalidRecord(f"{field_name}: expected a list of identities")
+    return tuple(_required_operation_identity(value, field_name) for value in values)
+
+
+def _json_value(value):
+    """Copy an operation value into the types that survive a JSON round trip."""
+    if value is None or type(value) in (str, bool, int):
+        return value
+    if type(value) is float and math.isfinite(value):
+        return value
+    if isinstance(value, (list, tuple)):
+        return [_json_value(item) for item in value]
+    if isinstance(value, dict) and all(isinstance(key, str) for key in value):
+        return {key: _json_value(item) for key, item in value.items()}
+    raise InvalidRecord("Operation values must be finite JSON values with string keys.")
+
+
+@dataclass(frozen=True)
+class Operation:
+    """One recorded action and the identities it uses or creates."""
+
+    identity: str
+    kind: str
+    created: str
+    targets: tuple[str, ...] = ()
+    values: dict = field(default_factory=dict)
+    creates: tuple[str, ...] = ()
+    suppressed: bool = False
+
+    def __post_init__(self):
+        _required_operation_identity(self.identity, "Operation ID")
+        _required_operation_identity(self.kind, "Operation kind")
+        try:
+            created = datetime.fromisoformat(self.created.replace("Z", "+00:00"))
+        except (AttributeError, ValueError) as error:
+            raise InvalidRecord("Operation creation time is invalid.") from error
+        if created.utcoffset() != timedelta(0):
+            raise InvalidRecord("Operation creation time must be in UTC.")
+        if type(self.suppressed) is not bool:
+            raise InvalidRecord("Operation suppression must be true or false.")
+        if not isinstance(self.values, dict):
+            raise InvalidRecord("Operation values must be an object.")
+        object.__setattr__(self, "targets", _operation_identity_list(self.targets, "Operation targets"))
+        object.__setattr__(self, "creates", _operation_identity_list(self.creates, "Created identities"))
+        object.__setattr__(self, "values", _json_value(self.values))
+
+    def calculation_values(self):
+        """Return the action's semantic fields without time or suppression."""
+        return {"kind": self.kind, "targets": list(self.targets), "values": _json_value(self.values),
+                "creates": list(self.creates)}
+
+    def _operation_record(self):
+        return {"id": self.identity, "created": self.created, "suppressed": self.suppressed,
+                **self.calculation_values()}
+
+
+def _read_operation(row):
+    fields = {"id", "kind", "created", "targets", "values", "creates", "suppressed"}
+    if not isinstance(row, dict) or set(row) != fields:
+        raise InvalidRecord("An operation has missing or unknown fields.")
+    return Operation(row["id"], row["kind"], row["created"], targets=row["targets"], values=row["values"],
+                     creates=row["creates"], suppressed=row["suppressed"])
+
+
+@dataclass(frozen=True)
+class OperationHistory:
+    """An ordered version of the complete set of project operations."""
+
+    operations: tuple[Operation, ...] = ()
+
+    def __post_init__(self):
+        operations = tuple(self.operations)
+        if any(not isinstance(operation, Operation) for operation in operations):
+            raise InvalidRecord("Operation history must contain operations.")
+        identities = [operation.identity for operation in operations]
+        if len(set(identities)) != len(identities):
+            raise InvalidRecord("Operation IDs must be distinct.")
+        created = [identity for operation in operations for identity in operation.creates]
+        if len(set(created)) != len(created):
+            raise InvalidRecord("Created identities must be distinct.")
+        object.__setattr__(self, "operations", operations)
+
+    def through(self, identity=None):
+        """Return the history up to and including the chosen operation."""
+        if identity is None:
+            return self
+        for index, operation in enumerate(self.operations):
+            if operation.identity == identity:
+                return OperationHistory(self.operations[:index + 1])
+        raise ValueError(f"No operation has ID {identity!r}.")
+
+    @property
+    def history_version(self):
+        """Identify the ordered history independently of the JSON file formatting."""
+        return json_digest(self._history_body())
+
+    def _history_body(self):
+        return {"operations": [operation._operation_record() for operation in self.operations]}
+
+
+class OperationHistoryChanged(CalculationRefused):
+    """A saved history changed before an edit could be published."""
+
+
+def operation_history_path(root):
+    """Locate the project-wide operation record."""
+    return Path(root) / "operations.json"
+
+
+def read_operation_history(root) -> OperationHistory | None:
+    """Read and validate the saved history. An unconverted project has none."""
+    with project_reader(root):
+        try:
+            body = read_record(operation_history_path(root), OPERATION_HISTORY)["body"]
+        except FileNotFoundError:
+            return None
+    if set(body) != {"operations"} or not isinstance(body["operations"], list):
+        raise InvalidRecord("Operation history must contain an ordered list of operations.")
+    return OperationHistory(tuple(_read_operation(row) for row in body["operations"]))
+
+
+def save_operation_history(root, history: OperationHistory, *, expected_version: str | None) -> Path:
+    """Publish the history under the writer lock after checking the saved version."""
+    path = operation_history_path(root)
+    with project_writer(root):
+        previous = read_operation_history(root)
+        actual_version = previous.history_version if previous is not None else None
+        if actual_version != expected_version:
+            raise OperationHistoryChanged("The operation history changed. Read it before saving again.")
+        return write_record(path, OPERATION_HISTORY, history._history_body(), root=root)
