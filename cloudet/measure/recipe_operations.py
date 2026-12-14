@@ -90,8 +90,16 @@ def apply_recipe_edit(recipe, operation):
 
 
 def _seed_recipe(operation, available_faces):
+    problem = operation.values.get("recipe_binding_problem")
+    if problem is not None:
+        raise OperationUnavailable(problem)
     recipe = operation.values["recipe"]
-    if recipe.get("faces") and operation.kind == PROJECT_SEED:
+    bindings = operation.values.get("recipe_face_ids")
+    if bindings:
+        recipe = deepcopy(recipe)
+        for alias, identity in bindings.items():
+            recipe["faces"][alias]["face_id"] = identity
+    elif recipe.get("faces") and operation.kind == PROJECT_SEED:
         try:
             recipe = bind_recipe_faces(recipe, catalogue_face_names(operation.values["catalogue"]))
         except ValueError as error:
@@ -191,7 +199,7 @@ def unavailable_recipe_edits(history, replayed):
             edits = operation.values.get("sections", {}).get(section, {})
             names.update(_revised_ids(edits))
             names.update(edits.get("remove", ()))
-        label = ", ".join(sorted(names)) or "Build edit"
+        label = ", ".join(sorted(names)) or ("Saved recipe" if operation.kind in _RECIPE_BASES else "Build edit")
         yield f"{label}: not applied ({refused[operation.identity]})"
 
 def prepare_recipe_edit(previous, proposed, history, available_faces):

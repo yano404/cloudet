@@ -6,7 +6,7 @@ from cloudet.cli import main
 from cloudet.data.mark_planes.availability import MarkConversionRequired
 from cloudet.data.layout import scan_dir
 from cloudet.data.formats import RECIPE, store_payload
-from cloudet.data.object_storage import load_objects, objects_path, undo_catalogue_action
+from cloudet.data.object_storage import load_objects, objects_path, save_objects, undo_catalogue_action
 from cloudet.data.operations.operation_history import PROJECT_SEED, operation_history_path, read_operation_history
 from cloudet.data.scans import ScanSet, save_scans
 from cloudet.data.survey.paths import SURVEY_RECIPE
@@ -78,22 +78,51 @@ def test_seed_replays_existing_build(fitted):
     assert (seed.kind, edit.kind) == (PROJECT_SEED, "measure.recipe.edit")
 
 
-def test_seed_binds_names_to_original_faces(fitted):
+def _save_named_recipe(fitted, names=None):
     root, measured, faces = fitted
     recipe = add_operation(recipe_from_result(measured), action="offset", name="Clearance",
                            choices={"plane": faces["right"]}, values={"distance_mm": 9.0})
     catalogue = load_objects(root)
     for binding in recipe["faces"].values():
         face = catalogue.face(binding.pop("face_id"))
-        binding.update(object="Housing", face=face.name)
+        binding.update(object="Housing", face=(names or {}).get(face.id, face.name))
     path = root / SURVEY_RECIPE
     store_payload(path, RECIPE, recipe, root=root)
+
+
+def test_seed_binds_names_to_original_faces(fitted):
+    root, _, _ = fitted
+    _save_named_recipe(fitted)
     before = run_survey(root).assembly
 
     migrate_project(root, operation_history=True)
     edit_objects(root, "rename face", "right", "Rack boundary", authored="measure")
 
     assert run_survey(root).assembly.planes == before.planes
+
+
+def test_restores_name_used_by_saved_recipe(fitted):
+    root, _, _ = fitted
+    _save_named_recipe(fitted)
+    before = run_survey(root).assembly.planes
+    catalogue = load_objects(root)
+    catalogue.rename_face("right", "Boundary")
+    save_objects(root, catalogue)
+
+    edit_objects(root, "rename face", "right", "Right", authored="measure")
+
+    assert run_survey(root).assembly.planes == before
+
+
+def test_unresolved_recipe_does_not_rebind(fitted):
+    root, _, _ = fitted
+    _save_named_recipe(fitted, {"right": "Missing"})
+
+    edit_objects(root, "rename face", "left", "Missing", authored="measure")
+
+    assembly = run_survey(root).assembly
+    assert "Clearance" not in assembly.planes
+    assert any("Missing is not in this project" in warning for warning in assembly.warnings)
 
 
 @pytest.mark.parametrize("dry_run", [False, True], ids=["execute", "preview"])

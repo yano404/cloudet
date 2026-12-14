@@ -3,10 +3,9 @@
 from contextlib import contextmanager
 from pathlib import Path
 
-from cloudet.data.exports import read_export_or_record
 from cloudet.data.face_acquisition import cached_face_acquisition_path, load_face_acquisition
 from cloudet.data.files import project_reader, project_writer
-from cloudet.data.formats import EXCLUSIONS, MARKERS, MATCHES, PHOTOGRAMMETRY, REFERENCES, RECIPE, SCANS, SETTINGS, load_payload
+from cloudet.data.formats import EXCLUSIONS, MARKERS, MATCHES, PHOTOGRAMMETRY, REFERENCES, SCANS, SETTINGS, load_payload
 from cloudet.data.input_versions import input_versions
 from cloudet.data.markers import markers_path
 from cloudet.data.objects import Objects
@@ -26,8 +25,8 @@ from cloudet.data.project_updates import require_committed_update
 from cloudet.data.references import references_path
 from cloudet.data.registration_files import load_registration
 from cloudet.data.scans import scans_path
-from cloudet.data.survey.paths import FACE_RECIPE_EXPORT, SURVEY_RECIPE, SURVEY_RESULTS
-from cloudet.data.survey.recipe_faces import bind_recipe_faces, catalogue_face_names
+from cloudet.data.survey.paths import SURVEY_RECIPE, SURVEY_RESULTS
+from cloudet.data.survey.recipe_faces import saved_recipe_for_seed
 from cloudet.data.survey.result_format import recorded_point_inputs
 
 
@@ -67,11 +66,7 @@ def _project_seed(root):
     if provenance is not None:
         raise ValueError("The catalogue's operation history is missing.")
     catalogue = object_catalogue_payload(Objects() if projected is None else objects_from_payload(projected, path.parent))
-    recipe_path = root / SURVEY_RECIPE
-    recipe = (read_export_or_record(recipe_path, FACE_RECIPE_EXPORT, RECIPE) if recipe_path.is_file()
-              else {"units": "mm", "faces": {}, "construct": [], "measures": []})
-    if recipe.get("faces"):
-        bind_recipe_faces(recipe, catalogue_face_names(catalogue))
+    recipe, recipe_bindings, recipe_problem = saved_recipe_for_seed(root / SURVEY_RECIPE, catalogue)
     adjustment = active_adjustment_id(root, load_registration(root))
     values = {
         "catalogue": catalogue, "catalogue_saved": projected is not None, "recipe": recipe,
@@ -80,6 +75,10 @@ def _project_seed(root):
         "register": _register_baseline(root),
         "input_versions": input_versions(root, index_only=True, photo_objects=True),
     }
+    if recipe_problem is not None:
+        values["recipe_binding_problem"] = recipe_problem
+    if recipe_bindings:
+        values["recipe_face_ids"] = recipe_bindings
     return record_operation(PROJECT_SEED, values=values)
 
 
