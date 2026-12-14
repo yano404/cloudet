@@ -89,7 +89,7 @@ def _changed_mark_scans(saved, current):
 def _outdated_face_reason(saved, entry, identity, versions, changed_scans, partial):
     if saved.scan_input_version != versions.scan_inputs:
         return ("source cloud versions were not recorded" if saved.scan_input_version is None else
-                "source clouds changed since Find")
+                "source clouds could not be verified against this Find")
     sources = (*entry["sources"], *(entry.get("candidates") or {}).get("sources", ()))
     if not partial and any(source["scan"] in changed_scans for source in sources):
         return "Mark plane assignments changed since Find"

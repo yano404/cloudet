@@ -157,7 +157,7 @@ def test_changed_cloud_marks_result_stale(changed_cloud):
     result = read_face_guides(root).acquired.faces["top"]
 
     assert result.stale
-    assert result.reason == "source clouds changed since Find"
+    assert result.reason == "source clouds could not be verified against this Find"
     assert not measured_faces(root, "placed", load_objects(root))[0][1].sources
 
 
