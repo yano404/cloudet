@@ -5,6 +5,7 @@ from copy import deepcopy
 from cloudet.data.operations.operation_history import PROJECT_SEED, OperationHistory
 from cloudet.data.operations.operation_replay import OperationUnavailable, replay_operations
 from cloudet.data.operations.operation_updates import record_operation
+from cloudet.data.survey.recipe_faces import bind_recipe_faces, catalogue_face_names
 from cloudet.measure.editable_recipe import change_operation, operation_dependents, recipe_from_result
 from cloudet.measure.frame import is_aligned_id
 from cloudet.measure.measurement_errors import InvalidMeasurement
@@ -86,7 +87,14 @@ def _apply_recipe_edit(recipe, operation):
 
 
 def _seed_recipe(operation, available_faces):
-    recipe = deepcopy(operation.values["recipe"])
+    recipe = operation.values["recipe"]
+    if recipe.get("faces") and operation.kind == PROJECT_SEED:
+        try:
+            recipe = bind_recipe_faces(recipe, catalogue_face_names(operation.values["catalogue"]))
+        except ValueError as error:
+            raise OperationUnavailable(str(error)) from error
+    else:
+        recipe = deepcopy(recipe)
     faces = recipe.get("faces", {})
     missing = [alias for alias, spec in faces.items() if spec["face_id"] not in available_faces]
     for alias in missing:

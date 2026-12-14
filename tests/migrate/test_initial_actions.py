@@ -1,6 +1,10 @@
 """Convert the current project to one baseline operation without changing its results."""
 
+import pytest
+
 from cloudet.cli import main
+from cloudet.data.mark_planes.availability import MarkConversionRequired
+from cloudet.data.layout import scan_dir
 from cloudet.data.formats import RECIPE, store_payload
 from cloudet.data.object_storage import load_objects, objects_path, undo_catalogue_action
 from cloudet.data.operations.operation_history import PROJECT_SEED, operation_history_path, read_operation_history
@@ -63,3 +67,35 @@ def test_seed_replays_existing_build(fitted):
     seed, edit = read_operation_history(root).operations
 
     assert (seed.kind, edit.kind) == (PROJECT_SEED, "measure.recipe.edit")
+
+
+def test_seed_binds_names_to_original_faces(fitted):
+    root, measured, faces = fitted
+    recipe = add_operation(recipe_from_result(measured), action="offset", name="Clearance",
+                           choices={"plane": faces["right"]}, values={"distance_mm": 9.0})
+    catalogue = load_objects(root)
+    for binding in recipe["faces"].values():
+        face = catalogue.face(binding.pop("face_id"))
+        binding.update(object="Housing", face=face.name)
+    path = root / SURVEY_RECIPE
+    store_payload(path, RECIPE, recipe, root=root)
+    before = run_survey(root).assembly
+
+    migrate_project(root, operation_history=True)
+    edit_objects(root, "rename face", "right", "Rack boundary", authored="measure")
+
+    assert run_survey(root).assembly.planes == before.planes
+
+
+@pytest.mark.parametrize("dry_run", [False, True], ids=["execute", "preview"])
+def test_refuses_unconverted_plane_records(fitted, dry_run):
+    root, _, _ = fitted
+    groups = scan_dir(root, "left") / "groups"
+    groups.mkdir(parents=True)
+    (groups / "group_001.json").write_text("{}")
+    files = {path.relative_to(root): path.read_bytes() for path in root.rglob("*") if path.is_file()}
+
+    with pytest.raises(MarkConversionRequired, match="convert-project"):
+        migrate_project(root, operation_history=True, dry_run=dry_run)
+
+    assert {path.relative_to(root): path.read_bytes() for path in root.rglob("*") if path.is_file()} == files

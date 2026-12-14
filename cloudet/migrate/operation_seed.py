@@ -1,9 +1,9 @@
 """Start an operation history from already converted project records."""
 
+from cloudet.data.exports import read_export_or_record
 from cloudet.data.face_acquisition import cached_face_acquisition_path, load_face_acquisition
 from cloudet.data.formats import MARKERS, MATCHES, PHOTOGRAMMETRY, REFERENCES, RECIPE, SCANS, SETTINGS, load_payload
 from cloudet.data.input_versions import input_versions
-from cloudet.data.mark_planes.availability import require_mark_planes
 from cloudet.data.markers import markers_path
 from cloudet.data.object_storage import load_objects, object_catalogue_payload, objects_path
 from cloudet.data.objects import Objects
@@ -18,7 +18,8 @@ from cloudet.data.pose_files import active_adjustment_id
 from cloudet.data.references import references_path
 from cloudet.data.registration_files import load_registration
 from cloudet.data.scans import scans_path
-from cloudet.data.survey.paths import SURVEY_RECIPE, SURVEY_RESULTS
+from cloudet.data.survey.paths import FACE_RECIPE_EXPORT, SURVEY_RECIPE, SURVEY_RESULTS
+from cloudet.data.survey.recipe_faces import bind_recipe_faces, catalogue_face_names
 
 
 def initialize_project_history(root, *, dry_run=False):
@@ -28,12 +29,14 @@ def initialize_project_history(root, *, dry_run=False):
     path = operation_history_path(root)
     if dry_run:
         return path
-    require_mark_planes(root)
-    catalogue = load_objects(root)
-    recipe = root / SURVEY_RECIPE
+    catalogue = object_catalogue_payload(load_objects(root) or Objects())
+    recipe_path = root / SURVEY_RECIPE
+    recipe = (read_export_or_record(recipe_path, FACE_RECIPE_EXPORT, RECIPE) if recipe_path.is_file()
+              else {"units": "mm", "faces": {}, "construct": [], "measures": []})
+    if recipe.get("faces"):
+        bind_recipe_faces(recipe, catalogue_face_names(catalogue))
     values = {
-        "catalogue": object_catalogue_payload(catalogue or Objects()), "catalogue_saved": objects_path(root).is_file(),
-        "recipe": load_payload(recipe, RECIPE) if recipe.is_file() else {"units": "mm", "faces": {}, "construct": [], "measures": []},
+        "catalogue": catalogue, "catalogue_saved": objects_path(root).is_file(), "recipe": recipe,
         "acquisitions": _saved_find_results(root),
         "adjustment": active_adjustment_id(root, load_registration(root)),
         "register": _register_baseline(root),

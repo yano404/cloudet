@@ -6,9 +6,11 @@ from pathlib import Path
 from cloudet.data.exports import read_export_or_record, write_export
 from cloudet.data.files import json_digest
 from cloudet.data.formats import RECIPE, encode_payload, store_payload, validate_payload
+from cloudet.data.operations.operation_history import PROJECT_SEED
 from cloudet.data.records import UnsupportedRecord, read_record
 from cloudet.data.schema import MULTISCAN_RECIPE_VERSION, RECIPE_VERSION, recipe_needs_conversion
 from cloudet.data.survey.paths import FACE_RECIPE_EXPORT
+from cloudet.data.survey.recipe_faces import bind_recipe_faces
 from cloudet.measure.measurement_errors import InvalidMeasurement
 
 
@@ -34,7 +36,11 @@ def require_recipe_projection(path, expected, history):
                                                          version=envelope["version"]))
     except FileNotFoundError as error:
         raise InvalidMeasurement("The saved recipe is missing. The operation would replace outside changes.") from error
-    if encode_payload(RECIPE, saved) == encode_payload(RECIPE, expected):
+    saved_body = encode_payload(RECIPE, saved)
+    initial = history.operations[0] if history.operations else None
+    if saved_body == encode_payload(RECIPE, expected):
+        return
+    if initial is not None and initial.kind == PROJECT_SEED and saved_body == encode_payload(RECIPE, initial.values["recipe"]):
         return
     for entry in envelope["inputs"]:
         if (entry["role"] == "operations" and entry.get("body_digest") == json_digest(envelope["body"])
@@ -56,26 +62,11 @@ def store_recipe_projection(root, path, recipe, provenance):
 
 def scoped_face_recipe(recipe, objects):
     """Copy a recipe and bind its object and face names to this project's IDs."""
-    result = deepcopy(recipe)
-    scopes = {}
-    for owner, face in objects.faces():
-        key = (owner.name if owner is not None else None, face.name)
-        scopes.setdefault(key, []).append(face.id)
-    if not isinstance(result.get("faces"), dict) or not result["faces"]:
-        raise InvalidMeasurement("The recipe has no object faces.")
-    for alias, spec in result["faces"].items():
-        if not isinstance(spec, dict):
-            raise InvalidMeasurement(f"{alias}: choose an object and face name.")
-        if "face_id" in spec:
-            continue
-        owner, face = spec.get("object"), spec.get("face")
-        candidates = scopes.get((owner, face), ())
-        if len(candidates) != 1:
-            name = f"{owner or 'Unassigned'} › {face or alias}"
-            reason = "matches several faces" if candidates else "is not in this project"
-            raise InvalidMeasurement(f"{name} {reason}.")
-        spec["face_id"] = candidates[0]
-    return result
+    named = ((owner.name if owner is not None else None, face.name, face.id) for owner, face in objects.faces())
+    try:
+        return bind_recipe_faces(recipe, named)
+    except ValueError as error:
+        raise InvalidMeasurement(str(error)) from error
 
 
 def save_portable_recipe(project, destination, recipe, objects):

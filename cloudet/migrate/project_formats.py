@@ -6,7 +6,7 @@ from pathlib import Path
 from cloudet.data.exports import export_payload
 from cloudet.data.files import project_reader, project_writer, read_bytes
 from cloudet.data.formats import GEOMETRY, GROUP, MARKERS, MARK_PLANE, OBJECTS, RECIPE, SETTINGS, TRANSFORMS, encode_payload, validate_payload
-from cloudet.data.mark_planes.availability import previous_mark_record_number
+from cloudet.data.mark_planes.availability import previous_mark_record_number, require_mark_planes
 from cloudet.data.mark_planes.paths import parse_name
 from cloudet.data.mark_planes.reader import read_plane_record
 from cloudet.data.object_storage import object_region_attachments
@@ -58,6 +58,8 @@ def migrate_project(
     access = project_reader if dry_run else project_writer
     with access(root):
         require_committed_update(root)
+        if operation_history:
+            require_mark_planes(root)
         if pending_previous(root):
             raise ValueError("A solution save was interrupted. Recover it before converting this project.")
         migration.convert_directory(root, explicit)
