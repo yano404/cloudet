@@ -117,7 +117,7 @@ def test_current_value_without_delta(qtbot):
     assert model.index(0, 1).data() == "1,271.250 mm"
     assert model.index(0, 3).data() == "—"
     assert model.index(0, 3).data(Qt.ToolTipRole) == (
-        "The recipes define different measurements.\nEarlier value: 950.000 mm"
+        "The saved recipes differ.\nEarlier value: 950.000 mm"
     )
 
 
