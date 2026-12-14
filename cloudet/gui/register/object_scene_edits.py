@@ -7,13 +7,11 @@ import numpy as np
 from cloudet.data.files import project_writer
 from cloudet.data.object_storage import objects_path
 from cloudet.data.photogrammetry import photogrammetry_path
-from cloudet.gui.common.edit_history import UndoRecord
 from cloudet.gui.common.mark_assignment import face_title, mark_assignment_commands
 from cloudet.gui.common.object_dialogs import ask_text, choose_face_destination, choose_object_destination, confirm_delete_face
 from cloudet.core.text import counted
 from cloudet.surfaces.catalogue_edits import edit_objects
 from cloudet.register.object_tree import require_browser_inputs
-from cloudet.data.object_undo import reversible_object_edit
 from cloudet.register.photo_inclusion import exclude_points_and_pairs
 
 
@@ -38,17 +36,10 @@ class ObjectSceneEdits:
             with project_writer(root):
                 require_browser_inputs(browser)
                 version = dict(browser.versions)[photogrammetry_path(root)]
-                restore = exclude_points_and_pairs(root, selected, expected_version=version)
+                exclude_points_and_pairs(root, selected, expected_version=version)
         except (OSError, KeyError, ValueError) as error:
             self.window.status(f"Points could not be left out. {error}", workspace="register")
             return
-        if restore is not None:
-            self.window.edit_history.record(UndoRecord(
-                "Photogrammetry exclusion", root, restore,
-                lambda _result, _workspace: self.tab.after_stickers_saved(
-                    "Photogrammetry exclusion undone.", include_precheck=True, records=("photo", "matches")),
-                operation_id=restore.operation_id,
-            ))
         self.tab.after_stickers_saved(f"{counted(len(selected), 'point')} left out · Undo", include_precheck=True,
                                      records=("photo", "matches"))
 
@@ -140,16 +131,14 @@ class ObjectSceneEdits:
             self.show_updating()
             return False
 
-        def save_current():
-            require_browser_inputs(browser)
-            return command()
-
         try:
-            objects, undo = reversible_object_edit(root, save_current, before_objects=browser.objects, authored=True)
+            with project_writer(root):
+                require_browser_inputs(browser)
+                objects = command()
         except (OSError, KeyError, ValueError) as error:
             self.window.status(f"{label} could not be saved. {error}", workspace="register")
             return False
-        self.window.catalogue_edits.remember(label, root, undo)
-        messages = ([f"{label} saved."] if undo is not None or not notices else []) + list(dict.fromkeys(notices))
+        changed = browser.objects is None or objects.saved_version != browser.objects.saved_version
+        messages = ([f"{label} saved."] if changed or not notices else []) + list(dict.fromkeys(notices))
         self.tab.publish_object_edit(objects, completed=" ".join(messages))
         return True

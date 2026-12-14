@@ -71,14 +71,12 @@ def catalogue_changes(before, after):
             "fields": _record_changes(previous, updated), "edits": edits}
 
 
-def _apply_catalogue_rows(current, change, label, *, strict):
+def _apply_catalogue_rows(current, change, label):
     before, after = change["before"], change["after"]
     records = dict(current)
     for identity, previous in before.items():
         value = current.get(identity)
         target = f"{label} {identity}"
-        if strict and not _same_record(value, previous):
-            raise ValueError(f"{target} changed after this edit. Undo would replace those changes.")
         records[identity] = _merge_record(value, previous, after[identity], target)
     order = [identity for identity in current if identity not in before]
     requested = change["order"]
@@ -112,12 +110,11 @@ def _require_changed_object_names(owners, change):
         available_object_name(record["name"], (item["name"] for key, item in owners.items() if key != identity))
 
 
-def apply_catalogue_changes(current, change, *, undoing=False):
+def apply_catalogue_changes(current, change):
     """Apply a guarded catalogue change and keep records outside its scope."""
-    owners = _apply_catalogue_rows(catalogue_object_rows(current), change["objects"], "Object", strict=undoing)
-    if not undoing:
-        _require_changed_object_names(owners, change["objects"])
-    faces = _apply_catalogue_rows(catalogue_face_rows(current), change["faces"], "Face", strict=undoing)
+    owners = _apply_catalogue_rows(catalogue_object_rows(current), change["objects"], "Object")
+    _require_changed_object_names(owners, change["objects"])
+    faces = _apply_catalogue_rows(catalogue_face_rows(current), change["faces"], "Face")
     assembled = {identity: {**record, "faces": []} for identity, record in owners.items()}
     unassigned = []
     for entry in faces.values():
@@ -129,9 +126,8 @@ def apply_catalogue_changes(current, change, *, undoing=False):
         else:
             raise ValueError(f"Object {owner} would be missing for face {face['id']}.")
     fields = {key: current[key] for key in ("origin", "proposals") if key in current}
-    fields = _apply_catalogue_rows(fields, change["fields"], "Catalogue", strict=undoing)
+    fields = _apply_catalogue_rows(fields, change["fields"], "Catalogue")
     document = {key: value for key, value in current.items() if key not in ("origin", "proposals")}
     document.update(fields, objects=list(assembled.values()), unassigned=unassigned)
-    if not undoing:
-        document["edits"] = _apply_edit_history(current["edits"], change["edits"])
+    document["edits"] = _apply_edit_history(current["edits"], change["edits"])
     return document

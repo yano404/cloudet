@@ -256,6 +256,16 @@ def test_pattern_save_keeps_measure_rules(pattern_with_a_repeated_symbol):
 
 
 @pytest.mark.rendering
+def test_undo_label_survives_reopening(window, named_rail, make_photo_window):
+    before = window.edit_history.action.text()
+    window.close()
+
+    reopened = make_photo_window()
+
+    assert reopened.edit_history.action.text() == before == "Undo New object"
+
+
+@pytest.mark.rendering
 def test_rail_can_be_created_after_undo(qtbot, window, named_rail):
     root = window.project_state.view.root
     rail, = load_objects(root).objects

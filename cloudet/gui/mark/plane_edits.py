@@ -182,10 +182,10 @@ class PlaneEdits:
                 page.edits.edit_entity(plane_id, "circle", index, **fields)
             model.select(plane_id)
         window = page.window()
-        window.edit_history.record(UndoRecord(
+        window.edit_history.record_mark(UndoRecord(
             "plane in region", window.project_state.view.root,
             partial(self._restore_region, plane_key, target.geometry, prior),
-            self._region_restored, scope=_region_scope(model, scan, plane_id), unavailable_reason=problem,
+            self._region_restored, unavailable_reason=problem,
         ))
         self.face.show_region(bounds)
         page.window().status(
@@ -223,7 +223,3 @@ class PlaneEdits:
         if workspace == "mark":
             self.face.show_uv_for_selection()
         self.page.window().status(f"Restored the previous fit of {name}", workspace=workspace)
-
-
-def _region_scope(model, scan, plane_id):
-    return "mark plane region", model, scan, plane_id

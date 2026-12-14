@@ -1,13 +1,12 @@
 """Create survey geometry from explicit saved face choices."""
 
 from dataclasses import replace
-from functools import partial
 
 import pytest
 
 from cloudet.data.formats import RECIPE, store_payload
 from cloudet.surfaces.catalogue_edits import edit_objects
-from cloudet.data.object_undo import reversible_object_edit
+from cloudet.data.object_undo import latest_catalogue_undo
 from cloudet.data.object_storage import undo_catalogue_action
 from cloudet.data.operations.operation_history import PROJECT_SEED, OperationHistory, read_operation_history
 from cloudet.data.operations.operation_replay import OperationStatus
@@ -244,8 +243,8 @@ def test_keeps_referenced_centre_geometry(fitted):
 def left_face_deleted(fitted):
     root, record, choices = fitted
     _save_offset(root, record, choices["left"], "Left limit")
-    remove = partial(edit_objects, root, "delete face", "left", authored=True)
-    _, restore = reversible_object_edit(root, remove, authored=True)
+    edit_objects(root, "delete face", "left", authored=True)
+    restore = latest_catalogue_undo(root)
     run_survey(root)
     return root, choices["right"], restore
 

@@ -19,7 +19,6 @@ from cloudet.measure.inspection_edits import apply_inspection_edit, move_measure
 from cloudet.measure.survey_workflow import refit_after_edit
 from cloudet.surfaces.catalogue_edits import edit_objects
 from cloudet.data.object_source_edits import move_scan_sources
-from cloudet.data.object_undo import reversible_object_edit
 
 
 class ObjectOperations:
@@ -246,16 +245,15 @@ class ObjectOperations:
         self.page.run_edit("Saving photo point use and recalculating …", self._save_steps(root, edit, result, refit=True))
 
     def _save_steps(self, root, edit, message, *, selected=None, route_to=None, refit=False, notices=()):
+        previous = self.page.objects.saved_version
         try:
-            objects, undo = yield partial(reversible_object_edit, root, edit, authored=True)
+            objects = yield edit
         except (OSError, KeyError, ValueError) as error:
             self.window.status(f"Edit could not be saved: {error}", workspace="measure")
             return
-        if undo is None and notices:
+        if notices and objects.saved_version == previous:
             self.window.status(" ".join(dict.fromkeys(notices)), workspace="measure")
             return
-        self.window.catalogue_edits.remember("Face catalogue edit", root, undo,
-                                             refit=partial(refit_after_edit, root) if refit else None)
         self.page.apply_objects(objects, refitting=refit)
         if route_to is not None:
             owner, name = route_to

@@ -7,8 +7,6 @@ from cloudet.data.settings import load_settings
 from cloudet.surfaces import catalogue_edits
 from cloudet.register.matching import rematch_project
 from cloudet.data.objects import Objects
-from cloudet.data.object_undo import reversible_object_edit
-from cloudet.gui.common.edit_history import UndoRecord
 from cloudet.gui.common.errors import UserError
 from cloudet.gui.common.object_dialogs import ask_text
 
@@ -26,15 +24,13 @@ class ObjectActions:
         view = self.window.project_state.view
         root, snapshot = view.root, view.catalogue.objects or Objects()
         try:
-            command = partial(catalogue_edits.edit_objects, root, op, target, value, snapshot=snapshot, authored=True)
-            objects, undo = reversible_object_edit(root, command, before_objects=snapshot, authored=True)
+            objects = catalogue_edits.edit_objects(root, op, target, value, snapshot=snapshot, authored=True)
         except (KeyError, ValueError) as e:
             raise UserError(f"{op}: {e}") from e
         message = f"{op}: {value}" if target is None and op == "new object" else f"{op}: {target}"
         if value is not None and (target is not None or op != "new object"):
             message += f" → {value}"
         message += " (objects.json)"
-        self.window.catalogue_edits.remember(op.capitalize(), root, undo)
         self.tab.publish_object_edit(objects, completed=message)
 
     def create(self) -> None:
@@ -62,16 +58,10 @@ class ObjectActions:
 
     def _match_steps(self, root):
         try:
-            result, restore = yield partial(_match_current_inputs, root)
+            result, _undo = yield partial(_match_current_inputs, root)
         except (OSError, ValueError) as error:
             self.window.status(f"Points could not be matched: {error}", workspace="register")
             return
-        self.window.edit_history.record(UndoRecord(
-            "Match to stickers", root, restore,
-            lambda saved, _workspace: self.tab.after_stickers_saved("Sticker matching undone.",
-                                                                    adopted={"matches": saved}),
-            operation_id=getattr(restore, "operation_id", None),
-        ))
         self.tab.after_stickers_saved(f"{len(result.used_pairs())} points matched, RMS {result.rms_mm * 1e3:.0f} µm · "
                                f"{len(result.unmatched_photo)} without a counterpart · Undo", adopted={"matches": result})
 

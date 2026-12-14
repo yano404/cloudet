@@ -40,6 +40,13 @@ _COMMANDS = {
     "catalogue.use_photo_point_in_face": ("face", ("point", "use"), Objects.set_face_photo_use),
 }
 _CREATIONS = {"catalogue.create_object": "object", "catalogue.create_face": "face", FACE_FROM_PHOTO: "face"}
+_MEASUREMENT_LABELS = {
+    "catalogue.pick": "Pick points", "catalogue.replace_pick": "Replace picked points", "catalogue.approval": "Looks right",
+    "catalogue.fit_scope": "Fit in region", "catalogue.scan_exclusion": "Exclude scan",
+    "catalogue.mark_exclusion": "Exclude Mark plane", "catalogue.region_exclusion": "Exclude region",
+    "catalogue.split": "Split face", "catalogue.move_measured_points": "Move points to",
+    "catalogue.move_scan_sources": "Move scan sources",
+}
 
 
 @dataclass(frozen=True)
@@ -239,7 +246,12 @@ def catalogue_action_label(operation):
     """Name the saved catalogue action for display."""
     if operation.kind in _CREATIONS:
         return f"New {_CREATIONS[operation.kind]}"
-    return operation.kind.removeprefix(_CATALOGUE_ACTION).replace("_", " ").capitalize()
+    return _MEASUREMENT_LABELS.get(operation.kind) or operation.kind.removeprefix(_CATALOGUE_ACTION).replace("_", " ").capitalize()
+
+
+def is_measure_catalogue_action(operation):
+    """Identify catalogue actions that appear on the Measure timeline."""
+    return operation.kind in _MEASUREMENT_LABELS or operation.values.get("workspace") == "measure"
 
 
 def catalogue_seed_document(history):

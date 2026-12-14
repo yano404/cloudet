@@ -1,6 +1,6 @@
 """Expose project edits through one chronological Undo history."""
 
-from collections.abc import Callable, Hashable
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -17,11 +17,8 @@ class UndoRecord:
     root: Path
     apply: Callable
     after_restore: Callable | None = None
-    scope: Hashable | None = None
-    kind: object = None
     background: bool = False
     unavailable_reason: Callable[[], str | None] | None = None
-    operation_id: str | None = None
 
     def problem(self) -> str | None:
         """Explain why the saved target can no longer be restored."""
@@ -31,9 +28,10 @@ class UndoRecord:
 class EditHistory:
     """Store undo commands for the project currently open in this window."""
 
-    def __init__(self, window, saved_actions):
+    def __init__(self, window, saved_actions, before_restore):
         self.window = window
         self.saved_actions = saved_actions
+        self.before_restore = before_restore
         self.entries: list[UndoRecord] = []
         self._entry_heads = {}
         menu = window.menuBar().addMenu("Edit")
@@ -43,31 +41,22 @@ class EditHistory:
         self.action.setEnabled(False)
         window.project_state.subscribe(self._project_changed)
 
-    def record(self, edit: UndoRecord) -> None:
-        """Register the inverse of an edit that succeeded."""
+    def record_mark(self, edit: UndoRecord) -> None:
+        """Keep an in-memory Mark edit at its place among the saved actions."""
         self.entries.append(edit)
-        if edit.operation_id is None:
-            operations = self._saved_history(edit.root)
-            self._entry_heads[edit] = operations.operations[-1].identity if operations and operations.operations else None
+        operations = self._saved_history(edit.root)
+        self._entry_heads[edit] = operations.operations[-1].identity if operations and operations.operations else None
         self.refresh_undo()
 
-    def latest(self, scope: Hashable) -> UndoRecord | None:
-        """Find the most recent edit affecting one selected part of the project."""
-        root = self.window.project_state.view.root
-        return next((entry for entry in reversed(self.entries) if entry.root == root and entry.scope == scope), None)
-
-    def undo(self, entry: UndoRecord | None = None) -> None:
-        """Reverse the chosen edit and retire its command once restored."""
-        if entry is None:
-            entry = self._current_entry()
+    def undo(self) -> None:
+        """Reverse the most recent available edit."""
+        entry = self._current_entry()
         if entry is None:
             return
         window = self.window
         if entry.root != window.project_state.view.root:
             self._remove(entry)
             return
-        if window.workspace == "measure" and window.measure_page is not None:
-            window.measure_page.timeline.show_current_state(reload=False)
         window.files.require_editable()
         workspace = window.workspace
         problem = entry.problem()
@@ -76,6 +65,7 @@ class EditHistory:
             label = entry.label[:1].upper() + entry.label[1:]
             window.status(f"{label} can no longer be undone ({problem})", workspace=workspace)
             return
+        self.before_restore()
         if entry.background:
             status = f"Undoing {entry.label.lower()} …"
             window.status_now(status, workspace=workspace)
@@ -101,8 +91,7 @@ class EditHistory:
                 yield from continuation
 
     def _remove(self, entry):
-        self.entries = [other for other in self.entries if other is not entry
-                        and (entry.operation_id is None or other.operation_id != entry.operation_id)]
+        self.entries = [other for other in self.entries if other is not entry]
         self._entry_heads.pop(entry, None)
         self.refresh_undo()
 
@@ -111,7 +100,7 @@ class EditHistory:
             root = self.window.project_state.view.root
             self.entries = [entry for entry in self.entries if entry.root == root]
             self._entry_heads = {entry: point for entry, point in self._entry_heads.items() if entry.root == root}
-        if fields.intersection(("project", "mark", "catalogue")):
+        if fields.intersection(("project", "mark", "catalogue_objects", "catalogue_matches", "catalogue_photo")):
             self.refresh_undo()
 
     def refresh_undo(self):
@@ -138,10 +127,8 @@ class EditHistory:
             lambda operation: any(accepts(operation) for accepts, _ in self.saved_actions),
         )
         if action is None:
-            return memory if memory is not None and memory.operation_id is None else None
+            return memory
         if memory is not None:
-            if memory.operation_id == action.identity:
-                return memory
             head = self._entry_heads.get(memory)
             sequence = {operation.identity: number for number, operation in enumerate(history.operations)}
             if sequence.get(head, -1) >= sequence[action.identity]:

@@ -110,7 +110,7 @@ class PlaneTreeEdits:
                 available = {plane.id for plane in model.planes(scan)}
                 model.select_planes(view.selected_planes & available, view.active_plane_id, sid=scan)
 
-        window.edit_history.record(UndoRecord(
+        window.edit_history.record_mark(UndoRecord(
             label, window.project_state.view.root,
             lambda _root: recording.restore_edit(sticker_edit, restore_planes),
             lambda _result, workspace: window.status(restored, workspace=workspace),
@@ -219,7 +219,7 @@ class PlaneTreeEdits:
         self.page.edits.edit_entity(plane_id, "circle", circle_index, name=after[0], name_auto=after[1])
         key = scan, plane_id, circle_index
         undo = partial(self._undo_circle_name, key, entity_signature(circle), before, after)
-        window.edit_history.record(UndoRecord(
+        window.edit_history.record_mark(UndoRecord(
             "Sticker name", window.project_state.view.root, undo,
             lambda _result, workspace: window.status("Sticker name restored · Save in Mark to export it.",
                                                      workspace=workspace),
@@ -254,7 +254,7 @@ class PlaneTreeEdits:
         if renamed:
             key = model.open_sid, plane_id
             undo = partial(self._undo_plane_name, key, model.plane(plane_id).digest, previous_name)
-            window.edit_history.record(UndoRecord("Plane name", window.project_state.view.root, undo))
+            window.edit_history.record_mark(UndoRecord("Plane name", window.project_state.view.root, undo))
 
     def _undo_plane_name(self, key, digest, previous_name, _root):
         model = self.page.window().project_state.mark

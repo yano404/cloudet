@@ -5,7 +5,6 @@ from functools import partial
 from PySide6.QtWidgets import QMessageBox
 
 from cloudet.data.files import project_writer
-from cloudet.gui.common.edit_history import UndoRecord
 from cloudet.gui.common.object_dialogs import ask_text
 from cloudet.register.match_layout import LONG_PAIR_MM, PairSegment
 from cloudet.register.matching import edit_project_match
@@ -75,16 +74,10 @@ class StickerPairEdits:
         try:
             with project_writer(browser.root):
                 require_browser_inputs(browser)
-                matches, restore = edit_project_match(browser.root, operation, photo, marker=sticker, reason=reason)
+                matches, _undo = edit_project_match(browser.root, operation, photo, marker=sticker, reason=reason)
         except (OSError, ValueError) as error:
             self.window.status(f"Pair could not be changed. {error}", workspace="register")
             return
-        self.window.edit_history.record(UndoRecord(
-            "Sticker pair", browser.root, restore,
-            lambda saved, _workspace: self.tab.after_stickers_saved("Sticker pairing undone.",
-                                                                    adopted={"matches": saved}),
-            operation_id=restore.operation_id,
-        ))
         self.tab.after_stickers_saved(outcome(matches), adopted={"matches": matches})
 
 

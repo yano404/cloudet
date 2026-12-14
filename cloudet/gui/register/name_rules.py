@@ -10,7 +10,6 @@ from cloudet.gui.common.errors import UserError
 from cloudet.gui.register.name_rules_dialog import NameRulesDialog
 from cloudet.gui.register.objects_ops import name_rule_marker_rows
 from cloudet.data.object_edits import apply_saved_name_rules
-from cloudet.data.object_undo import reversible_object_edit
 
 
 class NameRulesEditor:
@@ -84,12 +83,9 @@ class NameRulesEditor:
         view = state.view
         root, snapshot = view.root, self.window.objects_model.saved_objects
         rows = name_rule_marker_rows(current.name_rules, names, snapshot)
-        apply = partial(apply_saved_name_rules, root, rows, snapshot, set(names), current.name_rules,
-                        view.catalogue.photo_digest)
-        (updated, count), undo = reversible_object_edit(root, apply, catalogue=lambda result: result[0],
-                                                         before_objects=snapshot, authored=True)
+        updated, count = apply_saved_name_rules(root, rows, snapshot, set(names), current.name_rules,
+                                                view.catalogue.photo_digest)
         if count:
-            self.window.catalogue_edits.remember("Name rule assignments", root, undo)
             state.publish_objects(updated)
         self.window.register_panes.objects_tab.refresh_commands()
         objects_added = len(updated.objects) - len(snapshot.objects)

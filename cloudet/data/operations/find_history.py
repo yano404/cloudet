@@ -9,6 +9,7 @@ from cloudet.data.operations.operation_results import operation_result_key
 
 FIND_CALCULATION_VERSION = 2
 FIND_ACTION = "measure.find"
+FIND_LABEL = "Find faces from photogrammetry"
 
 
 def find_result_key(operation):

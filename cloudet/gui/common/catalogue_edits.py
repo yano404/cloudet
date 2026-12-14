@@ -30,28 +30,13 @@ class CatalogueEdits:
         """Register the active workspace's handlers for a restored catalogue."""
         self.listeners[workspace] = restore, fitted, reload_fit
 
-    def remember(self, label, root, undo, *, refit=None):
-        """Register a saved object or face edit."""
-        if undo is not None:
-            self.remember_choice(label, root, lambda project: RestoredCatalogue(undo(project), refit),
-                                 operation_id=getattr(undo, "operation_id", None))
-
-    def remember_choice(self, label, root, restore, *, face=None, kind=None, operation_id=None):
-        """Register a saved choice and its scoped inverse."""
-        scope = None if face is None else ("inspection", face)
-        self.window.edit_history.record(UndoRecord(
-            label, root, restore, self._publish, scope=scope, kind=kind, background=True, operation_id=operation_id,
-        ))
-
-    def reopen_undo(self, root, operation):
-        """Restore a catalogue action with the same refresh used by a live edit."""
+    def saved_undo(self, root, operation):
+        """Restore a catalogue action and refresh the currently visible workspace."""
         action = operation.kind.removeprefix("catalogue.")
         label = catalogue_action_label(operation)
         face = next((target.split(":", 1)[1] for target in operation.targets if target.startswith("face:")), None)
-        scope = None if face is None else ("inspection", face)
         restore = partial(self._restore_saved_catalogue, operation.identity, action, face)
-        return UndoRecord(label, root, restore,
-                          self._publish, scope=scope, background=True, operation_id=operation.identity)
+        return UndoRecord(label, root, restore, self._publish, background=True)
 
     def _restore_saved_catalogue(self, operation, action, face, root):
         refit = self.fit_after_undo(root, action)

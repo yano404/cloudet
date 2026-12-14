@@ -8,7 +8,6 @@ from pathlib import Path
 from cloudet.data.face_decisions import FaceExclusion
 from cloudet.data.files import project_writer
 from cloudet.data.object_storage import objects_version
-from cloudet.gui.common.catalogue_edits import RestoredCatalogue
 from cloudet.gui.common.errors import UserError
 from cloudet.measure.face_point_rows import rectangle_contains
 from cloudet.measure.inspection import IssueKind
@@ -22,8 +21,6 @@ from cloudet.measure.survey_workflow import refit_after_edit
 @dataclass(frozen=True)
 class _InspectionSave:
     root: Path
-    face: str
-    label: str
     status: str
     save: Callable
     approval: Callable | None
@@ -95,7 +92,7 @@ class InspectionEdits:
             self.view.show_pending(remaining)
             return partial(_save_approval, root, target, objects_version)
 
-        self._run_edit(target, "Face approval", "Updating the list…", prepare,
+        self._run_edit("Updating the list…", prepare,
                        approval=partial(self.view.show_approval, target, rules))
 
     def split(self, target):
@@ -118,20 +115,13 @@ class InspectionEdits:
             save = partial(action, root, target.face, *args, expected_version=objects_version)
             return partial(_save_inspection, root, target.record, save)
 
-        self._run_edit(target, "Inspection choice", message, prepare)
+        self._run_edit(message, prepare)
 
-    def _run_edit(self, target, label, status, prepare, *, approval=None):
+    def _run_edit(self, status, prepare, *, approval=None):
         objects_version = self.page.catalogue.require_version()
         root = self.window.project_state.view.root
-        edit = _InspectionSave(root, target.face, label, status, prepare(root, objects_version), approval)
+        edit = _InspectionSave(root, status, prepare(root, objects_version), approval)
         self.page.run_edit(status, self._edit_steps(edit))
-
-    def _register_choice(self, root, identity, result, label):
-        if result.undo is not None:
-            face = result.face_to_select or identity
-            restore = partial(_restore_choice, result.undo)
-            self.window.catalogue_edits.remember_choice(label, root, restore, face=face, kind=result.kind,
-                                                       operation_id=result.operation_id)
 
     def _edit_steps(self, edit: _InspectionSave):
         try:
@@ -142,7 +132,6 @@ class InspectionEdits:
             self.view.show_result(self.view.result)
             self.window.status(f"Face could not be checked: {error}", workspace="measure")
             return
-        self._register_choice(edit.root, edit.face, result, edit.label)
         if edit.approval is not None:
             edit.approval(saved_version)
         self.page.apply_objects(result.objects, refitting=result.requires_fit)
@@ -164,9 +153,3 @@ def _save_approval(root, target, expected_objects_version):
     with project_writer(root):
         result = accept_face(root, target.face, target.record, expected_version=expected_objects_version)
         return result, objects_version(root)
-
-
-def _restore_choice(undo, root):
-    result = undo(root)
-    refit = partial(refit_after_edit, root) if result.requires_fit else None
-    return RestoredCatalogue(result.objects, refit, result.face_to_select)

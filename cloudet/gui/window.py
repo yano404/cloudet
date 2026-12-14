@@ -14,7 +14,7 @@ from PySide6.QtWidgets import QApplication, QMainWindow
 
 from cloudet.gui.project_selection import ScanKey
 from cloudet.gui.project_state import ProjectState
-from cloudet.gui.project_undo import catalogue_fit_after_undo, project_undo_actions
+from cloudet.gui.project_undo import catalogue_fit_after_undo, project_undo_actions, show_current_before_undo
 from cloudet.gui.project_workspaces import PROJECT_LAYOUTS, ProjectWorkspaces
 from cloudet.gui.common.docks import DockSet
 from cloudet.gui.common.catalogue_edits import CatalogueEdits
@@ -189,7 +189,7 @@ class ProjectWindow(QMainWindow):
         self.project_actions = add_project_actions(self.project_menu, self.projects)
         self.workspaces.install_file_commands(self.project_menu)
         self.project_menu.setToolTipsVisible(True)
-        self.edit_history = EditHistory(self, project_undo_actions(self))
+        self.edit_history = EditHistory(self, project_undo_actions(self), partial(show_current_before_undo, self))
         self.view_controls = ViewMenu(self, self.dockset, lambda: self.guard(self.reset_layout))
         add_window_menu(self)
         self._update_workspace_menu(self.workspace)
