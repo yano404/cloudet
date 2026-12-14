@@ -31,7 +31,7 @@ from cloudet.data.schema import (
     plane_from_json,
     plane_to_json,
 )
-from cloudet.migrate.geometry_records import migrate_geometry
+from cloudet.migrate.geometry_records import migrate_geometry, migrate_plane_record
 from cloudet.migrate.previous_mark_records import migrate_group_doc
 from cloudet.migrate.project_formats import MigrationError, migrate_project
 from cloudet.migrate.record_conversion import load_conversion_payload
@@ -47,7 +47,7 @@ def test_plane_json_roundtrip():
 
 
 def test_plane_from_legacy_abcd():
-    plane = plane_from_json({"abcd": [0.0, 1.0, 0.0, -3.0]})
+    plane = plane_from_json(migrate_plane_record({"abcd": [0.0, 1.0, 0.0, -3.0]}))
     np.testing.assert_allclose(plane.as_array(), [0.0, 1.0, 0.0, -3.0])
 
 

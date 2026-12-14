@@ -16,7 +16,7 @@ from cloudet.data.registration_files import pending_previous
 from cloudet.data.schema import migrate_recipe, recipe_needs_migrate
 from cloudet.data.survey.paths import FACE_RECIPE_EXPORT, MEASURE_GEOMETRY_EXPORT
 from cloudet.data.survey.result_format import MEASURE_RESULTS, validate_survey_record
-from cloudet.migrate.geometry_records import geometry_needs_migrate, migrate_geometry
+from cloudet.migrate.geometry_records import geometry_needs_migrate, migrate_geometry, migrate_saved_plane
 from cloudet.migrate.input_backups import convert_input_backups
 from cloudet.migrate.marker_records import migrate_markers_doc
 from cloudet.migrate.position_records import migrate_position_records
@@ -115,18 +115,18 @@ class _ProjectMigration:
             payload = validate_payload(path, kind, source["body"], units=source["units"], version=source["version"])
             changed = _upgraded_payload(kind, payload)
             if previous_version is not None or changed is not None:
-                self.convert_payload(path, kind, source, previous_version, payload, changed)
+                self.convert_payload(path, kind, source, previous_version, changed)
             archives = convert_input_backups(path, kind, contents, previous_version, dry_run=self.dry_run)
             self.changed.extend(str(archive) for archive in archives)
         except (OSError, ValueError, KeyError, TypeError) as error:
             self.errors.append(f"{path}: {type(error).__name__}: {error}")
 
-    def convert_payload(self, path, kind, source, previous_version, payload, changed):
+    def convert_payload(self, path, kind, source, previous_version, changed):
         body = source["body"] if changed is None else encode_payload(kind, changed)
-        validate_payload(path, kind, body)
+        converted = validate_payload(path, kind, body)
         if kind is MEASURE_RESULTS:
             validate_survey_record(body, path.stem)
-        attachments = _record_attachments(path, kind, payload)
+        attachments = _record_attachments(path, kind, converted)
         if not self.dry_run:
             writer_root = self.root if path.is_relative_to(self.root) else path.parent
             with project_writer(writer_root):
@@ -156,6 +156,8 @@ def _record_attachments(path, kind, payload):
 def _upgraded_payload(kind, payload):
     if kind is MARKERS:
         return migrate_markers_doc(payload)
+    if kind is MARK_PLANE:
+        return migrate_saved_plane(payload)
     if kind is GROUP and group_doc_needs_migrate(payload):
         return migrate_group_doc(payload)
     if kind is RECIPE and recipe_needs_migrate(payload):

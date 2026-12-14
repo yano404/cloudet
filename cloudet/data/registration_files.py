@@ -7,9 +7,9 @@ from pathlib import Path
 import numpy as np
 
 from cloudet.core.calculation_errors import CalculationRefused
-from cloudet.data.files import content_digest, file_digest, json_digest, read_bytes
+from cloudet.data.files import content_digest, file_digest, read_bytes
 from cloudet.data.formats import TRANSFORMS, load_payload
-from cloudet.data.records import read_record, record_input
+from cloudet.data.records import original_record_digest, read_record
 
 __all__ = [
     "registration_dir",
@@ -31,7 +31,7 @@ ACTIVE_SOLUTION = ""
 ADJUSTMENT_FILES = ("transforms.json", "covariance.npz", "covariance_perfect_photogrammetry.npz")
 COMPLETE_FILENAME = "complete.json"
 CHECK_FILENAME = "leave_one_out.json"
-_CONVERSION_ORIGIN = "transforms_before_conversion"
+TRANSFORMS_CONVERSION_ORIGIN = "transforms_before_conversion"
 
 
 def registration_dir(root: str | Path) -> Path:
@@ -98,16 +98,7 @@ def registration_identity(root, document, name=ACTIVE_SOLUTION, *, contents=None
         return identity
     path = transforms_path(root, name)
     contents = read_bytes(path) if contents is None else contents
-    envelope = read_record(path, TRANSFORMS, contents=contents)
-    origin = next((entry for entry in envelope["inputs"] if entry["role"] == _CONVERSION_ORIGIN), None)
-    if origin is not None and origin.get("body_digest") == json_digest(envelope["body"]):
-        return origin["digest"]
-    return content_digest(contents)
-
-
-def transforms_conversion_origin(path, body, original):
-    """Identify a converted transform record that predates adjustment IDs."""
-    return {**record_input(_CONVERSION_ORIGIN, path.name, original), "body_digest": json_digest(body)}
+    return original_record_digest(path, TRANSFORMS, contents, TRANSFORMS_CONVERSION_ORIGIN) or content_digest(contents)
 
 
 def photogrammetry_placement(document):
@@ -137,4 +128,4 @@ def load_transforms(root: str | Path) -> dict[str, np.ndarray] | None:
 def registration_provenance(root: str | Path, name: str = ACTIVE_SOLUTION) -> list[dict]:
     """The input bytes named by the saved adjustment."""
     return [entry for entry in read_record(transforms_path(root, name), TRANSFORMS)["inputs"]
-            if entry["role"] != _CONVERSION_ORIGIN]
+            if entry["role"] != TRANSFORMS_CONVERSION_ORIGIN]

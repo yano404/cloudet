@@ -11,7 +11,7 @@ import re
 from pathlib import Path, PurePosixPath, PureWindowsPath
 
 from cloudet.core.calculation_errors import CalculationRefused
-from cloudet.data.files import content_digest, copy_atomic, project_writer, read_bytes, write_json_atomic
+from cloudet.data.files import content_digest, copy_atomic, json_digest, project_writer, read_bytes, write_json_atomic
 from cloudet.data.osfiles import glob_files
 
 
@@ -41,6 +41,20 @@ def record_inputs(root: str | Path, reads: Mapping[Path, bytes | None]) -> tuple
     """Project-relative provenance for the bytes captured during an operation."""
     return tuple(record_input(path.stem, Path(os.path.relpath(path, root)).as_posix(), data)
                  for path, data in sorted(reads.items()))
+
+
+def conversion_origin(role, path, body, original):
+    """Record the source bytes and resulting values of a format-only conversion."""
+    return {**record_input(role, path.name, original), "body_digest": json_digest(body)}
+
+
+def original_record_digest(path, kind, contents, role):
+    """Return the source identity only while the converted body still agrees."""
+    document = read_record(path, kind, contents=contents)
+    entry = next((row for row in document["inputs"] if row["role"] == role), None)
+    if entry is not None and entry.get("body_digest") == json_digest(document["body"]):
+        return entry["digest"]
+    return None
 
 
 def edit_timestamp() -> str:

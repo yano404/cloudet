@@ -12,11 +12,12 @@ from pathlib import Path
 from cloudet.core.calculation_errors import CalculationRefused
 from cloudet.data.calculation_values import VALUE_VERSION, calculation_input_version, registered_matching_frame
 from cloudet.data.files import content_digest, json_bytes, read_bytes
-from cloudet.data.formats import MATCHES, OBJECTS, PHOTOGRAMMETRY
+from cloudet.data.formats import MARK_PLANE, MATCHES, OBJECTS, PHOTOGRAMMETRY
+from cloudet.data.mark_planes.paths import PLANE_CONVERSION_ORIGIN, is_saved_plane_record
 from cloudet.data.osfiles import glob_files
 from cloudet.data.device_positions import same_converted_position_input
 from cloudet.data.record_backups import backup_contents
-from cloudet.data.records import record_backup_paths, record_inputs
+from cloudet.data.records import original_record_digest, record_backup_paths, record_inputs
 from cloudet.data.registration_files import load_registration
 
 
@@ -237,6 +238,8 @@ def measurement_version_changes(root, provenance):
         if current != expected and same_converted_position_input(root, relative, data, expected,
                                                                  measurement=True, acquisition=acquisition):
             return expected
+        if current != expected and _same_converted_plane(root, relative, data, expected):
+            return expected
         if current == expected or relative != INPUTS["photo_objects"] or data is None or expected is None:
             return current
 
@@ -248,6 +251,14 @@ def measurement_version_changes(root, provenance):
         return current
 
     return _version_changes(root, versions, digest)
+
+
+def _same_converted_plane(root, relative, data, expected):
+    path = Path(root) / relative
+    if data is None or not is_saved_plane_record(path):
+        return False
+    original = original_record_digest(path, MARK_PLANE, data, PLANE_CONVERSION_ORIGIN)
+    return original is not None and expected in (original, VALUE_VERSION + original)
 
 
 class AdjustmentInputsUnavailable(CalculationRefused):

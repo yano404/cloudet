@@ -23,6 +23,18 @@ def migrate_plane_record(rec: dict) -> dict:
     return out
 
 
+def migrate_saved_plane(document):
+    """Normalize obsolete fields in the single fit stored by a Mark plane."""
+    fit = document.get("fit")
+    if not isinstance(fit, dict) or not isinstance(plane := fit.get("plane"), dict):
+        return None
+    if "abcd" not in plane and "of" not in plane:
+        return None
+    if "normal" in plane and "d" in plane:
+        plane = {key: value for key, value in plane.items() if key != "abcd"}
+    return {**document, "fit": {**fit, "plane": migrate_plane_record(plane)}}
+
+
 def _migrate_entity_map(entities: dict | None) -> dict | None:
     if not isinstance(entities, dict):
         return entities

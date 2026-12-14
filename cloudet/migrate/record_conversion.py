@@ -4,13 +4,14 @@ from dataclasses import replace
 from datetime import datetime, timezone
 
 from cloudet.data.files import copy_atomic, read_bytes, write_json_atomic
-from cloudet.data.formats import MARKERS, TRANSFORMS, encode_payload, payload_versions, validate_payload
+from cloudet.data.formats import MARKERS, MARK_PLANE, TRANSFORMS, encode_payload, payload_versions, validate_payload
+from cloudet.data.mark_planes.paths import PLANE_CONVERSION_ORIGIN
 from cloudet.data.record_backups import backup_attachments
 from cloudet.data.records import (
-    UnsupportedRecord, format_backup_path, previous_record_path, record_document, record_json,
+    UnsupportedRecord, conversion_origin, format_backup_path, previous_record_path, record_document, record_json,
     record_timestamp, validate_envelope,
 )
-from cloudet.data.registration_files import transforms_conversion_origin
+from cloudet.data.registration_files import TRANSFORMS_CONVERSION_ORIGIN
 from cloudet.data.survey.result_format import MEASURE_RESULTS
 from cloudet.migrate.survey_results import upgrade_survey_result
 
@@ -30,7 +31,7 @@ def decode_conversion_record(kind, data, path):
     body = encode_payload(kind, {**original, "version": version} if kind is MARKERS else original)
     inputs = ()
     if kind is TRANSFORMS and not body.get("adjustment_id"):
-        inputs = (transforms_conversion_origin(path, body, data),)
+        inputs = (conversion_origin(TRANSFORMS_CONVERSION_ORIGIN, path, body, data),)
     return record_document(kind, body, created=_created_time(original, path), inputs=inputs), version
 
 
@@ -51,6 +52,10 @@ def publish_conversion(path, kind, document, version, *, attachments=(), backup=
         backup_attachments(path, backup, lambda: attachments)
     if version is None or not backup.exists():
         copy_atomic(path, backup)
+    if kind is MARK_PLANE:
+        origin = conversion_origin(PLANE_CONVERSION_ORIGIN, path, document["body"], read_bytes(backup))
+        provenance = [entry for entry in document["inputs"] if entry["role"] != PLANE_CONVERSION_ORIGIN]
+        document = {**document, "inputs": [*provenance, origin]}
     return write_json_atomic(path, document, sync=True)
 
 

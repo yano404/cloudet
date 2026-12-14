@@ -4,7 +4,7 @@ Canonical plane record (v2)::
 
     {"normal": [nx, ny, nz], "d": d, ...}
 
-Readers accept previous plane and recipe representations without writing files.
+Plane records use a normal and an offset in the same frame.
 """
 
 from __future__ import annotations
@@ -64,15 +64,13 @@ def plane_to_json(plane: Plane) -> dict[str, Any]:
 
 
 def plane_from_json(rec: dict | list | np.ndarray) -> Plane:
-    """Load a plane from ``normal``/``d``, legacy ``abcd``, or a length-4 array."""
+    """Load a plane from a normal and offset or a coefficient vector."""
     if isinstance(rec, (list, tuple, np.ndarray)):
         return Plane.from_array(rec)
     if not isinstance(rec, dict):
         raise TypeError(f"plane record must be dict or abcd array, got {type(rec).__name__}")
     if "normal" in rec and "d" in rec:
         return Plane(np.asarray(rec["normal"], dtype=np.float64), float(rec["d"]))
-    if "abcd" in rec:
-        return Plane.from_array(rec["abcd"])
     raise ValueError("plane record needs normal+d or abcd")
 
 

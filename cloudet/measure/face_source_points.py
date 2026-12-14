@@ -7,10 +7,12 @@ import numpy as np
 
 from cloudet.core.plyio import read_ply_xyz_rows
 from cloudet.data.files import content_digest, read_bytes
+from cloudet.data.formats import MARK_PLANE
 from cloudet.data.mark_planes.files import read_plane_record
-from cloudet.data.mark_planes.paths import planes_dir
+from cloudet.data.mark_planes.paths import PLANE_CONVERSION_ORIGIN, planes_dir
 from cloudet.data.layout import scan_dir
 from cloudet.data.object_faces import Source, SourceIdentity
+from cloudet.data.records import original_record_digest
 from cloudet.measure.measurement_errors import InvalidMeasurement
 
 
@@ -119,9 +121,11 @@ def source_vertex_numbers(root, source, records):
 def _mark_region(root, source, records):
     folder = planes_dir(scan_dir(root, source.scan))
     plane = read_plane_record(folder, source.plane_id)
-    digest = content_digest(records[plane.source.resolve()])
-    if source.fingerprint and source.fingerprint != digest:
-        raise InvalidMeasurement("Mark plane changed after assignment. Check the assignment in Mark.")
+    contents = records[plane.source.resolve()]
+    if source.fingerprint and source.fingerprint != content_digest(contents):
+        original = original_record_digest(plane.source, MARK_PLANE, contents, PLANE_CONVERSION_ORIGIN)
+        if source.fingerprint != original:
+            raise InvalidMeasurement("Mark plane changed after assignment. Check the assignment in Mark.")
     inliers_path = plane.inliers.get(("plane", None))
     if plane.ply is None or plane.indices is None or inliers_path is None:
         raise InvalidMeasurement("Mark plane has no saved inlier points")

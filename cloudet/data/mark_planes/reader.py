@@ -11,6 +11,7 @@ import numpy as np
 from cloudet.core.plyio import check_ply
 from cloudet.data.files import FileVersion
 from cloudet.data.formats import MARK_PLANE, load_payload
+from cloudet.data.records import UnsupportedRecord
 from cloudet.data.schema import circle_from_json, plane_from_json
 
 from .paths import parse_name, plane_record_name
@@ -96,6 +97,8 @@ def _geometry_entries(document):
     entries = []
     plane = fit.get("plane")
     if plane is not None:
+        if isinstance(plane, dict) and "abcd" in plane:
+            raise UnsupportedRecord("This plane uses earlier coefficients. Run cloudet migrate to convert it.")
         plane_from_json(plane)
         entries.append(("plane", None, plane))
     circles = fit.get("circles", [])

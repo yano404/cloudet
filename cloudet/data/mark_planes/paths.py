@@ -5,6 +5,7 @@ from pathlib import Path
 import re
 
 
+PLANE_CONVERSION_ORIGIN = "plane_before_conversion"  # Origin of a plane whose attachments did not change.
 _RECORD = re.compile(r"plane_(?P<id>\d{3,})\.json")
 _ATTACHMENT = re.compile(r"plane_(?P<id>\d{3,})_s(?P<gen>[1-9]\d*)"
                          r"(?P<suffix>\.ply|_indices\.npy|_plane_indices\.npy|_cir(?P<circle>\d+)_indices\.npy"
@@ -36,6 +37,11 @@ def planes_dir(scan: Path) -> Path:
 def plane_record_name(plane_id: int) -> str:
     """Return the name of the record that points at the current generation."""
     return f"plane_{plane_id:03d}.json"
+
+
+def is_saved_plane_record(path: Path) -> bool:
+    """Identify a committed plane record by its directory and filename."""
+    return path.parent == planes_dir(path.parent.parent) and _RECORD.fullmatch(path.name) is not None
 
 
 def file_name(plane_id, generation, role, index=None) -> str:
