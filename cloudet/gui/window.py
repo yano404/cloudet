@@ -201,7 +201,7 @@ class ProjectWindow(QMainWindow):
         if changed.intersection(DISPLAY_FIELDS):
             self.placed_view.refresh_display()
             if self.measure_page is not None:
-                self.measure_page.placed.refresh_display()
+                self.measure_page.viewport.placed.refresh_display()
         if changed.intersection(POINT_SIZE_FIELDS):
             self.register_panes.face_review.refresh_point_sizes()
 

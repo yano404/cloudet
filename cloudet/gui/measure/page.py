@@ -1,6 +1,5 @@
 """Connect Measure's Browser, result panes and shared placed view."""
 
-from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QPushButton, QVBoxLayout, QWidget
 
 from cloudet.data.objects import Objects
@@ -82,16 +81,6 @@ class MeasurePage(QWidget):
             self._reflect_solution_notice()
 
     @property
-    def placed(self):
-        """The placed scan view used by Measure."""
-        return self.viewport.placed
-
-    @property
-    def coordinates(self):
-        """Conversions between displayed and saved survey coordinates."""
-        return self.viewport.coordinates
-
-    @property
     def mark_guide(self):
         """The Mark plane currently offered for face assignment."""
         return self.selection_view.offered_mark_guide
@@ -135,7 +124,7 @@ class MeasurePage(QWidget):
 
     def leave(self):
         """Stop adopting read results when another workspace takes over."""
-        self.placed.pause_loading()
+        self.viewport.placed.pause_loading()
         self.faces.cancel_pending_reads()
         self.assembly.history.cancel()
 
@@ -155,14 +144,6 @@ class MeasurePage(QWidget):
     def open_scan_review(self, scan):
         """Open the largest available overlap of the chosen scan in Register."""
         self.window.navigate("register", "review", ScanKey(scan))
-
-    def refresh_review_marks(self):
-        """Draw the current Review selection in both views."""
-        self.viewport.refresh_review_marks()
-
-    def choose_scene_item(self, item, modifiers=Qt.NoModifier):
-        """Dispatch an action on a mark in the placed view."""
-        self.viewport.choose_scene_item(item, modifiers)
 
     def open_register(self, pane):
         """Take the operator to the requested prerequisite in Register."""
@@ -234,14 +215,14 @@ class MeasurePage(QWidget):
         has_photo = any(name in photo for _, face in pairs for name in face.photo)
         if not pairs:
             notice, destination = "No objects yet\nCreate objects and faces in Register › Objects.", "objects"
-        elif not self.survey_poses():
+        elif not self.viewport.survey_poses():
             notice, destination = "No solution for Measure\nChoose a solution in Register › Solutions.", "solutions"
         elif not has_photo and not found:
             notice = "No photogrammetry\nSelect a face and add its points with P."
         elif not found:
             notice = ("No faces measured yet\nFind faces from photogrammetry locates faces in all registered scans. "
                       "Inspect shows the measured faces and where their sources disagree.")
-        can_find = bool(has_photo and self.survey_poses() and not self.window.files.read_only)
+        can_find = bool(has_photo and self.viewport.survey_poses() and not self.window.files.read_only)
         if self.window.workspace != "measure":
             return
         self.stages.show_context(self.stage, notice, destination, can_find, self.face_search.running)
@@ -257,18 +238,6 @@ class MeasurePage(QWidget):
         self.selection_view.present_mark_guide()
         self.update_face_stage()
         self.viewport.refresh_scene()
-
-    def survey_poses(self):
-        """Return the placements used by the measurement views."""
-        return self.viewport.survey_poses()
-
-    def focus(self, point):
-        """Focus on a point specified in the measured survey coordinates."""
-        self.viewport.focus(point)
-
-    def show_display_axes(self, enabled):
-        """Use aligned coordinates when the displayed assembly has a frame."""
-        self.viewport.show_display_axes(enabled)
 
     def run_edit(self, status, steps):
         """Start a saved Measure edit with the shared input guard."""

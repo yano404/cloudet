@@ -197,7 +197,7 @@ def test_visibility_is_shared_with_register(qtbot, project):
 
         window.set_workspace("measure")
 
-        assert window.measure_page.placed.scans_shown == ("a",)
+        assert window.measure_page.viewport.placed.scans_shown == ("a",)
 
 
 

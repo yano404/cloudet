@@ -154,7 +154,7 @@ def interrupted_measure_display(register, qtbot, monkeypatch):
         register.set_workspace("register")
     finally:
         release.set()
-    placed = register.measure_page.placed
+    placed = register.measure_page.viewport.placed
     qtbot.waitUntil(lambda: "a" in placed.points)
     return register, attempts
 
@@ -170,7 +170,7 @@ def test_measure_exit_stops_at_next_scan(interrupted_measure_display):
 def test_measure_return_reuses_loaded_scan(interrupted_measure_display, qtbot):
     """Returning to measure reuses the scan already read."""
     window, attempts = interrupted_measure_display
-    scene = window.measure_page.placed
+    scene = window.measure_page.viewport.placed
     first_scan = scene.points["a"]
     window.set_workspace("measure")
     qtbot.waitUntil(lambda: visible_scans(window, "a", "b"))

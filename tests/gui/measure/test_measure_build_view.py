@@ -40,7 +40,7 @@ def assembly(tmp_path, qtbot):
 def _build(window, qtbot):
     page = window.measure_page
     page.assembly.actions.commands["centre"].click()
-    page.choose_scene_item(SceneItem(SceneItemKind.FACE, "left"))
+    page.viewport.choose_scene_item(SceneItem(SceneItemKind.FACE, "left"))
     qtbot.waitUntil(lambda: not window.job_queue.sequence.busy)
 
 
@@ -86,7 +86,7 @@ def test_preview_precedes_recipe_change(assembly, qtbot):
 
     assert page.assembly.preview is not None
     assert "Inspection limit" not in load_active_survey(root).body["assembly"]["planes"]
-    assert any(mark.key == ("operand", 1) for mark in page.placed.content.points)
+    assert any(mark.key == ("operand", 1) for mark in page.viewport.placed.content.points)
     page.assembly.actions.apply_button.click()
     qtbot.waitUntil(lambda: not window.job_queue.sequence.busy)
     assert "Inspection limit" in load_active_survey(root).body["assembly"]["planes"]
@@ -95,8 +95,8 @@ def test_preview_precedes_recipe_change(assembly, qtbot):
 def _align(window, qtbot):
     page = window.measure_page
     page.assembly.actions.commands["align"].click()
-    page.choose_scene_item(SceneItem(SceneItemKind.QUANTITY, "centre:housing:x:axis"))
-    page.choose_scene_item(SceneItem(SceneItemKind.QUANTITY, "centre:housing:x:centre"))
+    page.viewport.choose_scene_item(SceneItem(SceneItemKind.QUANTITY, "centre:housing:x:axis"))
+    page.viewport.choose_scene_item(SceneItem(SceneItemKind.QUANTITY, "centre:housing:x:centre"))
     qtbot.waitUntil(lambda: not window.job_queue.sequence.busy)
 
 def test_display_frame_keeps_distance(assembly, qtbot):
@@ -117,7 +117,7 @@ def test_display_pick_uses_survey_ray(assembly, qtbot, monkeypatch):
     _build(window, qtbot)
     _align(window, qtbot)
     page = window.measure_page
-    frame = page.coordinates.frame
+    frame = page.viewport.coordinates.frame
     origin, direction, up = np.array([12., 20., 30.]), np.array([1., 0., 0.]), np.array([0., 0., 1.])
     displayed = PointerRay(frame.apply_points(origin), frame.apply_direction(direction), frame.apply_direction(up))
     monkeypatch.setattr(window.view3d, "pointer_ray", lambda: displayed)
@@ -139,7 +139,7 @@ def test_export_matches_cli(assembly, qtbot, monkeypatch):
         return str(from_window)
 
     monkeypatch.setattr(window.dialogs, "save_file", choose_file)
-    window.measure_page.choose_scene_item(SceneItem(SceneItemKind.EXPORT_MARK, "centre:housing:x:size"))
+    window.measure_page.viewport.choose_scene_item(SceneItem(SceneItemKind.EXPORT_MARK, "centre:housing:x:size"))
     window.measure_page.assembly.actions.export.click()
     qtbot.waitUntil(lambda: not window.job_queue.sequence.busy)
     window.close()

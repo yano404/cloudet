@@ -152,7 +152,7 @@ def test_click_changes_exclusion_target(findings):
 
     stale = next(command for label, command, *_ in operations.commands() if label == "Exclude from this face")
     menu.close()
-    page.choose_scene_item(SceneItem(SceneItemKind.FACE, "right"))
+    page.viewport.choose_scene_item(SceneItem(SceneItemKind.FACE, "right"))
     stale()
 
     assert "has changed" in page.window.status_message(workspace="measure")
@@ -171,7 +171,7 @@ def test_face_change_clears_part(findings):
 
     stale = next(command for label, command, *_ in operations.commands() if label == "Make a separate face")
     menu.close()
-    page.choose_scene_item(SceneItem(SceneItemKind.FACE, "right"))
+    page.viewport.choose_scene_item(SceneItem(SceneItemKind.FACE, "right"))
     stale()
 
     assert "has changed" in page.window.status_message(workspace="measure")

@@ -27,7 +27,7 @@ def test_one_viewport_pick_publishes_a_fit(tmp_path, qtbot, monkeypatch):
         monkeypatch.setattr(window.view3d, "pointer_ray", lambda: PointerRay(origin, direction, up))
         window.set_workspace("measure")
         page = window.measure_page
-        qtbot.waitUntil(lambda: page.placed.points.keys() >= {"first", "second"}
+        qtbot.waitUntil(lambda: page.viewport.placed.points.keys() >= {"first", "second"}
                         and page.browser.catalogue_index(FaceKey("u1")).isValid())
         page.browser.choose_face("u1")
 
@@ -63,11 +63,11 @@ def test_new_display_points_update_ray(projected_window, qtbot, monkeypatch):
 
     window = projected_window
     page = window.measure_page
-    shown = page.placed.points
+    shown = page.viewport.placed.points
     seen = []
     ray = PointerRay(np.array([0., 0., 20.]), np.array([0., 0., -1.]), np.array([0., 1., 0.]))
     monkeypatch.setattr(window.view3d, "pointer_ray", lambda: ray)
-    monkeypatch.setattr(type(page.placed), "points", property(lambda placed: shown))
+    monkeypatch.setattr(type(page.viewport.placed), "points", property(lambda placed: shown))
 
     def candidates(display, *_):
         seen.append(display["first"])
@@ -90,7 +90,7 @@ def projected_window(tmp_path, qtbot):
     with open_window(qtbot, tmp_path) as window:
         window.set_workspace("measure")
         page = window.measure_page
-        qtbot.waitUntil(lambda: page.placed.points.keys() >= {"first", "second"}
+        qtbot.waitUntil(lambda: page.viewport.placed.points.keys() >= {"first", "second"}
                         and page.browser.catalogue_index(FaceKey("u1")).isValid())
         page.browser.choose_face("u1")
         yield window

@@ -73,7 +73,7 @@ class PickOperations:
         if self.page.stage is not MeasureStage.FACES:
             raise UserError("Open Faces to add scan points with P.")
         ray = self.view.ray if replace_depth else self.page.viewport.survey_ray()
-        placed = self.page.placed
+        placed = self.page.viewport.placed
         revision = self.window.project_state.view
         shown_points = placed.points
         display = {scan: shown_points[scan] for scan in placed.scans_shown if scan in shown_points}
@@ -85,8 +85,8 @@ class PickOperations:
         if destination is None:
             raise UserError("Select a face in the Objects tree or make a New face before pressing P.")
         objects_version = self.page.catalogue.require_version() if not replace_depth else None
-        hidden = tuple(scan for scan in self.page.survey_poses() if scan not in display)
-        survey_poses = self.page.survey_poses()
+        survey_poses = self.page.viewport.survey_poses()
+        hidden = tuple(scan for scan in survey_poses if scan not in display)
         poses = {scan: survey_poses[scan] for scan in display}
         compute = resolve_compute_backend(self.window.preferences.compute_backend,
                                           n_points=sum(len(points) for points in display.values()))

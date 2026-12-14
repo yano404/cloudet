@@ -419,9 +419,9 @@ def measure_mark(qtbot, catalogue_project):
                         and any(guide.key == ("a", 1) for guide in page.face_search.guides.marks), timeout=5_000)
         page.browser.choose_face("front")
         key = SceneItem(SceneItemKind.MARK_PLANE, "a", 1)
-        wait_for_result(qtbot, lambda: page.placed.content is not None
-                        and any(target.key == key for target in page.placed.content.targets)
-                        and page.placed.reads.wanted is None, timeout=5_000)
+        wait_for_result(qtbot, lambda: page.viewport.placed.content is not None
+                        and any(target.key == key for target in page.viewport.placed.content.targets)
+                        and page.viewport.placed.reads.wanted is None, timeout=5_000)
         plotter = window.view3d.plotter
         plotter.camera_position = [(85., 114., 550.), (85., 114., 30.), (0., 1., 0.)]
         plotter.reset_camera_clipping_range()
@@ -435,8 +435,8 @@ def assigned_measure_mark(qtbot, measure_mark):
     page = window.measure_page
     wait_for_result(qtbot, lambda: not window.job_queue.sequence.busy
                     and page.face_search.reads.wanted is None and page.faces.record_reads.wanted is None
-                    and page.faces.map_reads.wanted is None and page.placed.reads.wanted is None)
-    target = next(mark for mark in page.placed.content.targets if mark.key == SceneItem(SceneItemKind.MARK_PLANE, "a", 1))
+                    and page.faces.map_reads.wanted is None and page.viewport.placed.reads.wanted is None)
+    target = next(mark for mark in page.viewport.placed.content.targets if mark.key == SceneItem(SceneItemKind.MARK_PLANE, "a", 1))
     viewport = window.view3d.plotter
     point = min(target.points, key=lambda xyz: (screen_point(viewport, xyz) - viewport.rect().center()).manhattanLength())
     return window, project, point
@@ -490,7 +490,7 @@ def test_stale_menu_refuses_changed_plane(qtbot, request, workspace):
         choose_menu(qtbot, window, point, Qt.RightButton, command, before_command=rename_in_mark)
     else:
         viewport = window.view3d.plotter
-        scene = window.measure_page.placed.content
+        scene = window.measure_page.viewport.placed.content
         mark = SceneItem(SceneItemKind.MARK_PLANE, "a", 1)
         scene.on_context(mark, viewport.mapToGlobal(screen_point(viewport, point)))
         run_open_menu(qtbot, command, rename_in_mark)

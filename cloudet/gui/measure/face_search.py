@@ -61,7 +61,7 @@ class FaceSearch(QObject):
             self.adjustment = view.adjustment_id
             self.guides = FaceGuides({}, (), None)
             self.previews.clear()
-        transforms = self.page.survey_poses()
+        transforms = self.page.viewport.survey_poses()
         if not transforms or view.adjustment_id is None:
             self.guides = FaceGuides({}, (), None)
             return

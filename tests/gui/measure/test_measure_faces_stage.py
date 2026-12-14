@@ -73,7 +73,7 @@ def test_move_keeps_hidden_points(qtbot, search_project, monkeypatch):
         page.browser.choose_face("top")
         qtbot.waitUntil(lambda: bool(page.face_search.guides.photos))
         page.edits.show_only("top")
-        target = next(mark.key for mark in page.placed.content.targets
+        target = next(mark.key for mark in page.viewport.placed.content.targets
                       if mark.key.kind is SceneItemKind.PHOTO and mark.key.identity == "P1")
 
         page.edits.scene_menu(target, QPoint())

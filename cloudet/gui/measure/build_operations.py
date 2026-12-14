@@ -93,14 +93,14 @@ class BuildOperations:
         self._present()
         aligned = self.wants_display_axes and bool(record and record.body["assembly"].get("frame"))
         self.actions.show_aligned(aligned)
-        self.page.show_display_axes(aligned)
+        self.page.viewport.show_display_axes(aligned)
         self.history.read(record)
 
     def toggle_axes(self, enabled):
         """Use the chosen frame for the 3D scene and its pointer without changing measurements."""
         self.wants_display_axes = enabled
         self.actions.show_aligned(enabled)
-        self.page.show_display_axes(enabled)
+        self.page.viewport.show_display_axes(enabled)
 
     def _geometry(self):
         names = dict(face_options(self.page.objects.faces()))

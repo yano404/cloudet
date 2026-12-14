@@ -102,9 +102,9 @@ def test_click_selects_measured_face(fitted, qtbot):
     page = window.measure_page
     page.browser.clear_catalogue_choice()
     qtbot.waitUntil(lambda: page.inspection.ready and page.face_search.reads.worker is None
-                    and page.placed.reads.worker is None and any(
-                        target.key == SceneItem(SceneItemKind.FACE, "front") for target in page.placed.content.targets))
-    target = next(target for target in page.placed.content.targets if target.key == SceneItem(SceneItemKind.FACE, "front"))
+                    and page.viewport.placed.reads.worker is None and any(
+                        target.key == SceneItem(SceneItemKind.FACE, "front") for target in page.viewport.placed.content.targets))
+    target = next(target for target in page.viewport.placed.content.targets if target.key == SceneItem(SceneItemKind.FACE, "front"))
     canvas = window.view3d.plotter
     centre = np.asarray(target.points).mean(axis=0)
     canvas.camera_position = [tuple(centre + (0., 0., 400.)), tuple(centre), (0., 1., 0.)]
@@ -336,9 +336,9 @@ def test_review_marks_the_scan_support(fitted, qtbot):
     page = window.measure_page
     review = show_review(page.faces, qtbot)
     review.view.choose("source 0")
-    qtbot.waitUntil(lambda: bool(page.placed.content.clouds))
+    qtbot.waitUntil(lambda: bool(page.viewport.placed.content.clouds))
 
-    assert len(page.faces.residuals.highlight.points()) == len(page.placed.content.clouds[0].points)
+    assert len(page.faces.residuals.highlight.points()) == len(page.viewport.placed.content.clouds[0].points)
 
 
 def test_review_opens_positions(fitted, qtbot):

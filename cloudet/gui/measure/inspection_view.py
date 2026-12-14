@@ -271,7 +271,7 @@ class InspectionView:
         return self._patch_marks(issue, to_display) if issue.patch is not None else FaceScene()
 
     def _scan_footprints(self, issue, to_display):
-        colour = self.page.placed.colour(issue.scan)
+        colour = self.page.viewport.placed.colour(issue.scan)
         strokes, meshes, labels = [], [], []
         for face in issue.faces:
             record = self.record.body["faces"].get(face, {})

@@ -124,7 +124,7 @@ class FaceDetails:
         if selected is not None and self.record is not None and self.record.is_current:
             face = self.record.face(selected)
             if face is not None and face.chart is not None:
-                self.page.focus(face.chart.origin)
+                self.page.viewport.focus(face.chart.origin)
 
     def select(self, choice):
         """Show the selected face without fitting or editing project records."""
@@ -300,7 +300,7 @@ class FaceDetails:
             self.page.inspection.focus_found_source()
 
     def _highlight_review(self, *_):
-        self.page.refresh_review_marks()
+        self.page.viewport.refresh_review_marks()
 
     def assume_error(self):
         """Ask for the positional 1σ assumption and refit through the survey entry point."""
