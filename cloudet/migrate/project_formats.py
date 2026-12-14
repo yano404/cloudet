@@ -17,6 +17,7 @@ from cloudet.data.schema import recipe_needs_conversion
 from cloudet.data.settings import settings_from_document
 from cloudet.data.survey.paths import FACE_RECIPE_EXPORT, MEASURE_GEOMETRY_EXPORT
 from cloudet.data.survey.result_format import MEASURE_RESULTS, validate_survey_record
+from cloudet.migrate.check_locations import migrate_check_locations
 from cloudet.migrate.geometry_records import geometry_needs_migrate, migrate_geometry, migrate_saved_plane
 from cloudet.migrate.input_backups import convert_input_backups
 from cloudet.migrate.marker_records import migrate_markers_doc
@@ -73,8 +74,9 @@ class _ProjectMigration:
     seen: set[Path] = field(default_factory=set)
 
     def convert_related_records(self):
-        """Convert position links and solution locations after individual records."""
-        for operation in (migrate_position_records, migrate_solution_locations, migrate_previous_adjustment):
+        """Convert record sets after the individual records have been validated."""
+        for operation in (migrate_position_records, migrate_solution_locations,
+                          migrate_previous_adjustment, migrate_check_locations):
             try:
                 paths = operation(self.root, dry_run=self.dry_run)
             except (OSError, ValueError, KeyError, TypeError) as error:

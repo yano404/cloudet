@@ -4,8 +4,7 @@ from pathlib import Path
 
 from cloudet.data.files import write_atomic
 from cloudet.data.formats import CHECK, load_payload
-from cloudet.data.osfiles import glob_files
-from cloudet.data.registration_files import CHECK_FILENAME, previous_dir, registration_dir
+from cloudet.data.registration_files import registration_dir
 
 
 def _valid_id(value) -> bool:
@@ -27,22 +26,11 @@ def _read_check(path: Path) -> dict | None:
 
 
 def check_for_adjustment(root: str | Path, adjustment_id: str) -> dict | None:
-    """Read the matching Check, including records stored by older versions."""
+    """Read the Check indexed by the selected adjustment ID."""
     if not _valid_id(adjustment_id):
         return None
     current = _read_check(leave_one_out_path(root, adjustment_id))
-    if current and current.get("adjustment_id") == adjustment_id:
-        return current
-    folder = registration_dir(root)
-    old_paths = [folder / CHECK_FILENAME, previous_dir(root) / CHECK_FILENAME]
-    old_paths.extend(sorted(glob_files(folder, "leave_one_out_*.json")))
-    for path in old_paths:
-        if path.name.endswith(".bak.json"):
-            continue
-        payload = _read_check(path)
-        if payload and payload.get("adjustment_id") == adjustment_id:
-            return payload
-    return None
+    return current if current and current.get("adjustment_id") == adjustment_id else None
 
 
 def retain_check(root: str | Path, source: Path) -> None:

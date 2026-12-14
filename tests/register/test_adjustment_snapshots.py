@@ -16,6 +16,7 @@ from cloudet.data.pose_files import read_pose_snapshot
 from cloudet.data.project_updates import InterruptedProjectUpdate
 from cloudet.data.registration_files import covariance_path, load_registration, perfect_photogrammetry_path, transforms_path
 from cloudet.data.registration_files import previous_dir
+from cloudet.migrate.project_formats import migrate_project
 from cloudet.register.results import adjust_project, recover_registration_on_open, restore_previous
 from tests.support.project_records import read_project_json
 from tests.support.overlap_testbed import OVERLAP_SETTINGS, saved_adjustment_ids, unadjusted_copy, project_with_stickers, project
@@ -369,18 +370,20 @@ def test_switch_keeps_earlier_checks(tmp_path):
     from cloudet.register.loo import load_leave_one_out
     from cloudet.register.results import restore_previous, use_kept
 
+    project = tmp_path
     for name, identity in (("", "earlier"), ("kept", "later")):
-        store_payload(transforms_path(tmp_path, name), TRANSFORMS,
-                      {"adjustment_id": identity, "transforms": {}}, root=tmp_path)
-        np.savez(covariance_path(tmp_path, name), adjustment_id=identity, covariance=np.zeros((0, 0)),
+        store_payload(transforms_path(project, name), TRANSFORMS,
+                      {"adjustment_id": identity, "transforms": {}}, root=project)
+        np.savez(covariance_path(project, name), adjustment_id=identity, covariance=np.zeros((0, 0)),
                  origin=np.zeros(3), scan_ids=np.array([], dtype=str), scan_columns=np.array([], dtype=int))
         suffix = f"_{name}" if name else ""
-        path = tmp_path / "registration" / f"leave_one_out{suffix}.json"
+        path = project / "registration" / f"leave_one_out{suffix}.json"
         store_payload(path, CHECK,
-                      {"version": 1, "adjustment_id": identity}, root=tmp_path)
-    selected = use_kept(tmp_path, "kept")
-    assert load_leave_one_out(tmp_path, selected)["adjustment_id"] == "later"
-    restored = restore_previous(tmp_path)
-    assert load_leave_one_out(tmp_path, restored)["adjustment_id"] == "earlier"
-    assert (tmp_path / "registration" / "leave_one_out.json").is_file()
-    assert (tmp_path / "registration" / "leave_one_out_kept.json").is_file()
+                      {"version": 1, "adjustment_id": identity}, root=project)
+    migrate_project(project)
+    selected = use_kept(project, "kept")
+    assert load_leave_one_out(project, selected)["adjustment_id"] == "later"
+    restored = restore_previous(project)
+    assert load_leave_one_out(project, restored)["adjustment_id"] == "earlier"
+    assert (project / "registration" / "leave_one_out.json").is_file()
+    assert (project / "registration" / "leave_one_out_kept.json").is_file()
