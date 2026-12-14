@@ -1,11 +1,14 @@
 from __future__ import annotations
 
+from threading import Event
+
 import numpy as np
 import pytest
 
 pytest.importorskip("PySide6")
 
 from cloudet.core.plyio import write_ply_xyz
+from cloudet.data import scan_projects
 from cloudet.data.layout import scan_dir
 from cloudet.data.scan_projects import (
     add_scans,
@@ -15,7 +18,7 @@ from cloudet.data.scan_projects import (
     propose_scans,
     scan_display_xyz,
 )
-from cloudet.data.scans import load_scans
+from cloudet.data.scans import Scan, load_scans
 from tests.support.scan_project_testbed import open_scan, sticker_feature, write_scan_project, scan_rows, write_saved_features, open_mark
 
 
@@ -63,6 +66,24 @@ def test_reopen_reuses_display_cache(tmp_path):
     again = scan_display_xyz(root, scan, on_decimate=calls.append, **kw)
     assert calls == [500] and np.array_equal(again, xyz)
     assert (scan_dir(root, "scan_6") / "cache").is_dir()
+
+
+def test_window_close_interrupts_cloud(monkeypatch):
+    retiring = Event()
+
+    def read_cloud(*args, should_stop, **options):
+        retiring.set()
+        assert should_stop()
+        raise InterruptedError("point read stopped")
+
+    monkeypatch.setattr(scan_projects, "scan_display_xyz", read_cloud)
+    clouds = scan_projects.read_display_clouds(
+        ".", [Scan("scan", "scan.ply")], (0.0, 100, "numpy", 100),
+        cache=False, retiring=retiring.is_set,
+    )
+
+    assert clouds.points == {}
+    assert clouds.failures == {}
 
 
 @pytest.mark.rendering

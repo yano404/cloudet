@@ -21,7 +21,7 @@ class WorkSequence(QObject):
     finished = Signal()
     _future_ready = Signal(object)
 
-    def __init__(self, parent, project, input_gate, launch, accepts, activity, status):
+    def __init__(self, parent, project, input_gate, launch, accepts, activity, status, *, closed):
         super().__init__(parent)
         self._project = project
         self._gate = input_gate
@@ -29,6 +29,7 @@ class WorkSequence(QObject):
         self._accepts = accepts
         self._activity = activity
         self._status = status
+        self._closed = closed
         self._work = None
         self._failure = None
         self._sequence = None
@@ -48,6 +49,9 @@ class WorkSequence(QObject):
 
     def start(self, name, steps, *, snapshot, apply):
         """Take input ownership until the operation ends."""
+        if self._closed():
+            steps.close()
+            return
         if self.busy:
             raise RuntimeError("an operation is already running")
         self._sequence = _Sequence(name, steps, snapshot, apply)
@@ -69,8 +73,8 @@ class WorkSequence(QObject):
             if isinstance(computation, Future):
                 self._future = computation
                 computation.add_done_callback(self._future_ready.emit)
-            else:
-                self._launch(lambda _job: computation(), self._computed)
+            elif self._launch(lambda _job: computation(), self._computed) is None and self._sequence is sequence:
+                self._release(cancelled=True)
         except StopIteration:
             self._release()
         except BaseException as caught:

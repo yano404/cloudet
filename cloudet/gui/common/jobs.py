@@ -86,6 +86,7 @@ class JobContext:
 
     cancelled: Callable[[], bool]
     report_progress: Callable[[int, int], None]
+    retiring: Callable[[], bool]
 
 
 class Job(ComputeWorker):
@@ -93,9 +94,9 @@ class Job(ComputeWorker):
 
     progress = Signal(int, int)
 
-    def __init__(self, fn, parent=None):
+    def __init__(self, fn, parent, *, retiring):
         self.cancel = False
-        super().__init__(lambda: fn(JobContext(lambda: self.cancel, self.progress.emit)), parent)
+        super().__init__(lambda: fn(JobContext(lambda: self.cancel, self.progress.emit, retiring)), parent)
 
     def stop(self) -> None:
         self.cancel = True

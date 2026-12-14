@@ -88,7 +88,10 @@ class JobRequests:
 
     def request(self, inputs):
         """Request these inputs, returning the identity of the work that can deliver them."""
-        ticket = _Ticket(inputs, self._generation(), self._attempt)
+        generation = self._generation()
+        if generation is None:
+            return inputs
+        ticket = _Ticket(inputs, generation, self._attempt)
         running = self._order.running
         if running is not None and running == ticket:
             ticket = running
@@ -183,7 +186,7 @@ class JobQueue:
         self.activity = WorkActivity(parent)
         self.sequence = WorkSequence(parent, project, InputGate(parent, on_input_blocked),
                                      partial(self.launch, JobPurpose.OPERATION_STEP, access=JobAccess.PROJECT_RECORDS), self.accepts,
-                                     self.activity, status)
+                                     self.activity, status, closed=self._closed)
         self.sequence.finished.connect(self.flush)
 
     @property
@@ -198,6 +201,9 @@ class JobQueue:
     def _closed(self):
         return self._retired or self._window_closed()
 
+    def _request_generation(self):
+        return None if self._closed() else self._project.project_generation
+
     def latest(self, purpose, calculate, adopt, *, options: RequestOptions = RequestOptions()):
         """Create a request lane with shared replacement, validation and delivery rules."""
         def start(inputs, compute, done):
@@ -209,7 +215,7 @@ class JobQueue:
             return self.launch(purpose, compute, done, access=options.access, report_as=options.report_as,
                                label=title, progress_labels=labels)
 
-        lane = JobRequests(start, lambda: self._project.project_generation, calculate, adopt, options)
+        lane = JobRequests(start, self._request_generation, calculate, adopt, options)
         self._requests.append(lane)
         return lane
 
@@ -276,7 +282,9 @@ class JobQueue:
     def launch(self, purpose: JobPurpose, calculate, done, *, access=JobAccess.INDEPENDENT, report_as=None,
                label=None, progress_labels=None):
         """Start a task and deliver its completion on the window's thread."""
-        worker = Job(calculate, self._parent)
+        if self._closed():
+            return None
+        worker = Job(calculate, self._parent, retiring=self._closed)
         token = self.activity.begin(label, progress_labels=progress_labels) if label is not None else None
         if token is not None:
             worker.progress.connect(partial(self.activity.report, token), Qt.QueuedConnection)

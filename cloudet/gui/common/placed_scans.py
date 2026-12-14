@@ -153,7 +153,7 @@ class PlacedScans:
         scans = tuple(catalog.get(scan) for scan in job.scan_ids if scan not in points and scan not in failures)
         cache = self.can_cache()
         return lambda context: read_display_clouds(job.root, scans, job.configuration, cache=cache,
-                                                   cancelled=context.cancelled)
+                                                   cancelled=context.cancelled, retiring=context.retiring)
 
     def _remember_clouds(self, job, result):
         if job.configuration != self._configuration():

@@ -394,6 +394,26 @@ def test_closed_lane_ignores_a_late_request(work):
 
 
 
+def test_window_close_refuses_launch(work):
+    queue, _, closed = work
+    closed.set()
+
+    assert queue.launch(JobPurpose.DISPLAY_POINTS, lambda _: pytest.fail("started"), lambda _: None) is None
+
+
+def test_window_close_refuses_operation(work):
+    queue, _, closed = work
+
+    def steps():
+        pytest.fail("started")
+        yield
+
+    closed.set()
+    queue.sequence.start("Save", steps(), snapshot=lambda: (), apply=lambda resume: resume())
+
+    assert not queue.sequence.busy
+
+
 def test_project_work_keeps_request_order(work, qtbot):
     """A record read and an edit step run in request order."""
     queue, _, _ = work

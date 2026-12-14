@@ -148,19 +148,20 @@ def placed_display_key(view) -> tuple[float, int, str, int]:
     return (*display_key(view), int(view.overlay_max_points))
 
 
-def read_display_clouds(root, scans, configuration, *, cache, cancelled=None) -> DisplayClouds:
+def read_display_clouds(root, scans, configuration, *, cache, cancelled=None, retiring=None) -> DisplayClouds:
     """Read display points scan by scan, keeping the scans loaded before cancellation."""
     voxel, max_points, backend, limit = configuration
     clouds, failures = {}, {}
+    stop_current = cancelled if cache else retiring
     for scan in scans:
-        if cancelled is not None and cancelled():
+        if (cancelled is not None and cancelled()) or (retiring is not None and retiring()):
             break
         try:
             # Keep the read-only scan that was already in flight on a workspace change.
             points = scan_display_xyz(root, scan, voxel_size=voxel, max_points=max_points, backend=backend,
-                                      cache=cache, should_stop=cancelled if cache else None)
+                                      cache=cache, should_stop=stop_current)
         except (OSError, CalculationRefused, MemoryError) as error:
-            if isinstance(error, InterruptedError) and cancelled is not None and cancelled():
+            if isinstance(error, InterruptedError) and stop_current is not None and stop_current():
                 break
             failures[scan.id] = str(error)
             continue
