@@ -8,6 +8,8 @@ from pathlib import Path
 from cloudet.data.files import content_digest, file_digest_if_readable
 from cloudet.data.input_versions import measurement_provenance
 from cloudet.data.records import record_inputs
+from cloudet.data.scans import scans_path
+from cloudet.measure.acquisition_scans import AcquisitionScans
 from cloudet.measure.measurement_errors import InvalidMeasurement
 
 
@@ -47,6 +49,7 @@ class SurveyReadSet:
     root: Path
     records: Mapping[Path, bytes | None]
     recipe: RecipeLocation | None = None
+    cloud_files: AcquisitionScans | None = None
 
     def provenance(self):
         """Describe the versions in the saved result's provenance header."""
@@ -58,6 +61,9 @@ class SurveyReadSet:
         for version in versions:
             if self.recipe is not None and version["path"] == Path(relpath(self.recipe.target, self.root)).as_posix():
                 version["recipe_selection"] = Path(relpath(self.recipe.selected, self.root)).as_posix()
+            if self.cloud_files is not None and self.root / version["path"] == scans_path(self.root):
+                version["scan_input_version"] = self.cloud_files.version
+                version["placed_scans"] = [source.scan for source in self.cloud_files.sources]
         return versions
 
     def require_current(self):
@@ -71,3 +77,5 @@ class SurveyReadSet:
                 raise InvalidMeasurement(f"{path.name} changed during Measure; its result was not saved")
         if self.recipe is not None:
             self.recipe.require_current()
+        if self.cloud_files is not None:
+            self.cloud_files.verify_cloud_versions("Measure")

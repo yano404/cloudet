@@ -15,10 +15,11 @@ from cloudet.data.markers import load_markers
 from cloudet.data.object_storage import load_objects
 from cloudet.data.photo_matches import load_matches
 from cloudet.data.pose_files import read_project_pose_snapshot
-from cloudet.data.scans import load_scans, resolve_cloud_path
+from cloudet.data.scans import load_scans
 from cloudet.data.settings import load_settings
 from cloudet.core.block_plane_fit import FaceChart, MIN_RELIABLE_BLOCKS, fit_block_plane
 from cloudet.measure.face_covariance import FaceSourceEstimate, SharedFaceErrors, combine_face
+from cloudet.measure.acquisition_scans import AcquisitionScans
 from cloudet.measure.face_inputs import measured_faces
 from cloudet.measure.face_source_points import load_fit_points, points_digest
 from cloudet.measure.adjusted_photogrammetry import resolve_adjusted_photogrammetry
@@ -150,7 +151,7 @@ def _measure_saved_survey(root, suffix, cancelled, progress):
         settings = load_settings(root)
         snapshot = read_project_pose_snapshot(root, suffix, scans=scans)
         reference = identify_adjustment(root, suffix, snapshot.registration, records)
-        clouds = {scan.id: resolve_cloud_path(root, scan) for scan in scans.enabled()}
+        clouds = AcquisitionScans.capture_placed_files(root, scans, snapshot.pose.transforms)
         unavailable = {}
         pairs = measured_faces(root, reference.identity, objects, snapshot=snapshot, on_unavailable=unavailable.__setitem__)
         owners = {face.id: None if obj is None else (obj.id, obj.name, face.direction) for obj, face in pairs}
@@ -159,7 +160,7 @@ def _measure_saved_survey(root, suffix, cancelled, progress):
             adjusted_photos = resolve_adjusted_photogrammetry(root, snapshot)
         photo, shared = survey_photo_inputs(snapshot, adjusted_photos, [face for _, face in pairs],
                                             settings.registration, load_matches(root), load_markers(root))
-        values = _SurveyInputs(root, snapshot.pose, clouds, photo, shared, records)
+        values = _SurveyInputs(root, snapshot.pose, clouds.cloud_paths, photo, shared, records)
         samples = []
         estimate = []
         if progress is not None:
@@ -175,6 +176,6 @@ def _measure_saved_survey(root, suffix, cancelled, progress):
                 progress(index, len(pairs))
     frame = (snapshot.registration.get("reference") or {}).get("kind", "unknown")
     warnings = () if frame == "photogrammetry" else ("laser only — for diagnosis",)
-    return SurveyMeasurement(reference, frame, tuple(estimate), owners, shared, SurveyReadSet(root, records),
+    return SurveyMeasurement(reference, frame, tuple(estimate), owners, shared, SurveyReadSet(root, records, cloud_files=clouds),
                              tuple(samples), warnings,
                              photogrammetry_frame_version(root, suffix, snapshot.registration, records))

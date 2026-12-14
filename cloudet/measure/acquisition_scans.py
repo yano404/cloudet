@@ -24,9 +24,9 @@ class _ScanSource:
     path: Path
     version: FileVersion | None
 
-    def verify_file_version(self):
+    def verify_file_version(self, action):
         if self.selected.resolve() != self.path or _point_file_stamp(self.path) != self.version:
-            raise InvalidMeasurement(f"{self.scan}: scan points changed during Find; its result was not saved.")
+            raise InvalidMeasurement(f"{self.scan}: scan points changed during {action}; its result was not saved.")
 
 
 @dataclass(frozen=True)
@@ -37,11 +37,11 @@ class AcquisitionScans:
     version: str
 
     @classmethod
-    def capture_placed_files(cls, root, scans, transforms):
+    def capture_placed_files(cls, root, scans, placed):
         """Resolve each enabled, placed scan once without reading point data."""
         sources = []
         for scan in scans:
-            if scan.enabled and scan.id in transforms:
+            if scan.enabled and scan.id in placed:
                 selected = resolve_cloud_path(root, scan)
                 path = selected.resolve()
                 sources.append(_ScanSource(scan.id, selected, path, _point_file_stamp(path)))
@@ -64,12 +64,12 @@ class AcquisitionScans:
                 memo = scan_cache_dir(root, source.scan)
                 with capture_reads(isolated=True):
                     prepared = prepare_cloud_identity(source.path, memo_dir=memo, should_stop=cancelled)
-                    source.verify_file_version()
+                    source.verify_file_version("Find")
                     prepared.remember()
                 identities.append((source.scan, prepared.identity))
         return json_digest((self.version, identities))
 
-    def verify_cloud_versions(self):
+    def verify_cloud_versions(self, action="Find"):
         """Refuse to publish numbers read from a different source file."""
         for source in self.sources:
-            source.verify_file_version()
+            source.verify_file_version(action)

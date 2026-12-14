@@ -21,7 +21,8 @@ from cloudet.measure.face_guides import read_face_guides
 from cloudet.measure.face_inputs import measured_faces
 from cloudet.measure.find_faces import find_faces
 from cloudet.measure.measurement_errors import InvalidMeasurement
-from cloudet.measure.survey_workflow import refit_after_switch
+from cloudet.measure.measure_records import load_active_survey
+from cloudet.measure.survey_workflow import refit_after_switch, run_survey
 from cloudet.register.solution_commands import use_in_measure
 from cloudet.surfaces import coarse_face_search
 from cloudet.surfaces.mark_guides import MarkGuideChange
@@ -182,6 +183,20 @@ def test_refuses_results_for_replaced_points(search_project):
         find_faces(search_project, cancelled=lambda: False, progress=replace_points)
 
     assert record.read_bytes() == before
+
+
+def test_saved_values_notice_cloud_change(search_project):
+    root = search_project
+    find(root)
+    result = run_survey(root)
+    before = result.saved.read_bytes()
+    assert load_active_survey(root).is_current
+
+    cloud = root / "first.ply"
+    write_ply_xyz(cloud, read_ply_xyz(cloud) + (7000., 0., 0.))
+
+    assert load_active_survey(root).outdated_inputs == ("scan point files changed",)
+    assert result.saved.read_bytes() == before
 
 
 def test_reacquiring_keeps_manual_points(search_project):

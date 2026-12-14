@@ -89,7 +89,7 @@ def run_survey(project, *, solution=ACTIVE_SOLUTION, recipe_path=None, required_
             if required_face is not None and not any(face.face_id == required_face for face, _ in comparisons):
                 raise InvalidMeasurement(f"no face {required_face!r}")
             assembly = build_survey(measured, recipe)
-            reads = SurveyReadSet(root, records, location)
+            reads = SurveyReadSet(root, records, location, measured.reads.cloud_files)
             if cancelled is not None and cancelled():
                 return None
             saved = save_measure_results(root, measured, comparisons, assembly, reads)
@@ -169,7 +169,8 @@ def save_survey_recipe(project, previous, recipe):
         targets = (destination, previous_record_path(destination), result)
         with publish_operations(root, history, operations, targets) as provenance:
             store_payload(destination, RECIPE, recipe, root=root, inputs=(provenance,), backup_previous=True)
-            reads = SurveyReadSet(root, {**records, location.target: read_bytes(location.target)}, location)
+            reads = SurveyReadSet(root, {**records, location.target: read_bytes(location.target)},
+                                  location, measured.reads.cloud_files)
             save_measure_results(root, measured, comparisons, assembly, reads)
     return destination
 

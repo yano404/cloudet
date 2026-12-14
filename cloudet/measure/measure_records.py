@@ -12,6 +12,8 @@ from cloudet.data.input_versions import measurement_version_changes
 from cloudet.data.pose_files import lone_scan, read_project_pose_snapshot
 from cloudet.data.records import read_record, write_record
 from cloudet.data.registration_files import load_registration
+from cloudet.data.scans import load_scans
+from cloudet.measure.acquisition_scans import AcquisitionScans
 from cloudet.core.block_plane_fit import FaceChart, MIN_NORMAL_PROJECTION
 from cloudet.measure.face_selection_frame import FaceSelectionFrame
 from cloudet.measure.measurement_errors import InvalidMeasurement
@@ -169,6 +171,8 @@ def _changed_inputs(project, inputs):
         return ("input versions were not recorded",)
     root = Path(project).resolve()
     changed = {Path(path).name for path in measurement_version_changes(root, inputs)}
+    if cloud_change := _changed_survey_clouds(root, inputs):
+        changed.add(cloud_change)
     for version in inputs:
         if "recipe_selection" in version:
             selected = root / version["recipe_selection"]
@@ -179,6 +183,22 @@ def _changed_inputs(project, inputs):
             if not unchanged:
                 changed.add(selected.name)
     return tuple(sorted(changed))
+
+
+def _changed_survey_clouds(root, inputs):
+    saved = next((entry for entry in inputs if "scan_input_version" in entry), None)
+    if saved is None:
+        acquired = any(Path(entry["path"]).name == "face_acquisition.json" and entry.get("present", True)
+                       for entry in inputs)
+        return "source cloud versions were not recorded" if acquired else None
+    identities = saved.get("placed_scans")
+    if not isinstance(identities, list) or any(not isinstance(identity, str) for identity in identities):
+        return "source cloud versions were not recorded"
+    scans = load_scans(root)
+    if scans is None:
+        return "scan point files changed"
+    current = AcquisitionScans.capture_placed_files(root, scans, set(identities))
+    return "scan point files changed" if current.version != saved["scan_input_version"] else None
 
 
 def _read_measure_record(project, solution):
