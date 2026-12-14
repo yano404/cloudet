@@ -7,6 +7,7 @@ import pytest
 from cloudet.data.files import content_digest
 from cloudet.data.formats import RECIPE, store_payload
 from cloudet.data.input_versions import measurement_version_changes
+from cloudet.data.records import conversion_backup_path, previous_record_path
 from cloudet.measure.measurement_errors import InvalidMeasurement
 from cloudet.measure.recipe_checks import check_recipe
 from cloudet.measure.recipe_files import load_recipe
@@ -38,3 +39,23 @@ def test_saved_measurement_keeps_input(project_root, former_recipe):
     store_payload(path, RECIPE, updated)
 
     assert measurement_version_changes(project_root, provenance) == {path.name: "changed"}
+
+
+def test_keeps_both_restoration_copies(project_root, former_recipe):
+    path = project_root / "recipe.json"
+    store_payload(path, RECIPE, former_recipe)
+    earlier = path.read_bytes()
+    former_recipe["construct"][0]["distance_mm"] = 5.0
+    store_payload(path, RECIPE, former_recipe, backup_previous=True)
+    original = path.read_bytes()
+    before_conversion = conversion_backup_path(path, original)
+    ordinary_backup = previous_record_path(path)
+
+    migrate_project(project_root, dry_run=True)
+    assert ordinary_backup.read_bytes() == earlier
+    assert not before_conversion.exists()
+    migrate_project(project_root)
+
+    assert before_conversion.read_bytes() == original
+    assert ordinary_backup.read_bytes() == earlier
+    assert migrate_project(project_root) == []

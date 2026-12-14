@@ -174,9 +174,16 @@ def format_backup_path(path: Path, version: int) -> Path:
     return path.with_suffix(f".v{version}.bak.json")
 
 
+def conversion_backup_path(path: Path, contents: bytes, version=None) -> Path:
+    """Keep a conversion source independently of previous editor saves."""
+    if version is not None:
+        return format_backup_path(path, version)
+    return path.with_suffix(f".source-{content_digest(contents)}.bak.json")
+
+
 def record_backup_paths(path: Path) -> tuple[Path, ...]:
     """List the previous record and the originals kept by format conversion."""
-    filename = re.compile(re.escape(path.stem) + r"\.v(\d+)\.bak\.json")
-    archives = [candidate for candidate in glob_files(path.parent, path.stem + ".v*.bak.json")
+    filename = re.compile(re.escape(path.stem) + r"\.(?:v\d+|source-[0-9a-f]{64})\.bak\.json")
+    archives = [candidate for candidate in glob_files(path.parent, path.stem + ".*.bak.json")
                 if filename.fullmatch(candidate.name)]
     return previous_record_path(path), *sorted(archives)

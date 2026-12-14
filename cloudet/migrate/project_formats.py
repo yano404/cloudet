@@ -12,6 +12,7 @@ from cloudet.data.mark_planes.reader import read_plane_record
 from cloudet.data.object_storage import object_region_attachments
 from cloudet.data.osfiles import glob_files, list_dir
 from cloudet.data.project_updates import require_committed_update
+from cloudet.data.records import conversion_backup_path
 from cloudet.data.registration_files import pending_previous
 from cloudet.data.schema import recipe_needs_conversion
 from cloudet.data.settings import settings_from_document
@@ -126,11 +127,11 @@ class _ProjectMigration:
             source, previous_version = decode_conversion_record(kind, contents, path)
             payload = validate_payload(path, kind, source["body"], units=source["units"], version=source["version"])
             changed = _upgraded_payload(path, kind, payload)
+            pending = None
             if previous_version is not None or changed is not None:
+                pending = conversion_backup_path(path, contents, previous_version)
                 self.convert_payload(path, kind, source, previous_version, changed)
-            archives = convert_input_backups(
-                path, kind, contents, previous_version, converted=changed is not None, dry_run=self.dry_run,
-            )
+            archives = convert_input_backups(path, kind, contents, pending, dry_run=self.dry_run)
             self.changed.extend(str(archive) for archive in archives)
         except (OSError, ValueError, KeyError, TypeError) as error:
             self.errors.append(f"{path}: {type(error).__name__}: {error}")

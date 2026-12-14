@@ -8,7 +8,7 @@ from cloudet.data.formats import MARKERS, MARK_PLANE, TRANSFORMS, encode_payload
 from cloudet.data.mark_planes.paths import PLANE_CONVERSION_ORIGIN
 from cloudet.data.record_backups import backup_attachments
 from cloudet.data.records import (
-    UnsupportedRecord, conversion_origin, format_backup_path, original_record_digest, previous_record_path, record_document, record_json,
+    UnsupportedRecord, conversion_backup_path, conversion_origin, original_record_digest, record_document, record_json,
     record_timestamp, validate_envelope,
 )
 from cloudet.data.registration_files import TRANSFORMS_CONVERSION_ORIGIN
@@ -44,24 +44,24 @@ def load_conversion_payload(path, kind):
 def publish_conversion(path, kind, document, version, *, attachments=(), backup=None):
     """Keep the original bytes and any referenced files before replacing a record."""
     validate_envelope(kind, document)
+    original = read_bytes(path)
     if backup is None:
-        backup = previous_record_path(path) if version is None else format_backup_path(path, version)
-    if version is not None and backup.exists() and read_bytes(backup) != read_bytes(path):
+        backup = conversion_backup_path(path, original, version)
+    if backup.is_symlink() or (backup.exists() and read_bytes(backup) != original):
         raise ValueError(f"{path.name}: migration backup already holds different data")
     if attachments:
         backup_attachments(path, backup, lambda: attachments)
-    if version is None or not backup.exists():
+    if not backup.exists():
         copy_atomic(path, backup)
     if kind is TRANSFORMS and not document["body"].get("adjustment_id"):
-        previous = read_bytes(backup)
-        origin = conversion_origin(TRANSFORMS_CONVERSION_ORIGIN, path, document["body"], previous)
+        origin = conversion_origin(TRANSFORMS_CONVERSION_ORIGIN, path, document["body"], original)
         if version is None:
-            digest = original_record_digest(path, kind, previous, TRANSFORMS_CONVERSION_ORIGIN)
+            digest = original_record_digest(path, kind, original, TRANSFORMS_CONVERSION_ORIGIN)
             if digest is not None:
                 origin["digest"] = digest
         document = _with_origin(document, origin)
     if kind is MARK_PLANE:
-        origin = conversion_origin(PLANE_CONVERSION_ORIGIN, path, document["body"], read_bytes(backup))
+        origin = conversion_origin(PLANE_CONVERSION_ORIGIN, path, document["body"], original)
         document = _with_origin(document, origin)
     return write_json_atomic(path, document, sync=True)
 
