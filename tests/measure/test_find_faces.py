@@ -118,32 +118,36 @@ def test_switch_measures_the_remaining_faces(sparse_face_project):
     assert result.face("sparse").plane is None
 
 
-def test_reacquiring_keeps_manual_points(tmp_path):
+@pytest.fixture
+def search_project(tmp_path):
     photogrammetry_search_project(tmp_path)
-    objects = load_objects(tmp_path)
+    return tmp_path
+
+
+def test_reacquiring_keeps_manual_points(search_project):
+    objects = load_objects(search_project)
     manual = Source("pick", "first", region=np.arange(3))
     objects.face("top").sources.append(manual)
-    save_objects(tmp_path, objects)
-    index = objects_path(tmp_path)
+    save_objects(search_project, objects)
+    index = objects_path(search_project)
     before = index.read_bytes()
 
-    find(tmp_path)
+    find(search_project)
 
     assert index.read_bytes() == before
-    _, face = measured_faces(tmp_path, "placed", load_objects(tmp_path))[0]
+    _, face = measured_faces(search_project, "placed", load_objects(search_project))[0]
     assert np.isin(manual.region, face.picks("first")[0].region).all()
 
 
 @pytest.mark.parametrize("during_blocks", [False, True])
-def test_cancel_keeps_previous_acquisition(tmp_path, monkeypatch, during_blocks):
+def test_cancel_keeps_previous_acquisition(search_project, monkeypatch, during_blocks):
     """Cancellation keeps the previous acquisition."""
-    photogrammetry_search_project(tmp_path)
-    find(tmp_path)
-    path = face_acquisition_path(tmp_path, "placed")
+    find(search_project)
+    path = face_acquisition_path(search_project, "placed")
     before = path.read_bytes()
     stopped = not during_blocks
     if during_blocks:
-        (block_cache.blocks_dir(tmp_path, "first") / block_cache.HEADER).unlink()
+        (block_cache.blocks_dir(search_project, "first") / block_cache.HEADER).unlink()
 
         def interrupt_build(*args, **kwargs):
             nonlocal stopped
@@ -152,7 +156,7 @@ def test_cancel_keeps_previous_acquisition(tmp_path, monkeypatch, during_blocks)
 
         monkeypatch.setattr(block_cache, "build_blocks", interrupt_build)
 
-    assert find(tmp_path, cancelled=lambda: stopped) is None
+    assert find(search_project, cancelled=lambda: stopped) is None
     assert stopped
     assert path.read_bytes() == before
 
