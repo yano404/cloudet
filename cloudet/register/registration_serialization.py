@@ -19,22 +19,76 @@ from cloudet.data.registration_files import (
     perfect_photogrammetry_path,
     transforms_path,
 )
+from cloudet.data.rules import RuleValues
 from cloudet.register.adjustment_inputs import PHOTO_REFERENCE, observation_kinds
 from cloudet.data.records import preserve_legacy_record
 from cloudet.data.formats import TRANSFORMS, store_payload
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
+    from cloudet.register.adjustment_diagnostics import EdgeResidual, ObservationResidual, OutlierTest, PhotoResidual, PhotoResult
     from cloudet.register.results import RegistrationResult
 
 
-def _vec(v, nd: int = 6) -> list[float]:
-    return [round(float(x), nd) for x in np.asarray(v).ravel()]
+def _rounded_vector(values, digits: int = 6) -> list[float]:
+    return [round(float(value), digits) for value in np.asarray(values).ravel()]
 
 
-def saved_test(t) -> dict | None:
-    """A leave-one-out test (:class:`cloudet.register.adjust.OutlierTest`) as saved."""
-    return None if t is None else t.to_doc()
+def saved_test(test: OutlierTest | None, rules: RuleValues | None = None) -> dict | None:
+    """Write a test and preserve its full probability when project rules are supplied."""
+    if test is None:
+        return None
+    probability = float(f"{test.p:.4g}") if rules is None else float(test.p)
+    return {"chi2": round(float(test.chi2), 4), "dof": int(test.dof), "p": probability,
+            "level": (rules or RuleValues()).test_level(test.p)}
+
+
+def _edge_record(edge: EdgeResidual) -> dict:
+    return {"chi2": round(float(edge.chi2), 4), "dof": int(edge.dof), "test": saved_test(edge.test)}
+
+
+def _photo_residual_record(point: PhotoResidual) -> dict:
+    return {
+        "name": point.name, "marker": point.marker, "residual_mm": _rounded_vector(point.residual_mm, 5),
+        "residual_normal_mm": None if point.normal is None else round(point.residual_normal_mm, 5),
+        "residual_tangent_mm": None if point.normal is None else round(point.residual_tangent_mm, 5),
+        "normalized": round(point.normalized, 3),
+        "sigma_mm": round(float(np.sqrt(np.trace(point.covariance) / 3)), 6), "test": saved_test(point.test),
+    }
+
+
+def _photogrammetry_record(photo: PhotoResult) -> dict:
+    if not photo.covariance.size:
+        return {"unused": list(photo.unused), "points": []}
+    similarity = photo.similarity
+    return {
+        "similarity": {
+            "rotation": [_rounded_vector(row, 12) for row in similarity.rotation],
+            "translation": _rounded_vector(similarity.translation, 6), "scale": round(float(similarity.scale), 12),
+        },
+        "centroid": _rounded_vector(photo.centroid, 6),
+        "std": {"rotation_urad": round(photo.rotation_std_rad * 1e6, 3),
+                "translation_mm": round(photo.translation_std_mm, 6),
+                "scale_ppm": None if photo.scale_std is None else round(photo.scale_std * 1e6, 3)},
+        "unused": list(photo.unused),
+        "points": [_photo_residual_record(point) for point in photo.residuals],
+    }
+
+
+def _observation_record(observation: ObservationResidual) -> dict:
+    record = {
+        "scan": observation.scan, "marker": observation.marker, "kind": observation.kind,
+        "residual_mm": _rounded_vector(observation.residual_mm, 5),
+        "sigma_mm": float(observation.sigma_mm), "normalized": round(observation.normalized, 3),
+        "test": saved_test(observation.test),
+    }
+    if observation.sigma_normal_mm is not None:
+        record.update(normal=_rounded_vector(observation.normal, 6),
+                      sigma_normal_mm=float(observation.sigma_normal_mm),
+                      sigma_tangent_mm=float(observation.sigma_tangent_mm),
+                      residual_normal_mm=round(float(observation.residual_normal_mm), 5),
+                      residual_tangent_mm=round(float(observation.residual_tangent_mm), 5))
+    return record
 
 
 def registration_doc(res: RegistrationResult) -> dict:
@@ -47,7 +101,7 @@ def registration_doc(res: RegistrationResult) -> dict:
         "units": "mm",
         "created": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "params": asdict(res.params),
-        "origin": _vec(a.origin),
+        "origin": _rounded_vector(a.origin),
         "converged": bool(a.converged),
         "pose_converged": a.converged if a.pose_converged is None else a.pose_converged,
         "vce_status": a.vce_status,
@@ -59,16 +113,16 @@ def registration_doc(res: RegistrationResult) -> dict:
         "excluded_edges": exclusions_doc(res.edge_exclusions),
         "reference": ({"kind": PHOTO_REFERENCE} if res.params.reference == PHOTO_REFERENCE else
                       {"kind": "scan", "scan": next((s for s, d in a.scans.items() if d.fixed), None)}),
-        "transforms": {sid: [_vec(row, 9) for row in T] for sid, T in a.transforms.items()},
+        "transforms": {sid: [_rounded_vector(row, 9) for row in T] for sid, T in a.transforms.items()},
         "scans": {
             sid: {
                 "fixed": bool(d.fixed),
                 "hops": int(d.hops),
-                "center": _vec(d.center, 3),
-                "displacement_mm": _vec(d.displacement, 4),
+                "center": _rounded_vector(d.center, 3),
+                "displacement_mm": _rounded_vector(d.displacement, 4),
                 "rotation_urad": round(float(d.rotation_rad) * 1e6, 2),
                 "translation_std_max_mm": round(float(d.translation_std_max_mm), 5),
-                "translation_weak_direction": _vec(d.translation_weak_direction, 3),
+                "translation_weak_direction": _rounded_vector(d.translation_weak_direction, 3),
                 "rotation_std_max_urad": round(float(d.rotation_std_max_rad) * 1e6, 3),
             }
             for sid, d in a.scans.items()
@@ -84,15 +138,15 @@ def registration_doc(res: RegistrationResult) -> dict:
                 "target": p[1],
                 "used": ok,
                 **({"reason": why} if why else {}),
-                **(used[p].to_doc() if p in used else {}),
+                **(_edge_record(used[p]) if p in used else {}),
             }
             for p, (ok, why) in res.edge_status.items()
         ],
-        "observations": [o.to_doc() for o in a.observations],
-        "markers": {m: _vec(x, 5) for m, x in a.markers.items()},  # the estimated positions (common frame)
+        "observations": [_observation_record(observation) for observation in a.observations],
+        "markers": {marker: _rounded_vector(position, 5) for marker, position in a.markers.items()},
     }
     if a.photogrammetry is not None:
-        doc["photogrammetry"] = a.photogrammetry.to_doc()
+        doc["photogrammetry"] = _photogrammetry_record(a.photogrammetry)
     if res.params.cone_position_shifts:
         doc["cone_shifts"] = a.cone_shifts
     if a.device_positions:

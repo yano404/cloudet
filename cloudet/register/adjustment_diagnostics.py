@@ -29,20 +29,6 @@ class OutlierTest:
         """Classify the test with the default project rules."""
         return RuleValues().test_level(self.p)
 
-    def to_doc(self, rules: RuleValues | None = None) -> dict:
-        """Serialize the test with the rules used to judge it."""
-        probability = float(f"{self.p:.4g}") if rules is None else float(self.p)
-        return {"chi2": round(float(self.chi2), 4), "dof": int(self.dof), "p": probability,
-                "level": (rules or RuleValues()).test_level(self.p)}
-
-
-def _vec(v, nd: int = 6) -> list[float]:
-    return [round(float(x), nd) for x in np.asarray(v).ravel()]
-
-
-def _test_doc(t) -> dict | None:
-    return None if t is None else t.to_doc()
-
 
 @dataclass(frozen=True)
 class PhotoResidual:
@@ -71,14 +57,6 @@ class PhotoResidual:
     def normalized(self) -> float:
         return float(np.sqrt(self.residual_mm @ np.linalg.solve(self.covariance, self.residual_mm)))
 
-    def to_doc(self) -> dict:
-        """As saved in transforms.json's photogrammetry points."""
-        return {"name": self.name, "marker": self.marker, "residual_mm": _vec(self.residual_mm, 5),
-                "residual_normal_mm": None if self.normal is None else round(self.residual_normal_mm, 5),
-                "residual_tangent_mm": None if self.normal is None else round(self.residual_tangent_mm, 5),
-                "normalized": round(self.normalized, 3),
-                "sigma_mm": round(float(np.sqrt(np.trace(self.covariance) / 3)), 6), "test": _test_doc(self.test)}
-
 
 @dataclass
 class PhotoResult:
@@ -104,22 +82,6 @@ class PhotoResult:
     def scale_std(self) -> float | None:
         """Relative (= of ln scale); None with the scale held."""
         return None if self.covariance.shape[0] < 7 else float(np.sqrt(max(self.covariance[6, 6], 0.0)))
-
-    def to_doc(self) -> dict:
-        """As saved in transforms.json (``{"unused", "points": []}`` when no point was used)."""
-        if not self.covariance.size:
-            return {"unused": list(self.unused), "points": []}
-        S = self.similarity
-        return {
-            "similarity": {"rotation": [_vec(row, 12) for row in S.rotation], "translation": _vec(S.translation, 6),
-                           "scale": round(float(S.scale), 12)},
-            "centroid": _vec(self.centroid, 6),
-            "std": {"rotation_urad": round(self.rotation_std_rad * 1e6, 3),
-                    "translation_mm": round(self.translation_std_mm, 6),
-                    "scale_ppm": None if self.scale_std is None else round(self.scale_std * 1e6, 3)},
-            "unused": list(self.unused),
-            "points": [r.to_doc() for r in self.residuals],
-        }
 
 
 @dataclass(frozen=True)
@@ -163,10 +125,6 @@ class EdgeResidual:
     dof: int
     test: OutlierTest | None = None  # Baarda's test of the edge's 6 numbers (None: nothing else checks it)
 
-    def to_doc(self) -> dict:
-        """Its part of the edge's entry in transforms.json."""
-        return {"chi2": round(float(self.chi2), 4), "dof": int(self.dof), "test": _test_doc(self.test)}
-
 
 @dataclass(frozen=True)
 class ObservationResidual:
@@ -200,17 +158,6 @@ class ObservationResidual:
             return float(np.hypot(self.residual_normal_mm / self.sigma_normal_mm,
                                   self.residual_tangent_mm / self.sigma_tangent_mm))
         return float(np.linalg.norm(self.residual_mm) / self.sigma_mm)
-
-    def to_doc(self) -> dict:
-        """As saved in transforms.json's observations."""
-        d = {"scan": self.scan, "marker": self.marker, "kind": self.kind, "residual_mm": _vec(self.residual_mm, 5),
-             "sigma_mm": float(self.sigma_mm), "normalized": round(self.normalized, 3), "test": _test_doc(self.test)}
-        if self.sigma_normal_mm is not None:
-            d.update(normal=_vec(self.normal, 6), sigma_normal_mm=float(self.sigma_normal_mm),
-                     sigma_tangent_mm=float(self.sigma_tangent_mm),
-                     residual_normal_mm=round(float(self.residual_normal_mm), 5),
-                     residual_tangent_mm=round(float(self.residual_tangent_mm), 5))
-        return d
 
 
 @dataclass

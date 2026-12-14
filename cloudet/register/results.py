@@ -55,7 +55,6 @@ __all__ = [
 from cloudet.register.registration_serialization import (
     registration_doc,
     save_registration,
-    saved_test,
 )
 
 

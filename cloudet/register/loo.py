@@ -17,6 +17,7 @@ from cloudet.register.adjustment_types import AdjustmentCancelled
 from cloudet.data.checks import check_for_adjustment, leave_one_out_path
 from cloudet.data.registration_files import load_registration, registration_dir, registration_provenance
 from cloudet.register.adjustment_inputs import inputs_in_use
+from cloudet.register.registration_serialization import saved_test
 from cloudet.register.check_refits import (
     CheckRefits, RefitState, fixed_weight_tests, refit_observations, testable_observations,
 )
@@ -142,7 +143,7 @@ def _test_observations(inputs, used, document, options, rules, previous, *, prog
     for omission, outcome in zip(selected, results):
         row = {"refit_state": outcome.state.value, "exact": outcome.test is not None}
         if outcome.test is not None:
-            row.update(outcome.test.to_doc(rules))
+            row.update(saved_test(outcome.test, rules))
         checks[omission] = row
     output = {"version": CHECK.version, "adjustment_id": document.get("adjustment_id"),
               "adjustment_created": document.get("created"),
@@ -170,7 +171,7 @@ def _check_plan(adjustment, omissions, mode, rules, previous):
         if _recorded_refit(saved):
             retained[omission] = _reclassify(saved, rules)
         elif test is not None and test.p >= cutoff:
-            retained[omission] = {**test.to_doc(rules), "exact": False}
+            retained[omission] = {**saved_test(test, rules), "exact": False}
         else:
             selected.append(omission)
     return tuple(selected), retained
