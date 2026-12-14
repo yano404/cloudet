@@ -117,30 +117,36 @@ def evaluate_faces(
         perfect, why = load_perfect_photogrammetry_pose(root, reg, pose)  # saved with the adjustment
         if why:
             notes.append(f"photogrammetry share not given: {why}")
-    obs = {p.plane_key: PlaneObservation(p.scan, p.normal, p.center, n_points=p.n_points, face_sigma_mm=delta,
-                                     sigma_point_mm=p.sigma_point_mm) for p in planes}
+    observations = {
+        (plane.scan, plane.plane_id): PlaneObservation(
+            plane.scan, plane.normal, plane.center, n_points=plane.n_points,
+            face_sigma_mm=delta, sigma_point_mm=plane.sigma_point_mm,
+        ) for plane in planes
+    }
     pairs = []
     for pa, pb in combinations(planes, 2):
         if pa.scan not in pose.transforms or pb.scan not in pose.transforms:
             notes.append(f"{pa.label}–{pb.label}: a scan without a registration")
             continue
         Ta = pose.transforms[pa.scan]
+        key_a, key_b = (pa.scan, pa.plane_id), (pb.scan, pb.plane_id)
+        first, second = observations[key_a], observations[key_b]
         pts = [("centre", pa.center)] + ([(f"corner {k + 1}", c) for k, c in enumerate(pa.corners)] if corners else [])
         best = None
         for where, x in pts:
             xw = transform_point(Ta, x)
-            g = plane_pair_gap(obs[pa.plane_key], obs[pb.plane_key], pose, point_a=xw)
+            g = plane_pair_gap(first, second, pose, point_a=xw)
             if best is None or g.var_mm2 > best[1].var_mm2:
                 best = (where, g, xw)
         where, g, xw = best
         photo_um = None
         if perfect is not None:
-            gp = plane_pair_gap(obs[pa.plane_key], obs[pb.plane_key], perfect, point_a=xw)
+            gp = plane_pair_gap(first, second, perfect, point_a=xw)
             photo_um = float(np.sqrt(max(g.var_pose_mm2 - gp.var_pose_mm2, 0.0))) * 1e3
         na = rotate_vector(Ta, pa.normal)
         cos = abs(float(na @ g.normal_b))
         pairs.append(FacePair(
-            a=pa.label, b=pb.label, a_key=pa.plane_key, b_key=pb.plane_key, same_scan=pa.scan == pb.scan, gap_mm=g.gap_mm,
+            a=pa.label, b=pb.label, a_key=key_a, b_key=key_b, same_scan=pa.scan == pb.scan, gap_mm=g.gap_mm,
             angle_deg=float(np.degrees(np.arccos(min(1.0, cos)))), sigma_um=g.sigma_mm * 1e3,
             pose_um=g.sigma_pose_mm * 1e3, fit_um=g.sigma_fit_mm * 1e3, photo_um=photo_um, worst_point=where,
         ))
