@@ -1,6 +1,9 @@
 """CuPy GPU backend parity and resolution tests."""
 
 from dataclasses import replace
+import subprocess
+import sys
+from textwrap import dedent
 
 import numpy as np
 import pytest
@@ -43,6 +46,26 @@ def _synthetic_plane(n_pts: int = 80_000, seed: int = 0):
 def test_resolve_compute_backend_numpy():
     assert resolve_compute_backend("numpy") == "numpy"
     assert resolve_compute_backend("numpy", n_points=1_000_000) == "numpy"
+
+
+def test_missing_native_library_keeps_cpu():
+    code = dedent("""
+        import builtins
+
+        import_module = builtins.__import__
+
+        def import_without_cuda(name, *args, **kwargs):
+            if name == "cupy":
+                raise OSError("CUDA library could not be loaded")
+            return import_module(name, *args, **kwargs)
+
+        builtins.__import__ = import_without_cuda
+        from cloudet.core.array_backend import GPU_MIN_POINTS, get_context
+
+        assert get_context("numpy").to_device([1.0, 2.0]).tolist() == [1.0, 2.0]
+        assert get_context("auto", n_points=GPU_MIN_POINTS).name == "numpy"
+    """)
+    subprocess.run([sys.executable, "-B", "-c", code], check=True)
 
 
 def test_auto_skips_gpu_for_small_clouds():

@@ -9,7 +9,7 @@ import numpy as np
 
 try:
     import cupy
-except ImportError as error:
+except (ImportError, OSError) as error:
     cupy = None
     _cupy_import_error = error
 else:
@@ -47,7 +47,11 @@ def _probe_cupy() -> bool:
     """True only if CuPy can compile and run a tiny reduction kernel."""
     global _cupy_probe_reason
     if cupy is None:
-        _cupy_probe_reason = "cupy is not installed (pip install cupy-cuda12x[ctk])"
+        _cupy_probe_reason = (
+            "CuPy could not load its native libraries"
+            if isinstance(_cupy_import_error, OSError)
+            else "cupy is not installed (pip install cupy-cuda12x[ctk])"
+        )
         return False
     if not cupy.cuda.is_available():
         _cupy_probe_reason = "CUDA device not available to CuPy"
