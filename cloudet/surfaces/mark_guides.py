@@ -1,6 +1,6 @@
 """Read and assign the placed outlines of saved Mark planes."""
 
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from threading import Lock
 
 import numpy as np
@@ -11,8 +11,7 @@ from cloudet.core.plyio import read_ply_xyz_rows
 from cloudet.core.se3 import transform_rows
 from cloudet.data.files import capture_reads, content_digest, project_writer
 from cloudet.data.object_storage import load_objects, save_objects
-from cloudet.data.operations.catalogue_operations import CatalogueAction
-from cloudet.data.records import edit_timestamp
+from cloudet.data.operations.catalogue_marks import record_mark_removal, remove_mark_link
 from cloudet.surfaces.face_links import FaceLinks
 from cloudet.data.mark_planes.catalogue import SavedMarkPlane, register_planes
 from cloudet.data.mark_planes.reader import PlaneFileVersion
@@ -134,25 +133,22 @@ class MarkGuideChange:
         with project_writer(root), capture_reads() as reads:
             objects = load_objects(root, expected_version=expected_version)
             _require_current_guide(root, self.guide, reads)
-            if self.assign:
-                FaceLinks.read(root).attach(objects, self.guide.key, self.face, [] if notices is None else notices)
-            else:
-                _remove_guide(objects, self.face, self.guide.key)
+            workspace = authored if isinstance(authored, str) else None
             action = None
-            if authored:
-                workspace = authored if isinstance(authored, str) else None
-                action = CatalogueAction("assign_mark_plane" if self.assign else "remove_mark_plane", workspace=workspace)
+            if self.assign:
+                link = FaceLinks.read(root).confirmed_link(
+                    objects, self.guide.key, self.face, [] if notices is None else notices)
+                if link is None:
+                    return objects
+                link.attach_mark_link(objects, self.face, edit_by=None if authored else "hand")
+                if authored:
+                    action = link.record_mark_assignment(self.face, workspace=workspace)
+            else:
+                remove_mark_link(objects, self.face, self.guide.key, record_edit=not authored)
+                if authored:
+                    action = record_mark_removal(self.face, self.guide.key, workspace=workspace)
             save_objects(root, objects, action=action)
             return objects
-
-
-def _remove_guide(objects, face_id, key):
-    face = objects.face(face_id)
-    face.sources = [source for source in face.sources if source.mark_key != key]
-    excluded = tuple(dict.fromkeys((*face.decisions.excluded_marks, key)))
-    face.decisions = replace(face.decisions, excluded_marks=excluded, approved=None)
-    objects.edits.append({"at": edit_timestamp(), "op": "remove Mark plane", "target": list(key),
-                          "before": face_id, "after": None})
 
 
 def _require_current_guide(root, guide, reads):

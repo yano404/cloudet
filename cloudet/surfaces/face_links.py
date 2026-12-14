@@ -1,14 +1,14 @@
 """Assign planes and photo points using the stickers they share."""
 
 from collections import defaultdict
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 
 from cloudet.core.calculation_errors import CalculationRefused
 from cloudet.data.markers import load_markers
 from cloudet.data.object_faces import Source
+from cloudet.data.operations.catalogue_marks import MarkLink
 from cloudet.data.photo_matches import current_matches, load_matches
 from cloudet.data.photogrammetry import load_photogrammetry
-from cloudet.data.records import edit_timestamp
 from cloudet.data.settings import load_settings
 from cloudet.data.mark_assignment import assign_mark_planes, mark_links
 from cloudet.surfaces.mark_surfaces import read_mark_surfaces
@@ -50,20 +50,27 @@ class FaceLinks:
 
     def attach(self, objects, key, face_id, notices):
         """Link the indicated plane and add its unclaimed paired photo points."""
+        link = self.confirmed_link(objects, key, face_id, notices)
+        if link is not None:
+            link.attach_mark_link(objects, face_id, edit_by="hand")
+
+    def confirmed_link(self, objects, key, face_id, notices):
+        """Resolve the source and paired photos eligible to join the chosen face."""
         mark = next((mark for mark in self.marks if mark.key == key), None)
         if mark is None:
             raise CalculationRefused("The Mark plane is no longer available. Choose it again.")
-        self._attach(objects, mark, face_id, automatic=False, notices=notices)
+        return self._link(objects, mark, face_id, automatic=False, notices=notices)
 
     def attach_for_photos(self, objects, names, face_id, notices, *, at=None):
         """Add the planes that can be attributed to photos on a newly made face."""
         names = set(names)
         for mark in self.marks:
             if names.intersection(mark.photo):
-                self._attach(objects, mark, face_id, automatic=True, notices=notices, at=at)
+                link = self._link(objects, mark, face_id, automatic=True, notices=notices)
+                if link is not None:
+                    link.attach_mark_link(objects, face_id, edit_by="paired sticker", at=at)
 
-    def _attach(self, objects, mark, face_id, *, automatic, notices, at=None):
-        face = objects.face(face_id)
+    def _link(self, objects, mark, face_id, *, automatic, notices):
         explicit = assign_mark_planes(objects, self.marks).given
         old = explicit.get(mark.key)
         if old is not None and old != face_id:
@@ -82,20 +89,17 @@ class FaceLinks:
             for name, owners in conflicts.items():
                 notices.append(_sticker_conflict(objects, name, owners))
             return
-        if old is None:
-            face.sources.append(Source("mark", mark.scan, mark.plane_id, plane=mark.plane,
-                                       fingerprint=mark.fingerprint, excluded_stickers=tuple(sorted(conflicts))))
-            objects.edits.append({"at": at or edit_timestamp(), "op": "assign Mark plane", "target": list(mark.key),
-                                  "before": None, "after": face_id, "by": "paired sticker" if automatic else "hand"})
-        face.decisions = replace(face.decisions, approved=None, excluded_marks=tuple(
-            key for key in face.decisions.excluded_marks if key != mark.key))
+        source = Source("mark", mark.scan, mark.plane_id, plane=mark.plane,
+                        fingerprint=mark.fingerprint, excluded_stickers=tuple(sorted(conflicts)))
+        photos = []
         for name in mark.markers:
             if name in conflicts:
                 notices.append(_sticker_conflict(objects, name, conflicts[name]))
                 continue
             photo = self.pairs.get(name)
             if photo in self.photos and objects.face_of_photo(photo) is None:
-                objects.move_photo(photo, face_id, at=at, allow_unassigned=True, from_mark=mark.key)
+                photos.append(photo)
+        return MarkLink(source, tuple(dict.fromkeys(photos)))
 
 
 def _title(objects, face_id):

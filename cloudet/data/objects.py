@@ -327,7 +327,19 @@ class Objects:
 
     def move_photo(self, name: str, fid: str, *, at: str | None = None, allow_unassigned: bool = False,
                    from_mark: tuple[str, int] | None = None) -> None:
-        """Photogrammetry point ``name`` (a sticker's) from its face to face ``fid``."""
+        """Move a photogrammetry point and retain its edit in the catalogue."""
+        previous = self.face_of_photo(name)
+        if previous is not None and previous.id == fid:
+            return
+        self.place_photo(name, fid, allow_unassigned=allow_unassigned)
+        if from_mark is None:
+            self.edits.append(edit_entry("move photogrammetry point", name, previous.id if previous else None, fid, at))
+        else:
+            entry = edit_entry("assign photogrammetry from Mark plane", name, None, fid, at)
+            self.edits.append({**entry, "mark": list(from_mark)})
+
+    def place_photo(self, name: str, fid: str, *, allow_unassigned: bool = False) -> None:
+        """Move a photogrammetry point and invalidate splits based on the old membership."""
         src, dst = self.face_of_photo(name), self.face(fid)
         if src is None and not allow_unassigned:
             raise KeyError(f"no face has the photogrammetry point {name!r}")
@@ -339,11 +351,6 @@ class Objects:
                 src.excluded_photo = tuple(n for n in src.excluded_photo if n != name)
                 dst.excluded_photo = (*dst.excluded_photo, name)
         dst.photo = tuple(sorted((*dst.photo, name), key=lambda x: (len(x), x)))
-        if from_mark is None:
-            self.edits.append(edit_entry("move photogrammetry point", name, src.id if src else None, dst.id, at))
-        else:
-            entry = edit_entry("assign photogrammetry from Mark plane", name, None, dst.id, at)
-            self.edits.append({**entry, "mark": list(from_mark)})
         for pr in self.proposals:  # a split proposed for the points as they were no longer shares these out
             if pr.get("face") in (src.id if src else None, dst.id) and pr.get("status") == "proposed":
                 pr["status"] = "stale (a point moved)"

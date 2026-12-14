@@ -5,6 +5,7 @@ from functools import partial
 from pathlib import PurePosixPath
 
 from cloudet.data.operations.catalogue_changes import apply_catalogue_changes, catalogue_changes
+from cloudet.data.operations.catalogue_marks import MARK_COMMANDS, apply_mark_command
 from cloudet.data.files import json_digest
 from cloudet.data.object_face_records import face_source_records, split_face_records, stored_object_faces
 from cloudet.data.object_faces import Face
@@ -53,7 +54,8 @@ def has_catalogue_command(name):
 
 def is_catalogue_command(operation):
     """Recognize an action that is applied by the catalogue model."""
-    return (operation.kind in _COMMANDS or operation.kind in _CREATIONS) and "faces" not in operation.values
+    kind = operation.kind
+    return "faces" not in operation.values and (kind in _COMMANDS or kind in _CREATIONS or kind in MARK_COMMANDS)
 
 
 def record_catalogue_command(objects, name, identity, value, *, workspace=None, at=None):
@@ -119,8 +121,13 @@ def _apply_catalogue_command(objects, operation):
     if operation.kind in _CREATIONS:
         _create_catalogue_entity(objects, operation)
         return
-    expected, fields, apply = _COMMANDS[operation.kind]
     entity, _, identity = next(iter(operation.targets), "").partition(":")
+    if operation.kind in MARK_COMMANDS:
+        if entity != "face" or not identity:
+            raise ValueError("The edit needs its original face identity.")
+        apply_mark_command(objects, operation, identity)
+        return
+    expected, fields, apply = _COMMANDS[operation.kind]
     if entity != expected or not identity:
         raise ValueError("The edit needs its original object or face identity.")
     apply(objects, identity, *(operation.values[field] for field in fields), record_edit=False)

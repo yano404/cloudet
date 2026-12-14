@@ -15,6 +15,8 @@ from cloudet.data.object_faces import Face, Obj, Source
 from cloudet.data.objects import Objects
 from cloudet.data.object_storage import load_objects, save_objects
 from cloudet.data.mark_assignment import MarkPlane
+from cloudet.data.operations.catalogue_operations import replay_catalogue_command
+from cloudet.data.operations.catalogue_records import object_catalogue_payload, objects_from_payload
 from cloudet.surfaces.face_links import FaceLinks
 
 
@@ -58,6 +60,16 @@ def test_link_records_sticker_conflicts(tmp_path, assignments):
 
     source, = load_objects(tmp_path).face("target").sources
     assert source.excluded_stickers == ("S2", "S3")
+
+
+def test_replay_keeps_linked_photos(assignments):
+    objects, links = assignments
+    link = links.confirmed_link(objects, ("first", 0), "target", [])
+
+    command = link.record_mark_assignment("target")
+    document = replay_catalogue_command(object_catalogue_payload(objects), command, None)
+
+    assert objects_from_payload(document, None).face("target").photo == ("Add",)
 
 
 def test_pair_keeps_its_existing_plane(assignments):
