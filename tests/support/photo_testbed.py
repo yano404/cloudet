@@ -102,3 +102,16 @@ def mark_window(qtbot, make_photo_window):
     window.set_workspace("mark")
     qtbot.waitUntil(window.mark_page.isVisible)
     return window
+
+
+@pytest.fixture
+def open_inputs(make_photo_window, monkeypatch):
+    from cloudet.register import overlaps as edges_mod
+
+    monkeypatch.setattr(edges_mod, "load_edges", lambda root, scans=None: sample_edges({("scan_1", "scan_2"): (20, 9000)}))
+    return make_photo_window
+
+
+@pytest.fixture
+def window(open_inputs):
+    return open_inputs()

@@ -2,12 +2,16 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 import numpy as np
+import pytest
+from cloudet.cli import main
 from cloudet.register.adjust import PairEdge
 from tests.support.photo_network_testbed import TRUE_PHOTO, TRUE_POSES, photo_network
-from cloudet.data.settings import RegistrationParams
+from cloudet.data.settings import RegistrationParams, load_settings, save_settings
 from cloudet.data.markers import save_markers
-from cloudet.data.photogrammetry import PhotoPoint, PhotoSet, save_photogrammetry
+from cloudet.data.photogrammetry import PhotoPoint, PhotoSet, load_photogrammetry, save_photogrammetry
 from cloudet.register.photo_matching import match_project
 from cloudet.register.results import adjust_project
 from cloudet.data.scans import save_scans
@@ -46,3 +50,20 @@ def saved_reference_project(root, photo_covariance=None):
     adjust_project(root, HELD)  # the stickers' frame, for matching
     match_project(root, HELD)
     return root
+
+
+@pytest.fixture
+def adjusted_with_a_moved_photo_point(tmp_path, capsys):
+    root = saved_reference_project(tmp_path)
+    points = load_photogrammetry(root)
+    bad = points.points[3]
+    points = replace(points, points=[replace(point, xyz=tuple(np.asarray(point.xyz) + [1.5, 0, -1.0]))
+                                     if point is bad else point for point in points.points])
+    save_photogrammetry(root, points)
+    settings = load_settings(root)
+    settings.registration = HELD
+    save_settings(root, settings)
+    match_project(root, replace(HELD, photogrammetry_match_mm=5.0))
+    capsys.readouterr()
+    assert main(["register", str(root), "--adjust-only", "--no-edges", "--reference", "photogrammetry"]) == 0
+    return root, bad.name, capsys.readouterr().out

@@ -1,4 +1,4 @@
-"""A Mark project with two planes sharing the same projected footprint."""
+"""Sample planar scenes and Mark workspace fixtures."""
 
 from dataclasses import replace
 
@@ -96,3 +96,38 @@ def put_sticker(mark, cloud, *, name="TEST_STICKER", x=0.0, status="ok", measure
     if measured:
         circle["dot"] = {"face_xyz": center, "normal": normal, "height_mm": 0.2, "n_dot": 12}
     return mark.window().project_state.mark.add_plane(front_indices(cloud), fit={"circles": [circle]})
+
+
+CENTRES = ((-45., 0., 12.), (45., 0., 12.08))
+
+
+def write_mark_scene(root, centres=CENTRES):
+    """Create separated, sampled flat patches that can be merged."""
+    axis = np.linspace(-24.0, 24.0, 41)
+    u, v = (values.ravel() for values in np.meshgrid(axis, axis))
+    generator = np.random.default_rng(11)
+    patches = []
+    for centre in centres:
+        normal = generator.normal(0., 0.003, len(u))
+        patches.append(np.column_stack((u, v, normal)) + centre)
+    cloud = np.vstack(patches)
+    write_ply_xyz(root / "sample.ply", cloud)
+    save_scans(root, ScanSet([Scan("sample", "sample.ply", fixed=True)]))
+    defaults = CloudetSettings()
+    save_settings(root, replace(defaults, registration=RegistrationParams(use_edges=False, use_photogrammetry=False)))
+    return len(u)
+
+
+def add_mark_regions(mark, count, name=None, *, centres=CENTRES, first=0):
+    """Set patch fits, optionally with a sticker on each."""
+    model = mark.window().project_state.mark
+    for plane, centre in enumerate(centres, start=first):
+        points = np.arange(plane * count, (plane + 1) * count)
+        geometry = {"normal": [0., 0., 1.], "d": -centre[2], "threshold_mm": 0.03, "mad_sigma_mm": 0.003,
+                    "n_points": count, "status": "ok", "inlier_local": np.arange(count)}
+        circles = [] if name is None else [
+            {"circle_index": 0, "name": name, "center": centre, "normal": [0., 0., 1.], "diameter_mm": 20.32,
+             "status": "ok", "reasons": ["circular_feature"],
+             "dot": {"face_xyz": centre, "normal": [0., 0., 1.], "height_mm": 0.3, "n_dot": 60}},
+        ]
+        model.add_plane(points, fit={"plane": geometry, "circles": circles})

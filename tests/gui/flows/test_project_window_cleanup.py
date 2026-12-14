@@ -1,6 +1,7 @@
 """Release a retiring project's resources at the same boundary on every exit."""
 
 import pytest
+from PySide6.QtCore import QCoreApplication, QEvent
 from PySide6.QtWidgets import QApplication, QDockWidget, QMessageBox
 
 from cloudet.data.scans import ScanSet, save_scans
@@ -124,7 +125,7 @@ def test_close_drops_deferred_mark_warning(windows, tmp_path, monkeypatch):
 
     retiring.mark_page._warn_unreadable(1, "A group cannot be read.")
     assert retiring.close()
-    QApplication.processEvents()
+    QCoreApplication.sendPostedEvents(None, QEvent.MetaCall)
 
     assert warnings == []
 
@@ -140,7 +141,7 @@ def test_return_delivers_deferred_warning(windows, tmp_path, qtbot, monkeypatch)
 
     window.mark_page._warn_unreadable(1, "A group cannot be read.")
     window.set_workspace("register")
-    QApplication.processEvents()
+    QCoreApplication.sendPostedEvents(None, QEvent.MetaCall)
     assert not warnings
 
     window.set_workspace("mark")
