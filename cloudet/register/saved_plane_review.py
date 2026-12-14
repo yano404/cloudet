@@ -48,6 +48,8 @@ class FacePair:
     fit_um: float
     photo_um: float | None
     worst_point: str
+    a_key: tuple[str, int]
+    b_key: tuple[str, int]
 
     @property
     def dominant(self) -> str:
@@ -76,9 +78,11 @@ class FaceReport:
         return {
             "phase": self.phase, "limit_um": self.limit_um, "face_sigma_mm": self.face_sigma_mm,
             "photogrammetry": self.photogrammetry, "notes": self.notes,
-            "faces": [{"label": p.label, "scan": p.scan, "n_points": p.n_points, "sigma_point_mm": p.sigma_point_mm,
+            "faces": [{"label": p.label, "scan": p.scan, "plane_id": p.plane_id,
+                       "n_points": p.n_points, "sigma_point_mm": p.sigma_point_mm,
                        "center": p.center.tolist(), "normal": p.normal.tolist()} for p in self.planes],
-            "pairs": [{"a": p.a, "b": p.b, "same_scan": p.same_scan, "gap_mm": p.gap_mm, "angle_deg": p.angle_deg,
+            "pairs": [{"a": p.a, "b": p.b, "a_key": list(p.a_key), "b_key": list(p.b_key),
+                       "same_scan": p.same_scan, "gap_mm": p.gap_mm, "angle_deg": p.angle_deg,
                        "sigma_um": p.sigma_um, "pose_um": p.pose_um, "fit_um": p.fit_um, "photo_um": p.photo_um,
                        "worst_point": p.worst_point, "dominant": p.dominant} for p in self.pairs],
         }
@@ -113,7 +117,7 @@ def evaluate_faces(
         perfect, why = load_perfect_photogrammetry_pose(root, reg, pose)  # saved with the adjustment
         if why:
             notes.append(f"photogrammetry share not given: {why}")
-    obs = {p.label: PlaneObservation(p.scan, p.normal, p.center, n_points=p.n_points, face_sigma_mm=delta,
+    obs = {p.plane_key: PlaneObservation(p.scan, p.normal, p.center, n_points=p.n_points, face_sigma_mm=delta,
                                      sigma_point_mm=p.sigma_point_mm) for p in planes}
     pairs = []
     for pa, pb in combinations(planes, 2):
@@ -125,18 +129,18 @@ def evaluate_faces(
         best = None
         for where, x in pts:
             xw = transform_point(Ta, x)
-            g = plane_pair_gap(obs[pa.label], obs[pb.label], pose, point_a=xw)
+            g = plane_pair_gap(obs[pa.plane_key], obs[pb.plane_key], pose, point_a=xw)
             if best is None or g.var_mm2 > best[1].var_mm2:
                 best = (where, g, xw)
         where, g, xw = best
         photo_um = None
         if perfect is not None:
-            gp = plane_pair_gap(obs[pa.label], obs[pb.label], perfect, point_a=xw)
+            gp = plane_pair_gap(obs[pa.plane_key], obs[pb.plane_key], perfect, point_a=xw)
             photo_um = float(np.sqrt(max(g.var_pose_mm2 - gp.var_pose_mm2, 0.0))) * 1e3
         na = rotate_vector(Ta, pa.normal)
         cos = abs(float(na @ g.normal_b))
         pairs.append(FacePair(
-            a=pa.label, b=pb.label, same_scan=pa.scan == pb.scan, gap_mm=g.gap_mm,
+            a=pa.label, b=pb.label, a_key=pa.plane_key, b_key=pb.plane_key, same_scan=pa.scan == pb.scan, gap_mm=g.gap_mm,
             angle_deg=float(np.degrees(np.arccos(min(1.0, cos)))), sigma_um=g.sigma_mm * 1e3,
             pose_um=g.sigma_pose_mm * 1e3, fit_um=g.sigma_fit_mm * 1e3, photo_um=photo_um, worst_point=where,
         ))

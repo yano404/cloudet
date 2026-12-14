@@ -28,6 +28,11 @@ class FacePlane:
     sigma_point_mm: float
 
     @property
+    def plane_key(self):
+        """Identify the saved Mark plane independently of its name."""
+        return self.scan, self.plane_id
+
+    @property
     def label(self) -> str:
         return f"{self.scan}/{self.plane}"
 

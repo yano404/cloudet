@@ -82,6 +82,18 @@ def test_one_scan_keeps_only_surface_error(tmp_path):
     assert pair.photo_um is None
 
 
+def test_equal_names_keep_separate_errors(tmp_path):
+    root = _project(tmp_path)
+    rng = np.random.default_rng(12)
+    for identity, noise in enumerate((0.05, 0.40)):
+        points, fit = _face(rng, (0., 0., 60. * identity), (1, 0, 0), (0, 1, 0), n=4, noise=noise)
+        save_plane(scan_dir(root, "a"), identity, "Panel", points, np.arange(4), None, None, fit_summary={"plane": fit})
+    report = evaluate_faces(root, params=PARAMS)
+    pair = next(pair for pair in report.pairs if pair.a_key == ("a", 0) and pair.b_key == ("a", 1))
+    expected = np.sqrt(2 * PARAMS.face_sigma_mm ** 2 + (0.05 ** 2 + 0.40 ** 2) / 4) * 1000
+    assert pair.fit_um == pytest.approx(expected)
+
+
 def test_cross_scan_uses_worst_corner(tmp_path):
     """A pair across scans has a scan connection term evaluated at the worst corner."""
     root = _project(tmp_path)
