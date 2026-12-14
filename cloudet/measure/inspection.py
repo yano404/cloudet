@@ -134,11 +134,14 @@ class InspectionResult:
         """Remove one approved face and regroup the existing scan findings."""
         return self.with_face_review(identity, InspectionResult(approved=frozenset((identity,))), minimum_faces)
 
-    def with_face_review(self, identity, review, minimum_faces):
+    def with_face_review(self, identity, review, minimum_faces, *, face_order=()):
         """Replace only one face's findings, then regroup the combined list."""
         raw = self.issues if self.individual is None else self.individual
         checked = review.issues if review.individual is None else review.individual
         combined = (*(issue for issue in raw if identity not in issue.faces), *checked)
+        if face_order:
+            order = {face: index for index, face in enumerate(face_order)}
+            combined = tuple(sorted(combined, key=lambda issue: order.get(issue.faces[0], len(order))))
         approved = (self.approved - {identity}) | review.approved
         return InspectionResult(group_scan_issues(combined, minimum_faces), approved, combined)
 

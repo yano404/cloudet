@@ -117,9 +117,7 @@ class InspectionView:
 
     def _adopt(self, request, worker):
         if worker.error is not None:
-            message = f"Could not inspect the faces: {worker.error}"
-            self.window.status(message, workspace="measure")
-            self.show_result(InspectionResult(), failure=message)
+            self._show_read_failure(worker.error)
         else:
             self.shown_inputs = request.selection[1:]
             result = worker.result
@@ -129,6 +127,12 @@ class InspectionView:
             if new is not None:
                 self.page.choose_stage(MeasureStage.INSPECT)
                 self.panel.select_issue(new.key, notify=True)
+
+    def _show_read_failure(self, error):
+        message = f"Could not inspect the faces: {error}"
+        self.shown_inputs = None
+        self.window.status(message, workspace="measure")
+        self.show_result(InspectionResult(), failure=message)
 
     def show_result(self, result, *, failure=""):
         """Adopt the current inspection and keep its selection visible."""
@@ -316,9 +320,14 @@ class InspectionView:
         record, rules = self.record, view.settings.rules
         if not self.ready or self.shown_inputs != (record, rules, previous_version):
             return False
-        review = yield partial(inspect_faces, view.root, record, rules, only=identity, cancelled=lambda: self.window.closed)
+        try:
+            review = yield partial(inspect_faces, view.root, record, rules, only=identity, cancelled=lambda: self.window.closed)
+        except (OSError, ValueError, KeyError) as error:
+            self._show_read_failure(error)
+            return True
         if self.record is not record or self.page.objects.saved_version != saved_version:
             return False
         self.shown_inputs = record, rules, saved_version
-        self.show_result(self.result.with_face_review(identity, review, rules.inspect_scan_faces))
+        order = tuple(face.id for _, face in self.page.objects.faces())
+        self.show_result(self.result.with_face_review(identity, review, rules.inspect_scan_faces, face_order=order))
         return True

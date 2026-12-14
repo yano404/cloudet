@@ -66,6 +66,8 @@ class CatalogueEdits:
                 if fitted is not None:
                     fitted(record)
         elif reload_fit is not None:
-            yield from reload_fit(result)
+            notice = yield from reload_fit(result)
+            if notice:
+                message += f" {notice}"
         if workspace != "register" or result.refit:
             self.window.status(message, workspace=workspace)

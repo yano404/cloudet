@@ -224,14 +224,20 @@ def test_approval_keeps_other_findings(findings, qtbot, monkeypatch):
     assert load_objects(root).face("left").decisions.approved is not None
 
 
-def test_undo_rechecks_only_approved_face(findings, qtbot, monkeypatch):
-    page, _root = findings
-    window = page.window
+@pytest.fixture
+def approved_left(findings, qtbot):
+    page, root = findings
     initial = page.inspection.issues
     panel = page.inspection.panel
     panel.issues.setCurrentRow(1)
     _choose(_issue_menu(panel), "Looks right")
     qtbot.waitUntil(lambda: page.inspection.ready and "left" in page.inspection.approved)
+    return page, root, initial
+
+
+def test_undo_rechecks_only_approved_face(approved_left, qtbot, monkeypatch):
+    page, _, initial = approved_left
+    window = page.window
     reads = []
 
     def read_subset(*_, only=None, **_options):
@@ -245,6 +251,22 @@ def test_undo_rechecks_only_approved_face(findings, qtbot, monkeypatch):
     assert reads == ["left"]
     assert set(issue.key for issue in page.inspection.issues) == set(issue.key for issue in initial)
     assert window.status_message(workspace="measure") == "Undid Looks right on Housing › Left."
+
+
+def test_undo_read_error_offers_retry(approved_left, qtbot, monkeypatch):
+    page, root, _ = approved_left
+    window = page.window
+
+    def unreadable(*_, **_options):
+        raise OSError("The required sample is unavailable.")
+
+    monkeypatch.setattr(inspection_view, "inspect_faces", unreadable)
+    window.edit_history.action.trigger()
+    qtbot.waitUntil(lambda: not window.job_queue.sequence.busy)
+
+    assert load_objects(root).face("left").decisions.approved is None
+    assert page.inspection.panel.retry.isVisible()
+    assert not page.inspection.panel.build.isVisible()
 
 
 def test_undo_follows_cross_workspace_order(findings, qtbot):

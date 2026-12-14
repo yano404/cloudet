@@ -278,7 +278,7 @@ class MeasurePage(QWidget):
                 restored.face, restored.approval_version, restored.objects.saved_version,
             )
             if updated:
-                return
+                return self.inspection.notice
         self.faces.reload()
 
     def _show_objects(self, objects):
