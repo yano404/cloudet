@@ -6,12 +6,12 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 
 import numpy as np
-from PySide6.QtCore import QEvent, Qt
-from PySide6.QtWidgets import QLabel, QToolTip, QVBoxLayout, QWidget
+from PySide6.QtCore import QEvent
+from PySide6.QtWidgets import QLabel, QVBoxLayout, QWidget
 
 from .render_surface import mount_render_view
 from .scene import Scene
-from .selection import MarkSelection, click_key, nearest_mark
+from .selection import SceneSelection
 from .viewport_prompt import ViewportPrompt
 
 __all__ = ["View3D"]
@@ -46,7 +46,7 @@ class PointerRay:
 
 
 class View3D(QWidget):
-    """Own the native canvas, pick gestures, and actor updates."""
+    """Own the native canvas, its camera and actor updates."""
 
     def __init__(self, parent=None, *, axes_options=None, axes_size=None, receive_mark=None):
         super().__init__(parent)
@@ -81,8 +81,7 @@ class View3D(QWidget):
         self._set_axes()
         plotter.installEventFilter(self)
         self.scene = Scene(plotter)
-        self.selection = MarkSelection(plotter, self._selection_target, self._click,
-                                       self._select_region, self._escape, projection=self._projection)
+        self.selection = SceneSelection(plotter, lambda: self._displayed, lambda: self._receive_mark)
 
     def mount_controls(self, widget, *, visible):
         """Put a presentation's controls above the canvas."""
@@ -106,7 +105,7 @@ class View3D(QWidget):
     def cancel_selection(self):
         """Forget a pointer gesture begun on the previous scene."""
         if self.selection is not None:
-            self.selection.cancel()
+            self.selection.cancel_gesture()
 
     def configure_view(self, axes_options, axes_size, receive_mark):
         """Set the presentation's orientation marker and click recipient."""
@@ -273,59 +272,7 @@ class View3D(QWidget):
         if watched is self.plotter:
             if event.type() == QEvent.Resize:
                 self._size_axes(event.size())
-            elif event.type() == QEvent.ToolTip and self._show_mark_tooltip(event):
+            elif (event.type() == QEvent.ToolTip and self.selection is not None
+                  and self.selection.show_tooltip(event)):
                 return True
         return super().eventFilter(watched, event)
-
-    def _show_mark_tooltip(self, event):
-        focus = self._selection_target()
-        if focus is None:
-            return False
-        tips = {target.key: target.tooltip for target in focus.targets if target.tooltip}
-        if not tips:
-            return False
-        key = self._mark_at(event.pos(), focus.targets)
-        if key in tips:
-            QToolTip.showText(event.globalPos(), tips[key], self.plotter)
-            return True
-        return False
-
-    def _selection_target(self):
-        shown = self._displayed
-        return shown if shown is not None and any((shown.on_pick, shown.on_context, shown.on_region, shown.on_escape)) else None
-
-    def _click(self, position, focus, pressed_key, button, modifiers):
-        scene = self._selection_target()
-        if scene is None or self._receive_mark is None:
-            return
-        projection, size = self._projection()
-        key = click_key(focus, scene, pressed_key, projection, size, (position.x(), position.y()))
-        if key is None:
-            return
-        open_actions = any(target.key == key and target.open_actions for target in scene.targets)
-        if (button == Qt.RightButton or open_actions) and scene.on_context is not None:
-            global_point = self.plotter.mapToGlobal(position.toPoint())
-            self._receive_mark(lambda: scene.on_context(key, global_point))
-        elif scene.on_pick is not None:
-            self._receive_mark(lambda: scene.on_pick(key, modifiers))
-
-    def _mark_at(self, position, targets):
-        projection, size = self._projection()
-        return nearest_mark(targets, projection, size, (position.x(), position.y()))
-
-    def _select_region(self, targets, focus, modifiers):
-        if self._selection_target() is not focus or self._receive_mark is None:
-            return
-        self._receive_mark(lambda: focus.on_region(targets, modifiers))
-
-    def _escape(self, focus):
-        if self._selection_target() is focus and self._receive_mark is not None:
-            self._receive_mark(focus.on_escape)
-
-    def _projection(self):
-        renderer = self.plotter.renderer
-        camera_matrix = renderer.GetActiveCamera().GetCompositeProjectionTransformMatrix(
-            renderer.GetTiledAspectRatio(), -1, 1)
-        projection = np.array([[camera_matrix.GetElement(row, column) for column in range(4)] for row in range(4)])
-        size = (self.plotter.width(), self.plotter.height())
-        return projection, size

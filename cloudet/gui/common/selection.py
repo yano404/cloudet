@@ -6,7 +6,7 @@ from dataclasses import dataclass
 
 import numpy as np
 from PySide6.QtCore import QEvent, QObject, QPointF, QRect, Qt, Signal
-from PySide6.QtWidgets import QRubberBand
+from PySide6.QtWidgets import QRubberBand, QToolTip
 
 from .scene_content import PickTarget
 
@@ -136,6 +136,83 @@ class MarkSelection(QObject):
                 self._emit_click(press, event)
             return True
         return False
+
+
+class SceneSelection(QObject):
+    """Deliver pointer gestures to the marks in the scene currently displayed."""
+
+    def __init__(self, plotter, displayed_scene, receiver):
+        super().__init__(plotter)
+        self._plotter = plotter
+        self._displayed_scene = displayed_scene
+        self._receiver = receiver
+        self._gesture = MarkSelection(
+            plotter, self._selection_target, self._click, self._select_region, self._escape,
+            projection=self._projection,
+        )
+
+    def cancel_gesture(self):
+        """Forget a pointer gesture begun before the scene changed."""
+        self._gesture.cancel()
+
+    def show_tooltip(self, event):
+        """Explain the visible mark under the pointer, when it has help."""
+        focus = self._selection_target()
+        if focus is None:
+            return False
+        tips = {target.key: target.tooltip for target in focus.targets if target.tooltip}
+        if not tips:
+            return False
+        key = self._mark_at(event.pos(), focus.targets)
+        if key in tips:
+            QToolTip.showText(event.globalPos(), tips[key], self._plotter)
+            return True
+        return False
+
+    def _selection_target(self):
+        shown = self._displayed_scene()
+        if shown is not None and any((shown.on_pick, shown.on_context, shown.on_region, shown.on_escape)):
+            return shown
+        return None
+
+    def _click(self, position, focus, pressed_key, button, modifiers):
+        deliver = self._receiver()
+        scene = self._selection_target()
+        if scene is None or deliver is None:
+            return
+        projection, size = self._projection()
+        key = click_key(focus, scene, pressed_key, projection, size, (position.x(), position.y()))
+        if key is None:
+            return
+        open_actions = any(target.key == key and target.open_actions for target in scene.targets)
+        if (button == Qt.RightButton or open_actions) and scene.on_context is not None:
+            global_point = self._plotter.mapToGlobal(position.toPoint())
+            deliver(lambda: scene.on_context(key, global_point))
+        elif scene.on_pick is not None:
+            deliver(lambda: scene.on_pick(key, modifiers))
+
+    def _mark_at(self, position, targets):
+        projection, size = self._projection()
+        return nearest_mark(targets, projection, size, (position.x(), position.y()))
+
+    def _select_region(self, targets, focus, modifiers):
+        deliver = self._receiver()
+        if self._selection_target() is not focus or deliver is None:
+            return
+        deliver(lambda: focus.on_region(targets, modifiers))
+
+    def _escape(self, focus):
+        deliver = self._receiver()
+        if self._selection_target() is focus and deliver is not None:
+            deliver(focus.on_escape)
+
+    def _projection(self):
+        renderer = self._plotter.renderer
+        camera_matrix = renderer.GetActiveCamera().GetCompositeProjectionTransformMatrix(
+            renderer.GetTiledAspectRatio(), -1, 1)
+        projection = np.array([[camera_matrix.GetElement(row, column) for column in range(4)] for row in range(4)])
+        size = (self._plotter.width(), self._plotter.height())
+        return projection, size
 
 
 def _projected_marks(positions, projection, size):
