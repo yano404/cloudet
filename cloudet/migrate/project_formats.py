@@ -1,5 +1,6 @@
 """Upgrade recorded formats explicitly, preserving each original file."""
 
+from contextlib import ExitStack
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -51,14 +52,22 @@ def migrate_project(
 ) -> list[str]:
     """Convert known project records, returning the files changed or planned."""
     root = Path(project_dir).resolve()
-    explicit = {RECIPE.name: recipe_path, GEOMETRY.name: geometry_path}
-    for path in explicit.values():
-        if path is not None and not Path(path).is_file():
-            raise FileNotFoundError(f"Migration input is missing or is not a file: {path}")
+    selected = {kind.name: Path(path) for kind, path in ((RECIPE, recipe_path), (GEOMETRY, geometry_path))
+                if path is not None}
+    explicit = {kind: path.resolve() for kind, path in selected.items()}
+    for kind, path in explicit.items():
+        if not path.is_file():
+            raise FileNotFoundError(f"Migration input is missing or is not a file: {selected[kind]}")
     migration = _ProjectMigration(root, dry_run)
     access = project_reader if dry_run else project_writer
-    with access(root):
-        require_committed_update(root)
+    folders = {root, *(path.parent for path in explicit.values() if not path.is_relative_to(root))}
+    with ExitStack() as locks:
+        for folder in sorted(folders):
+            locks.enter_context(access(folder))
+            require_committed_update(folder)
+        for kind, path in selected.items():
+            if path.resolve() != explicit[kind]:
+                raise ValueError(f"{path.name}: the selected file changed before conversion; choose it again.")
         if operation_history:
             require_mark_planes(root)
         if pending_previous(root):
@@ -143,9 +152,7 @@ class _ProjectMigration:
         if updated is None:
             return
         if not self.dry_run:
-            writer_root = self.root if path.is_relative_to(self.root) else path.parent
-            with project_writer(writer_root):
-                publish_export_conversion(path, export, document, updated, original)
+            publish_export_conversion(path, export, document, updated, original)
         self.changed.append(str(path))
 
     def convert_payload(self, path, kind, source, previous_version, changed):
@@ -157,9 +164,7 @@ class _ProjectMigration:
             validate_survey_record(body, path.stem)
         attachments = _record_attachments(path, kind, converted)
         if not self.dry_run:
-            writer_root = self.root if path.is_relative_to(self.root) else path.parent
-            with project_writer(writer_root):
-                publish_conversion(path, kind, {**source, "body": body}, previous_version, attachments=attachments)
+            publish_conversion(path, kind, {**source, "body": body}, previous_version, attachments=attachments)
         self.changed.append(str(path))
 
 

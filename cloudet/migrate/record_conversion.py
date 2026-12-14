@@ -69,6 +69,8 @@ def publish_conversion(path, kind, document, version, *, attachments=(), backup=
 
 def publish_export_conversion(path, kind, document, updated, original):
     """Keep the export header and its original bytes while converting the payload."""
+    if read_bytes(path) != original:
+        raise ValueError(f"{path.name}: the export changed during conversion; run it again.")
     origin = conversion_origin(EXPORT_CONVERSION_SOURCE, path, updated, original)
     return publish_conversion(path, export_record_format(kind), _with_origin({**document, "body": updated}, origin), None)
 

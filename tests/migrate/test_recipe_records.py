@@ -1,11 +1,12 @@
 """Check that recipe conversion keeps the version used by saved measurements."""
 
+from contextlib import contextmanager
 import json
 
 import pytest
 
 from cloudet.data.exports import write_export
-from cloudet.data.files import content_digest
+from cloudet.data.files import content_digest, project_writer
 from cloudet.data.survey.paths import FACE_RECIPE_EXPORT
 from cloudet.data.formats import RECIPE, store_payload
 from cloudet.data.input_versions import measurement_version_changes
@@ -13,6 +14,7 @@ from cloudet.data.records import conversion_backup_path, previous_record_path
 from cloudet.measure.measurement_errors import InvalidMeasurement
 from cloudet.measure.recipe_checks import check_recipe
 from cloudet.measure.recipe_files import load_recipe
+from cloudet.migrate import project_formats
 from cloudet.migrate.project_formats import migrate_project
 
 
@@ -83,3 +85,48 @@ def test_upgrades_portable_face_operands(project_root, former_recipe):
     assert load_recipe(path)["construct"][0]["plane"] == "base"
     assert not measurement_version_changes(project_root, provenance)
     assert migrate_project(project_root, recipe_path=path) == []
+
+
+def test_reads_after_taking_external_lock(project_root, former_recipe, monkeypatch):
+    other = project_root.parent / "external"
+    other.mkdir()
+    path = other / "design.json"
+    write_export(path, FACE_RECIPE_EXPORT, former_recipe, project=project_root)
+    writers = []
+
+    @contextmanager
+    def writer(folder):
+        writers.append(folder)
+        if folder == other:
+            former_recipe["construct"][0]["distance_mm"] = 40.0
+            write_export(path, FACE_RECIPE_EXPORT, former_recipe, project=project_root)
+        with project_writer(folder):
+            yield
+
+    monkeypatch.setattr(project_formats, "project_writer", writer)
+
+    migrate_project(project_root, recipe_path=path)
+
+    assert load_recipe(path)["construct"][0]["distance_mm"] == 40.0
+    assert writers == sorted((other, project_root))
+
+
+@pytest.mark.parametrize("from_left", [True, False], ids=["left-to-right", "right-to-left"])
+def test_cross_folder_lock_order(project_root, former_recipe, monkeypatch, from_left):
+    other = project_root.parent / "sibling"
+    other.mkdir()
+    start, end = (project_root, other) if from_left else (other, project_root)
+    path = end / "design.json"
+    write_export(path, FACE_RECIPE_EXPORT, former_recipe, project=start)
+    order = []
+
+    @contextmanager
+    def writer(folder):
+        order.append(folder)
+        with project_writer(folder):
+            yield
+
+    monkeypatch.setattr(project_formats, "project_writer", writer)
+    migrate_project(start, recipe_path=path)
+
+    assert order == sorted((project_root, other))
