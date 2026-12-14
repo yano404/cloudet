@@ -9,6 +9,8 @@ from PySide6.QtCore import QEvent, QObject, QSettings, Qt
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtWidgets import QApplication, QDockWidget, QFrame, QMainWindow, QScrollArea, QTabBar, QToolTip
 
+from .notices import Notice
+
 LAYOUT_VERSION = 3  # Version of the saved Qt state, independent of the set of pane names.
 ORG, APP = "cloudet", "cloudet-new-window"
 
@@ -23,7 +25,7 @@ class Pane:
     width: int | None = None
     height: int | float | None = None
     scroll: bool = True
-    stale_help: str = "From the previous selection."
+    help: str = ""
 
 
 @dataclass(frozen=True)
@@ -98,6 +100,7 @@ class DockSet:
         self.panes = {pane.name: pane for layout in layouts for pane in layout.panes}
         self.workspace_of = {pane.name: layout.workspace for layout in layouts for pane in layout.panes}
         self.docks: dict[str, QDockWidget] = {}
+        self.diagnostic_notices = {}
         self._events = _DockEvents(self)
         window.setDockOptions(QMainWindow.AllowTabbedDocks | QMainWindow.AllowNestedDocks | QMainWindow.AnimatedDocks)
 
@@ -112,6 +115,7 @@ class DockSet:
         """Place content in its declared dock, optionally building it with the dock as parent."""
         pane = self.panes[name]
         dock = QDockWidget(pane.title, self.window)
+        dock.setToolTip(pane.help)
         dock.setObjectName(f"n2_dock_{name}")
         dock.setFeatures(
             QDockWidget.DockWidgetMovable | QDockWidget.DockWidgetFloatable | QDockWidget.DockWidgetClosable
@@ -212,13 +216,26 @@ class DockSet:
             if d.isFloating():
                 d.hide()
 
-    def mark(self, name: str, what: str = "", *, current: bool = True) -> None:
-        """Describe the pane on hover and gray out an earlier result."""
+    def show_diagnostics(self, diagnostics):
+        """Present the freshness of each recorded diagnostic on its own pane."""
+        for name in self.diagnostic_notices.keys() | diagnostics.keys():
+            if name in self.docks:
+                self._diagnostic_notice(name, diagnostics.get(name))
+
+    def _diagnostic_notice(self, name, diagnostic):
         dock = self.docks[name]
-        note = self.panes[name].stale_help
-        dock.setToolTip("\n".join(text for text in (what, "" if current else note) if text))
-        self.contents[name].setEnabled(current)
-        dock.setProperty("stale", not current)
+        content = self.contents[name]
+        text = diagnostic.stale_reason if diagnostic is not None else ""
+        notice = self.diagnostic_notices.get(name)
+        if text and notice is None:
+            notice = self.diagnostic_notices[name] = Notice(role="caution")
+            content.layout().insertWidget(0, notice)
+        if notice is not None:
+            notice.set_notice(text)
+        title = diagnostic.description if diagnostic is not None else self.panes[name].help
+        dock.setToolTip("\n".join(filter(None, (title, text))))
+        content.setEnabled(not text)
+        dock.setProperty("stale", bool(text))
 
     def raise_(self, name: str) -> None:
         """Dock ``name`` brought forward — in its own workspace only."""

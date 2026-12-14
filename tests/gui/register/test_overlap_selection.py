@@ -143,7 +143,7 @@ def test_review_selects_same_overlap_face(qtbot, network):
     plotter = window.view3d.plotter
 
     QTest.mouseClick(plotter, Qt.LeftButton, pos=screen_point(plotter, point))
-    wait_for_result(qtbot, lambda: panes.face_review.current)
+    wait_for_result(qtbot, lambda: panes.face_review.matches_selection)
 
     assert panes.face_review.what() == f"face A of {pair[0]}–{pair[1]}"
     assert panes.card_table.currentIndex().row() == 0 or panes.card_table.selectionModel().isRowSelected(0)
@@ -211,6 +211,6 @@ def test_new_overlap_wins_over_late_review(qtbot, overlap_root, monkeypatch):
         wait_for_result(qtbot, lambda: panes.card_table.model().rowCount() > 0 and "a → c" in panes.card.toolTip())
 
         panes.card_table.selectRow(0)
-        wait_for_result(qtbot, lambda: panes.face_review.current)
+        wait_for_result(qtbot, lambda: panes.face_review.matches_selection)
         assert panes.face_review.what() == "face A of a–c"
         assert panes.table.selected_keys() == [("overlap", *second)]

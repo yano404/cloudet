@@ -127,7 +127,9 @@ def floating_compare(qtbot, visible_register):
 def test_floating_compare_keeps_old_result(floating_compare):
     """Floating compare can show a previous selection."""
     window, dock = floating_compare
-    window.dockset.mark("compare", "base and other", current=False)
+    window.project_state.show_diagnostic(
+        "compare", "base and other", stale_reason="From the previous selection. Choose two solutions to update it.",
+    )
     assert dock.windowTitle() == "Compare"
     assert "From the previous selection." in dock.toolTip()
     assert not window.dockset.contents["compare"].isEnabled()
@@ -295,7 +297,9 @@ def test_reopened_compare_explains_result(visible_register, compare_tab_help):
     try:
         window.show()
         compare_tab_help(window)
-        window.dockset.mark("compare", "first and second", current=False)
+        window.project_state.show_diagnostic(
+            "compare", "first and second", stale_reason="From the previous selection. Choose two solutions to update it.",
+        )
         assert compare_tab_help(window) == (
             "first and second\nFrom the previous selection. Choose two solutions to update it."
         )

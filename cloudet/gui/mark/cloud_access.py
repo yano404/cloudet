@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from concurrent.futures import Future
 from dataclasses import dataclass
+from time import monotonic
 from pathlib import Path
 
 import numpy as np
@@ -53,13 +54,14 @@ def read_cloud_for_browser(source: Path, cache: Path, configuration: tuple, pick
 class _GridJob:
     """A spatial index wanted for one cloud array at one cell size."""
 
-    __slots__ = ("points", "cell", "source", "cache")
+    __slots__ = ("points", "cell", "source", "cache", "started")
 
     def __init__(self, points: np.ndarray, cell: float, source: str, cache: Path):
         self.points = points
         self.cell = float(cell)
         self.source = source
         self.cache = cache
+        self.started = monotonic()
 
     def __eq__(self, other):
         return (isinstance(other, _GridJob) and other.points is self.points and other.cell == self.cell
@@ -210,10 +212,10 @@ class CloudAccess(QObject):
             return
         if self.on_grid_cache_read is not None:
             self.on_grid_cache_read()
-        outcome = self._request_grid(job)
+        self._request_grid(job)
         self.page.window().status(
             f"building spatial index in background "
-            f"({len(job.points):,} pts, cell={job.cell:.1f} mm) ...", workspace="mark", owner=outcome
+            f"({len(job.points):,} pts, cell={job.cell:.1f} mm) ...", workspace="mark", started=job.started
         )
 
     def _request_grid(self, job) -> Future:
@@ -225,7 +227,7 @@ class CloudAccess(QObject):
         error = worker.error
         outcome = self._grid_results.pop(job)
         if error is not None:
-            self.page.window().status(f"spatial index failed: {type(error).__name__}: {error}", workspace="mark", after=outcome)
+            self.page.window().status(f"spatial index failed: {type(error).__name__}: {error}", workspace="mark", started=job.started)
             outcome.set_exception(UserError(f"spatial index failed: {error}"))
             return
         grid, cached = worker.result
@@ -233,7 +235,7 @@ class CloudAccess(QObject):
             outcome.cancel()
             return  # built for a cloud that is no longer open
         self.page.window().status("spatial index ready (cached)" if cached else "spatial index ready",
-                              workspace="mark", after=outcome)
+                                  workspace="mark", started=job.started)
         outcome.set_result(grid)
 
     def grid_steps(self):
@@ -246,7 +248,7 @@ class CloudAccess(QObject):
         outcome = self._request_grid(job)
         self.page.window().status(
             f"building spatial index ({len(job.points):,} pts, cell={job.cell:.1f} mm) — please wait ...",
-            workspace="mark", owner=outcome
+            workspace="mark"
         )
         return (yield outcome)
 

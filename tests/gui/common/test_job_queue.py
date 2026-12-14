@@ -204,19 +204,34 @@ def test_drops_results_from_previous_project(work, qtbot, tmp_path):
     assert applied == []
 
 
-def test_ending_job_keeps_other_jobs_status(qtbot):
-    """Ending a job cannot replace another jobs identical status."""
+def test_stale_read_has_no_completion(work, qtbot):
+    """A replaced read cannot announce its result."""
+    queue, _, _ = work
     bar = QStatusBar()
     qtbot.addWidget(bar)
     status = WindowStatus(bar)
-    old_job, current_job = object(), object()
-    status.show("Reading …", owner=old_job)
-    status.show("Reading …", owner=current_job)
+    started, release = Event(), Event()
 
-    status.show("Cancelled", after=old_job)
+    def calculate(value):
+        def read(_context):
+            if value == "old":
+                started.set()
+                assert release.wait(timeout=10)
+            return value
+        return read
 
-    assert bar.currentMessage() == "Reading …"
-
+    lane = queue.latest(JobPurpose.FACE_MAP, calculate, lambda _, job: status.show(job.result))
+    lane.request("old")
+    try:
+        qtbot.waitUntil(started.is_set)
+        lane.request("new")
+        status.show("Reading …")
+    finally:
+        release.set()
+    messages = []
+    bar.messageChanged.connect(messages.append)
+    qtbot.waitUntil(lambda: lane.worker is None)
+    assert messages == ["new"]
 
 
 def test_stale_failure_skips_callback(work, qtbot):

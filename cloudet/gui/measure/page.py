@@ -1,9 +1,10 @@
 """Connect Measure's Browser, result panes and shared placed view."""
 
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QLabel, QPushButton, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QPushButton, QVBoxLayout, QWidget
 
 from cloudet.data.objects import Objects
+from cloudet.gui.common.notices import Notice
 from cloudet.gui.project_selection import ScanKey
 from cloudet.gui.measure.browser import MeasureBrowser
 from cloudet.gui.measure.build_operations import BuildOperations
@@ -66,6 +67,8 @@ class MeasurePage(QWidget):
     def _shared_choice_changed(self, parts):
         if "selection" in parts and self.window.workspace == "measure":
             self.selection_view.present_mark_guide()
+        if parts & {"project", "measure_solution_notice"}:
+            self._reflect_solution_notice()
 
     @property
     def placed(self):
@@ -83,15 +86,11 @@ class MeasurePage(QWidget):
         return self.selection_view.offered_mark_guide
 
     def _mount_cards(self):
-        self.solution_notice = QLabel()
-        self.solution_notice.setTextFormat(Qt.PlainText)
-        self.solution_notice.setObjectName("card")
-        self.solution_notice.setWordWrap(True)
+        self.solution_notice = Notice(role="card")
         self.solution_notice.hide()
         self.retry_solution = QPushButton("Try again")
         self.retry_solution.clicked.connect(self._retry_solution)
         self.retry_solution.hide()
-        self.solution_retry_action = None
         self.browser.mount_solution_notice(self.solution_notice, self.retry_solution)
         self.nominal = QPushButton("Use nominal size…")
         self.nominal.clicked.connect(lambda: self.window.guard(self.assembly.use_nominal_size, workspace="measure"))
@@ -130,16 +129,13 @@ class MeasurePage(QWidget):
         self.faces.cancel_pending_reads()
         self.assembly.history.cancel()
 
-    def show_solution_notice(self, message, *, retry=None):
-        """Keep the result of an adjustment change alongside the measured face."""
-        self.solution_notice.setText("SOLUTION CHANGED\n" + message if message else "")
-        self.solution_notice.setVisible(bool(message))
-        self.solution_retry_action = retry
-        self.retry_solution.setVisible(retry is not None)
+    def _reflect_solution_notice(self):
+        notice = self.window.project_state.view.measure_solution_notice
+        self.solution_notice.set_notice("SOLUTION CHANGED\n" + notice.message if notice is not None else "")
+        self.retry_solution.setVisible(notice is not None and notice.can_retry)
 
     def _retry_solution(self):
-        if self.solution_retry_action is not None:
-            self.window.guard(self.solution_retry_action, workspace="measure")
+        self.window.guard(self.faces.reload, workspace="measure")
 
     def show_previous_solution(self, name):
         """Name the previous Measure solution while the workspace is active."""

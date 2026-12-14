@@ -27,12 +27,11 @@ def test_completion_supersedes_notice(qtbot):
     """The work result supersedes the busy notice."""
     bar = QStatusBar()
     qtbot.addWidget(bar)
-    owner = object()
     status = WindowStatus(bar)
-    status.show("Computing ICP only …", owner=owner)
+    status.show("Computing ICP only …")
 
     status.show_busy("ICP only")
-    status.show("ICP only complete", after=owner)
+    status.show("ICP only complete")
     status.restore_message()
 
     assert bar.currentMessage() == "ICP only complete"

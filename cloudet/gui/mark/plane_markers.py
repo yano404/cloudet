@@ -5,6 +5,7 @@ from dataclasses import dataclass, field
 from hashlib import blake2b
 from itertools import count
 from math import hypot, isfinite
+from time import monotonic
 from weakref import ref
 
 import numpy as np
@@ -73,6 +74,7 @@ class _ViewRequest:
     frame: FeatureFrame = field(compare=False, repr=False)
     params: object = field(compare=False)
     markers: tuple[_Marker, ...] = field(compare=False)
+    started: float = field(default_factory=monotonic, compare=False)
 
 
 def _compute_views(request, cancelled):
@@ -102,7 +104,6 @@ class PlaneMarkers(RecordTable):
             self._views_finished, options=RequestOptions(
                 current=lambda request: request.key == self._view_inputs,
                 began=self._views_began,
-                discarded=self._views_discarded,
                 report_as="marker views",
             ),
         )
@@ -293,21 +294,18 @@ class PlaneMarkers(RecordTable):
         return _ViewRequest(key, points, indices, frame, params, markers)
 
     def _views_began(self, request):
-        self.page.window().status(_READING_VIEWS, workspace="mark", owner=request)
-
-    def _views_discarded(self, request):
-        self.page.window().status("Marker views cancelled", workspace="mark", after=request)
+        self.page.window().status(_READING_VIEWS, workspace="mark", started=request.started)
 
     def _views_finished(self, request, worker):
         if worker.error is not None:
             self.page.window().status(f"error: marker view could not be calculated: {worker.error}",
-                                   workspace="mark", after=request)
+                                   workspace="mark", started=request.started)
             return
         self._view_cache[request.key] = worker.result
         if len(self._view_cache) > 32:
             self._view_cache.popitem(last=False)
         self._apply_views(worker.result)
-        self.page.window().status("Marker views ready", workspace="mark", after=request)
+        self.page.window().status("Marker views ready", workspace="mark", started=request.started)
 
     def stop_views(self):
         self._view_jobs.cancel()

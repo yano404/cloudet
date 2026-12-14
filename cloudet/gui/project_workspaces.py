@@ -6,7 +6,7 @@ from functools import partial
 
 from cloudet.gui.common.commands import command
 from cloudet.gui.common.frame import WorkspaceEntry, WorkspaceNavigation
-from cloudet.gui.project_selection import PlaneKey
+from cloudet.gui.project_selection import PlaneKey, ScanKey
 
 
 from cloudet.gui.mark.panes import MARK_LAYOUT, mark_file_actions
@@ -98,6 +98,8 @@ class ProjectWorkspaces:
     def _reveal_mark(self, pane, selection):
         if pane == "plane" and isinstance(selection, PlaneKey):
             self.mark_page.show_requested_plane(selection.scan, selection.identity)
+        elif pane == "stickers" and isinstance(selection, ScanKey):
+            self.mark_page.duplicate_stickers.show(selection.identity)
 
     def _highlight_workspace(self, workspace):
         self.window.toolbar.show_workspace(workspace)

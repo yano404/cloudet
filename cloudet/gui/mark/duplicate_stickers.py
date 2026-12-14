@@ -9,6 +9,7 @@ import numpy as np
 from cloudet.gui.common.object_dialogs import ask_text
 from cloudet.gui.common.scene_content import LabelledPoint, PickTarget, Stroke
 from cloudet.gui.mark.sticker_geometry import sticker_ring
+from cloudet.gui.project_state import StickerWarning
 
 
 DUPLICATE_COLOUR = "#ae2a21"
@@ -43,32 +44,21 @@ class DuplicateStickers:
 
     def update_warning(self):
         """Keep a direct link to show duplicate names in every workspace."""
-        status = self.page.window().status_line
-        if not self._groups:
-            status.set_action(None)
-            return
-        here = self.page.state.open_scan
-        first = next((key for key in self._groups if key[0] == here), next(iter(self._groups)))
-        group = self._groups[first]
-        scan, name = first
-        caption = f"{len(group)} stickers named {name} in {scan}"
-        action = partial(self.page.window().guard, self.show)
-        status.set_action(caption, action, tooltip="Show the stickers in 3D. Click one of the red rings to rename it.")
+        state = self.page.window().project_state
+        warning = None
+        if self._groups:
+            here = self.page.state.open_scan
+            key = next((key for key in self._groups if key[0] == here), next(iter(self._groups)))
+            warning = StickerWarning(*key, len(self._groups[key]))
+        if warning != state.view.sticker_warning:
+            state.update(sticker_warning=warning)
 
-    def show(self):
+    def show(self, scan):
         """Open the scan that contains the warning and bring its rings into view."""
-        if not self._groups:
-            return
-        window = self.page.window()
-        window.set_workspace("mark")
-        if window.workspace != "mark":
-            return
-        here = self.page.state.open_scan
-        scan = here if any(key[0] == here for key in self._groups) else next(iter(self._groups))[0]
-        if scan == here:
+        if scan == self.page.state.open_scan:
             self._focus(scan)
         else:
-            self.page.scans.open_scan(scan, lambda: self._focus(scan))
+            self.page.scans.open_scan(scan, partial(self._focus, scan))
 
     def _focus(self, scan):
         points = [row.center for key, group in self._groups.items() if key[0] == scan for row in group]

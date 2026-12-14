@@ -48,7 +48,6 @@ class FaceReviewView(QWidget):
         self.face_index = 0
         self.placement = "joint"
         self.look = None
-        self.current = False  # what it shows is the current selection (else its dock says so, greyed)
         self.rows = ()
         self._displayed_face = None
         for button in self.place.values():
@@ -156,14 +155,20 @@ class FaceReviewView(QWidget):
         self.rows = presentation.legend.entries
         self._update_heading()
 
+    @property
+    def matches_selection(self):
+        """Whether the presented diagnostic still matches the selected overlap."""
+        notice = self.window.project_state.view.pane_diagnostics.get("review")
+        return notice is not None and not notice.stale_reason
+
     def mark_current(self, current):
         """Update the dock title and show section lines only for the active overlap."""
-        self.current = current
         placement = " · Solution" if self.placement == "joint" else " · ICP only"
-        self.window.dockset.mark("review", self.what() + placement, current=current)
+        reason = "" if current else "From the previous selection. Choose a face to update it."
+        self.window.project_state.show_diagnostic("review", self.what() + placement, stale_reason=reason)
         self.draw_sections()
 
     def draw_sections(self):
         """Draw the local sections on the overlap selected in Positions."""
-        if self.current and self.window.register_panes.scans_tab.overlap_card.same_look(self.look):
+        if self.matches_selection and self.window.register_panes.scans_tab.overlap_card.same_look(self.look):
             self.window.placed_view.set_overlay_lines(self.review.section_lines())

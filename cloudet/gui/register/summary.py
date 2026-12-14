@@ -165,8 +165,7 @@ class SummaryPanel:
         self._layout = lay
 
     def set_blocker(self, reason=""):
-        self.precheck_line.setText(f"Adjust stopped: {reason}" if reason else "")
-        self.precheck_line.setVisible(bool(reason))
+        self.precheck_line.set_notice(f"Adjust stopped: {reason}" if reason else "")
 
     def _build_settings(self) -> QWidget:
         w = QWidget()

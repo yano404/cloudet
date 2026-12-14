@@ -14,6 +14,7 @@ from cloudet.gui.measure.face_review import FaceReview
 from cloudet.gui.measure.inspection_view import InspectionTarget
 from cloudet.gui.measure.residual_view import ResidualView
 from cloudet.gui.measure.stages import MeasureStage
+from cloudet.gui.project_state import SolutionNotice
 from cloudet.measure.assembly_history import assembly_names
 from cloudet.measure.assembly_rows import assembly_rows
 from cloudet.measure.review_projection import read_face_plots
@@ -84,10 +85,14 @@ class FaceDetails:
                 self.page.inspection.watch_solution_change()
             else:
                 self.page.show_previous_solution(None)
-                self.page.show_solution_notice("")
+                self._note_solution_change("")
             self.show_record(None)
         elif entering:
             self.show_record(None)
+
+    def _note_solution_change(self, message, *, can_retry=False):
+        notice = SolutionNotice(message, can_retry) if message else None
+        self.project.update(measure_solution_notice=notice)
 
     def retain_for_refit(self):
         """Keep the last result visible with its actions disabled during acquisition."""
@@ -182,7 +187,7 @@ class FaceDetails:
             if self._switch_from is not None:
                 self.retained = None
                 self.show_record(None)
-                self.page.show_solution_notice(message, retry=self.reload)
+                self._note_solution_change(message, can_retry=True)
             self.window.status(message, workspace="measure")
             return
         record = worker.result
@@ -210,15 +215,15 @@ class FaceDetails:
             if existing is None or not existing.is_current:
                 self.retained = None
                 self.show_record(existing)
-                self.page.show_solution_notice(change + "\nNo current results for this read-only project.")
+                self._note_solution_change(change + "\nNo current results for this read-only project.")
                 return
             self._adopt_switch(existing, previous, change, reused=True)
             return
         if existing is not None and existing.is_current:
             # The worker verifies that the saved recipe matches the one being switched from.
-            self.page.show_solution_notice(change)
+            self._note_solution_change(change)
         else:
-            self.page.show_solution_notice(change + "\nFinding and measuring faces for this solution …")
+            self._note_solution_change(change + "\nFinding and measuring faces for this solution …")
         self.page.inspection.refresh(None, retain=True)
         self.window.status_now(f"Measuring the faces and assembly with {current} …", workspace="measure")
         request = self.project.request("measure solution", (root, identity, previous, change, existing))
@@ -239,7 +244,7 @@ class FaceDetails:
             self.retained = None
             self.show_record(existing)
             message = f"Measure could not finish: {worker.error}"
-            self.page.show_solution_notice(f"{change}\n{message}", retry=self.reload)
+            self._note_solution_change(f"{change}\n{message}", can_retry=True)
             self.window.status(message, workspace="measure")
         elif worker.result is not None:
             self._adopt_switch(worker.result, previous, change, reused=worker.result == existing)
@@ -253,7 +258,7 @@ class FaceDetails:
         built = sum(bool(row.values) for row in assembly_rows(record))
         text = f"Read saved results for {fitted} faces and {built} quantities." if reused else (
             f"Measured {fitted} faces and built {built} quantities.")
-        self.page.show_solution_notice(f"{change}\n{text}")
+        self._note_solution_change(f"{change}\n{text}")
         self.window.status(f"{change} {text}", workspace="measure")
         self.page.face_search.refresh()
 

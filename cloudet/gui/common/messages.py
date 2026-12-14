@@ -7,7 +7,7 @@ from time import monotonic
 import traceback
 
 from PySide6.QtCore import Qt, QTimer
-from PySide6.QtWidgets import QLabel, QMessageBox, QToolButton
+from PySide6.QtWidgets import QMessageBox
 
 from .errors import UserError, report_exception
 
@@ -22,15 +22,12 @@ def show_status(bar, message, timeout=0, *, details=""):
 
 
 class WindowStatus:
-    """Track which work owns the status line on the visible page."""
+    """Display one-time messages on the active workspace and a brief busy notice."""
 
     def __init__(self, bar):
         self.bar = bar
-        self.owner = None
-        self._read_warning = None
-        self._action_button = None
-        self._action = None
         self._publication = 0
+        self._latest_event = 0.0
         self._expires_at = None
         self._before_busy = None
         self._busy_notice = QTimer(bar)
@@ -42,48 +39,18 @@ class WindowStatus:
         message = self.bar.currentMessage() if self._before_busy is None else self._before_busy[0]
         return self._publication, message
 
-    def set_action(self, text, command=None, *, tooltip=""):
-        """Offer a project action that stays visible across workspace changes."""
-        if text is None:
-            self._action = None
-            if self._action_button is not None:
-                self._action_button.hide()
+    def show(self, message, timeout=0, *, details="", started=None, immediate=False) -> None:
+        """Display a work event unless newer feedback has already taken its place."""
+        origin = monotonic() if started is None else started
+        if origin < self._latest_event:
             return
-        if self._action_button is None:
-            self._action_button = QToolButton()
-            self._action_button.clicked.connect(self._invoke_action)
-            self.bar.addPermanentWidget(self._action_button)
-        self._action = command
-        self._action_button.setText(text.replace("&", "&&"))
-        self._action_button.setToolTip(tooltip)
-        self._action_button.show()
-
-    def _invoke_action(self):
-        if self._action is not None:
-            self._action()
-
-    def show_read_problems(self, problems) -> None:
-        """Keep file read problems visible while operation messages come and go."""
-        if self._read_warning is None:
-            if not problems:
-                return
-            self._read_warning = QLabel()
-            self._read_warning.setTextFormat(Qt.PlainText)
-            self.bar.addPermanentWidget(self._read_warning)
-        self._read_warning.setText("Could not read: " + ", ".join(problems) if problems else "")
-        self._read_warning.setToolTip("\n".join(f"{name}: {reason}" for name, reason in problems.items()))
-        self._read_warning.setVisible(bool(problems))
-
-    def show(self, message, timeout=0, *, owner=None, after=None, details="") -> bool:
-        """Publish a message, optionally replacing only the indicated job's message."""
-        if after is not None and self.owner is not after:
-            return False
+        self._latest_event = origin
         self._stop_busy_notice()
-        self.owner = owner
         self._expires_at = monotonic() + timeout / 1000 if timeout else None
         self._publication += 1
         show_status(self.bar, message, timeout, details=details)
-        return True
+        if immediate:
+            self.bar.repaint()
 
     def show_busy(self, title):
         """Temporarily report a refused input while retaining the work's status."""
@@ -112,10 +79,10 @@ class WindowStatus:
         self._before_busy = None
 
     def clear(self):
-        """Clear the previous workspace's message and its owner."""
+        """Clear the previous workspace's message."""
         self._stop_busy_notice()
-        self.owner = None
         self._expires_at = None
+        self._latest_event = monotonic()
         self._publication += 1
         show_status(self.bar, "")
 

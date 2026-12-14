@@ -3,22 +3,23 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from functools import partial
 from pathlib import Path
+from time import monotonic
 
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QGridLayout,
-    QLabel,
     QSizePolicy,
     QTreeView,
     QVBoxLayout,
     QWidget,
 )
 
+from cloudet.gui.common.notices import Notice
 from cloudet.gui.common.catalogue_selection import CATALOGUE_TYPES
 from cloudet.gui.common.commands import CommandButton, REGION_GESTURE, command
 from cloudet.gui.common.item_selection import ItemSelectionBinding
@@ -48,6 +49,7 @@ class _ObjectsRead:
     root: Path
     revision: int
     view: object
+    started: float = field(default_factory=monotonic)
 
 
 @dataclass(frozen=True, eq=False)
@@ -77,10 +79,8 @@ class ObjectsTab:
         self.tree.sortByColumn(-1, Qt.AscendingOrder)
         lay.addWidget(self.tree, 1)
         lay.addLayout(self._object_commands())
-        self.summary = QLabel("")
-        self.summary.setWordWrap(True)
+        self.summary = Notice(role="muted")
         self.summary.setMinimumHeight(self.summary.fontMetrics().height())
-        self.summary.setObjectName("muted")
         lay.addWidget(self.summary)
         self.objs = None
         self.refs = None
@@ -184,7 +184,7 @@ class ObjectsTab:
             return
         request = _ObjectsRead(view.root, view.input_revision, view)
         message = "Reading the objects …" if self._current_completion() is None else "Updating Objects…"
-        self.window.status(message, owner=request, workspace="register")
+        self.window.status(message, workspace="register", started=request.started)
         self.reads.request(request)
 
     def after_stickers_saved(self, message, *, include_precheck=False, records=(), adopted=None):
@@ -241,11 +241,10 @@ class ObjectsTab:
         if self.shows_objects():
             completion = self._current_completion()
             if completion is None or completion.revision != request.revision:
-                self.window.status("Objects ready", after=request, workspace="register")
+                self.window.status("Objects ready", workspace="register", started=request.started)
                 return
-            owner = completion if completion.include_precheck else None
-            self.window.status(completion.message, owner=owner, after=request, workspace="register")
-            if owner is None:
+            self.window.status(completion.message, workspace="register", started=request.started)
+            if not completion.include_precheck:
                 self._completion = None
             else:
                 precheck = self.window.register_panes.precheck
@@ -259,8 +258,8 @@ class ObjectsTab:
             return
         largest = result.largest(1)
         detail = f"largest 1σ now {largest[0].t_std_um:.0f} µm" if largest and result.ok else result.summary()
-        if self.window.status(f"{completion.message} · {detail}", 10_000, workspace="register", after=completion):
-            self._completion = None
+        self._completion = None
+        self.window.status(f"{completion.message} · {detail}", 10_000, workspace="register")
 
     def shows_objects(self):
         """Whether this tab currently owns the Register viewport."""

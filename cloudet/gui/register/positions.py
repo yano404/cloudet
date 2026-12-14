@@ -6,9 +6,10 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QAbstractItemView, QLabel, QSizePolicy, QTreeView, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QAbstractItemView, QSizePolicy, QTreeView, QVBoxLayout, QWidget
 
 from cloudet.gui.project_selection import OverlapKey, POSITION_TYPES
+from cloudet.gui.common.notices import Notice
 from cloudet.gui.common.commands import CommandButton, command
 from cloudet.gui.common.action_row import ActionRow
 from cloudet.gui.common.jobs import JobName, JobOptions
@@ -81,10 +82,8 @@ class Positions:
         for button in self.position_buttons:
             button.setSizePolicy(QSizePolicy.Ignored, button.sizePolicy().verticalPolicy())
         lay.addLayout(ActionRow(self.position_buttons, equal=True))
-        self.summary = QLabel("")
-        self.summary.setWordWrap(True)
+        self.summary = Notice(role="muted")
         self.summary.setMinimumHeight(self.summary.fontMetrics().height())
-        self.summary.setObjectName("muted")
         lay.addWidget(self.summary)
         self.rows = []
         self.by_pair = {}

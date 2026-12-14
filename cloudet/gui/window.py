@@ -10,12 +10,14 @@ from typing import Callable
 
 from PySide6.QtCore import QCoreApplication, QObject, Qt
 from PySide6.QtGui import QGuiApplication
-from PySide6.QtWidgets import QApplication, QMainWindow
+from PySide6.QtWidgets import QApplication, QMainWindow, QToolButton
 
+from cloudet.gui.project_selection import ScanKey
 from cloudet.gui.project_state import ProjectState
 from cloudet.gui.project_workspaces import PROJECT_LAYOUTS, ProjectWorkspaces
 from cloudet.gui.common.docks import DockSet
 from cloudet.gui.common.catalogue_edits import CatalogueEdits
+from cloudet.gui.common.commands import command
 from cloudet.gui.common.edit_history import EditHistory
 from cloudet.gui.common.appearance import install_appearance
 from cloudet.gui.common.frame import (
@@ -24,6 +26,7 @@ from cloudet.gui.common.frame import (
 )
 from cloudet.gui.common.icons import app_icon
 from cloudet.gui.common.messages import WindowActions, WindowStatus
+from cloudet.gui.common.notices import Notice
 from cloudet.gui.common.objects_model import ObjectsModel
 from cloudet.gui.common.position_visibility import PositionVisibility
 from cloudet.gui.common.preferences import DISPLAY_FIELDS, POINT_SIZE_FIELDS
@@ -71,6 +74,16 @@ class ProjectWindow(QMainWindow):
 
     def _build_window(self, projects, workspace_layout, dialogs):
         self.status_line = WindowStatus(self.statusBar())
+        self.read_problem_notice = Notice()
+        self.read_problem_notice.setWordWrap(False)
+        self.statusBar().addPermanentWidget(self.read_problem_notice)
+        self.read_problem_notice.hide()
+        self.sticker_warning = command(self, "", self._show_sticker_warning,
+                                       tip="Show the stickers in 3D. Click one of the red rings to rename it.")
+        self.sticker_warning_button = QToolButton()
+        self.sticker_warning_button.setDefaultAction(self.sticker_warning)
+        self.statusBar().addPermanentWidget(self.sticker_warning_button)
+        self.sticker_warning_button.hide()
         self.projects = projects if projects is not None else ProjectWindows(type(self), current=self)
         self.preferences = self.projects.preferences
         self.dockset = DockSet(self, PROJECT_LAYOUTS)
@@ -216,10 +229,31 @@ class ProjectWindow(QMainWindow):
         self.workspaces.enable_file_commands(workspace, editable=editable)
 
     def _project_changed(self, fields) -> None:
+        if fields & {"project", "read_problems"}:
+            self._show_read_problems()
+        if fields & {"project", "pane_diagnostics"}:
+            self.dockset.show_diagnostics(self.project_state.view.pane_diagnostics)
+        if fields & {"project", "sticker_warning"}:
+            warning = self.project_state.view.sticker_warning
+            if warning is not None:
+                name = warning.name.replace("&", "&&")
+                self.sticker_warning.setText(f"{warning.count} stickers named {name} in {warning.scan}")
+            self.sticker_warning_button.setVisible(warning is not None)
         if "mark" in fields and self.workspace == "mark" and self.mark_page is not None:
             self.mark_page.show_workspace_caption()
         if "registration" in fields:
             self.show_solution_caption()
+
+    def _show_sticker_warning(self):
+        warning = self.project_state.view.sticker_warning
+        if warning is not None:
+            self.guard(partial(self.navigate, "mark", "stickers", ScanKey(warning.scan)))
+
+    def _show_read_problems(self):
+        problems = {problem.record: problem.detail for problem in self.project_state.view.read_problems.values()}
+        text = "Could not read: " + ", ".join(problems) if problems else ""
+        details = "\n".join(f"{name}: {reason}" for name, reason in problems.items())
+        self.read_problem_notice.set_notice(text, details=details)
 
     def show_solution_caption(self):
         """Show the active solution and, in Measure, the previously used name."""
@@ -231,16 +265,15 @@ class ProjectWindow(QMainWindow):
         frame = reference_text(doc) if doc else "—"
         self.solution_label.setToolTip(f"Measure uses this solution. Frame: {frame}. Choose another in the Solutions tab.")
 
-    def status(self, msg: str, timeout: int = 0, *, workspace, owner=None, after=None, details="") -> bool:
-        """Show a workspace's message while it is the active page."""
+    def status(self, msg: str, timeout: int = 0, *, workspace, details="", started=None) -> None:
+        """Show a workspace's event while it is the active page."""
         if not self.closed and self.workspace == workspace:
-            return self.status_line.show(msg, timeout, owner=owner, after=after, details=details)
-        return False
+            self.status_line.show(msg, timeout, details=details, started=started)
 
-    def status_now(self, msg: str, *, workspace, owner=None, after=None) -> None:
+    def status_now(self, msg: str, *, workspace, started=None) -> None:
         """Paint immediate feedback without starting another event loop."""
-        if self.status(msg, workspace=workspace, owner=owner, after=after):
-            self.statusBar().repaint()
+        if not self.closed and self.workspace == workspace:
+            self.status_line.show(msg, started=started, immediate=True)
 
     def status_message(self, *, workspace) -> str:
         """Read the active workspace's status without taking ownership of the bar."""

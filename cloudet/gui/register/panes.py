@@ -30,10 +30,9 @@ REGISTER_LAYOUT = PaneLayout("register", (
     Pane("browser", "Browser", Qt.LeftDockWidgetArea, width=300),
     Pane("observations", "Observations", Qt.BottomDockWidgetArea, height=300),
     Pane("review", "Review", Qt.BottomDockWidgetArea, scroll=False,
-         stale_help="From the previous selection. Choose a face to update it."),
-    Pane("precheck", "Pre-check", Qt.BottomDockWidgetArea, stale_help=PRECHECK_STALE),
-    Pane("compare", "Compare", Qt.BottomDockWidgetArea,
-         stale_help="From the previous selection. Choose two solutions to update it."),
+         help="Choose a face of an overlap in the Positions tab."),
+    Pane("precheck", "Pre-check", Qt.BottomDockWidgetArea, help="Run Pre-check to see how the scans are linked."),
+    Pane("compare", "Compare", Qt.BottomDockWidgetArea, help="Choose two solutions in the Solutions tab."),
     Pane("registration", "Registration", Qt.RightDockWidgetArea, width=300, scroll=False),
 ))
 
@@ -92,9 +91,6 @@ class RegisterPanes:
         self.register_right.addWidget(self.summary.widget)
         self.register_right.addWidget(self.scans_tab.position_card)
         ds.add("registration", self.register_right)
-        ds.mark("review", "Choose a face of an overlap in the Positions tab.")
-        ds.mark("compare", "Choose two solutions in the Solutions tab.")
-        ds.mark("precheck", "Run Pre-check to see how the scans are linked.")
         self.precheck_dock = ds.docks["precheck"]
         self.compare_dock = ds.docks["compare"]
         self.window.project_state.subscribe(self._project_changed)
@@ -209,7 +205,7 @@ class RegisterPanes:
         self.summary.fill()
 
     def _mark_precheck(self, note, *, current):
-        self.window.dockset.mark("precheck", note, current=current)
+        self.window.project_state.show_diagnostic("precheck", note, stale_reason="" if current else PRECHECK_STALE)
         self.summary.connections.set_current(current)
 
     def present_result(self, command, show, *, current):
@@ -292,9 +288,8 @@ class RegisterPanes:
         shows is not the current selection, greyed; its section lines leave the 3D view."""
         fr = self.face_review
         fr.abandon_calculation()
-        if fr.look is not None and fr.current:
-            fr.current = False
-            self.window.dockset.mark("review", fr.what(), current=False)
+        if fr.look is not None and fr.matches_selection:
+            fr.mark_current(False)
             self.window.placed_view.set_overlay_lines([])
 
     def set_card(self, text: str, buttons=(), *, check=None, table=None, tip: str = "") -> None:

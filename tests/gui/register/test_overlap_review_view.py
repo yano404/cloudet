@@ -49,7 +49,7 @@ def test_both_placements_show_faces(qtbot, adjusted, qapp, monkeypatch):
     t.selectRow(0)  # a face chosen: its Review
     wait_for_result(qtbot, lambda: not w.job_queue.active, timeout=60_000)
     fr = w.register_panes.face_review
-    assert fr.current and fr.placement == "joint" and fr.rows  # the legend: each scan's d and 1σ
+    assert fr.matches_selection and fr.placement == "joint" and fr.rows  # the legend: each scan's d and 1σ
     assert "face A of" in w.register_panes.review_dock.toolTip() and "From the previous selection." not in w.register_panes.review_dock.toolTip()
     assert "Solution" in fr.head.toolTip() and "d over the whole face" in fr.head.toolTip()
     assert fr.review.face is not None and fr.review.zoom is not None
@@ -139,7 +139,7 @@ def test_late_review_keeps_new_selection(qtbot, adjusted, qapp):
     st.review_face(0, "joint")
     st.tree.setCurrentIndex(st.items[next(k for k in keys if set(k[1]) != set(keys[0][1]))])  # another, meanwhile
     wait_for_result(qtbot, lambda: not w.job_queue.active, timeout=60_000)
-    assert w.register_panes.face_review.look is None or not w.register_panes.face_review.current  # not shown as the current one
+    assert w.register_panes.face_review.look is None or not w.register_panes.face_review.matches_selection  # not shown as the current one
 
 
 @pytest.fixture(scope="module")
@@ -265,7 +265,7 @@ def reviewed_overlap(qtbot, adjusted, qapp):
     wait_for_result(qtbot, lambda: not window.job_queue.active, timeout=60_000)
     panes.card_table.selectRow(0)
     wait_for_result(qtbot, lambda: not window.job_queue.active, timeout=60_000)
-    assert panes.face_review.current and len(window.placed_view.overlay_lines) == 2
+    assert panes.face_review.matches_selection and len(window.placed_view.overlay_lines) == 2
     return window, items[1]
 
 
@@ -320,7 +320,7 @@ def test_review_request_survives_use_switch(qtbot, adjusted, qapp):
     w.register_panes.card_table.selectRow(0)  # the Review asked for …
     w.register_panes.card_check.setChecked(not w.register_panes.card_check.isChecked())  # … and the use switched before it comes
     wait_for_result(qtbot, lambda: not w.job_queue.active, timeout=60_000)
-    assert w.register_panes.face_review.current and w.register_panes.face_review.rows
+    assert w.register_panes.face_review.matches_selection and w.register_panes.face_review.rows
 
 
 @pytest.mark.rendering
@@ -374,7 +374,7 @@ def test_late_result_keeps_current_selection(qtbot, adjusted, qapp, monkeypatch)
     finally:
         release_look.set()
     wait_for_result(qtbot, lambda: not w.job_queue.active, timeout=60_000)
-    assert not w.register_panes.face_review.current and "From the previous selection." in w.register_panes.review_dock.toolTip() \
+    assert not w.register_panes.face_review.matches_selection and "From the previous selection." in w.register_panes.review_dock.toolTip() \
         or w.register_panes.face_review.look is None
 
 

@@ -32,6 +32,7 @@ from cloudet.data.presence import ProjectPresence
 from cloudet.gui.common.errors import UserError
 from cloudet.gui.common.settings_draft import SettingsPatch, SettingsRefresh
 from cloudet.gui.project_catalogue import catalogue_records_written, read_open_catalogue, read_project_catalogue
+from cloudet.gui.project_state import ReadProblem
 from cloudet.gui.registration_read import read_registration_covariance, read_registration_view
 
 
@@ -47,9 +48,6 @@ class ProjectFiles(QObject):
         self.state = window.project_state
         self.presence = ProjectPresence()
         self._display_records = {}
-        self._read_problems = {}
-        self._object_read_error = ""
-        self._marker_read_error = None
         self._covariance = None
         self._selected_covariance = None
 
@@ -104,32 +102,31 @@ class ProjectFiles(QObject):
 
     def note_read_problem(self, record, error, *, blocks_adjust=True) -> None:
         """Keep each consumer's read failure until that consumer can read it again."""
-        if record == "markers.json":
-            self._marker_read_error = None if error is None else str(error)
-        if record == "Objects":
-            self._object_read_error = "" if error is None else str(error)
+        previous = self.state.view.read_problems
+        problems = dict(previous)
         if error is None:
-            self._read_problems.pop(record, None)
+            problems.pop(record, None)
         else:
             name, reason = _record_problem(record, error)
-            self._read_problems[record] = name, reason, blocks_adjust
-        self.window.status_line.show_read_problems(self._problems())
+            problems[record] = ReadProblem(name, reason, str(error), blocks_adjust)
+        if problems != previous:
+            self.state.update(read_problems=problems)
 
     def object_read_problem(self):
         """Explain why the saved object catalogue could not be adopted."""
-        return self._object_read_error
+        problem = self.state.view.read_problems.get("Objects")
+        return problem.original if problem is not None else ""
 
     def marker_read_problem(self):
         """Explain why the saved marker table could not be adopted."""
-        return self._marker_read_error
-
-    def _problems(self, *, adjustment_only=False):
-        return {name: reason for name, reason, blocks_adjust in self._read_problems.values()
-                if blocks_adjust or not adjustment_only}
+        problem = self.state.view.read_problems.get("markers.json")
+        return problem.original if problem is not None else None
 
     def read_problem(self) -> str:
         """Summarize unreadable inputs that must be repaired before Adjust."""
-        return "; ".join(f"{name}: {reason}" for name, reason in self._problems(adjustment_only=True).items())
+        return "; ".join(f"{name}: {reason}" for name, reason in {
+            problem.record: problem.detail for problem in self.state.view.read_problems.values() if problem.blocks_adjust
+        }.items())
 
     @property
     def read_only(self) -> bool:

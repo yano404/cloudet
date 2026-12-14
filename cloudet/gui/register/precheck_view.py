@@ -7,6 +7,7 @@ from PySide6.QtGui import QColor
 from PySide6.QtWidgets import QHeaderView, QLabel, QVBoxLayout, QWidget
 
 from cloudet.gui.common.appearance import PROBLEM_COLOUR
+from cloudet.gui.common.notices import Notice
 from cloudet.gui.common.record_items import RecordCell, RecordRow, report_table
 from cloudet.register.adjustment_inputs import kinds_text, observation_kinds
 from cloudet.register.precheck import changes
@@ -22,7 +23,7 @@ class PrecheckView(QWidget):
     def __init__(self):
         super().__init__()
         lay = QVBoxLayout(self)
-        self.head = QLabel("Run Pre-check to see how the scans are linked.")
+        self.head = Notice("Run Pre-check to see how the scans are linked.")
         lay.addWidget(self.head)
         self.table = report_table(("scan", "1σ µm (prior σ)", "change", "to the world", "linked to other scans by"), stretch_last=True)
         self.table.clicked.connect(self._select_row)
@@ -57,8 +58,8 @@ class PrecheckView(QWidget):
         used = kinds_text({"used_observations": observation_kinds(params)})
         unit = "device positions" if positions else "scans"
         verdict = (f"✓ {len(pc.scans)} {unit} determined, Adjust can run" if pc.ok else
-                   f"<span style='color:{PROBLEM_COLOUR}'>✗ Adjust stopped: {pc.reason}</span>")
-        self.head.setText(verdict)
+                   f"✗ Adjust stopped: {pc.reason}")
+        self.head.set_notice(verdict, role="information" if pc.ok else "problem")
         self.foot.setText("Positions whose cones may shift: " + (", ".join(pc.cone_shift_positions) or "none")
                           if pc.ok and params.cone_position_shifts else "")
         self.head.setToolTip(f"1σ with the prior σ (before VCE)\nUses: {used} · frame: {pc.reference}\n" + "1σ: the largest translation at the scan's centre, from solving the next Adjust's inputs "

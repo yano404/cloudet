@@ -8,6 +8,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout, QWidget,
 )
 
+from cloudet.gui.common.notices import Notice
 from cloudet.gui.common.catalogue_selection import MEASURE_TYPES
 from cloudet.gui.common.item_selection import ItemSelectionBinding
 from cloudet.gui.common.objects_model import CatalogueNote, ObjectsProxy
@@ -66,9 +67,7 @@ class MeasureBrowser(QTabWidget):
         self.model.rows_reconciled.connect(self.tree_selection.present_rows)
         self.proxy.rowsInserted.connect(self._expand_objects)
         self.tree.expandToDepth(0)
-        self.notice = QLabel()
-        self.notice.setTextFormat(Qt.PlainText)
-        self.notice.setWordWrap(True)
+        self.notice = Notice()
         self.notice.hide()
         layout.addWidget(self.notice)
         layout.addWidget(self.tree, 1)
@@ -192,8 +191,7 @@ class MeasureBrowser(QTabWidget):
 
     def show_notice(self, text):
         """Keep an object read failure visible while the viewport reads scans."""
-        self.notice.setText(text)
-        self.notice.setVisible(bool(text))
+        self.notice.set_notice(text)
 
     def show_fit_usage(self, objects, record):
         """Distinguish saved assignments from sources that produced a fit."""

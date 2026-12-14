@@ -1,8 +1,9 @@
 """Prepare and display scans with an optional placement for each cloud."""
 
 from contextlib import contextmanager
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from pathlib import Path
+from time import monotonic
 
 import numpy as np
 
@@ -22,6 +23,7 @@ class _CloudRead:
     configuration: tuple[float, int, str, int]
     request: WorkInputs
     scene: object
+    started: float = field(default_factory=monotonic, compare=False)
 
 
 class PlacedScans:
@@ -129,17 +131,17 @@ class PlacedScans:
         failures = self._failed_clouds(configuration)
         missing = tuple(scan for scan in self.scans_shown if scan not in points and scan not in failures)
         if not missing:
-            request = self.reads.wanted
+            previous = self.reads.wanted
             self.reads.cancel()
-            if request is not None and self.is_visible():
-                self.status("", after=request)
+            if previous is not None and self.is_visible():
+                self.status("", started=previous.started)
             return
         view = self.state.view
         request = self.state.request(self._purpose, missing, (configuration,))
         job = _CloudRead(view.root, missing, configuration, request, self._selection)
-        owner = self.reads.request(job)
+        requested = self.reads.request(job)
         if self.is_visible():
-            self.status(f"Reading display points for {len(missing)} scans …", owner=owner)
+            self.status(f"Reading display points for {len(missing)} scans …", started=requested.started)
 
     def _read_is_current(self, job):
         return self.queue.accepts(job.request, lambda: (self._configuration(),))
@@ -169,13 +171,13 @@ class PlacedScans:
             self._failures.update({(job.configuration, scan): warning for scan in job.scan_ids})
         if not self.is_visible():
             return
-        self.status_now("Drawing the display points …", after=job, owner=job)
+        self.status_now("Drawing the display points …", started=job.started)
         self.redraw()
         message = None if self.content is None else self.content.display_result
         if warning:
-            self.status(" · ".join(filter(None, (f"Display points not read · {warning}", message))), after=job)
+            self.status(" · ".join(filter(None, (f"Display points not read · {warning}", message))), started=job.started)
         else:
-            self.status(message or f"Display points ready · {len(self.scans_shown)} scans", after=job)
+            self.status(message or f"Display points ready · {len(self.scans_shown)} scans", started=job.started)
 
     def clear_project(self):
         """Forget the active selection, all placements and their cached display contents."""

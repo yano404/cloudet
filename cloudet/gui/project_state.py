@@ -43,6 +43,41 @@ class NetworkCheck:
 
 
 @dataclass(frozen=True)
+class ReadProblem:
+    """A saved record whose reader cannot currently adopt it."""
+
+    record: str
+    detail: str
+    original: str
+    blocks_adjust: bool
+
+
+@dataclass(frozen=True)
+class SolutionNotice:
+    """Measure's current information about adopting a different solution."""
+
+    message: str
+    can_retry: bool = False
+
+
+@dataclass(frozen=True)
+class DiagnosticNotice:
+    """The diagnostic displayed in a pane and why it describes an older selection."""
+
+    description: str
+    stale_reason: str = ""
+
+
+@dataclass(frozen=True)
+class StickerWarning:
+    """A repeated sticker name in one scan."""
+
+    scan: str
+    name: str
+    count: int
+
+
+@dataclass(frozen=True)
 class ProjectView:
     """Values read together for the open project."""
 
@@ -58,6 +93,10 @@ class ProjectView:
     input_revision: int = 0
     catalogue: ProjectCatalogue = field(default_factory=ProjectCatalogue)
     network_check: NetworkCheck = field(default_factory=NetworkCheck)
+    read_problems: dict[str, ReadProblem] = field(default_factory=dict)
+    measure_solution_notice: SolutionNotice | None = None
+    pane_diagnostics: dict[str, DiagnosticNotice] = field(default_factory=dict)
+    sticker_warning: StickerWarning | None = None
 
 
 @dataclass(frozen=True)
@@ -151,6 +190,13 @@ class ProjectState:
     def revise_catalogue(self, **records):
         """Adopt records returned by a successful save or Undo."""
         self.publish_catalogue(replace(self.view.catalogue, **records))
+
+    def show_diagnostic(self, pane, description, *, stale_reason=""):
+        """Record the displayed diagnostic and any reason it is out of date."""
+        notice = DiagnosticNotice(description, stale_reason)
+        existing = self.view.pane_diagnostics
+        if notice != existing.get(pane):
+            self.update(pane_diagnostics={**existing, pane: notice})
 
     def publish_objects(self, objects) -> None:
         """Adopt the catalogue returned by a completed object edit or its undo."""

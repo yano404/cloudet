@@ -179,7 +179,7 @@ class ReviewOperations:
     def _show_refreshed(self, request, result, transforms, notice, *, foreground):
         window = self.window
         view = window.register_panes.face_review
-        current = view.current and self.positions.overlap_card.is_current(request.look)
+        current = view.matches_selection and self.positions.overlap_card.is_current(request.look)
         self._present(request, result, transforms, self.positions.look_result if current else request.look, current)
         if foreground:
             window.status(f"Review updated with points within {request.rules.review_band_mm:g} mm of the face.{notice}", workspace="register")

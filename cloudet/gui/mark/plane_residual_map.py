@@ -1,6 +1,7 @@
 """Load and present the residual map for the selected plane."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from time import monotonic
 
 from cloudet.gui.common.jobs import JobPurpose, RequestOptions
 from cloudet.gui.mark.edit_state import entity_signature
@@ -16,6 +17,7 @@ _READING_MAP = "Building the residual map …"
 class _MapWork:
     selection: tuple
     request: PlaneMapRequest
+    started: float = field(default_factory=monotonic, compare=False)
 
 
 @dataclass(frozen=True, eq=False)
@@ -44,7 +46,6 @@ class PlaneResidualMap:
             options=RequestOptions(
                 current=self._map_current,
                 began=self._map_began,
-                discarded=self._map_discarded,
                 report_as="residual map",
             ),
         )
@@ -113,10 +114,7 @@ class PlaneResidualMap:
         return selection, self.cache.key(region, geometry)
 
     def _map_began(self, work):
-        self.page.window().status(_READING_MAP, workspace="mark", owner=work)
-
-    def _map_discarded(self, work):
-        self.page.window().status("Residual map cancelled", workspace="mark", after=work)
+        self.page.window().status(_READING_MAP, workspace="mark", started=work.started)
 
     def _map_current(self, work):
         target = self.face.current_target()
@@ -135,7 +133,7 @@ class PlaneResidualMap:
         else:
             message = PLANE_NO_MAP if isinstance(error, ResidualMapUnavailable) else f"Residual map failed: {error}"
             self.cache.publish(plane, work.request, reason=message)
-        self.page.window().status(message, workspace="mark", after=work)
+        self.page.window().status(message, workspace="mark", started=work.started)
         self.show_uv_for_selection()
 
     def _clear_plots(self, message, *, keep_zoom=False):

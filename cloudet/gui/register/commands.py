@@ -136,7 +136,9 @@ class RegistrationCommands:
             return
         shown, labels = view.pair, view.labels
         now = self.compare_pair()
-        self.window.dockset.mark("compare", f"{labels[0]} and {labels[1]}", current=now is not None and set(now) == set(shown))
+        stale_reason = "" if now is not None and set(now) == set(shown) else (
+            "From the previous selection. Choose two solutions to update it.")
+        self.window.project_state.show_diagnostic("compare", f"{labels[0]} and {labels[1]}", stale_reason=stale_reason)
 
     def compare(self) -> None:
         """Compare the selected saved solutions on a worker."""
