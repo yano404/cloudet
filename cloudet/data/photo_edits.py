@@ -12,7 +12,7 @@ from cloudet.data.files import FileVersion, file_digest as digest_file
 from cloudet.data.files import project_writer
 from cloudet.data.records import edit_timestamp
 from cloudet.data.formats import PHOTOGRAMMETRY, load_payload
-from cloudet.data.photo_tables import parse_photogrammetry_text, photo_point_from_cells, photo_use, photogrammetry_warnings
+from cloudet.data.photo_tables import nearby_photo_points, parse_photogrammetry_text, photo_point_from_cells, photo_use
 from cloudet.data.photogrammetry import PhotoPoint, PhotoSet, load_photogrammetry, photogrammetry_path, save_photogrammetry
 
 __all__ = ["COLUMNS", "PointCheck", "TableChangedMeanwhile", "apply_photo_rows", "validate_photo_rows", "photogrammetry_digest",
@@ -123,10 +123,9 @@ def validate_photo_rows(rows: list[dict], *, default_sigma_mm: float | None = No
         if p.sigma_mm is None and p.covariance is None:
             d, where = (file_sigma_mm, "file") if file_sigma_mm is not None else (default_sigma_mm, "setting")
             checks.append(PointCheck(i, "info", f"σ: default {d:g} mm ({where})" if d is not None else "σ: no default"))
-    row_of = {p.name: i for i, p in enumerate(out) if p is not None}
     good = [p for p in out if p is not None]
-    for w in photogrammetry_warnings(good):
-        checks.append(PointCheck(row_of[w.split(" and ")[0]], "notice", w))
+    for pair in nearby_photo_points(good):
+        checks.append(PointCheck(seen[pair.first], "notice", pair.proximity_warning()))
     return out, sorted(checks, key=lambda c: (c.row, c.level != "error"))
 
 

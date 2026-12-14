@@ -2,6 +2,7 @@
 
 import math
 import re
+from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
@@ -141,20 +142,37 @@ def read_photogrammetry_csv(path: str | Path, *, units: str = "mm") -> list[Phot
     return parse_photogrammetry_text(read_bytes(path).decode("utf-8-sig"), units=units)
 
 
-def photogrammetry_warnings(points: list[PhotoPoint], *, same_point_mm: float = TWO_NAMES_MM) -> list[str]:
-    """Warnings about read points (the read goes on): pairs closer than
-    ``same_point_mm``, most likely one point under two names."""
+@dataclass(frozen=True)
+class NearbyPhotoPoints:
+    """Two named photo points close enough to warrant a warning."""
+
+    first: str
+    second: str
+    distance_mm: float
+
+    def proximity_warning(self) -> str:
+        """Give the importer and editor the same warning for this pair."""
+        return (f"{self.first} and {self.second} are {self.distance_mm:.2f} mm apart: "
+                "one point under two names? (exclude one before matching)")
+
+
+def nearby_photo_points(points: list[PhotoPoint], *, same_point_mm: float = TWO_NAMES_MM) -> list[NearbyPhotoPoints]:
+    """Find nearby pairs in the order of the supplied photo points."""
     if len(points) < 2:
         return []
+    # Leave SciPy unloaded while just parsing or displaying stored points.
     from scipy.spatial import cKDTree
 
-    xyz = np.array([p.xyz for p in points], dtype=np.float64)
-    out = []
-    for i, j in sorted(cKDTree(xyz).query_pairs(same_point_mm)):
-        d = float(np.linalg.norm(xyz[i] - xyz[j]))
-        out.append(f"{points[i].name} and {points[j].name} are {d:.2f} mm apart: one point under two names? "
-                   "(exclude one before matching)")
-    return out
+    xyz = np.array([point.xyz for point in points], dtype=np.float64)
+    return [
+        NearbyPhotoPoints(points[first].name, points[second].name, float(np.linalg.norm(xyz[first] - xyz[second])))
+        for first, second in sorted(cKDTree(xyz).query_pairs(same_point_mm))
+    ]
+
+
+def photogrammetry_warnings(points: list[PhotoPoint], *, same_point_mm: float = TWO_NAMES_MM) -> list[str]:
+    """Describe pairs close enough that they may represent the same point."""
+    return [pair.proximity_warning() for pair in nearby_photo_points(points, same_point_mm=same_point_mm)]
 
 
 def describe_photogrammetry(points: list[PhotoPoint], *, units: str | None = None,

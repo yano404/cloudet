@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import numpy as np
 import pytest
+from cloudet.data.photo_edits import point_rows, validate_photo_rows
 from cloudet.data.photo_tables import (
     describe_photogrammetry,
     parse_photogrammetry_text,
@@ -243,6 +244,16 @@ def test_distance_warning_names_pair(points_with_a_close_pair):
     """Distance warning names the nearby pair."""
     warning, = photogrammetry_warnings(points_with_a_close_pair)
     assert "ZBOXR17 and ZBOXU15" in warning and "0.17 mm" in warning
+
+
+def test_warning_preserves_whole_point_name():
+    points = PhotoSet([PhotoPoint("Far", (10., 0., 0.)), PhotoPoint("A and B", (0., 0., 0.)),
+                       PhotoPoint("C", (0.1, 0., 0.))])
+
+    _, checks = validate_photo_rows(point_rows(points))
+
+    notice, = (check for check in checks if check.level == "notice")
+    assert (notice.row, notice.text) == (1, photogrammetry_warnings(points.points)[0])
 
 
 def test_lower_threshold_clears_warning(points_with_a_close_pair):
