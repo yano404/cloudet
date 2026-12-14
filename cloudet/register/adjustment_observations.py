@@ -43,6 +43,8 @@ from cloudet.core.se3 import (
     transform_point,
     translate,
 )
+from cloudet.register.adjustment_diagnostics import EdgeResidual, ObservationResidual
+from cloudet.register.adjustment_types import SolverState
 
 
 __all__ = [
@@ -67,7 +69,6 @@ from cloudet.register.observation_linearization import (
     Linear,
     MARKERS,
     PHOTO,
-    SolverState,
     ObservationKind,
     ClassScales,
     dense_jacobian,
@@ -157,8 +158,6 @@ class MarkerObservation(ObservationKind):
         return [] if self.direction is None else [(self.marker, rotate_vector(sol.T[self.scan], self.direction[0]))]
 
     def report(self, sol: SolverState, tests: list, Rg: np.ndarray, ctx: dict) -> None:
-        from cloudet.register.adjust import ObservationResidual
-
         test = tests[0] if tests else None
         y = self.registered(sol)
         r = Rg.T @ (y - sol.X[self.marker])
@@ -247,7 +246,6 @@ class EdgeObservation(ObservationKind):
         return Linear(e, cols, J, [(EDGES, sol.scale[EDGES] * self.H)], [slice(0, 6)])
 
     def report(self, sol: SolverState, tests: list, Rg: np.ndarray, ctx: dict) -> None:
-        from cloudet.register.adjust import EdgeResidual
         test = tests[0] if tests else None
         e = relative_pose_residual(sol.T[self.source], self.Tij, sol.T[self.target])
         ctx["edges"].append(EdgeResidual(self.source, self.target, e, float(e @ (sol.scale[EDGES] * self.H) @ e),

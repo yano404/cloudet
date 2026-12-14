@@ -10,11 +10,10 @@ import numpy as np
 
 from cloudet.data.markers import STICKER_CLASS
 from cloudet.data.settings import RegistrationParams
-from cloudet.register.adjust import AdjustOptions, Adjustment
 from cloudet.register.adjustment_inputs import AdjustmentInputs
-from cloudet.register.adjustment_diagnostics import OutlierTest
+from cloudet.register.adjustment_diagnostics import Adjustment, OutlierTest
 from cloudet.register.adjustment_observations import MarkerObservation
-from cloudet.register.adjustment_types import AdjustmentCancelled
+from cloudet.register.adjustment_types import AdjustOptions, AdjustmentCancelled
 from cloudet.register.observation_prediction import ObservationPrediction, photo_point
 
 MAX_CHECK_WORKERS = 4  # Leave processor capacity for the window and other apps.

@@ -20,7 +20,7 @@ import numpy as np
 from cloudet.core.text import counted
 from cloudet.data.files import content_digest
 from cloudet.data.settings import RegistrationParams
-from cloudet.register.adjust import UndeterminedScans
+from cloudet.register.adjustment_types import UndeterminedScans
 from cloudet.register.adjustment_inputs import adjustment_inputs
 from cloudet.register.constants import OVERLAP_MIN_SHARE
 from cloudet.register.overlap_faces import directions

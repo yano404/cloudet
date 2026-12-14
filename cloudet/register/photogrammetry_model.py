@@ -6,10 +6,11 @@ from dataclasses import dataclass, field
 import numpy as np
 from cloudet.data.photo_matches import Similarity
 from cloudet.core.se3 import rotate_scaled_covariance, rotate_point_blocks, skew, so3_exp
+from cloudet.register.adjustment_diagnostics import PhotoResidual, PhotoResult
+from cloudet.register.adjustment_types import SolverState
 from cloudet.register.observation_linearization import (
     Linear,
     PHOTO,
-    SolverState,
     ObservationKind,
     dense_jacobian,
     prediction_test,
@@ -141,8 +142,6 @@ class PhotogrammetryObservations(ObservationKind):
 
     def report(self, sol: SolverState, tests: list, Rg: np.ndarray, ctx: dict) -> None:
         # The adjustment solver imports this observation model to construct its system.
-        from cloudet.register.adjust import PhotoResidual, PhotoResult
-
         if not self.k:
             ctx["photogrammetry"] = PhotoResult(self.initial, np.zeros((0, 0)), np.zeros(3), [], self.unused)
             return

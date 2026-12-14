@@ -9,8 +9,8 @@ from cloudet.core.se3 import pose_in_shifted_frames, transform_point
 from cloudet.data.markers import DEFAULT_CLASS, STICKER_CLASS
 from cloudet.data.scans import ScanSet
 from cloudet.register import adjustment_observations as obs_mod
-from cloudet.register.adjustment_types import AdjustOptions, UndeterminedScans
-from cloudet.register.observation_linearization import ObservationKind, SolverState, class_order
+from cloudet.register.adjustment_types import AdjustOptions, SolverState, UndeterminedScans
+from cloudet.register.observation_linearization import ObservationKind, class_order
 
 
 @dataclass

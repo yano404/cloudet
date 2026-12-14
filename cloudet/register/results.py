@@ -22,7 +22,7 @@ from cloudet.data.files import (
     copy_atomic,
     read_json,
 )
-from cloudet.register.adjust import Adjustment
+from cloudet.register.adjustment_diagnostics import Adjustment
 
 from cloudet.data.registration_files import (
     covariance_path,

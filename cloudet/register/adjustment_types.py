@@ -2,12 +2,29 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Mapping, Sequence
 
 import numpy as np
 from cloudet.core.calculation_errors import CalculationRefused
 from cloudet.data.photo_matches import Similarity
+
+
+@dataclass
+class SolverState:
+    """Hold the current unknowns and covariance in the solver's shifted frames."""
+
+    o: np.ndarray
+    T: dict  # scan → 4×4 exported → common
+    X: dict  # marker → 3
+    scan_col: dict  # free scan → its first column (6)
+    marker_col: dict  # marker → its first column (3)
+    scale: dict  # variance class → weight scale
+    n: int = 0
+    Ninv: np.ndarray = field(default_factory=lambda: np.zeros((0, 0)))
+    position_of: dict[str, str] = field(default_factory=dict)
+    cone_shift_columns: dict[str, int] = field(default_factory=dict)
+    cone_shifts: dict[str, np.ndarray] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)

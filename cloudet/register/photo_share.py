@@ -14,15 +14,12 @@ again (no new solve, nothing re-estimated). Read only: GUI-independent.
 from __future__ import annotations
 
 import numpy as np
+from cloudet.core.se3 import skew
 from cloudet.data.pose_files import pose_from_covariance_archive
 from cloudet.data.registration_files import perfect_photogrammetry_path
 from pathlib import Path
 
 __all__ = ["load_perfect_photogrammetry_pose", "perfect_photogrammetry_covariance"]
-
-
-def _skew(v: np.ndarray) -> np.ndarray:
-    return np.array([[0.0, -v[2], v[1]], [v[2], 0.0, -v[0]], [-v[1], v[0], 0.0]])
 
 
 def perfect_photogrammetry_covariance(adjustment) -> np.ndarray | None:
@@ -38,7 +35,7 @@ def perfect_photogrammetry_covariance(adjustment) -> np.ndarray | None:
     P = P - P.mean(axis=0)
     k = len(names)
     cols = [adjustment.marker_columns[n] + i for n in names for i in range(3)]
-    blocks = [np.tile(np.eye(3), (k, 1)), np.vstack([-_skew(p) for p in P])]  # translation, rotation
+    blocks = [np.tile(np.eye(3), (k, 1)), np.vstack([-skew(point) for point in P])]  # translation, rotation
     if ph.covariance.shape[0] >= 7:  # the scale is estimated too
         blocks.append(P.reshape(-1, 1))
     S = np.hstack(blocks)

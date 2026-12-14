@@ -24,8 +24,9 @@ from cloudet.data.settings import (
     resolved_registration_fields,
     with_registration_changes,
 )
-from cloudet.register.adjust import AdjustOptions, Adjustment, adjust
-from cloudet.register.adjustment_types import PhotoObservations
+from cloudet.register.adjust import adjust
+from cloudet.register.adjustment_diagnostics import Adjustment
+from cloudet.register.adjustment_types import AdjustOptions, PhotoObservations
 from cloudet.data.markers import MarkerSet, load_markers
 from cloudet.data.observation_ownership import resolve_position_cones
 from cloudet.data.scans import ScanSet, load_scans

@@ -6,7 +6,7 @@ from dataclasses import dataclass, field
 import numpy as np
 from cloudet.data.rules import RuleValues
 from cloudet.data.photo_matches import Similarity
-from cloudet.register import adjustment_observations as obs_mod
+from cloudet.register.adjustment_types import SolverState
 from cloudet.core.pose_uncertainty import point_covariance
 from cloudet.core.se3 import transform_point
 
@@ -215,6 +215,8 @@ class ObservationResidual:
 
 @dataclass
 class Adjustment:
+    """Report solved poses, their covariance and the observations used to fit them."""
+
     transforms: dict[str, np.ndarray]
     markers: dict[str, np.ndarray]
     origin: np.ndarray
@@ -230,7 +232,7 @@ class Adjustment:
     scan_columns: dict[str, int] = field(default_factory=dict)
     marker_columns: dict[str, int] = field(default_factory=dict)
     # the solution in the frames it was solved in and its observations (for the exact leave-one-out test)
-    solution: obs_mod.SolverState | None = field(default=None, repr=False, compare=False)
+    solution: SolverState | None = field(default=None, repr=False, compare=False)
     kinds: list = field(default_factory=list, repr=False, compare=False)
     # Cov(unknowns, photogrammetry points as given): rows as ``covariance``, columns 3 per point of
     # ``photo_names`` (photogrammetry frame); ``photo_covariance``: those points' covariance as weighted
