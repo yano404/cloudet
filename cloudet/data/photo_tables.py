@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
+from scipy.spatial import cKDTree
 
 from cloudet.data.constants import TWO_NAMES_MM
 from cloudet.data.files import read_bytes
@@ -160,9 +161,6 @@ def nearby_photo_points(points: list[PhotoPoint], *, same_point_mm: float = TWO_
     """Find nearby pairs in the order of the supplied photo points."""
     if len(points) < 2:
         return []
-    # Leave SciPy unloaded while just parsing or displaying stored points.
-    from scipy.spatial import cKDTree
-
     xyz = np.array([point.xyz for point in points], dtype=np.float64)
     return [
         NearbyPhotoPoints(points[first].name, points[second].name, float(np.linalg.norm(xyz[first] - xyz[second])))

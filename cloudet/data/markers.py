@@ -68,10 +68,10 @@ from __future__ import annotations
 from dataclasses import replace
 from pathlib import Path
 
-from cloudet.data.files import project_writer
-from cloudet.data.scans import require_known_positions
-from cloudet.data.records import UnsupportedRecord
+from cloudet.data.files import json_digest, project_writer
 from cloudet.data.formats import MARKERS, load_payload, store_payload
+from cloudet.data.records import UnsupportedRecord
+from cloudet.data.scans import require_known_positions
 
 __all__ = [
     "ChangedMeanwhile",
@@ -248,8 +248,6 @@ class ChangedMeanwhile(ValueError):
 def manual_digest(observations) -> str:
     """The digest of hand-entered (non-sticker) observations as markers.json holds them (order kept: the file's):
     the fingerprint a save compares with the file before writing (both windows use it)."""
-    from cloudet.data.files import json_digest
-
     doc = markers_doc(MarkerSet(list(observations)))["observations"]
     for row in doc:
         row.pop("reading_id", None)

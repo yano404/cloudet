@@ -14,6 +14,7 @@ from cloudet.data.registration_files import (
     ACTIVE_SOLUTION,
     covariance_path, load_registration, registration_identity, require_converged_solution, transforms_path,
 )
+from cloudet.data.scans import load_scans
 
 
 @dataclass(frozen=True)
@@ -182,8 +183,6 @@ def with_centre_sigmas(document: dict | None, sigmas: dict[str, float]) -> dict 
 def lone_scan(root: str | Path, scans=None) -> str | None:
     """The project's scan when it has exactly one enabled scan and no registration, else None: that scan is
     the frame, held fixed and known exactly (a project of one scan: Mark and Register skipped)."""
-    from cloudet.data.scans import load_scans
-
     root = Path(root)
     if (transforms_path(root)).exists():
         return None

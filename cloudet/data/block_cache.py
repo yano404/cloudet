@@ -34,12 +34,13 @@ from tempfile import TemporaryFile
 
 import numpy as np
 
+from cloudet.core import plyio
 from cloudet.data.cache_paths import scan_cache_dir
-from cloudet.data.cloud_identity import memoized_cloud_identity, prepare_cloud_identity
-from cloudet.data.files import FileLock, project_writer
+from cloudet.data.cloud_identity import cloud_identity, memoized_cloud_identity, prepare_cloud_identity
 from cloudet.data.constants import BLOCK_MM
-from cloudet.data.files import publish_generation
+from cloudet.data.files import FileLock, project_writer, publish_generation
 from cloudet.data.formats import cache_document, load_cache
+from cloudet.data.osfiles import list_dir
 
 __all__ = ["BLOCK_MM", "Blocks", "blocks_dir", "build_blocks", "has_source_blocks", "load_blocks",
            "prepare_source_blocks"]
@@ -65,8 +66,6 @@ def blocks_dir(root: str | Path, scan_id: str) -> Path:
 
 
 def _identity(root: str | Path, scan_id: str, path: Path, *, write_memo: bool = True, should_stop=None) -> dict:
-    from cloudet.data.cloud_identity import cloud_identity
-
     return cloud_identity(path, memo_dir=blocks_dir(root, scan_id).parent, write_memo=write_memo,
                           should_stop=should_stop)
 
@@ -251,8 +250,6 @@ def load_blocks(root: str | Path, scan_id: str, path: str | Path, *, write_memo:
 def _sweep(d: Path) -> None:
     """Remove everything in the cache folder its header does not name: data and temporary files of
     earlier, stopped or crashed builds (there is one build at a time; the OS's ._ files are not ours)."""
-    from cloudet.data.osfiles import list_dir
-
     keep = {HEADER}
     try:
         doc = _load_header(d / HEADER)
@@ -292,11 +289,9 @@ def _check_capacity(folder, n_points, retain_source):
 def build_blocks(root: str | Path, scan_id: str, path: str | Path, *, block_mm: float = BLOCK_MM,
                  chunk: int = 4_000_000, should_stop=None, reuse_source_read: bool = False) -> Blocks | None:
     """Build under a scan lock and take the project lock only to publish the generation."""
-    from cloudet.core.plyio import read_ply_count
-
     folder = blocks_dir(root, scan_id)
     path = Path(path)
-    n_points = read_ply_count(path)
+    n_points = plyio.read_ply_count(path)
     _check_capacity(folder, n_points, reuse_source_read)
     lock = FileLock(folder / ".building.lock")
     if not lock.acquire(wait=False):
@@ -322,8 +317,6 @@ def prepare_source_blocks(root, scan_id, path, *, hash_source=True, cancelled=No
 
 
 def _build_blocks(root, scan_id, path, n_points, block_mm, chunk, should_stop, source_copy):
-    from cloudet.core.plyio import iter_ply_xyz
-
     folder = blocks_dir(root, scan_id)
     _sweep(folder)
     stop = should_stop or (lambda: False)
@@ -333,7 +326,7 @@ def _build_blocks(root, scan_id, path, n_points, block_mm, chunk, should_stop, s
         return _key(np.floor((xyz - origin) / block_mm).astype(np.int64))
 
     def source():
-        for _, xyz in iter_ply_xyz(path, chunk=chunk):
+        for _, xyz in plyio.iter_ply_xyz(path, chunk=chunk):
             if stop():
                 raise Stopped
             if source_copy is not None:
@@ -342,7 +335,7 @@ def _build_blocks(root, scan_id, path, n_points, block_mm, chunk, should_stop, s
 
     def placement_chunks():
         if source_copy is None:
-            yield from iter_ply_xyz(path, chunk=chunk)
+            yield from plyio.iter_ply_xyz(path, chunk=chunk)
         elif n_points:
             source_copy.flush()
             replay = np.memmap(source_copy, mode="r", dtype=np.float64, shape=(n_points, 3))

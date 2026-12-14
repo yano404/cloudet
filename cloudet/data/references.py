@@ -16,10 +16,11 @@ from pathlib import Path
 import numpy as np
 
 from cloudet.data.files import project_writer, read_bytes, write_atomic
+from cloudet.data.formats import REFERENCES, load_payload, store_payload
+from cloudet.data.markers import load_markers, manual_digest
 from cloudet.data.record_backups import backup_contents
 from cloudet.data.records import edit_entry, record_backup_paths
 from cloudet.data.scans import require_known_positions
-from cloudet.data.formats import REFERENCES, load_payload, store_payload
 
 __all__ = ["RefObservation", "RefPoint", "References", "WORLD_USES", "World",
            "load_references", "references_path", "save_references"]
@@ -213,16 +214,12 @@ def prior_reference_version(document, read_markers):
     sync = document.get("sync") or {}
     if not sync or sync.get("before") == sync.get("after"):
         return None
-    from cloudet.data.markers import manual_digest
-
     markers = read_markers()
     version = manual_digest([row for row in markers or () if row.kind != "sticker"])
     return version if version == sync.get("before") else None
 
 
 def _prior_observation_version(root, document):
-    from cloudet.data.markers import load_markers
-
     return prior_reference_version(document, lambda: load_markers(root))
 
 

@@ -9,12 +9,16 @@ from typing import Iterable, Sequence
 
 import numpy as np
 
-from cloudet.data.files import project_write_lock_path, project_writer
 from cloudet.core.calculation_errors import CalculationRefused
+from cloudet.core.neighbors import VoxelHashGrid
 from cloudet.core.plyio import check_ply, read_ply_count
+from cloudet.data.cloud_identity import capture_cloud_source
+from cloudet.data.display_points import prepare_display_points
+from cloudet.data.files import project_write_lock_path, project_writer
 from cloudet.data.layout import scan_dir
 from cloudet.data.osfiles import glob_files, list_dir
 from cloudet.data.scans import (
+    DevicePosition,
     Scan,
     ScanSet,
     load_scans,
@@ -24,9 +28,8 @@ from cloudet.data.scans import (
     scan_set_from_files,
     scans_path,
 )
-from cloudet.data.cloud_identity import capture_cloud_source
-from cloudet.data.display_points import prepare_display_points
-from cloudet.data.spatial_cache import display_key
+from cloudet.data.settings import ViewSettings, load_settings
+from cloudet.data.spatial_cache import display_key, save_voxel_grid, voxel_grid_cache_fresh
 
 
 def is_multiscan(root: str | Path) -> bool:
@@ -180,10 +183,6 @@ def build_scan_caches(root: str | Path, scan: Scan, *, settings=None, force: boo
     cloud is read only if something is missing (or ``force``). Returns
     ``{"display": "cached" | "built", "grid": "cached" | "built", "n_points": n}``.
     """
-    from cloudet.core.neighbors import VoxelHashGrid
-    from cloudet.data.spatial_cache import save_voxel_grid, voxel_grid_cache_fresh
-    from cloudet.data.settings import ViewSettings, load_settings
-
     settings = settings if settings is not None else load_settings(root, warn=lambda *_: None)
     cell = VoxelHashGrid.cell_size_for_radius(settings.detection.local_radius_mm)
     cloud = resolve_cloud_path(root, scan)
@@ -218,7 +217,6 @@ def add_scans(root: str | Path, new: Sequence[Scan]) -> ScanSet:
     existing = load_scans(root)
     if existing is None:
         existing = ScanSet()
-    from cloudet.data.scans import DevicePosition
 
     positions = list(existing.positions)
     added = []

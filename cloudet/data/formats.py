@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from cloudet.data.files import read_json, write_json_atomic
 from cloudet.data.record_validation import (
     require_current_registration_fields, require_current_setting_fields, validate_record_payload,
 )
@@ -231,15 +232,12 @@ def cache_document(name: str, version: int, data: dict) -> dict:
 
 def store_cache(path: Path, name: str, version: int, data: dict, *, indent=2, sort_keys=False, newline=True) -> Path:
     """Replace one cache header using the requested JSON layout."""
-    from cloudet.data.files import write_json_atomic
-
     return write_json_atomic(path, cache_document(name, version, data),
                              indent=indent, sort_keys=sort_keys, newline=newline)
 
 
 def load_cache(path: Path, name: str, version: int) -> dict:
-    from cloudet.data.files import read_json
-
+    """Read a cache header and check its format and version."""
     data = read_json(path)
     if not isinstance(data, dict):
         raise ValueError(f"{path.name}: invalid cache")
