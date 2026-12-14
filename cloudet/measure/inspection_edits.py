@@ -5,21 +5,23 @@ from dataclasses import dataclass, replace
 from enum import Enum, auto
 from functools import partial
 
-import numpy as np
-
 from cloudet.data.face_decisions import FaceApproval, FaceDecisions
-from cloudet.data.files import capture_reads, project_writer
+from cloudet.data.files import project_writer
 from cloudet.data.object_faces import Face
 from cloudet.data.object_face_records import saved_face_decision_values, source_to_record
-from cloudet.data.object_storage import ANY_OBJECTS_VERSION, load_objects, save_objects, undo_catalogue_action
+from cloudet.data.object_storage import ANY_OBJECTS_VERSION, load_objects, objects_path, save_objects, undo_catalogue_action
 from cloudet.data.object_undo import latest_catalogue_undo
 from cloudet.data.operations.catalogue_inspection import record_inspection_decision
+from cloudet.data.operations.catalogue_operations import replay_catalogue_operations
 from cloudet.data.operations.catalogue_scan_moves import record_measured_point_move
+from cloudet.data.operations.catalogue_splits import record_region_split
 from cloudet.data.operations.inspection_evidence import capture_inspection_mark_support
+from cloudet.data.operations.operation_controls import effective_actions
+from cloudet.data.operations.operation_history import read_operation_history
 from cloudet.measure.face_inputs import measured_faces, owned_faces
 from cloudet.measure.face_point_rows import select_point_rows
+from cloudet.data.survey.face_partition import partition_face
 from cloudet.data.survey.face_scope import face_point_digest, face_vertex_regions, restricted_face
-from cloudet.measure.face_source_points import source_vertex_numbers
 from cloudet.measure.measure_records import load_active_survey
 from cloudet.measure.measurement_errors import InvalidMeasurement
 
@@ -134,7 +136,21 @@ def _restore_split(operation, original, part, root, *, expected_version=ANY_OBJE
     with project_writer(root):
         objects = load_objects(root, expected_version=expected_version)
         previous = objects.face(original).decisions
-        objects.undo_split(original, expected_part=part)
+        history = read_operation_history(root)
+        action = None if history is None else effective_actions(history).get(operation)
+        if action is None:
+            raise InvalidMeasurement("This split is no longer available.")
+        base = objects_path(root).parent
+        receipts, regions = {}, {}
+        replay_catalogue_operations(history, base=base, regions=regions, split_receipts=receipts)
+        receipt = receipts.get(operation)
+        if receipt is None and "receipt" not in action.values:
+            receipt = objects.saved_split_receipt(original)
+        if receipt is None:
+            raise InvalidMeasurement("This split is no longer available.")
+        if receipt["target"] != original or part not in receipt["after"]["faces"]:
+            raise InvalidMeasurement("This split changed.")
+        objects.restore_split_parts(receipt, base=base, regions={**objects.split_regions, **regions})
         restored = undo_catalogue_action(root, operation)
         return InspectionEdit(restored, previous, InspectionChange.SPLIT, face_to_select=original)
 
@@ -245,49 +261,24 @@ def separate_face(root, identity, record, contains, *, expected_version):
         while f"{current.name} ({number})".casefold() in names:
             number += 1
         title = f"{current.name} ({number})"
-        kept, moved_marks = _remaining_sources(root, owned.sources, selected.sources)
         sibling = Face(objects.allocate_face_id(), title, direction=current.direction,
                        photo=selected.photogrammetry, sources=list(selected.sources),
-                       made={"by": "split", "of": identity},
-                       decisions=FaceDecisions(excluded_marks=moved_marks, split_from=identity))
-        retained = _retained_part(current, kept, selected.photogrammetry)
-        objects.replace_with_split(identity, [retained, sibling])
-        save_objects(root, objects, action="split")
+                       made={"by": "split", "of": identity})
+        action, regions = prepare_region_split(root, objects, owned, sibling)
+        save_objects(root, objects, action=action, additional_regions=regions)
         undo = latest_catalogue_undo(root)
         return InspectionEdit(objects, current.decisions, InspectionChange.SPLIT,
                               partial(_restore_split, undo.operation_id, identity, sibling.id),
                               face_to_select=sibling.id, operation_id=undo.operation_id)
 
 
-def _retained_part(face, sources, moved_photo):
-    retained = replace(face, photo=tuple(name for name in face.photo if name not in moved_photo), sources=[],
-                       decisions=replace(face.decisions, approved=None))
-    for source in sources:
-        retained.append_scan_source(source)
-    return retained
-
-
-def _remaining_sources(root, ownership, moved):
-    """Keep clipped Mark planes linked to their original exclusion and point file."""
-    by_scan = {source.scan: source.region for source in moved}
-    retained, split_marks = [], []
-    with capture_reads() as records:
-        for source in ownership:
-            selected = by_scan.get(source.scan)
-            if selected is None:
-                retained.append(source)
-                continue
-            rows = source_vertex_numbers(root, source, records)
-            keep = rows[~np.isin(rows, selected)]
-            if len(keep) == len(rows):
-                retained.append(source)
-                continue
-            if source.mark_key is not None:
-                split_marks.append(source.mark_key)
-            # Even an empty Mark assignment prevents Find from reclaiming the moved rows.
-            if len(keep) or source.mark_key is not None:
-                retained.append(replace(source, region=keep, attachment=None))
-    return retained, tuple(split_marks)
+def prepare_region_split(root, objects, owned, sibling):
+    """Prepare a split from confirmed scan vertices and the retained source ownership."""
+    current = objects.face(owned.id)
+    vertices = face_vertex_regions(root, owned)
+    support = capture_inspection_mark_support(root, objects, owned, vertices)
+    parts = partition_face(root, current, owned, sibling)
+    return record_region_split(objects, owned.id, parts, vertices, support)
 
 
 def move_measured_face_points(root, identity, destination, record, *, expected_version):

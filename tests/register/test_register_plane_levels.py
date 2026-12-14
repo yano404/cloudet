@@ -8,12 +8,16 @@ import pytest
 pytest.importorskip("PySide6")
 
 from cloudet.data.object_storage import load_objects, save_objects
+from cloudet.data.operations.operation_controls import SUPPRESS_OPERATION
 from cloudet.data.operations.operation_history import read_operation_history
 from cloudet.data.photogrammetry import PhotoPoint, PhotoSet, save_photogrammetry
 from cloudet.surfaces import level_proposals
 from cloudet.surfaces.level_proposals import propose_levels
 from cloudet.gui.register.objects_ops import proposal_flag
+from cloudet.measure.timeline import measure_timeline
+from cloudet.measure.timeline_changes import change_measure_action
 from cloudet.register.object_tree import proposal_words
+from cloudet.surfaces.catalogue_edits import edit_objects
 from tests.support.object_samples import named_photo_points, sample_objects
 
 
@@ -42,8 +46,6 @@ def test_one_fit_has_no_tilt_comparison(proposal_with_a_linear_level):
 
 @pytest.fixture
 def levels_with_a_moved_photo_point(tmp_path):
-    from cloudet.surfaces.catalogue_edits import edit_objects
-
     project = tmp_path
     points = named_photo_points()
     save_photogrammetry(project, PhotoSet([PhotoPoint(name, tuple(xyz)) for name, xyz in points.items()]))
@@ -62,8 +64,6 @@ def test_moving_point_records_change(levels_with_a_moved_photo_point):
 
 @pytest.fixture
 def applied_split(tmp_path, levels_with_a_moved_photo_point):
-    from cloudet.surfaces.catalogue_edits import edit_objects
-
     return edit_objects(tmp_path, "apply split", "BL1_D", at="t2")
 
 
@@ -75,8 +75,6 @@ def test_split_records_both_parts(applied_split):
 
 @pytest.fixture
 def undone_split(tmp_path, applied_split):
-    from cloudet.surfaces.catalogue_edits import edit_objects
-
     return edit_objects(tmp_path, "undo split", "BL1_D", at="t3")
 
 
@@ -88,14 +86,10 @@ def test_undo_restores_the_unsplit_face(undone_split):
 
 @pytest.fixture
 def rejected_split(tmp_path, undone_split):
-    from cloudet.surfaces.catalogue_edits import edit_objects
-
     return edit_objects(tmp_path, "reject split", "BL1_D", at="t4")
 
 
 def test_a_rejected_split_cannot_be_applied(tmp_path, rejected_split):
-    from cloudet.surfaces.catalogue_edits import edit_objects
-
     assert rejected_split.proposals[0]["status"] == "rejected" and rejected_split.proposal("BL1_D") is None
     with pytest.raises(ValueError, match="no split is proposed"):
         edit_objects(tmp_path, "apply split", "BL1_D")
@@ -103,8 +97,6 @@ def test_a_rejected_split_cannot_be_applied(tmp_path, rejected_split):
 
 def test_reload_keeps_level_history(tmp_path, rejected_split):
     """Reloading keeps the history of level edits."""
-    from cloudet.surfaces.catalogue_edits import edit_objects
-
     project = tmp_path
     edit_objects(project, "new object", "chamber", "Chamber", at="t5", authored=True)
     edit_objects(project, "rename face", "BOX_U", "BOX upstream", at="t6", authored=True)
@@ -118,6 +110,27 @@ def test_reload_keeps_level_history(tmp_path, rejected_split):
                      if operation.kind == "catalogue.reject_split")
     assert rejection.values["proposal"]["face"] == "BL1_D"
     assert loaded.face("BOX_U").name == "BOX upstream" and loaded.object("chamber").name == "Chamber"
+
+
+@pytest.mark.parametrize(("command", "value"), [
+    ("move face", "fixture"), ("rename face", "Revised"), ("assume face error", 0.08),
+])
+def test_restore_uses_replayed_face(levels_with_a_moved_photo_point, command, value):
+    project, objects = levels_with_a_moved_photo_point
+    prior = objects.face("BL1_D")
+    edit_objects(project, "new object", "fixture", "Fixture", authored=True)
+    edit_objects(project, command, prior.id, value, authored="measure")
+    edit_objects(project, "apply split", prior.id, authored=True)
+    edit_objects(project, "undo split", prior.id, authored=True)
+    history, rows = measure_timeline(project)
+    edit, = rows
+
+    change_measure_action(project, history.history_version, edit.operation.identity, SUPPRESS_OPERATION, {"suppressed": True})
+
+    restored = load_objects(project)
+    assert restored.owner(prior.id).id == "BL1"
+    assert restored.face(prior.id).name == prior.name
+    assert restored.face(prior.id).assumed_error_mm == prior.assumed_error_mm
 
 
 def test_changed_parts_block_split_undo(tmp_path):

@@ -10,6 +10,7 @@ from cloudet.data.operations.catalogue_operations import (
 )
 from cloudet.data.operations.operation_controls import deleted_actions, effective_actions
 from cloudet.data.operations.operation_history import OperationHistory, read_operation_history
+from cloudet.data.operations.catalogue_splits import REGION_SPLIT
 from cloudet.measure.measurement_errors import InvalidMeasurement
 from cloudet.measure.recipe_operations import is_build_edit, replay_recipe
 from cloudet.measure.timeline import is_measure_action, preview_measure_action
@@ -20,7 +21,9 @@ from cloudet.measure.timeline_build_edit import (
     build_operand_edit, build_operands, geometry_edit_operands, geometry_edit_values, recorded_geometry_edit,
 )
 from cloudet.measure.timeline_catalogue_edit import catalogue_operand_edit, catalogue_operands, picked_operand_edit
-from cloudet.measure.timeline_inspection_edit import inspection_replacement, require_timeline_point_versions
+from cloudet.measure.timeline_inspection_edit import (
+    inspection_replacement, require_timeline_point_versions, retarget_region_split,
+)
 
 
 @dataclass(frozen=True)
@@ -119,6 +122,8 @@ def prepare_timeline_replacement(root, history, action, location, destination):
         values = build_operand_edit(context.prefix, action, context.objects(), context.build_geometry(), location, destination)
         return values, {}
     if is_catalogue_edit(action):
+        if action.kind == REGION_SPLIT and is_catalogue_command(action) and location[0] == "faces":
+            return retarget_region_split(context, destination)
         if location[0] == "pick_destination":
             require_timeline_point_versions(context)
             if not is_catalogue_command(action):

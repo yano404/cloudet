@@ -11,6 +11,7 @@ from cloudet.data.operations.catalogue_photos import APPLY_NAME_RULES
 from cloudet.data.operations.catalogue_picks import PICK_COMMANDS
 from cloudet.data.operations.catalogue_records import objects_path, projected_catalogue_regions
 from cloudet.data.operations.catalogue_scan_moves import MOVE_MEASURED_POINTS, SCAN_MOVE_COMMANDS
+from cloudet.data.operations.catalogue_splits import REGION_SPLIT
 from cloudet.data.operations.catalogue_retarget import CatalogueTarget, rebase_catalogue_target
 from cloudet.data.object_faces import Source
 from cloudet.data.object_face_records import face_from_record, face_to_record, source_from_record, source_to_record
@@ -117,6 +118,13 @@ def _scan_origin_operand(objects, origin, choices):
 
 
 def _command_operands(operation, objects):
+    if operation.kind == REGION_SPLIT:
+        sibling = operation.creates[0].removeprefix("face:")
+        saved_owner = operation.values["receipt"]["before"]["original"]["object_id"]
+        owner = operation.values.get("sibling_owner", saved_owner)
+        name = operation.values["receipt"]["after"]["records"][sibling]["name"]
+        return (*_command_operand(operation, objects), *_destination_owner(objects, sibling, owner),
+                TimelineOperand(("name", "faces", sibling), "Name", text=name))
     if operation.creates:
         created, = operation.creates
         entity, _, identity = created.partition(":")
@@ -226,6 +234,8 @@ def _edit_targets(operation, selected, destination, document):
 
 def _replace_catalogue_command(operation, role, destination):
     targets, values = operation.targets, operation.values
+    if operation.kind == REGION_SPLIT:
+        return _revise_split_presentation(operation, role, destination)
     if role == "name":
         name = destination.strip()
         if not name:
@@ -250,6 +260,25 @@ def _replace_catalogue_command(operation, role, destination):
         if role == "pick_destination":
             values = {**values, "clear_approval": True}
     return replace(operation, targets=targets, values=values)
+
+
+def _revise_split_presentation(operation, role, destination):
+    values = deepcopy(operation.values)
+    targets = operation.targets
+    if role == "name":
+        name = destination.strip()
+        if not name:
+            raise InvalidMeasurement("Enter a nonempty name.")
+        sibling = operation.creates[0].removeprefix("face:")
+        values["receipt"]["after"]["records"][sibling]["name"] = name
+    elif role == "owner":
+        values["sibling_owner"] = destination
+        targets = tuple(target for target in targets if not target.startswith("object:"))
+        if destination is not None:
+            targets = (*targets, f"object:{destination}")
+    else:
+        raise InvalidMeasurement("Choose the face that contains the original points.")
+    return replace(operation, values=values, targets=targets)
 
 
 def catalogue_operand_edit(context, location, destination, *, inspection=None):

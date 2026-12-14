@@ -14,7 +14,7 @@ from cloudet.data.operations.catalogue_rule_assignments import apply_rule_assign
 from cloudet.data.operations.catalogue_scan_moves import (
     MOVE_MEASURED_POINTS, SCAN_MOVE_COMMANDS, apply_measured_point_move, apply_scan_source_move,
 )
-from cloudet.data.operations.catalogue_splits import SPLIT_COMMANDS, apply_split_command, split_receipt_faces, split_replay_receipts
+from cloudet.data.operations.catalogue_splits import SPLIT_COMMANDS, apply_split_command, split_receipt_faces, track_replayed_split
 from cloudet.data.operations.inspection_evidence import inspection_replay_evidence, verify_inspection_vertices
 from cloudet.data.operations.operation_controls import EDIT_OPERATION
 from cloudet.data.files import json_digest
@@ -205,7 +205,9 @@ def _apply_catalogue_operation(document, operation, *, base, regions, inspection
         if evidence is not None:
             verify_inspection_vertices(document, operation, evidence, base, regions)
         if is_catalogue_command(operation):
-            return replay_catalogue_command(document, operation, base, regions=regions, split_receipts=split_receipts)
+            updated = replay_catalogue_command(document, operation, base, regions=regions, split_receipts=split_receipts)
+            track_replayed_split(split_receipts, operation, document, updated)
+            return updated
         return apply_catalogue_changes(document, operation.values)
     except (KeyError, ValueError) as error:
         raise OperationUnavailable(str(error)) from error
@@ -216,14 +218,14 @@ def catalogue_operation_history(history):
     return history.for_replay(lambda operation: operation.kind == PROJECT_SEED or operation.kind.startswith(_CATALOGUE_ACTION))
 
 
-def replay_catalogue_operations(history, *, base=None, regions=None, acquisitions=None):
+def replay_catalogue_operations(history, *, base=None, regions=None, acquisitions=None, split_receipts=None):
     """Rebuild the catalogue at the history's current or selected version."""
     catalogue = catalogue_operation_history(history)
     available = {} if regions is None else regions
     evidence = {} if base is None else inspection_replay_evidence(history, acquisitions or {})
     actions = dict.fromkeys((operation.kind for operation in catalogue.operations),
                             partial(_apply_catalogue_operation, base=base, regions=available, inspection_evidence=evidence,
-                                    split_receipts=split_replay_receipts(catalogue)))
+                                    split_receipts={} if split_receipts is None else split_receipts))
     return replay_operations({}, catalogue, actions)
 
 
@@ -332,5 +334,6 @@ def _historical_catalogue_sources(operation):
     yield from (source for source in values.get("mark_support", {}).values() if source is not None)
     yield from values.get("scan_sources", ())
     yield from values.get("selected_vertices", ())
+    yield from values.get("owned_vertices", ())
     yield from values.get("added_sources", ())
     yield from values.get("removed_sources", ())

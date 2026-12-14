@@ -1,15 +1,18 @@
 """Record decisions about splitting a face without running its geometry again."""
 
 from copy import deepcopy
+from dataclasses import replace
 
-from cloudet.data.operations.operation_controls import effective_actions
+from cloudet.data.object_face_records import face_from_record, source_to_record
+from cloudet.data.operations.catalogue_changes import catalogue_face_rows
 from cloudet.data.operations.operation_updates import record_operation
 
 
 REJECT_SPLIT = "catalogue.reject_split"
 LEVEL_SPLIT = "catalogue.apply_split"
+REGION_SPLIT = "catalogue.split"
 RESTORE_SPLIT = "catalogue.undo_split"
-SPLIT_COMMANDS = (REJECT_SPLIT, LEVEL_SPLIT, RESTORE_SPLIT)
+SPLIT_COMMANDS = (REJECT_SPLIT, LEVEL_SPLIT, REGION_SPLIT, RESTORE_SPLIT)
 
 
 def replace_split_proposal(objects, identity, proposal, *, status="proposed"):
@@ -55,30 +58,33 @@ def record_level_split(objects, identity, proposal, *, workspace=None):
     return record_operation(LEVEL_SPLIT, targets=targets, values=values, creates=creates), regions
 
 
-def split_replay_receipts(history):
-    """Index the recorded divisions by the operation that made them."""
-    return {operation.identity: operation.values["receipt"] for operation in effective_actions(history).values()
-            if operation.kind == LEVEL_SPLIT and "receipt" in operation.values
-            and not operation.suppressed and operation.identity not in history.undone_ids}
+def record_region_split(objects, identity, parts, owned_vertices, support):
+    """Archive a picked division of a face, including its original point ownership."""
+    retained, sibling = parts
+    if retained.id != identity or sibling.id == identity:
+        raise ValueError("A region split needs the original face and a new face.")
+    regions = dict(support.regions)
+    receipt = objects.split_receipt(identity, parts, regions)
+    sibling_record = receipt["after"]["records"][sibling.id]
+    values = {"receipt": receipt, "mark_support": support.records,
+              "selected_vertices": sibling_record["sources"],
+              "owned_vertices": tuple(source_to_record(source, regions) for source in owned_vertices)}
+    targets = (f"face:{identity}", *(f"scan:{source.scan}" for source in sibling.sources),
+               *(f"photo:{name}" for name in sibling.photo))
+    objects.install_split_parts(identity, parts)
+    return record_operation(REGION_SPLIT, targets=targets, values=values, creates=(f"face:{sibling.id}",)), regions
 
 
-def _pending_split(history, identity):
-    receipts = split_replay_receipts(history)
-    restored = {operation.values.get("split") for operation in effective_actions(history).values()
-                if operation.kind == RESTORE_SPLIT and not operation.suppressed and operation.identity not in history.undone_ids}
-    return next(((key, receipt) for key, receipt in reversed(tuple(receipts.items()))
-                 if key not in restored and receipt["target"] == identity), (None, None))
-
-
-def record_split_restore(objects, identity, history, base, *, workspace=None):
+def record_split_restore(objects, identity, applied_splits, base, regions, *, workspace=None):
     """Restore the original face using the accepted split's existing receipt."""
-    key, receipt = (None, None) if history is None else _pending_split(history, identity)
+    key, receipt = next(((key, receipt) for key, receipt in reversed(tuple(applied_splits.items()))
+                         if receipt["target"] == identity), (None, None))
     if receipt is None:
         receipt = objects.saved_split_receipt(identity)
         values = {"receipt": receipt}
     else:
         values = {"split": key}
-    objects.restore_split_parts(receipt, base=base, regions=objects.split_regions)
+    objects.restore_split_parts(receipt, base=base, regions={**objects.split_regions, **regions})
     if workspace is not None:
         values["workspace"] = workspace
     targets = (f"face:{identity}", *(f"face:{part}" for part in receipt["after"]["faces"] if part != identity))
@@ -97,6 +103,18 @@ def _apply_level_split(objects, identity, values):
     objects.proposal(identity)["status"] = "applied"
 
 
+def _apply_region_split(objects, identity, values, base, regions):
+    current = objects.face(identity)
+    receipt = values["receipt"]["after"]
+    retained, sibling = (face_from_record(receipt["records"][part], base, regions=regions, listing=True)
+                         for part in receipt["faces"])
+    photos = tuple(name for name in current.photo if name not in sibling.photo)
+    revised = replace(current, photo=photos, sources=retained.sources, decisions=replace(current.decisions, approved=None))
+    objects.install_split_parts(identity, (revised, sibling))
+    if "sibling_owner" in values:
+        objects.move_face(sibling.id, values["sibling_owner"])
+
+
 def apply_split_command(objects, operation, identity, *, base, regions, split_receipts):
     """Apply the confirmed split, its rejection or its explicit reversal."""
     values = operation.values
@@ -104,11 +122,35 @@ def apply_split_command(objects, operation, identity, *, base, regions, split_re
         replace_split_proposal(objects, identity, values["proposal"], status="rejected")
     elif operation.kind == LEVEL_SPLIT:
         _apply_level_split(objects, identity, values)
+    elif operation.kind == REGION_SPLIT:
+        _apply_region_split(objects, identity, values, base, regions)
     else:
         receipt = values.get("receipt") if "split" not in values else split_receipts.get(values["split"])
         if receipt is None or receipt["target"] != identity:
             raise ValueError("The split is no longer available to restore.")
         objects.restore_split_parts(receipt, base=base, regions=regions)
+
+
+def track_replayed_split(receipts, operation, before, after):
+    """Remember what this replay actually divided so its inverse restores that state."""
+    if operation.kind == RESTORE_SPLIT:
+        receipts.pop(operation.values.get("split"), None)
+    if operation.kind not in (LEVEL_SPLIT, REGION_SPLIT):
+        return
+    recorded = operation.values["receipt"]
+    identity = recorded["target"]
+    prior = catalogue_face_rows(before)[identity]
+    owner, original = prior["owner"], prior["face"]
+    home = before["unassigned"] if owner is None else next(row["faces"] for row in before["objects"] if row["id"] == owner)
+    ordinal = next(index for index, face in enumerate(home) if face["id"] == identity)
+    projected = catalogue_face_rows(after)
+    parts = {part: projected[part]["face"] for part in recorded["after"]["faces"]}
+    receipts[operation.identity] = {
+        "target": identity,
+        "before": {"name": original["name"], "photo": original["photo"],
+                   "original": {"object_id": owner, "ordinal": ordinal, "face": original}},
+        "after": {**recorded["after"], "records": parts},
+    }
 
 
 def split_receipt_faces(values):

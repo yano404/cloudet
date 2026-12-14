@@ -264,6 +264,7 @@ def test_separate_faces_share_no_vertices(fitted_project):
     sibling = objects.face(edit.face_to_select)
     old, new = (face.picks()[0].region for _, face in measured_faces(root, record.solution.identity, objects))
     assert sibling.decisions.split_from == "front"
+    assert not objects.edits
     assert not np.intersect1d(old, new).size
     np.testing.assert_array_equal(np.union1d(old, new), np.arange(2500))
 

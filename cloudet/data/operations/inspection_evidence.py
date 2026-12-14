@@ -13,10 +13,11 @@ from cloudet.data.object_faces import Source
 from cloudet.data.operations.catalogue_inspection import EXCLUDE_REGION, SCOPE
 from cloudet.data.operations.catalogue_records import objects_from_payload
 from cloudet.data.operations.catalogue_scan_moves import MOVE_MEASURED_POINTS, require_moved_mark_planes
+from cloudet.data.operations.catalogue_splits import REGION_SPLIT
 from cloudet.data.operations.find_history import is_find_action, timeline_find_key
 from cloudet.data.operations.operation_controls import effective_actions
 from cloudet.data.operations.operation_replay import OperationUnavailable
-from cloudet.data.survey.face_scope import contains_recorded_vertices, restricted_face
+from cloudet.data.survey.face_scope import contains_recorded_vertices, face_vertex_regions, restricted_face
 from cloudet.data.survey.point_claims import FacePointClaims, merge_found_face_sources
 from cloudet.data.survey.source_vertices import FaceSourceUnavailable, recorded_source_vertices
 
@@ -68,7 +69,7 @@ _UNCHANGED_REGIONS = {"catalogue.rename_object", "catalogue.rename_face", "catal
 
 def _depends_on_vertices(operation):
     return operation.kind in (SCOPE, EXCLUDE_REGION) or (
-        operation.kind == MOVE_MEASURED_POINTS and "selected_vertices" in operation.values
+        operation.kind in (MOVE_MEASURED_POINTS, REGION_SPLIT) and "selected_vertices" in operation.values
     )
 
 
@@ -92,6 +93,11 @@ def inspection_replay_evidence(history, acquisitions):
 def _inspection_vertices(operation):
     if operation.kind == MOVE_MEASURED_POINTS:
         return operation.values["source_face"], {"scope": operation.values["selected_vertices"]}
+    if operation.kind == REGION_SPLIT:
+        sibling = operation.creates[0].removeprefix("face:")
+        receipt = operation.values["receipt"]
+        photo = receipt["after"]["records"][sibling]["photo"]
+        return receipt["target"], {"scope": operation.values["selected_vertices"], "scope_photo": photo}
     if "decision" in operation.values:
         face = operation.targets[0].removeprefix("face:")
         return face, operation.values["decision"]
@@ -136,6 +142,13 @@ def _archived_vertices(root, source, records, *, marks):
     return recorded_source_vertices(root, source, records)
 
 
+def _require_same_partition_input(root, face, recorded, base, regions, vertex_rows):
+    original = {row["scan"]: source_from_record(row, base, face.name, regions).region for row in recorded}
+    current = {source.scan: source.region for source in face_vertex_regions(root, face, vertices=vertex_rows)}
+    if original.keys() != current.keys() or any(not np.array_equal(rows, current[scan]) for scan, rows in original.items()):
+        raise OperationUnavailable(f"{face.name} has different scan points from the recorded split.")
+
+
 def verify_inspection_vertices(document, operation, evidence, base, regions):
     """Skip an inspection if the selected vertices are no longer held by its face."""
     identity, selection = _inspection_vertices(operation)
@@ -161,6 +174,8 @@ def verify_inspection_vertices(document, operation, evidence, base, regions):
         available = restricted_face(root, owned, vertices=vertex_rows)
         if operation.kind == MOVE_MEASURED_POINTS:
             require_moved_mark_planes(available, operation.values)
+        if operation.kind == REGION_SPLIT:
+            _require_same_partition_input(root, owned, operation.values["owned_vertices"], base, regions, vertex_rows)
         owns_vertices = contains_recorded_vertices(root, available, selected, vertices=vertex_rows)
     except OSError as error:
         raise OperationUnavailable("Saved points are unavailable for this region.") from error

@@ -11,7 +11,9 @@ from cloudet.data.files import project_writer
 from cloudet.data.object_edits import add_catalogue_face, move_photo_points, require_current_photo_points, shared_photo_owner
 from cloudet.data.objects import Objects
 from cloudet.data.object_storage import ANY_OBJECTS_VERSION, load_objects, objects_path, require_saved_object_version, save_objects
-from cloudet.data.operations.catalogue_operations import CatalogueAction, has_catalogue_command, record_catalogue_command
+from cloudet.data.operations.catalogue_operations import (
+    CatalogueAction, has_catalogue_command, record_catalogue_command, replay_catalogue_operations,
+)
 from cloudet.data.operations.catalogue_photos import FACE_FROM_PHOTO, apply_photo_move, previous_photo_faces, record_photo_move
 from cloudet.data.operations.catalogue_splits import record_level_split, record_split_rejection, record_split_restore
 from cloudet.data.operations.operation_history import read_operation_history
@@ -42,7 +44,11 @@ def edit_objects(root: str | Path, op: str, target: str, value=None, *, at: str 
                 action = record_split_rejection(objects, target, proposal, workspace=workspace)
         elif op == "undo split":
             history = read_operation_history(root)
-            action = record_split_restore(objects, target, history, objects_path(root).parent, workspace=workspace)
+            base = objects_path(root).parent
+            receipts, replay_regions = {}, {}
+            if history is not None:
+                replay_catalogue_operations(history, base=base, regions=replay_regions, split_receipts=receipts)
+            action = record_split_restore(objects, target, receipts, base, replay_regions, workspace=workspace)
         elif authored and op == "move photo":
             names = (target,) if isinstance(target, str) else tuple(target)
             require_current_photo_points(root, objects, names, from_face)

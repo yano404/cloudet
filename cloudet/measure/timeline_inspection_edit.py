@@ -4,14 +4,15 @@ from dataclasses import asdict, dataclass
 
 from cloudet.data.face_decisions import FaceApproval
 from cloudet.data.face_decision_records import decision_attachments
-from cloudet.data.object_face_records import source_from_record
+from cloudet.data.object_face_records import face_from_record, source_from_record
 from cloudet.data.object_storage import objects_from_payload
 from cloudet.data.operations.inspection_evidence import InspectionMarkSupport, capture_inspection_mark_support
 from cloudet.data.operations.catalogue_scan_moves import MOVE_MEASURED_POINTS, require_moved_mark_planes
 from cloudet.data.pose_files import active_adjustment_id, read_project_pose_snapshot
 from cloudet.data.registration_files import load_registration
 from cloudet.measure.face_inputs import FitCatalogue, owned_faces
-from cloudet.data.survey.face_scope import contains_recorded_vertices, face_point_digest, restricted_face
+from cloudet.data.survey.face_scope import contains_recorded_vertices, face_point_digest, face_vertex_regions, restricted_face
+from cloudet.measure.inspection_edits import prepare_region_split
 from cloudet.measure.measurement_errors import InvalidMeasurement
 from cloudet.measure.survey_solution import resolve_survey_solution
 from cloudet.data.operations.find_history import timeline_find_key
@@ -95,6 +96,29 @@ def _measured_move_replacement(context, destination):
     require_moved_mark_planes(face, context.action.values)
     sources = _require_vertices(context, face, context.action.values["selected_vertices"])
     return InspectionReplacement(mark_support=capture_inspection_mark_support(context.root, objects, owned, sources))
+
+
+def retarget_region_split(context, destination):
+    """Apply the saved division to another historical face that holds the selected points."""
+    original = context.action
+    receipt = original.values["receipt"]
+    if destination == receipt["target"] or destination not in {face.id for _, face in context.objects().faces()}:
+        raise InvalidMeasurement("Choose another face that existed when this split was made.")
+    _, objects, owned = _inspection_face(context, destination)
+    effective = restricted_face(context.root, owned)
+    sources = _require_vertices(context, effective, original.values["selected_vertices"])
+    if sum(len(source.region) for source in sources) >= sum(len(source.region) for source in face_vertex_regions(context.root, effective)):
+        raise InvalidMeasurement("Choose one part of the face and leave points in the other part.")
+    identity = original.creates[0].removeprefix("face:")
+    saved = receipt["after"]["records"][identity]
+    _require_exclusions({}, {"scope_photo": saved["photo"]}, effective)
+    sibling = face_from_record({**saved, "direction": owned.direction, "made": {"by": "split", "of": destination}},
+                               context.base, regions=context.regions)
+    changed, regions = prepare_region_split(context.root, objects, owned, sibling)
+    targets = (*changed.targets, *(target for target in original.targets if target.startswith("object:")))
+    if "sibling_owner" in original.values:
+        objects.move_face(identity, original.values["sibling_owner"])
+    return {"targets": list(targets), "values": {**original.values, **changed.values}}, regions
 
 
 def inspection_replacement(context, location, destination):

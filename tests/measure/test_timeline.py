@@ -19,7 +19,7 @@ from cloudet.measure.editable_recipe import (
 )
 from cloudet.data.survey.face_scope import face_point_digest
 from cloudet.measure.find_faces import find_faces
-from cloudet.measure.inspection_edits import accept_face, fit_in_region, move_measured_face_points
+from cloudet.measure.inspection_edits import accept_face, fit_in_region, move_measured_face_points, separate_face
 from cloudet.measure.measure_records import load_active_survey
 from cloudet.measure.timeline import measure_timeline, preview_measure_action
 from cloudet.measure.timeline_changes import change_measure_action, retarget_measure_action, undo_measure_action
@@ -58,7 +58,7 @@ def test_prefix_shows_the_selected_edit(fitted):
     assert load_objects(root).face("left").name == "Working face"
 
 
-@pytest.mark.parametrize("decision", ["scope", "move"])
+@pytest.mark.parametrize("decision", ["scope", "move", "split"])
 def test_skips_action_without_its_vertices(fitted, decision):
     root = fitted[0]
     objects = load_objects(root)
@@ -71,10 +71,11 @@ def test_skips_action_without_its_vertices(fitted, decision):
     object_storage.save_objects(root, objects, action="pick")
     run_survey(root)
     record, version = load_active_survey(root), objects_version(root)
-    if decision == "scope":
-        fit_in_region(root, "left", record, lambda uv: np.arange(len(uv)) >= retained, expected_version=version)
-    else:
+    if decision == "move":
         move_measured_face_points(root, "left", "right", record, expected_version=version)
+    else:
+        edit_face = fit_in_region if decision == "scope" else separate_face
+        edit_face(root, "left", record, lambda uv: np.arange(len(uv)) >= retained, expected_version=version)
     history, rows = measure_timeline(root)
 
     change_measure_action(root, history.history_version, rows[0].operation.identity, SUPPRESS_OPERATION, {"suppressed": True})

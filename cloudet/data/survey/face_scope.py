@@ -50,12 +50,12 @@ def _index_by_scan(sources):
     return {scan: np.unique(np.concatenate(parts)) for scan, parts in regions.items()}
 
 
-def face_vertex_regions(root, face):
+def face_vertex_regions(root, face, *, vertices=recorded_source_vertices):
     """Collect the effective original vertices as one region per scan."""
     indices = defaultdict(list)
     with capture_reads() as records:
         for source in face.sources:
-            indices[source.scan].append(recorded_source_vertices(root, source, records))
+            indices[source.scan].append(vertices(root, source, records))
     return tuple(Source("pick", scan, region=np.concatenate(parts)) for scan, parts in indices.items())
 
 
