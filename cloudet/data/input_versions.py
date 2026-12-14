@@ -12,7 +12,7 @@ from pathlib import Path
 from cloudet.core.calculation_errors import CalculationRefused
 from cloudet.data.calculation_values import VALUE_VERSION, calculation_input_version, registered_matching_frame
 from cloudet.data.files import content_digest, json_bytes, read_bytes
-from cloudet.data.formats import MATCHES, OBJECTS
+from cloudet.data.formats import MATCHES, OBJECTS, PHOTOGRAMMETRY
 from cloudet.data.osfiles import glob_files
 from cloudet.data.records import record_backup_paths, record_inputs
 from cloudet.data.registration_files import load_registration
@@ -160,6 +160,10 @@ def _observation_digest(root, relative: str, data: bytes | None, expected=None) 
     if data is None:
         return None
     digest = _input_digest(data, kind)
+    if digest != expected and relative == INPUTS["photogrammetry"]:
+        backups = record_backup_paths(Path(root) / relative, PHOTOGRAMMETRY)
+        if _same_saved_input(root, relative, data, expected, backups):
+            return expected
     if (digest != expected and relative == INPUTS["photogrammetry_matches"]
             and _matches_legacy_version(root, relative, data, expected)):
         return expected

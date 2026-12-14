@@ -15,6 +15,7 @@ from cloudet.data.formats import (
     COMPLETE, EDGES, MARKERS, MARK_PLANE, MATCHES, OBJECTS, PHOTOGRAMMETRY, REFERENCES,
     SCANS, SETTINGS, SOLUTION, SOLUTION_NAMES, TRANSFORMS, load_payload, store_payload,
 )
+from cloudet.data.input_versions import input_versions, observation_version_changes
 from cloudet.data.markers import MarkerSet, Observation, load_markers, save_markers
 from cloudet.data.osfiles import glob_files
 from cloudet.data.record_backups import restore_record_backup
@@ -23,7 +24,7 @@ from cloudet.data.references import RefObservation, RefPoint, References, load_r
 from cloudet.data.registration_files import previous_dir, verify_previous_files
 from cloudet.data.scans import DevicePosition, Scan, ScanSet, load_scans, save_scans
 from cloudet.data.solution_catalogue import solution_names
-from cloudet.data.solutions import load_solutions
+from cloudet.data.solutions import check_solution, load_solutions, record_solution
 from cloudet.data.survey.result_format import MEASURE_RESULTS
 from cloudet.measure.survey_workflow import run_survey
 from tests.support.project_records import read_project_json, save_plane
@@ -229,6 +230,33 @@ def write_flat(root, name, payload):
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload), encoding="utf-8")
     return path
+
+
+@pytest.fixture
+def saved_photo_version(project_root):
+    relative = "registration/photogrammetry.json"
+    path = write_flat(project_root, relative, {"points": [{"name": "P1", "xyz": [3, 2, 1]}]})
+    versions = {relative: file_digest(path)}
+    solution = record_solution("s0001", input_versions(project_root))
+    migrate_project(project_root)
+    return path, versions, solution
+
+
+def test_wrapped_photo_has_same_version(project_root, saved_photo_version):
+    _, versions, _ = saved_photo_version
+    assert observation_version_changes(project_root, versions) == {}
+
+
+def test_photo_edit_changes_version(project_root, saved_photo_version):
+    path, versions, _ = saved_photo_version
+    store_payload(path, PHOTOGRAMMETRY, {"points": [{"name": "P1", "xyz": [3, 2, 4]}]})
+    assert observation_version_changes(project_root, versions) == {next(iter(versions)): "changed"}
+
+
+def test_photo_remains_current(project_root, saved_photo_version):
+    _, _, solution = saved_photo_version
+    _, inputs = check_solution(project_root, solution)
+    assert next(entry.status for entry in inputs if entry.input == "photogrammetry") == "same"
 
 
 @pytest.fixture
