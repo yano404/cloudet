@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from contextlib import nullcontext
 from dataclasses import asdict, dataclass, field
 from typing import ClassVar
 from pathlib import Path
@@ -218,30 +217,30 @@ def save_settings_changes(project_dir: str | Path, before: CloudetSettings, afte
             document = load_payload(path, SETTINGS) if path.exists() else {"version": 1, "units": "mm"}
         out, edits = {}, {}
         for sec in SETTINGS_SECTIONS:
-            b, a, n = getattr(before, sec), getattr(after, sec), getattr(now, sec)
-            changed = {f.name: getattr(a, f.name) for f in fields(a) if getattr(a, f.name) != getattr(b, f.name)}
+            baseline, requested, current = getattr(before, sec), getattr(after, sec), getattr(now, sec)
+            changed = {setting.name: value for setting in fields(requested)
+                       if (value := getattr(requested, setting.name)) != getattr(baseline, setting.name)
+                       and value != getattr(current, setting.name)}
             if sections is not None and sec not in sections:
                 changed = {}
-            for name, value in changed.items():
-                latest = getattr(n, name, None)
-                if latest != getattr(b, name, None) and latest != value:
+            for name in changed:
+                if getattr(current, name) != getattr(baseline, name):
                     raise ValueError(f"Settings changed while editing {sec}.{name}. Read them again before saving.")
             if sec == "registration":
-                out[sec] = with_registration_changes(n, changed) if changed else n
+                out[sec] = with_registration_changes(current, changed) if changed else current
             else:
-                out[sec] = replace(n, **changed) if changed else n
+                out[sec] = replace(current, **changed) if changed else current
             if changed:
                 if document is not None:
                     _write_settings_fields(sec, document.setdefault(sec, {}), changed, out[sec])
                 values = asdict(out[sec])
                 edits[sec] = {name: values[name] for name in changed}
+        if not edits:
+            return now
         merged = CloudetSettings(**out)
-        transaction = nullcontext()
-        if edits:
-            action = record_operation(f"{workspace}.settings.apply", values={"settings": edits})
-            transaction = publish_project_actions(project_dir, (action,), (path,))
-        with transaction as provenance:
-            inputs = () if provenance is None else (provenance,)
+        action = record_operation(f"{workspace}.settings.apply", values={"settings": edits})
+        with publish_project_actions(project_dir, (action,), (path,)) as provenance:
+            inputs = (provenance,)
             if document is None:
                 save_settings(project_dir, merged, inputs=inputs)
             else:

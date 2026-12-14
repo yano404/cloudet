@@ -131,6 +131,19 @@ def test_rename_records_the_solution(placed_network, added_actions):
     ]
 
 
+@pytest.mark.parametrize("saved_elsewhere", (False, True))
+def test_unchanged_settings_keep_receipt(placed_network, saved_elsewhere):
+    before = load_settings(placed_network)
+    changed = replace(before, rules=replace(before.rules, suspect_p=0.02))
+    save_settings_changes(placed_network, before, changed)
+    paths = (placed_network / "settings.json", operation_history_path(placed_network))
+    saved = tuple(path.read_bytes() for path in paths)
+
+    save_settings_changes(placed_network, before if saved_elsewhere else changed, changed)
+
+    assert tuple(path.read_bytes() for path in paths) == saved
+
+
 @pytest.mark.parametrize("change", ["first switch", "next switch", "adjust"])
 def test_failed_publication_keeps_records(placed_network, monkeypatch, change):
     root = placed_network
