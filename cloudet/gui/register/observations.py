@@ -19,6 +19,7 @@ from PySide6.QtWidgets import (
 )
 
 from cloudet.gui.project_selection import ObservationKey, OverlapKey
+from cloudet.gui.common.action_row import ActionRow
 from cloudet.gui.common.errors import UserError
 from cloudet.gui.common.item_selection import select_rows
 from cloudet.gui.common.record_items import KEY_ROLE, RecordCell, RecordRow, RecordTable, RecordTableModel, RowFilter, numbered_records
@@ -74,26 +75,26 @@ class ObservationsTable:
             b.clicked.connect(lambda _=False, k=kind: self.window.guard(lambda: self.set_kind(k)))
             self.group.addButton(b)
             self.filter_buttons[kind] = b
-            row.addWidget(b)
-        row.addStretch()
+        lay.addLayout(ActionRow(self.filter_buttons.values(), equal=True))
         self.position_caption = QLabel("")
         self.position_caption.setObjectName("muted")
-        row.addWidget(self.position_caption)
+        self.position_caption.hide()
         self.input_buttons = {}
         for label, kinds, fn, tip in (
                 ("Edit table…", ("cone", "photogrammetry"), self.edit_table,
                  "Type, paste or read rows; each row checked before saving"),
                 ("Import…", ("cone",), lambda: self.window.register_panes.inputs.import_cones(),
-                 "A CSV / TSV of cones: with a scan column, probe values per scan (cones_import.csv as it is); "
-                 "without, world coordinates (ID, X, Y, Z, σ)"),
+                 "Import cone coordinates from a file. Include a scan column for probe values per scan. "
+                 "Reference coordinates use ID, X, Y, Z and σ."),
                 ("Read file…", ("photogrammetry",), lambda: self.window.register_panes.inputs.read_photogrammetry(),
-                 "The vendor's CSV, checked as 'cloudet photogrammetry import' checks it; saved to "
-                 "registration/photogrammetry.json")):
+                 "Read a photogrammetry CSV, review its points and save them to this project.")):
             b = QPushButton(label)
             b.setToolTip(tip)
             b.clicked.connect(lambda _=False, f=fn: self.window.guard(f))
-            row.addWidget(b)
             self.input_buttons[label] = (b, kinds)
+        self.actions = ActionRow((button for button, _ in self.input_buttons.values()), equal=True)
+        row.addLayout(self.actions, 1)
+        row.addWidget(self.position_caption)
         lay.addLayout(row)
         header_help = {
             self.PHOTO: "Paired photo point and the distance recorded when the pair was made.",
@@ -120,9 +121,12 @@ class ObservationsTable:
         self._sync_buttons()
 
     def _sync_buttons(self) -> None:
-        for b, kinds in self.input_buttons.values():
-            b.setEnabled(not self.window.files.read_only)
-            b.setVisible(self.kind in kinds)
+        available = []
+        for button, kinds in self.input_buttons.values():
+            button.setEnabled(not self.window.files.read_only)
+            if self.kind in kinds:
+                available.append(button)
+        self.actions.show_available_actions(available)
 
     def edit_table(self) -> None:
         self.window.register_panes.inputs.edit_table("photogrammetry" if self.kind == "photogrammetry" else "cones")
@@ -191,6 +195,7 @@ class ObservationsTable:
         position = self.position_filter
         label = (scans.position_name(position) or "Not in a position") if position is not None else ""
         self.position_caption.setText(f"filtered: {label}" if label else "")
+        self.position_caption.setVisible(bool(label))
         self.table.setColumnHidden(self.POSITION, self.kind not in (None, "cone", "sticker", "photogrammetry"))
         self.table.setColumnHidden(self.PHOTO, self.kind not in (None, "sticker"))
         header = self.table.horizontalHeader()

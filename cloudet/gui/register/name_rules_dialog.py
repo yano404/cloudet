@@ -13,6 +13,7 @@ from PySide6.QtWidgets import (
 )
 
 from cloudet.data.name_rules import PATTERN, example_name_rules, pattern_parts
+from cloudet.gui.common.action_row import ActionRow
 from cloudet.gui.common.appearance import CAUTION_COLOUR
 from cloudet.gui.common.item_selection import select_rows
 from cloudet.gui.common.objects_model import CatalogueView, ObjectsProxy
@@ -155,18 +156,13 @@ class NameRulesDialog(QDialog):
         self.tree.setSortingEnabled(True)
         self.tree.sortByColumn(-1, Qt.AscendingOrder)
         tree_box.addWidget(self.tree)
-        buttons = QHBoxLayout()
         add = QPushButton("Add object")
         add.clicked.connect(self._add_object)
-        buttons.addWidget(add)
         self.add_face_button = QPushButton("Add face to selected object")
         self.add_face_button.clicked.connect(self._add_face)
-        buttons.addWidget(self.add_face_button)
         self.delete_button = QPushButton("Delete")
         self.delete_button.clicked.connect(self._delete)
-        buttons.addWidget(self.delete_button)
-        buttons.addStretch()
-        tree_box.addLayout(buttons)
+        tree_box.addLayout(ActionRow((add, self.add_face_button, self.delete_button), equal=True))
         foot = QLabel("Faces are per object. Enter numbers or ranges (12, 13, 21–29, 21...29, 21…29). "
                       "Rest takes numbers left over for the same letter. Two faces taking a number are flagged.")
         foot.setWordWrap(True)
