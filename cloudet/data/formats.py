@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from functools import partial
 from pathlib import Path
 
 from cloudet.data.record_validation import validate_record_payload
@@ -100,17 +101,24 @@ def _coordinates(doc, name, *, reverse=False):
     return result
 
 
-def _schema(name, version, versions=None, *, body=_as_body):
+_PAYLOAD_VERSIONS: dict[str, tuple[int, ...]] = {}
+
+
+def _payload_body(name, doc):
+    body = _as_body(doc)
+    if name == "cloudet.recipe":
+        body["recipe_version"] = doc.get("version", 2)
+    elif name == "cloudet.markers":
+        body["observation_version"] = doc.get("version", 1)
+    return _coordinates(body, name)
+
+
+def _schema(name, version, versions=None):
     name = f"cloudet.{name}"
-
-    def convert(doc):
-        return _coordinates(body(doc), name)
-
-    return RecordFormat(name, version, {v: convert for v in (versions or (version,))}, 1)
-
-
-def _recipe_body(doc):
-    return {**_as_body(doc), "recipe_version": doc.get("version", 2)}
+    accepted = versions or (version,)
+    _PAYLOAD_VERSIONS[name] = accepted
+    convert = partial(_payload_body, name)
+    return RecordFormat(name, version, {value: convert for value in accepted}, 1)
 
 
 SETTINGS = _schema("settings", 1)
@@ -119,8 +127,7 @@ SCANS = _schema("scans", 1)
 GROUP = _schema("mark_group", 2, (1, 2))
 MARK_PLANE = _schema("mark_plane", 1)
 MARK_PLANE_CONVERSION = _schema("mark_plane_conversion", 1)
-MARKERS = _schema("markers", 3, (1, 2, 3),
-                  body=lambda doc: {**_as_body(doc), "observation_version": doc.get("version", 1)})
+MARKERS = _schema("markers", 3, (1, 2, 3))
 PHOTOGRAMMETRY = _schema("photogrammetry", 1)
 MATCHES = _schema("photogrammetry_matches", 1)
 TRANSFORMS = _schema("transforms", 1)
@@ -131,7 +138,7 @@ REFERENCES = _schema("reference_points", 1)
 OBJECTS = _schema("objects", 1)
 SOLUTION = _schema("solution", 1)
 SOLUTION_NAMES = _schema("solution_names", 1)
-RECIPE = _schema("recipe", 3, (1, 2, 3), body=_recipe_body)
+RECIPE = _schema("recipe", 3, (1, 2, 3))
 GEOMETRY = _schema("geometry", 2, (1, 2))
 EXPORT_PENDING = _schema("sticker_export_pending", 1)
 PRESENCE = _schema("project_presence", 1)
@@ -175,10 +182,9 @@ def load_payload(path: Path, kind: RecordFormat, *, contents: bytes | None = Non
 def encode_payload(kind: RecordFormat, doc: dict) -> dict:
     """Encode a payload's body using its coordinate convention and field names."""
     original_version = doc.get("version", kind.version)
-    convert = kind.legacy.get(original_version)
-    if convert is None:
+    if original_version not in _PAYLOAD_VERSIONS.get(kind.name, ()):
         raise ValueError(f"{kind.name}: unsupported payload version {original_version!r}")
-    return convert(doc)
+    return _payload_body(kind.name, doc)
 
 
 def store_payload(path: Path, kind: RecordFormat, doc: dict, *, root=None, inputs=(), attachments=None,

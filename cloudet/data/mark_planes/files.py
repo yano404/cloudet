@@ -15,7 +15,7 @@ from cloudet.data.files import publish_generation
 from cloudet.data.layout import SCANS_SUBDIR
 from cloudet.data.mark_planes.availability import require_mark_planes
 from cloudet.data.osfiles import list_dir
-from cloudet.data.formats import MARK_PLANE, load_payload
+from cloudet.data.formats import MARK_PLANE, encode_payload, load_payload
 from cloudet.data.records import record_document
 
 __all__ = [
@@ -255,7 +255,7 @@ class PlaneWriter:
         path = self.create("tmp")
         with open(path, "w", encoding="utf-8") as f:
             payload = {**doc, "files": FILES_VERSION, "replaces": self.replaces}
-            json.dump(record_document(MARK_PLANE, MARK_PLANE.legacy[1](payload)), f, indent=2)
+            json.dump(record_document(MARK_PLANE, encode_payload(MARK_PLANE, payload)), f, indent=2)
         self.done(path)
         self.tmp_json = path
 
