@@ -10,10 +10,11 @@ from pathlib import Path
 from cloudet.data.files import project_writer
 from cloudet.data.object_edits import add_catalogue_face, move_photo_points, require_current_photo_points, shared_photo_owner
 from cloudet.data.objects import Objects
-from cloudet.data.object_storage import ANY_OBJECTS_VERSION, load_objects, require_saved_object_version, save_objects
+from cloudet.data.object_storage import ANY_OBJECTS_VERSION, load_objects, objects_path, require_saved_object_version, save_objects
 from cloudet.data.operations.catalogue_operations import CatalogueAction, has_catalogue_command, record_catalogue_command
 from cloudet.data.operations.catalogue_photos import FACE_FROM_PHOTO, apply_photo_move, previous_photo_faces, record_photo_move
-from cloudet.data.operations.catalogue_splits import record_split_rejection, replace_split_proposal
+from cloudet.data.operations.catalogue_splits import record_level_split, record_split_rejection, record_split_restore
+from cloudet.data.operations.operation_history import read_operation_history
 from cloudet.data.photogrammetry import load_photogrammetry
 from cloudet.data.settings import load_settings
 from cloudet.surfaces.face_links import FaceLinks
@@ -32,9 +33,16 @@ def edit_objects(root: str | Path, op: str, target: str, value=None, *, at: str 
             require_saved_object_version(root, snapshot.saved_version)
             objects = deepcopy(snapshot)
         workspace = authored if isinstance(authored, str) else None
-        if op == "reject split":
+        regions = None
+        if op in ("apply split", "reject split"):
             proposal = _current_split_proposal(root, objects, target, value)
-            action = record_split_rejection(objects, target, proposal, workspace=workspace)
+            if op == "apply split":
+                action, regions = record_level_split(objects, target, proposal, workspace=workspace)
+            else:
+                action = record_split_rejection(objects, target, proposal, workspace=workspace)
+        elif op == "undo split":
+            history = read_operation_history(root)
+            action = record_split_restore(objects, target, history, objects_path(root).parent, workspace=workspace)
         elif authored and op == "move photo":
             names = (target,) if isinstance(target, str) else tuple(target)
             require_current_photo_points(root, objects, names, from_face)
@@ -51,7 +59,7 @@ def edit_objects(root: str | Path, op: str, target: str, value=None, *, at: str 
             _edit_objects(root, objects, op, target, value, at, from_face=from_face,
                           notices=[] if notices is None else notices)
             action = CatalogueAction(op.replace(" ", "_"), workspace=workspace) if authored else None
-        save_objects(root, objects, action=action)
+        save_objects(root, objects, action=action, additional_regions=regions)
         return objects
 
 
@@ -99,12 +107,6 @@ def _edit_objects(root, objs, op, target, value, at, *, from_face, notices):
     elif op == "use photo point in face":
         name, use = value
         objs.set_face_photo_use(target, name, use)
-    elif op == "apply split":
-        proposal = _current_split_proposal(root, objs, target, value)
-        replace_split_proposal(objs, target, proposal)
-        objs.apply_proposal(target, at=at)
-    elif op == "undo split":
-        objs.undo_split(target, at=at)
     elif op == "new object":
         objs.add_object(value, oid=target or None)
     elif op == "new face":

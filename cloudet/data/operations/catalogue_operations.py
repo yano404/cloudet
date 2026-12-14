@@ -14,7 +14,7 @@ from cloudet.data.operations.catalogue_rule_assignments import apply_rule_assign
 from cloudet.data.operations.catalogue_scan_moves import (
     MOVE_MEASURED_POINTS, SCAN_MOVE_COMMANDS, apply_measured_point_move, apply_scan_source_move,
 )
-from cloudet.data.operations.catalogue_splits import REJECT_SPLIT, replace_split_proposal
+from cloudet.data.operations.catalogue_splits import SPLIT_COMMANDS, apply_split_command, split_receipt_faces, split_replay_receipts
 from cloudet.data.operations.inspection_evidence import inspection_replay_evidence, verify_inspection_vertices
 from cloudet.data.operations.operation_controls import EDIT_OPERATION
 from cloudet.data.files import json_digest
@@ -77,7 +77,7 @@ def is_catalogue_command(operation):
     kind = operation.kind
     return "faces" not in operation.values and (kind in _COMMANDS or kind in _CREATIONS or kind in INSPECTION_COMMANDS
                                                 or kind in (*MARK_COMMANDS, *PICK_COMMANDS, *SCAN_MOVE_COMMANDS,
-                                                            MOVE_PHOTO, APPLY_NAME_RULES, REJECT_SPLIT))
+                                                            *SPLIT_COMMANDS, MOVE_PHOTO, APPLY_NAME_RULES))
 
 
 def record_catalogue_command(objects, name, identity, value, *, workspace=None, at=None):
@@ -143,7 +143,7 @@ def _create_catalogue_entity(objects, operation):
             mark_link_from_values(values, identity).attach_mark_link(objects, identity)
 
 
-def _apply_catalogue_command(objects, operation, *, base=None, regions=None):
+def _apply_catalogue_command(objects, operation, *, base=None, regions=None, split_receipts=None):
     if operation.kind == APPLY_NAME_RULES:
         apply_rule_assignments(objects, operation.values)
         return
@@ -151,10 +151,10 @@ def _apply_catalogue_command(objects, operation, *, base=None, regions=None):
         _create_catalogue_entity(objects, operation)
         return
     entity, _, identity = next(iter(operation.targets), "").partition(":")
-    if operation.kind == REJECT_SPLIT:
+    if operation.kind in SPLIT_COMMANDS:
         if entity != "face" or not identity:
             raise ValueError("The split decision needs its original face.")
-        replace_split_proposal(objects, identity, operation.values["proposal"], status="rejected")
+        apply_split_command(objects, operation, identity, base=base, regions=regions, split_receipts=split_receipts or {})
         return
     if operation.kind in PICK_COMMANDS:
         if entity != "face" or not identity:
@@ -186,16 +186,16 @@ def _apply_catalogue_command(objects, operation, *, base=None, regions=None):
     apply(objects, identity, *(operation.values[field] for field in fields))
 
 
-def replay_catalogue_command(document, operation, base, *, regions=None):
+def replay_catalogue_command(document, operation, base, *, regions=None, split_receipts=None):
     """Apply a recorded command while retaining the saved Pick attachments."""
     objects = objects_from_payload(document, base, listing=True, regions=regions)
-    _apply_catalogue_command(objects, operation, base=base, regions=regions)
+    _apply_catalogue_command(objects, operation, base=base, regions=regions, split_receipts=split_receipts)
     projected = object_catalogue_payload(objects, regions, preserve_attachments=True)
     projected["edits"] = document["edits"]
     return projected
 
 
-def _apply_catalogue_operation(document, operation, *, base, regions, inspection_evidence):
+def _apply_catalogue_operation(document, operation, *, base, regions, inspection_evidence, split_receipts):
     if operation.kind == PROJECT_SEED:
         return operation.values["catalogue"]
     if operation.kind == _CATALOGUE_SEED:
@@ -205,7 +205,7 @@ def _apply_catalogue_operation(document, operation, *, base, regions, inspection
         if evidence is not None:
             verify_inspection_vertices(document, operation, evidence, base, regions)
         if is_catalogue_command(operation):
-            return replay_catalogue_command(document, operation, base, regions=regions)
+            return replay_catalogue_command(document, operation, base, regions=regions, split_receipts=split_receipts)
         return apply_catalogue_changes(document, operation.values)
     except (KeyError, ValueError) as error:
         raise OperationUnavailable(str(error)) from error
@@ -222,7 +222,8 @@ def replay_catalogue_operations(history, *, base=None, regions=None, acquisition
     available = {} if regions is None else regions
     evidence = {} if base is None else inspection_replay_evidence(history, acquisitions or {})
     actions = dict.fromkeys((operation.kind for operation in catalogue.operations),
-                            partial(_apply_catalogue_operation, base=base, regions=available, inspection_evidence=evidence))
+                            partial(_apply_catalogue_operation, base=base, regions=available, inspection_evidence=evidence,
+                                    split_receipts=split_replay_receipts(catalogue)))
     return replay_operations({}, catalogue, actions)
 
 
@@ -326,6 +327,8 @@ def _historical_catalogue_sources(operation):
     if operation.kind in INSPECTION_COMMANDS and "decision" in operation.values:
         yield from decision_attachments(operation.values["decision"])
     values = operation.values.get("values", {}) if operation.kind == EDIT_OPERATION else operation.values
+    for face in split_receipt_faces(values):
+        yield from face_source_records(face)
     yield from (source for source in values.get("mark_support", {}).values() if source is not None)
     yield from values.get("scan_sources", ())
     yield from values.get("selected_vertices", ())

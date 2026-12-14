@@ -83,7 +83,7 @@ def undone_split(tmp_path, applied_split):
 def test_undo_restores_the_unsplit_face(undone_split):
     assert [face.id for face in undone_split.object("BL1").faces] == ["BL1_D"]
     assert len(undone_split.face("BL1_D").photo) == 9
-    assert undone_split.proposals[0]["status"] == "proposed" and undone_split.edits[-1]["op"] == "undo split"
+    assert undone_split.proposals[0]["status"] == "proposed"
 
 
 @pytest.fixture
@@ -109,8 +109,12 @@ def test_reload_keeps_level_history(tmp_path, rejected_split):
     edit_objects(project, "new object", "chamber", "Chamber", at="t5", authored=True)
     edit_objects(project, "rename face", "BOX_U", "BOX upstream", at="t6", authored=True)
     loaded = load_objects(project)
-    assert [edit["op"] for edit in loaded.edits] == ["split face", "undo split"]
-    rejection = next(operation for operation in read_operation_history(project).operations
+    assert not loaded.edits
+    operations = read_operation_history(project).operations
+    split = next(operation for operation in operations if operation.kind == "catalogue.apply_split")
+    restored = next(operation for operation in operations if operation.kind == "catalogue.undo_split")
+    assert restored.values["split"] == split.identity
+    rejection = next(operation for operation in operations
                      if operation.kind == "catalogue.reject_split")
     assert rejection.values["proposal"]["face"] == "BL1_D"
     assert loaded.face("BOX_U").name == "BOX upstream" and loaded.object("chamber").name == "Chamber"

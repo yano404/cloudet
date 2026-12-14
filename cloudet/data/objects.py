@@ -254,57 +254,75 @@ class Objects:
         """Face ``fid`` as faces of the photogrammetry names ``parts`` (each name in one part, all of them); its
         sources go to part ``picks_to`` (said in the edit: which part a pick belongs to is not known from here).
         Everything is checked first; on any error nothing is changed."""
-        f, owner = self.face(fid), self.owner(fid)
+        new = self.photo_split_parts(fid, parts, names=names, picks_to=picks_to)
+        self.replace_with_split(fid, new, picks_to=new[picks_to].id, at=at)
+        for proposal in self.proposals:
+            if proposal.get("face") == fid and proposal.get("status") == "proposed":
+                same = sorted(map(sorted, proposal["parts"])) == sorted(map(sorted, parts))
+                proposal["status"] = "applied" if same else "replaced by hand"
+        return new
+
+    def photo_split_parts(self, fid, parts, *, names=None, picks_to=0, identities=None):
+        """Prepare the parts of a photo split, giving the scan sources to one part."""
+        face, owner = self.face(fid), self.owner(fid)
         parts = [list(p) for p in parts]
-        flat = [n for p in parts for n in p]
-        if sorted(flat) != sorted(f.photo) or len(set(flat)) != len(flat) or len(parts) < 2 or any(not p for p in parts):
-            raise ValueError(f"{fid}: the parts must share out its {len(f.photo)} photogrammetry points, each once")
-        names = [f"{f.name}_{k + 1}" for k in range(len(parts))] if names is None else [str(n).strip() for n in names]
+        flat = [name for part in parts for name in part]
+        if sorted(flat) != sorted(face.photo) or len(set(flat)) != len(flat) or len(parts) < 2 or any(not part for part in parts):
+            raise ValueError(f"{fid}: the parts must share out its {len(face.photo)} photogrammetry points, each once")
+        names = [f"{face.name}_{index + 1}" for index in range(len(parts))] if names is None else list(names)
         if len(names) != len(parts):
             raise ValueError(f"{fid}: {len(parts)} parts need {len(parts)} names, not {len(names)}")
-        names = [self._name_free(nm, owner, but=(fid,)) for nm in names]
+        names = [self._name_free(str(name).strip(), owner, but=(fid,)) for name in names]
         if len(set(names)) != len(names):
             raise ValueError(f"{fid}: the parts' names must differ")
         if not 0 <= int(picks_to) < len(parts):
             raise ValueError(f"{fid}: picks_to must be a part (0 … {len(parts) - 1})")
-        new = []
-        for index, (points, name) in enumerate(zip(parts, names)):
+        if identities is None:
+            identities = [self.allocate_face_id() for _ in parts]
+        result = []
+        for index, (points, name, identity) in enumerate(zip(parts, names, identities, strict=True)):
             carries_scans = index == picks_to
-            choices = _split_photo_choices(f.decisions, points, carries_scans)
-            new.append(Face(self.allocate_face_id(), name, f.direction, tuple(sorted(points, key=lambda item: (len(item), item))),
-                            list(f.sources) if carries_scans else [], {"by": "split", "of": fid},
-                            f.assumed_error_mm, tuple(point for point in f.excluded_photo if point in points), choices))
-        self.replace_with_split(fid, new, picks_to=new[picks_to].id, at=at)
-        for pr in self.proposals:
-            if pr.get("face") == fid and pr.get("status") == "proposed":
-                same = sorted(map(sorted, pr["parts"])) == sorted(map(sorted, parts))
-                pr["status"] = "applied" if same else "replaced by hand"
-        return new
+            choices = _split_photo_choices(face.decisions, points, carries_scans)
+            result.append(Face(identity, name, face.direction, tuple(sorted(points, key=lambda item: (len(item), item))),
+                               list(face.sources) if carries_scans else [], {"by": "split", "of": fid},
+                               face.assumed_error_mm, tuple(point for point in face.excluded_photo if point in points), choices))
+        return result
 
-    def replace_with_split(self, fid, parts, *, picks_to=None, at=None):
-        """Publish prepared parts in place of a face and retain its undo record."""
+    def split_receipt(self, fid, parts, regions, *, picks_to=None):
+        """Describe the original face and the exact parts needed to reverse the split."""
         face, owner = self.face(fid), self.owner(fid)
-        if len(parts) < 2 or sorted(name for part in parts for name in part.photo) != sorted(face.photo):
-            raise ValueError(f"{face.name}: a split must keep all photogrammetry points, each once")
         home = owner.faces if owner is not None else self.unassigned
-        ordinal = home.index(face)
-        regions = {}
-        original = {"object_id": owner.id if owner is not None else None, "ordinal": ordinal,
+        original = {"object_id": owner.id if owner is not None else None, "ordinal": home.index(face),
                     "face": deepcopy(face_to_record(face, regions))}
         result = {"faces": [part.id for part in parts], "parts": [list(part.photo) for part in parts]}
         result["records"] = {part.id: face_to_record(part, regions) for part in parts}
         if picks_to is not None:
             result["picks_to"] = picks_to
+        previous = {"photo": list(face.photo), "name": face.name, "original": original}
+        return {"target": fid, "before": previous, "after": result}
+
+    def replace_with_split(self, fid, parts, *, picks_to=None, at=None):
+        """Replace a face with its parts and keep its reversal in the edit log."""
+        regions = {}
+        receipt = self.split_receipt(fid, parts, regions, picks_to=picks_to)
+        self.install_split_parts(fid, parts)
+        for name, region in regions.items():
+            if name not in self.split_regions:
+                self.split_regions[name] = region.copy()
+        self.edits.append(edit_entry("split face", fid, receipt["before"], receipt["after"], at))
+
+    def install_split_parts(self, fid, parts):
+        """Replace a face with valid parts in the same position and object."""
+        face, owner = self.face(fid), self.owner(fid)
+        if len(parts) < 2 or sorted(name for part in parts for name in part.photo) != sorted(face.photo):
+            raise ValueError(f"{face.name}: a split must keep all photogrammetry points, each once")
+        home = owner.faces if owner is not None else self.unassigned
+        ordinal = home.index(face)
         home[ordinal:ordinal + 1] = parts
         problems = self.problems()
         if problems:
             home[ordinal:ordinal + len(parts)] = [face]
             raise ValueError("The split cannot be saved: " + "; ".join(problems))
-        for name, region in regions.items():
-            if name not in self.split_regions:
-                self.split_regions[name] = region.copy()
-        previous = {"photo": list(face.photo), "name": face.name, "original": original}
-        self.edits.append(edit_entry("split face", fid, previous, result, at))
 
     def place_photo(self, name: str, fid: str, *, allow_unassigned: bool = False) -> None:
         """Move a photogrammetry point and invalidate splits based on the old membership."""
@@ -334,9 +352,8 @@ class Objects:
             raise ValueError(f"{fid}: no split is proposed")
         return self.split_face(fid, pr["parts"], names=names, at=at)
 
-    def undo_split(self, fid: str, *, expected_part=None, at: str | None = None) -> Face:
-        """The split of face ``fid`` taken back: its parts (still holding exactly the split's points, in one object)
-        are one face again with the id and name it had; a proposal it applied is proposed again."""
+    def saved_split_receipt(self, fid):
+        """Read the pending split from a catalogue that stored its own edits."""
         pending = []
         for edit in self.edits:
             if edit.get("target") != fid:
@@ -345,21 +362,36 @@ class Objects:
                 pending.append(edit)
             elif edit.get("op") == "undo split" and pending:
                 pending.pop()
-        last = pending[-1] if pending else None
-        if last is None:
+        if not pending:
             raise ValueError(f"{fid} was not split")
-        part_ids = last["after"]["faces"]
+        return pending[-1]
+
+    def undo_split(self, fid: str, *, expected_part=None, at: str | None = None) -> Face:
+        """Restore the original face of a split recorded in the edit log."""
+        receipt = self.saved_split_receipt(fid)
+        part_ids = receipt["after"]["faces"]
         if expected_part is not None and expected_part not in part_ids:
             raise ValueError("This split changed.")
+        parts = [self.face(part_id) for part_id in part_ids]
+        whole = self.restore_split_parts(receipt, regions=self.split_regions)
+        previous = [{"id": part.id, "name": part.name, "photo": list(part.photo), "made": dict(part.made or {})}
+                    for part in parts]
+        self.edits.append(edit_entry("undo split", fid, {"faces": previous}, {"face": fid, "name": whole.name}, at))
+        return whole
+
+    def restore_split_parts(self, receipt, *, base=None, regions=None):
+        """Restore a split without changing unrelated faces or their choices."""
+        fid = receipt["target"]
+        part_ids = receipt["after"]["faces"]
         parts = [self.face(part_id) for part_id in part_ids]
         owners = {id(self.owner(f.id)) for f in parts}
         if len(owners) != 1:
             raise ValueError(f"{fid}: its parts are in different objects now; move them back first")
-        if sorted(n for f in parts for n in f.photo) != sorted(last["before"]["photo"]):
+        if sorted(n for f in parts for n in f.photo) != sorted(receipt["before"]["photo"]):
             raise ValueError(f"{fid}: its parts' photogrammetry points changed since the split; move them back first")
         source_owner = self.owner(parts[0].id)
         source_home = source_owner.faces if source_owner is not None else self.unassigned
-        whole, owner, ordinal = self._split_origin(last, parts, source_owner, source_home)
+        whole, owner, ordinal = self._split_origin(receipt, parts, base=base, regions=regions)
         home = owner.faces if owner is not None else self.unassigned
         part_ids = {part.id for part in parts}
         self._name_free(whole.name, owner, but=part_ids)
@@ -374,23 +406,22 @@ class Objects:
         for pr in self.proposals:
             if pr.get("face") == fid and pr.get("status") == "applied":
                 pr["status"] = "proposed"
-        previous = [{"id": part.id, "name": part.name, "photo": list(part.photo), "made": dict(part.made or {})}
-                    for part in parts]
-        self.edits.append(edit_entry("undo split", fid, {"faces": previous}, {"face": fid, "name": whole.name}, at))
         return whole
 
-    def _split_origin(self, edit, parts, source_owner, source_home):
+    def _split_origin(self, edit, parts, *, base, regions):
         original = edit["before"].get("original")
         if original is None:
             whole = Face(edit["target"], edit["before"]["name"], parts[0].direction, tuple(edit["before"]["photo"]),
                          [source for part in parts for source in part.sources],
                          {"by": "undo split", "of": [part.id for part in parts]})
+            source_owner = self.owner(parts[0].id)
+            source_home = source_owner.faces if source_owner is not None else self.unassigned
             return whole, source_owner, min(source_home.index(part) for part in parts)
         ordinal = original["ordinal"]
         if type(ordinal) is not int or ordinal < 0 or original["face"]["id"] != edit["target"]:
             raise ValueError("the split history does not identify the original face and its position")
         owner = None if original["object_id"] is None else self.object(original["object_id"])
-        restored = face_from_record(original["face"], None, regions=self.split_regions)
+        restored = face_from_record(original["face"], base, regions=regions)
         records = edit["after"].get("records")
         if records is None or "picks_to" in edit["after"]:
             _check_split_sources(edit, parts, original["face"])
@@ -404,12 +435,12 @@ def _check_split_sources(edit, parts, original):
     recorded_parts = edit["after"].get("records")
     for part in parts:
         expected = original["sources"] if part.id == edit["after"]["picks_to"] else []
-        if [source_to_record(source, {}) for source in part.sources] != expected:
+        if [source_to_record(source) for source in part.sources] != expected:
             raise ValueError(f"{part.name}: sources changed after the split.")
         exclusions = set(original.get("excluded_photo", ())) & set(part.photo)
         if set(part.excluded_photo) != exclusions or part.assumed_error_mm != original.get("assumed_error_mm"):
             raise ValueError(f"{part.name}: Measure options changed after the split.")
-        if recorded_parts is not None and face_to_record(part, {}).get("decisions") != recorded_parts[part.id].get("decisions"):
+        if recorded_parts is not None and face_to_record(part, None).get("decisions") != recorded_parts[part.id].get("decisions"):
             raise ValueError(f"{part.name}: Measure options changed after the split.")
 
 
@@ -425,7 +456,7 @@ def _restore_split_exclusions(restored, parts, records):
     """Keep a Mark exclusion that the operator separately undid after splitting."""
     for part in parts:
         expected = records[part.id]
-        actual = face_to_record(part, {})
+        actual = face_to_record(part, None)
         if part.id == restored.id:
             expected_choices = dict(expected.get("decisions", {}))
             actual_choices = dict(actual.get("decisions", {}))
