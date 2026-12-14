@@ -31,8 +31,28 @@ class OutlierTest:
         return RuleValues().test_level(self.p)
 
 
+class _OrientedResidual:
+    """Resolve a residual into directions defined by its sticker's normal."""
+
+    residual_mm: np.ndarray
+    normal: np.ndarray | None
+
+    @property
+    def residual_normal_mm(self) -> float | None:
+        """Return the signed distance along the normal, when known."""
+        return None if self.normal is None else float(normal_component(self.residual_mm, self.normal))
+
+    @property
+    def residual_tangent_mm(self) -> float | None:
+        """Return the length of the residual in the plane, when known."""
+        if self.normal is None:
+            return None
+        _, tangent = split_normal_component(self.residual_mm, self.normal)
+        return float(np.linalg.norm(tangent))
+
+
 @dataclass(frozen=True)
-class PhotoResidual:
+class PhotoResidual(_OrientedResidual):
     """A photogrammetry point moved into the common frame minus its sticker's
     estimated position. ``normal``: the sticker's normal (registered);
     ``covariance``: the point's 3×3 block as weighted."""
@@ -43,17 +63,6 @@ class PhotoResidual:
     covariance: np.ndarray
     normal: np.ndarray | None = None
     test: OutlierTest | None = None  # None: nothing else checks it (its sticker has no other observation)
-
-    @property
-    def residual_normal_mm(self) -> float | None:
-        return None if self.normal is None else float(normal_component(self.residual_mm, self.normal))
-
-    @property
-    def residual_tangent_mm(self) -> float | None:
-        if self.normal is None:
-            return None
-        _, tangent = split_normal_component(self.residual_mm, self.normal)
-        return float(np.linalg.norm(tangent))
 
     @property
     def normalized(self) -> float:
@@ -129,7 +138,7 @@ class EdgeResidual:
 
 
 @dataclass(frozen=True)
-class ObservationResidual:
+class ObservationResidual(_OrientedResidual):
     """``sigma_mm``: the isotropic sigma; for an anisotropic sticker the rms per
     coordinate of ``sigma_normal_mm`` / ``sigma_tangent_mm`` it was weighted
     with. ``normal``: the sticker's normal, registered."""
@@ -143,17 +152,6 @@ class ObservationResidual:
     sigma_normal_mm: float | None = None
     sigma_tangent_mm: float | None = None
     test: OutlierTest | None = None  # None: nothing else checks it (a marker seen once)
-
-    @property
-    def residual_normal_mm(self) -> float | None:
-        return None if self.normal is None else float(normal_component(self.residual_mm, self.normal))
-
-    @property
-    def residual_tangent_mm(self) -> float | None:
-        if self.normal is None:
-            return None
-        _, tangent = split_normal_component(self.residual_mm, self.normal)
-        return float(np.linalg.norm(tangent))
 
     @property
     def normalized(self) -> float:
