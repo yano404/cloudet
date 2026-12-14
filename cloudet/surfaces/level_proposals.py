@@ -18,10 +18,10 @@ def _split_photo_rows(coordinates: bytes, dtype: np.dtype, gap_mm: float, thickn
     return tuple(split_by_height(points, gap_mm=gap_mm, level_mm=thickness_mm))
 
 
-def _on_a_line(Q: np.ndarray, line_mm) -> bool:
-    """The points lie along one straight line (their spread across it within LINE_MM rms)."""
-    s = np.linalg.svd(Q - Q.mean(axis=0), compute_uv=False)
-    return float(s[1]) / np.sqrt(len(Q)) <= line_mm
+def _on_a_line(points: np.ndarray, line_mm) -> bool:
+    """Tell whether the RMS spread across the points' line is within tolerance."""
+    singular_values = np.linalg.svd(points - points.mean(axis=0), compute_uv=False)
+    return float(singular_values[1]) / np.sqrt(len(points)) <= line_mm
 
 
 def largest_level_angle(levels) -> float | None:
@@ -30,38 +30,40 @@ def largest_level_angle(levels) -> float | None:
     return max(angles) if len(angles) > 1 else None
 
 
-def propose_levels(face_id: str, names: list[str], P: np.ndarray, *, values=None, gap_mm=None) -> dict | None:
+def propose_levels(face_id: str, names: list[str], points: np.ndarray, *, values=None, gap_mm=None) -> dict | None:
     """Propose splitting assigned photogrammetry points using only their geometry."""
-    if len(P) < 4:
+    if len(points) < 4:
         return None
     rules = values or RuleValues()
     gap = rules.step_gap_mm if gap_mm is None else gap_mm
-    cacheable = (P.shape == (len(P), 3) and len(P) <= _CACHED_PHOTO_POINTS
-                 and P.flags.c_contiguous and P.flags.aligned and P.dtype.kind in "fiu")
+    cacheable = (points.shape == (len(points), 3) and len(points) <= _CACHED_PHOTO_POINTS
+                 and points.flags.c_contiguous and points.flags.aligned and points.dtype.kind in "fiu")
     if cacheable:
-        parts = _split_photo_rows(P.tobytes(), P.dtype, gap, rules.step_plane_mm)
+        parts = _split_photo_rows(points.tobytes(), points.dtype, gap, rules.step_plane_mm)
     else:
-        parts = split_by_height(P, gap_mm=gap, level_mm=rules.step_plane_mm)
+        parts = split_by_height(points, gap_mm=gap, level_mm=rules.step_plane_mm)
     if len(parts) < 2:
         return None
     largest_index = max(range(len(parts)), key=lambda number: len(parts[number]))
-    levels = [P[members] for members in parts]
+    levels = [points[members] for members in parts]
     largest = levels[largest_index]
     if len(largest) < 3 or _on_a_line(largest, rules.step_line_mm):
         return None
     try:
-        n0, c0 = height_reference_plane(largest)
+        reference_normal, reference_centre = height_reference_plane(largest)
     except ValueError:
         return None
     out = []
-    for number, (lv, Q) in enumerate(zip(parts, levels)):
-        rec = {"photo": [names[i] for i in lv], "n": int(len(lv)),
-               "offset_mm": round(float(np.mean((Q - c0) @ n0)), 3)}
-        rec["line"] = bool(len(lv) >= 3 and _on_a_line(Q, rules.step_line_mm))
-        if len(lv) >= 3 and not rec["line"]:
-            n, c = (n0, c0) if number == largest_index else height_reference_plane(Q)
-            rec["flatness_mm"] = round(float(np.abs((Q - c) @ n).max()), 3)
-            rec["angle_deg"] = round(float(np.degrees(np.arccos(min(1.0, abs(float(n @ n0)))))), 2)
+    for number, (members, level_points) in enumerate(zip(parts, levels)):
+        rec = {"photo": [names[i] for i in members], "n": int(len(members)),
+               "offset_mm": round(float(np.mean((level_points - reference_centre) @ reference_normal)), 3)}
+        rec["line"] = bool(len(members) >= 3 and _on_a_line(level_points, rules.step_line_mm))
+        if len(members) >= 3 and not rec["line"]:
+            normal, centre = ((reference_normal, reference_centre) if number == largest_index
+                              else height_reference_plane(level_points))
+            rec["flatness_mm"] = round(float(np.abs((level_points - centre) @ normal).max()), 3)
+            cosine = min(1.0, abs(float(normal @ reference_normal)))
+            rec["angle_deg"] = round(float(np.degrees(np.arccos(cosine))), 2)
         else:
             # one or two points, or points along one line: no plane of their own, so no
             # angle (a plane through a line takes any tilt about it: an angle shown would be an artefact)
@@ -74,7 +76,8 @@ def propose_levels(face_id: str, names: list[str], P: np.ndarray, *, values=None
         "parallel": angle is not None and angle <= rules.step_parallel_deg,
         "levels_without_plane": [r["photo"] for r in out if r["n"] < 3 or r["line"]],
         "parts": [r["photo"] for r in out], "levels": out,
-        "distance_mm": {names[i]: round(float((P[i] - c0) @ n0), 3) for i in range(len(names))},
+        "distance_mm": {name: round(float((points[index] - reference_centre) @ reference_normal), 3)
+                        for index, name in enumerate(names)},
     }
 
 
