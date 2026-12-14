@@ -261,6 +261,20 @@ def _seed_from_click(uvh, click, R, p: CircleFeatureParams):
     return np.array([near[f, 0].mean(), near[f, 1].mean()])
 
 
+@dataclass(frozen=True, eq=False)
+class _FeatureLocation:
+    """The fitted center and the classified points used to describe it."""
+
+    center: np.ndarray
+    ring_fit: tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, float]
+    heights: np.ndarray
+    feature_mask: np.ndarray
+    band_u: np.ndarray
+    band_v: np.ndarray
+    band_feature_mask: np.ndarray
+    agreement: int
+
+
 def fit_circle_feature(
     points: np.ndarray | FaceCloud,
     frame: FeatureFrame | None,
@@ -297,13 +311,11 @@ def fit_circle_feature(
     located = _locate_feature(uvh, seed, R, p)
     if located is None:
         return None
-    center, ring_fit, heights, features, u, v, band_features, score = located
-    sigma = _split_center_sigma(u, v, band_features, center, R, p.n_splits, rng)
-    return _describe_feature(cloud.frame, uvh, center, R, p, ring_fit, heights, features,
-                             band_features, score, sigma)
+    sigma = _split_center_sigma(located, R, p.n_splits, rng)
+    return _describe_feature(cloud.frame, uvh, R, p, located, sigma)
 
 
-def _locate_feature(uvh, center, R, p):
+def _locate_feature(uvh, center, R, p) -> _FeatureLocation | None:
     """Find the best disc center on the coarse and fine search grids."""
     coarse_half = max(0.1 * R, 0.5)
     for _ in range(6):
@@ -330,21 +342,33 @@ def _locate_feature(uvh, center, R, p):
         center = new
         if moved < 0.005:
             break
-    return center, rp, h, feat, u, v, f, best
+    return _FeatureLocation(
+        center=center,
+        ring_fit=rp,
+        heights=h,
+        feature_mask=feat,
+        band_u=u,
+        band_v=v,
+        band_feature_mask=f,
+        agreement=best,
+    )
 
 
-def _split_center_sigma(u, v, f, center, R, n_splits, rng):
+def _split_center_sigma(location: _FeatureLocation, R, n_splits, rng):
     # Split-half scatter: the bootstrap of this argmax estimator collapses onto
     # one lattice point when the step is sharp, so compare disjoint halves.
     diffs = []
     for _ in range(int(n_splits)):
-        half = rng.random(len(u)) < 0.5
-        cs = []
-        for m in (half, ~half):
-            c, _, _ = _plateau_search(u[m], v[m], f[m], center, R, 0.3, 0.03)
-            c, _, _ = _plateau_search(u[m], v[m], f[m], c, R, 0.03, SIGMA_FLOOR_MM)
-            cs.append(c)
-        diffs.append(cs[0] - cs[1])
+        half = rng.random(len(location.band_u)) < 0.5
+        centers = []
+        for mask in (half, ~half):
+            u = location.band_u[mask]
+            v = location.band_v[mask]
+            features = location.band_feature_mask[mask]
+            center, _, _ = _plateau_search(u, v, features, location.center, R, 0.3, 0.03)
+            center, _, _ = _plateau_search(u, v, features, center, R, 0.03, SIGMA_FLOOR_MM)
+            centers.append(center)
+        diffs.append(centers[0] - centers[1])
     sigma = None
     if len(diffs) >= 3:
         d = np.asarray(diffs)
@@ -353,9 +377,10 @@ def _split_center_sigma(u, v, f, center, R, n_splits, rng):
     return sigma
 
 
-def _describe_feature(fr, uvh, center, R, p, rp, h, feat, f, best, sigma):
+def _describe_feature(fr, uvh, R, p, location: _FeatureLocation, sigma):
     """Measure the fit's height and coverage and describe weak evidence."""
-    co, ring, ring_res, ring_keep, ring_mad = rp
+    center = location.center
+    co, ring, ring_res, ring_keep, ring_mad = location.ring_fit
     d = np.hypot(uvh[:, 0] - center[0], uvh[:, 1] - center[1])
     ang = np.arctan2(uvh[:, 1] - center[1], uvh[:, 0] - center[0])
     inside = d < p.inside_ratio * R
@@ -363,12 +388,14 @@ def _describe_feature(fr, uvh, center, R, p, rp, h, feat, f, best, sigma):
     ring_sel = (dr >= p.ring_inner_ratio * R) & (dr <= p.ring_outer_ratio * R)
     height = None
     if inside.sum() >= 5 and ring_sel.sum() >= 5:
-        height = float(np.median(h[inside]) - np.median(ring_res[ring_sel]))
-    feat_cov = _occupancy(d[feat], ang[feat], p.band_inner_ratio * R, R)
+        height = float(np.median(location.heights[inside]) - np.median(ring_res[ring_sel]))
+    feature_mask = location.feature_mask
+    feat_cov = _occupancy(d[feature_mask], ang[feature_mask], p.band_inner_ratio * R, R)
     ring_ang = np.arctan2(ring[:, 1] - center[1], ring[:, 0] - center[0])
     ring_cov = _occupancy(dr, ring_ang, p.ring_inner_ratio * R, p.ring_outer_ratio * R)
     out_frac = float(1.0 - ring_keep.mean()) if len(ring_keep) else 1.0
-    mismatch = float(1.0 - best / max(len(f), 1))
+    band_features = location.band_feature_mask
+    mismatch = float(1.0 - location.agreement / max(len(band_features), 1))
 
     warnings: list[str] = []
     if ring_cov < 0.85:
@@ -398,8 +425,8 @@ def _describe_feature(fr, uvh, center, R, p, rp, h, feat, f, best, sigma):
         ring_coverage=float(ring_cov),
         ring_mad_mm=float(ring_mad),
         ring_outlier_frac=out_frac,
-        n_band=int(len(f)),
-        n_feature=int(f.sum()),
+        n_band=int(len(band_features)),
+        n_feature=int(band_features.sum()),
         n_ring=int(ring_sel.sum()),
         warnings=warnings,
     )
