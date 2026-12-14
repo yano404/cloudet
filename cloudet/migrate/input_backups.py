@@ -1,16 +1,18 @@
 """Prepare saved inputs for comparison without altering the restoration copies."""
 
 from cloudet.data.files import read_bytes, write_json_atomic
-from cloudet.data.formats import MATCHES, OBJECTS, PHOTOGRAMMETRY, REFERENCES, SETTINGS, encode_payload, validate_payload
+from cloudet.data.formats import MATCHES, OBJECTS, PHOTOGRAMMETRY, RECIPE, REFERENCES, SETTINGS, encode_payload, validate_payload
 from cloudet.data.record_backups import backup_input, converted_backup_path
 from cloudet.data.records import format_backup_path, previous_record_path, record_backup_paths, validate_record_document
 from cloudet.migrate.record_conversion import decode_conversion_record
+from cloudet.data.schema import recipe_needs_conversion
+from cloudet.migrate.recipe_records import migrate_recipe
 from cloudet.migrate.settings_records import migrate_settings
 
 
 def convert_input_backups(path, kind, contents, version, *, converted=False, dry_run):
     """Yield the current-format archives needed for comparison with saved inputs."""
-    if kind not in (MATCHES, OBJECTS, PHOTOGRAMMETRY, REFERENCES, SETTINGS):
+    if kind not in (MATCHES, OBJECTS, PHOTOGRAMMETRY, RECIPE, REFERENCES, SETTINGS):
         return
     pending = format_backup_path(path, version) if version is not None else None
     if converted and pending is None:
@@ -27,7 +29,7 @@ def convert_input_backups(path, kind, contents, version, *, converted=False, dry
             continue
         document, previous = decode_conversion_record(kind, original, source)
         payload = validate_payload(path, kind, document["body"], units=document["units"], version=document["version"])
-        updated = migrate_settings(path.parent, payload) if kind is SETTINGS else None
+        updated = _archive_values(path, kind, payload)
         if updated is not None:
             document = {**document, "body": encode_payload(kind, updated)}
         if previous is None and updated is None:
@@ -43,6 +45,14 @@ def convert_input_backups(path, kind, contents, version, *, converted=False, dry
             target.parent.mkdir(exist_ok=True)
             write_json_atomic(target, {**document, "inputs": [input_entry]}, sync=True)
         yield target
+
+
+def _archive_values(path, kind, payload):
+    if kind is SETTINGS:
+        return migrate_settings(path.parent, payload)
+    if kind is RECIPE and recipe_needs_conversion(payload):
+        return migrate_recipe(payload)
+    return None
 
 
 def _matches_original(path, kind, input_entry):

@@ -6,7 +6,7 @@ from pathlib import Path
 from cloudet.data.exports import read_export_or_record, write_export
 from cloudet.data.formats import RECIPE
 from cloudet.data.records import UnsupportedRecord
-from cloudet.data.schema import MULTISCAN_RECIPE_VERSION, RECIPE_VERSION, recipe_needs_migrate
+from cloudet.data.schema import MULTISCAN_RECIPE_VERSION, RECIPE_VERSION, recipe_needs_conversion
 from cloudet.data.survey.paths import FACE_RECIPE_EXPORT
 from cloudet.measure.measurement_errors import InvalidMeasurement
 
@@ -17,7 +17,7 @@ def load_recipe(path: str | Path) -> dict:
         raise ValueError(f"unsupported recipe version {doc.get('version')}")
     if doc.get("units", "mm") != "mm":
         raise ValueError(f"recipe units must be mm, got {doc.get('units')!r}")
-    if recipe_needs_migrate(doc):
+    if recipe_needs_conversion(doc):
         raise UnsupportedRecord("This recipe needs conversion. Run cloudet migrate with --recipe FILE.")
     return doc
 

@@ -4,7 +4,8 @@ import copy
 from typing import Any
 
 from cloudet.core.plane import Plane
-from cloudet.data.schema import migrate_recipe, recipe_needs_migrate
+from cloudet.data.schema import recipe_needs_conversion
+from cloudet.migrate.recipe_records import migrate_recipe
 
 
 def migrate_plane_record(rec: dict) -> dict:
@@ -104,6 +105,6 @@ def geometry_needs_migrate(doc: dict) -> bool:
     recipe = doc.get("recipe")
     if isinstance(recipe, dict):
         echo = recipe.get("echo")
-        if isinstance(echo, dict) and recipe_needs_migrate(echo):
+        if isinstance(echo, dict) and recipe_needs_conversion(echo):
             return True
     return False

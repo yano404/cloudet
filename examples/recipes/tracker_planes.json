@@ -1,41 +1,56 @@
 {
-  "version": 2,
+  "format": "cloudet.recipe",
+  "version": 3,
   "units": "mm",
-  "faces": {
-    "tracker_left": { "face_id": "f0000" },
-    "tracker_front": { "face_id": "f0001" },
-    "target": { "face_id": "f0002" }
-  },
-  "construct": [
-    {
-      "id": "left_in",
-      "op": "offset",
-      "plane": "tracker_left",
-      "distance_mm": 12.0
+  "created": "2026-12-11T04:46:23+00:00",
+  "inputs": [],
+  "body": {
+    "faces": {
+      "tracker_left": {
+        "face_id": "f0000"
+      },
+      "tracker_front": {
+        "face_id": "f0001"
+      },
+      "target": {
+        "face_id": "f0002"
+      }
     },
-    {
-      "id": "front_in",
-      "op": "offset",
-      "plane": "tracker_front",
-      "distance_mm": 12.0
+    "construct": [
+      {
+        "id": "left_in",
+        "op": "offset",
+        "plane": "tracker_left",
+        "distance_mm": 12.0
+      },
+      {
+        "id": "front_in",
+        "op": "offset",
+        "plane": "tracker_front",
+        "distance_mm": 12.0
+      },
+      {
+        "id": "beam_axis",
+        "op": "intersect_planes",
+        "plane_a": "left_in",
+        "plane_b": "front_in"
+      },
+      {
+        "id": "beam_on_target",
+        "op": "intersect_line_plane",
+        "line": "beam_axis",
+        "plane": "target"
+      }
+    ],
+    "export": [
+      "beam_axis",
+      "beam_on_target"
+    ],
+    "frame": {
+      "axis": "beam_axis",
+      "origin": "beam_on_target",
+      "flip_z": false
     },
-    {
-      "id": "beam_axis",
-      "op": "intersect_planes",
-      "plane_a": "left_in",
-      "plane_b": "front_in"
-    },
-    {
-      "id": "beam_on_target",
-      "op": "intersect_line_plane",
-      "line": "beam_axis",
-      "plane": "target"
-    }
-  ],
-  "export": ["beam_axis", "beam_on_target"],
-  "frame": {
-    "axis": "beam_axis",
-    "origin": "beam_on_target",
-    "flip_z": false
+    "recipe_version": 2
   }
 }

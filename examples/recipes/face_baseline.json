@@ -1,48 +1,54 @@
 {
-  "version": 2,
+  "format": "cloudet.recipe",
+  "version": 3,
   "units": "mm",
-  "faces": {
-    "left": {
-      "face_id": "f0001"
+  "created": "2026-12-11T04:46:23+00:00",
+  "inputs": [],
+  "body": {
+    "faces": {
+      "left": {
+        "face_id": "f0001"
+      },
+      "right": {
+        "face_id": "f0002"
+      },
+      "front": {
+        "face_id": "f0003"
+      },
+      "top": {
+        "face_id": "f0004"
+      }
     },
-    "right": {
-      "face_id": "f0002"
-    },
-    "front": {
-      "face_id": "f0003"
-    },
-    "top": {
-      "face_id": "f0004"
-    }
-  },
-  "construct": [
-    {
-      "id": "left_corner",
-      "op": "intersect_three_planes",
-      "plane_a": "left",
-      "plane_b": "front",
-      "plane_c": "top"
-    },
-    {
-      "id": "right_corner",
-      "op": "intersect_three_planes",
-      "plane_a": "right",
-      "plane_b": "front",
-      "plane_c": "top"
-    },
-    {
-      "id": "baseline",
-      "op": "line_from_two_points",
-      "point_a": "left_corner",
-      "point_b": "right_corner"
-    }
-  ],
-  "measures": [
-    {
-      "id": "width",
-      "op": "distance_points",
-      "point_a": "left_corner",
-      "point_b": "right_corner"
-    }
-  ]
+    "construct": [
+      {
+        "id": "left_corner",
+        "op": "intersect_three_planes",
+        "plane_a": "left",
+        "plane_b": "front",
+        "plane_c": "top"
+      },
+      {
+        "id": "right_corner",
+        "op": "intersect_three_planes",
+        "plane_a": "right",
+        "plane_b": "front",
+        "plane_c": "top"
+      },
+      {
+        "id": "baseline",
+        "op": "line_from_two_points",
+        "point_a": "left_corner",
+        "point_b": "right_corner"
+      }
+    ],
+    "measures": [
+      {
+        "id": "width",
+        "op": "distance_points",
+        "point_a": "left_corner",
+        "point_b": "right_corner"
+      }
+    ],
+    "recipe_version": 2
+  }
 }

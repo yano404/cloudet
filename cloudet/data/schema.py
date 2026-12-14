@@ -9,7 +9,6 @@ Plane records use a normal and an offset in the same frame.
 
 from __future__ import annotations
 
-import copy
 from typing import Any
 
 import numpy as np
@@ -20,14 +19,12 @@ from cloudet.core.plane import Plane
 __all__ = [
     "MULTISCAN_RECIPE_VERSION",
     "RECIPE_VERSION",
-    "migrate_recipe",
-    "migrate_construct_step",
-    "migrate_measure_spec",
     "plane_to_json",
     "plane_from_json",
     "circle_to_json",
     "circle_from_json",
-    "recipe_needs_migrate",
+    "recipe_needs_conversion",
+    "previous_operand_fields",
 ]
 
 RECIPE_VERSION = 2
@@ -98,89 +95,23 @@ def circle_from_json(rec: dict) -> Circle:
     )
 
 
-def _rename_keys(obj: dict, mapping: dict[str, str]) -> dict:
-    out = dict(obj)
-    for old, new in mapping.items():
-        if old in out and new not in out:
-            out[new] = out.pop(old)
-        elif old in out and new in out:
-            out.pop(old)
-    return out
+def previous_operand_fields(section, operation):
+    """Describe rejected older operand spellings for recipe detection and conversion."""
+    fields = _CONSTRUCT_V1_KEYS if section == "construct" else _MEASURE_V1_KEYS
+    return fields.get(operation, {})
 
 
-def _migrate_construct_step(step: dict) -> dict:
-    if not isinstance(step, dict):
-        return step
-    out = dict(step)
-    op = str(out.get("op", ""))
-    mapping = _CONSTRUCT_V1_KEYS.get(op)
-    if mapping:
-        out = _rename_keys(out, mapping)
-    return out
-
-
-def migrate_construct_step(step: dict) -> dict:
-    """Normalize one construct step to v2 operand keys."""
-    return _migrate_construct_step(step)
-
-
-def _migrate_measure_spec(spec: dict) -> dict:
-    if not isinstance(spec, dict):
-        return spec
-    out = dict(spec)
-    op = str(out.get("op", ""))
-    mapping = _MEASURE_V1_KEYS.get(op)
-    if mapping:
-        out = _rename_keys(out, mapping)
-    return out
-
-
-def migrate_measure_spec(spec: dict) -> dict:
-    """Normalize one measure spec to v2 operand keys."""
-    return _migrate_measure_spec(spec)
-
-
-def migrate_recipe(doc: dict) -> dict:
-    """Return a deep-copied recipe normalized to ``RECIPE_VERSION``."""
-    out = copy.deepcopy(doc)
-    version = int(out.get("version", 1))
-    if version > MULTISCAN_RECIPE_VERSION:
-        raise ValueError(f"unsupported recipe version {version}")
-    faces = out.get("faces")
-    if isinstance(faces, dict):
-        for spec in faces.values():
-            if isinstance(spec, dict) and "delta_mm" in spec:
-                spec.setdefault("face_sigma_mm", spec.pop("delta_mm"))
-    construct = out.get("construct")
-    if isinstance(construct, list):
-        out["construct"] = [
-            _migrate_construct_step(s) if isinstance(s, dict) else s for s in construct
-        ]
-    measures = out.get("measures")
-    if isinstance(measures, list):
-        out["measures"] = [
-            _migrate_measure_spec(m) if isinstance(m, dict) else m for m in measures
-        ]
-    out["version"] = max(version, RECIPE_VERSION)
-    return out
-
-
-def recipe_needs_migrate(doc: dict) -> bool:
-    if int(doc.get("version", 1)) < RECIPE_VERSION:
+def recipe_needs_conversion(document, *, default_version=1):
+    """Tell whether a recipe uses a previous version or spelling."""
+    if int(document.get("version", default_version)) < RECIPE_VERSION:
         return True
-    faces = doc.get("faces")
+    faces = document.get("faces")
     if isinstance(faces, dict) and any(isinstance(spec, dict) and "delta_mm" in spec for spec in faces.values()):
         return True
-    for step in doc.get("construct") or []:
-        if not isinstance(step, dict):
-            continue
-        mapping = _CONSTRUCT_V1_KEYS.get(str(step.get("op", "")))
-        if mapping and any(k in step for k in mapping):
-            return True
-    for spec in doc.get("measures") or []:
-        if not isinstance(spec, dict):
-            continue
-        mapping = _MEASURE_V1_KEYS.get(str(spec.get("op", "")))
-        if mapping and any(k in spec for k in mapping):
-            return True
+    for section in ("construct", "measures"):
+        entries = document.get(section)
+        if isinstance(entries, list):
+            for entry in entries:
+                if isinstance(entry, dict) and previous_operand_fields(section, str(entry.get("op", ""))).keys() & entry.keys():
+                    return True
     return False

@@ -7,9 +7,8 @@ from math import isfinite
 from cloudet.measure.frame import is_aligned_id
 from cloudet.data.schema import (
     MULTISCAN_RECIPE_VERSION,
-    migrate_construct_step,
-    migrate_measure_spec,
-    migrate_recipe,
+    RECIPE_VERSION,
+    recipe_needs_conversion,
 )
 from cloudet.measure.measurement_errors import InvalidMeasurement, UnknownGeometry
 from cloudet.measure.ops import MEASURE_OPERAND_FIELDS, CONSTRUCTION_BY_OP
@@ -38,11 +37,12 @@ def check_recipe(recipe: dict) -> CheckedRecipe:
         raise InvalidMeasurement("recipe must be an object")
     if "faces" not in recipe and "planes" in recipe:
         raise InvalidMeasurement("this looks like geometry.json; load a recipe.json instead")
-    if int(recipe.get("version", 1)) > MULTISCAN_RECIPE_VERSION:
-        raise InvalidMeasurement(f"unsupported recipe version {recipe.get('version')}")
-    migrated = migrate_recipe(recipe)
-    recipe.clear()
-    recipe.update(migrated)
+    version = int(recipe.get("version", RECIPE_VERSION))
+    if version > MULTISCAN_RECIPE_VERSION:
+        raise InvalidMeasurement(f"unsupported recipe version {version}")
+    if recipe_needs_conversion(recipe, default_version=RECIPE_VERSION):
+        raise InvalidMeasurement("This recipe needs conversion. Run cloudet migrate with --recipe FILE.")
+    recipe["version"] = version
     if recipe.get("units", "mm") != "mm":
         raise InvalidMeasurement(f"recipe units must be mm, got {recipe.get('units')!r}")
     faces = recipe.get("faces") or {}
@@ -163,16 +163,9 @@ def _construct_step_schema(op: str) -> tuple[str, tuple[tuple[str, str], ...], t
 
 
 def parse_construct_step(step, *, where: str) -> ConstructionStep:
-    """Validate construct-step shape without checking entity availability.
-
-    Mutates ``step`` in place to v2 operand keys when legacy keys are present.
-    """
+    """Validate construct-step shape without checking entity availability."""
     if not isinstance(step, dict):
         raise InvalidMeasurement(f"{where}: expected object")
-    migrated = migrate_construct_step(step)
-    if migrated is not step:
-        step.clear()
-        step.update(migrated)
     entity_id = step.get("id")
     op = step.get("op")
     if not entity_id:
@@ -243,10 +236,6 @@ def _parse_measure_spec(spec) -> dict:
     """Optional measurement: distances / angles. Not a construct step."""
     if not isinstance(spec, dict):
         raise InvalidMeasurement("recipe.measures[] must be an object")
-    migrated = migrate_measure_spec(spec)
-    if migrated is not spec:
-        spec.clear()
-        spec.update(migrated)
     op = spec.get("op")
     if op not in _MEASURE_OPS:
         raise InvalidMeasurement(f"recipe.measures unknown op {op!r}")

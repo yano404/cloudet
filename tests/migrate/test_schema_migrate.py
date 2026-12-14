@@ -27,7 +27,6 @@ from tests.support.project_records import read_project_json, save_plane
 from tests.support.survey_testbed import picked_project
 from cloudet.data.schema import (
     RECIPE_VERSION,
-    migrate_recipe,
     plane_from_json,
     plane_to_json,
 )
@@ -35,6 +34,7 @@ from cloudet.migrate.geometry_records import migrate_geometry, migrate_plane_rec
 from cloudet.migrate.previous_mark_records import migrate_group_doc
 from cloudet.migrate.project_formats import MigrationError, migrate_project
 from cloudet.migrate.record_conversion import load_conversion_payload
+from cloudet.migrate.recipe_records import migrate_recipe
 
 
 def test_plane_json_roundtrip():
@@ -159,7 +159,11 @@ def older_project(project_root):
 def test_project_dry_run_lists_changes(older_project):
     """Project dry run lists changes without writing."""
     root, group = older_project
-    assert len(migrate_project(root, dry_run=True)) == 3
+    recipe = root / "recipe.json"
+    archive = converted_backup_path(format_backup_path(recipe, 1))
+    assert set(migrate_project(root, dry_run=True)) == {
+        str(path) for path in (group, recipe, archive, root / "geometry.json")
+    }
     assert read_project_json(group)["fit"]["planes"][0]["abcd"]
 
 

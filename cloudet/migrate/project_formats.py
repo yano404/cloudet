@@ -13,7 +13,7 @@ from cloudet.data.object_storage import object_region_attachments
 from cloudet.data.osfiles import glob_files, list_dir
 from cloudet.data.project_updates import require_committed_update
 from cloudet.data.registration_files import pending_previous
-from cloudet.data.schema import migrate_recipe, recipe_needs_migrate
+from cloudet.data.schema import recipe_needs_conversion
 from cloudet.data.settings import settings_from_document
 from cloudet.data.survey.paths import FACE_RECIPE_EXPORT, MEASURE_GEOMETRY_EXPORT
 from cloudet.data.survey.result_format import MEASURE_RESULTS, validate_survey_record
@@ -25,6 +25,7 @@ from cloudet.migrate.previous_adjustment import migrate_previous_adjustment
 from cloudet.migrate.previous_mark_records import group_doc_needs_migrate, migrate_group_doc, previous_mark_attachments
 from cloudet.migrate.record_conversion import decode_conversion_record, publish_conversion
 from cloudet.migrate.record_locations import project_records
+from cloudet.migrate.recipe_records import migrate_recipe
 from cloudet.migrate.solution_locations import migrate_solution_locations
 from cloudet.migrate.settings_records import migrate_adjustment_settings, migrate_settings
 
@@ -170,7 +171,7 @@ def _upgraded_payload(path, kind, payload):
         return migrate_saved_plane(payload)
     if kind is GROUP and group_doc_needs_migrate(payload):
         return migrate_group_doc(payload)
-    if kind is RECIPE and recipe_needs_migrate(payload):
+    if kind is RECIPE and recipe_needs_conversion(payload):
         return migrate_recipe(payload)
     if kind is GEOMETRY and geometry_needs_migrate(payload):
         return migrate_geometry(payload)

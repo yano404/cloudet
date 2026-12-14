@@ -12,12 +12,12 @@ from pathlib import Path
 from cloudet.core.calculation_errors import CalculationRefused
 from cloudet.data.calculation_values import VALUE_VERSION, calculation_input_version, registered_matching_frame
 from cloudet.data.files import content_digest, json_bytes, read_bytes
-from cloudet.data.formats import MARK_PLANE, MATCHES, OBJECTS, PHOTOGRAMMETRY, SETTINGS
+from cloudet.data.formats import MARK_PLANE, MATCHES, OBJECTS, PHOTOGRAMMETRY, RECIPE, SETTINGS, load_payload
 from cloudet.data.mark_planes.paths import PLANE_CONVERSION_ORIGIN, is_saved_plane_record
 from cloudet.data.osfiles import glob_files
 from cloudet.data.device_positions import same_converted_position_input
 from cloudet.data.record_backups import backup_contents
-from cloudet.data.records import original_record_digest, record_backup_paths, record_inputs
+from cloudet.data.records import UnsupportedRecord, original_record_digest, record_backup_paths, record_inputs
 from cloudet.data.registration_files import load_registration
 
 
@@ -147,13 +147,13 @@ def _same_saved_input(root, relative, data, expected, kind, *, measurement=False
                                      == calculation_input_version(root, relative, previous, measurement=measurement))
 
 
-def _settings_backup_pairs(path):
+def _converted_backup_pairs(path, kind):
     for backup in record_backup_paths(path):
         try:
             original = read_bytes(backup)
         except FileNotFoundError:
             continue
-        converted = backup_contents(backup, SETTINGS, original=original)
+        converted = backup_contents(backup, kind, original=original)
         if converted != original:
             yield original, converted
 
@@ -164,7 +164,7 @@ def same_converted_solution_settings(root, expected, current):
     try:
         return any(record_input_fingerprint(original, "settings") == expected
                    and record_input_fingerprint(converted, "settings") == current
-                   for original, converted in _settings_backup_pairs(path))
+                   for original, converted in _converted_backup_pairs(path, SETTINGS))
     except (OSError, ValueError, KeyError):
         return False
 
@@ -175,7 +175,7 @@ def _same_converted_measurement_settings(root, entry, data, acquisition):
     relative = INPUTS["settings"]
     path = Path(root) / relative
     options = {"measurement": True, "acquisition": acquisition}
-    for original, converted in _settings_backup_pairs(path):
+    for original, converted in _converted_backup_pairs(path, SETTINGS):
         if content_digest(original) == entry["digest"]:
             return (calculation_input_version(root, relative, data, **options) ==
                     calculation_input_version(root, relative, converted, **options))
@@ -276,7 +276,7 @@ def measurement_version_changes(root, provenance):
         if current != expected and relative == INPUTS["settings"]:
             if _same_converted_measurement_settings(root, entries[relative], data, acquisition):
                 return expected
-        if current != expected and _same_converted_plane(root, relative, data, expected):
+        if current != expected and _same_converted_geometry(root, relative, data, expected):
             return expected
         if current == expected or relative != INPUTS["photo_objects"] or data is None or expected is None:
             return current
@@ -291,12 +291,22 @@ def measurement_version_changes(root, provenance):
     return _version_changes(root, versions, digest)
 
 
-def _same_converted_plane(root, relative, data, expected):
+def _same_converted_geometry(root, relative, data, expected):
     path = Path(root) / relative
-    if data is None or not is_saved_plane_record(path):
+    if data is None or expected is None or path.suffix != ".json":
         return False
-    original = original_record_digest(path, MARK_PLANE, data, PLANE_CONVERSION_ORIGIN)
-    return original is not None and expected in (original, VALUE_VERSION + original)
+    if is_saved_plane_record(path):
+        original = original_record_digest(path, MARK_PLANE, data, PLANE_CONVERSION_ORIGIN)
+        return original is not None and expected in (original, VALUE_VERSION + original)
+    try:
+        current = load_payload(path, RECIPE, contents=data)
+    except UnsupportedRecord:
+        return False
+    for original, converted in _converted_backup_pairs(path, RECIPE):
+        digest = content_digest(original)
+        if expected in (digest, VALUE_VERSION + digest):
+            return current == load_payload(path, RECIPE, contents=converted)
+    return False
 
 
 class AdjustmentInputsUnavailable(CalculationRefused):
