@@ -1,12 +1,12 @@
 """Track the assigned photos and sticker links that can change automatic faces."""
 
 from collections import defaultdict
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from functools import cached_property
 
 import numpy as np
 
-from cloudet.data.face_acquisition import AcquisitionVersions
+from cloudet.data.face_acquisition import AcquiredFace, read_acquisition_index
 from cloudet.data.markers import load_markers
 from cloudet.data.files import content_digest, json_digest
 from cloudet.data.mark_planes.reader import read_vertex_attachment
@@ -48,6 +48,57 @@ def plane_pair_observations(objects, markers, matches):
             photo = photos[row.marker]
             by_plane[(row.scan, row.plane_id)].append((photo, owners.get(photo), row.circle_index, row.marker))
     return dict(by_plane)
+
+
+@dataclass(frozen=True)
+class AcquisitionVersions:
+    """The current per-face inputs, point files and competing assignments."""
+
+    faces: dict[str, str]
+    ownership: str
+    scan_inputs: str
+    mark_claims: dict
+    unreadable_mark_scans: frozenset[str]
+
+
+def load_current_acquisition(root, solution, versions, *, listing=False, only=None, result_key=None):
+    """Load only the saved Find regions whose original inputs still match."""
+    index = read_acquisition_index(root, solution, result_key=result_key)
+    if index is None:
+        return None
+    saved = index.acquisition
+    changed_scans = _changed_mark_scans(saved.mark_claims, versions.mark_claims)
+    # A bad attachment on one scan must not invalidate previously found regions on other scans.
+    partial = bool(changed_scans) and changed_scans <= versions.unreadable_mark_scans
+    faces = {}
+    for identity, entry in index.entries.items():
+        if only is not None and identity != only:
+            continue
+        reason = _outdated_face_reason(saved, entry, identity, versions, changed_scans, partial)
+        if not reason:
+            faces[identity] = index.load_face(identity, listing=listing)
+        elif identity in versions.faces and (listing or entry["sources"]):
+            faces[identity] = AcquiredFace(reason=reason, stale=True)
+    return replace(saved, faces=faces)
+
+
+def _changed_mark_scans(saved, current):
+    return {scan for scan in saved.keys() | current.keys() if saved.get(scan) != current.get(scan)}
+
+
+def _outdated_face_reason(saved, entry, identity, versions, changed_scans, partial):
+    if saved.scan_input_version != versions.scan_inputs:
+        return ("source cloud versions were not recorded" if saved.scan_input_version is None else
+                "source clouds changed since Find")
+    sources = (*entry["sources"], *(entry.get("candidates") or {}).get("sources", ()))
+    if not partial and any(source["scan"] in changed_scans for source in sources):
+        return "Mark plane assignments changed since Find"
+    inputs = entry.get("inputs")
+    if not isinstance(inputs, dict) or versions.faces.get(identity) != json_digest(inputs):
+        return "inputs changed since Find"
+    if not partial and entry.get("limited_by_assignments") and saved.ownership_version != versions.ownership:
+        return "assignments changed since Find"
+    return ""
 
 
 @dataclass(frozen=True)
@@ -99,21 +150,16 @@ class AcquisitionInputs:
         """Identify the acquisition inputs shared by Find, the guide and Measure."""
         selected = objects.faces() if pairs is None else pairs
         faces = {face.id: json_digest(self.for_face(face)) for _, face in selected}
-        claims, recorded_claims = defaultdict(list), defaultdict(list)
+        claims = defaultdict(list)
         for _, face in objects.faces():
             for source in face.sources:
                 if source.mark_key is not None:
                     key = source.mark_key
-                    fingerprint = self._mark_version(key)
                     claim = self._claim_values(source)
                     claims[source.scan].append((face.id, key, json_digest(claim)))
-                    recorded_claims[source.scan].append((face.id, key, fingerprint))
         versions = {scan: json_digest(sorted(assigned)) for scan, assigned in claims.items()}
-        recorded = {scan: json_digest(sorted(assigned)) for scan, assigned in recorded_claims.items()}
-        ownership = self.ownership_version(objects)
-        recorded_ownership = self.ownership_version(objects, include_vertices=False) if recorded else ownership
-        return AcquisitionVersions(faces, ownership, cloud_version, versions, self.scans.stat_token,
-                                   frozenset(unreadable_mark_scans), recorded_ownership, recorded)
+        return AcquisitionVersions(faces, self.ownership_version(objects), cloud_version, versions,
+                                   frozenset(unreadable_mark_scans))
 
     @cached_property
     def _saved_claims(self):
@@ -167,26 +213,28 @@ class AcquisitionInputs:
                   "plane_detection": asdict(self.settings.detection)}
         if guides:
             inputs["mark_surfaces"] = [(scan, plane, self._mark_version((scan, plane))) for scan, plane, _ in guides]
+            inputs["mark_vertices"] = [(scan, plane, self._mark_vertex_versions.get((scan, plane)))
+                                       for scan, plane, _ in guides]
         return inputs
 
     def _mark_version(self, key):
         surface = self.surfaces.get(key)
         return None if surface is None else surface.mark.fingerprint
 
-    def ownership_version(self, objects, *, include_vertices=True):
-        """Identify the matching inputs, including the evidence recorded by earlier searches."""
+    def ownership_version(self, objects):
+        """Identify how the faces claim the original scan vertices."""
         return json_digest([
             (face.id, self.for_face(face), face.photo, sorted(face.decisions.excluded_marks),
-             [self._claim_values(source, include_vertices=include_vertices) for source in face.sources])
+             [self._claim_values(source) for source in face.sources])
             for _, face in objects.faces()
         ])
 
-    def _claim_values(self, source, *, include_vertices=True):
+    def _claim_values(self, source):
         record = source_to_record(source)
         values = {key: value for key, value in record.items()
                   if key in ("kind", "scan", "plane_id", "region", "refs")}
         if source.mark_key is not None:
             values["fingerprint"] = self._mark_version(source.mark_key)
-            if include_vertices and source.region is None:
+            if source.region is None:
                 values["inliers"] = self._mark_vertex_versions.get(source.mark_key)
         return values

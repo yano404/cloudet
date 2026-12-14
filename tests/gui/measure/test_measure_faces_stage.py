@@ -1,5 +1,6 @@
 """Find scan regions from the Measure workspace."""
 
+from dataclasses import replace
 from threading import Event
 
 import pytest
@@ -8,13 +9,14 @@ from PySide6.QtCore import QPoint
 from tests.support.window_actions import choose_measure_stage, stage_caption
 from cloudet.gui.common.item_selection import select_rows
 from cloudet.gui.project_selection import FaceKey, PhotoPointKey
-from cloudet.data.face_acquisition import load_face_acquisition
+from cloudet.data.face_acquisition import load_face_acquisition, save_face_acquisition
 from cloudet.data.object_faces import Face
 from cloudet.data.object_storage import load_objects, save_objects
 from cloudet.gui.measure import face_search, inspection_view, object_operations
 from cloudet.gui.measure.scene import SceneItemKind
 from cloudet.gui.measure.stages import MeasureStage
 from cloudet.measure.inspection import InspectionIssue, InspectionResult, IssueKind
+from cloudet.measure.find_faces import find_faces
 from cloudet.measure.survey_workflow import run_survey
 from tests.support.register_testbed import open_window
 from tests.support.survey_testbed import photogrammetry_search_project
@@ -53,6 +55,16 @@ def test_find_count_matches_stage(search_project, qtbot):
         page.stages.find.click()
         qtbot.waitUntil(lambda: "Found 1 of 1 faces (1 new)." in window.statusBar().currentMessage())
         assert stage_caption(page, MeasureStage.FACES) == "1 Faces · 1 / 1"
+
+
+def test_stale_find_is_labelled(search_project, qtbot):
+    previous = find_faces(search_project, cancelled=lambda: False, progress=lambda *_: None)
+    save_face_acquisition(search_project, replace(previous, scan_input_version=None))
+    with open_window(qtbot, search_project) as window:
+        window.set_workspace("measure")
+        browser = window.measure_page.browser
+        qtbot.waitUntil(lambda: browser.catalogue_index(FaceKey("top")).siblingAtColumn(1).data()
+                       == "stale · run Find again")
 
 
 def test_move_keeps_hidden_points(qtbot, search_project, monkeypatch):

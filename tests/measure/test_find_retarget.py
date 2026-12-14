@@ -116,7 +116,7 @@ def test_rejects_changed_competing_mark(manually_claimed_mark):
     fit = {"plane": {"normal": [0., 0., 1.], "d": 0., "n_points": len(points), "inlier_local": rows}}
     save_plane(scan_dir(root, "first"), 7, "Marked", points, rows, None, None, fit_summary=fit)
 
-    with pytest.raises(InvalidMeasurement, match="held scan points have changed"):
+    with pytest.raises(InvalidMeasurement, match="original Mark vertices could not be verified"):
         retarget_measure_action(*_latest_request(root), ("find",), ("top",))
 
     assert load_face_acquisition(root, saved.solution).result_key == saved.result_key

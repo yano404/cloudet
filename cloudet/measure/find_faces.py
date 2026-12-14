@@ -327,10 +327,8 @@ def _require_find_evidence(root, action, inputs, pairs, recording, evidence_key)
     saved = load_face_acquisition(root, inputs.solution, listing=True, result_key=evidence_key)
     if saved is None:
         raise InvalidMeasurement("The original Find result and its input evidence are missing.")
-    current_claims = recording.versions.mark_claims
-    recorded_claims = recording.versions.recorded_mark_claims
-    if saved.mark_claims != current_claims and saved.mark_claims != recorded_claims:
-        raise InvalidMeasurement("The Mark planes that held scan points have changed since this Find.")
+    if saved.mark_claims != recording.versions.mark_claims:
+        raise InvalidMeasurement("The original Mark vertices could not be verified. Run Find again.")
     photos, marks = _find_input_evidence(saved)
     for _, face in pairs:
         values = inputs.acquisition.for_face(face)
@@ -341,31 +339,8 @@ def _require_find_evidence(root, action, inputs, pairs, recording, evidence_key)
         if any((scan, plane) not in marks or marks[scan, plane] != version
                for scan, plane, version in values.get("mark_surfaces", ())):
             raise InvalidMeasurement(f"{face.name}: a recorded Mark plane that held scan points has changed.")
-    recorded_scans = set(saved.mark_claims) | {scan for scan, _ in marks}
-    if not recorded_scans or action.values["assignments"] == recording.operation.values["assignments"]:
-        return None
-    if action.values["assignments"] != recording.versions.recorded_ownership:
-        raise InvalidMeasurement("The Mark planes that held scan points have changed since this Find.")
-    original = load_face_acquisition(root, inputs.solution, result_key=evidence_key)
-    if original is None:
-        raise InvalidMeasurement("The original Find result is no longer available.")
-    return original.faces, recorded_scans
-
-
-def _check_unrecorded_mark_vertices(results, evidence):
-    if evidence is None:
-        return
-    before, scans = evidence
-    for face, result in results.items():
-        previous = before.get(face, AcquiredFace())
-        old = {(source.scan, source.kind, source.plane_id): source.region
-               for source in previous.sources if source.scan in scans}
-        revised = {(source.scan, source.kind, source.plane_id): source.region
-                   for source in result.sources if source.scan in scans}
-        if any(region is None for region in revised.values()):
-            raise InvalidMeasurement("This Find recorded a Mark plane without its vertices. Run Find again before editing it.")
-        if old.keys() != revised.keys() or any(not np.array_equal(old[key], revised[key]) for key in old):
-            raise InvalidMeasurement("This Find did not record the original Mark vertices. Run Find again to use changed points.")
+    if (saved.mark_claims or marks) and action.values["assignments"] != recording.operation.values["assignments"]:
+        raise InvalidMeasurement("The original Mark vertices could not be verified. Run Find again.")
 
 
 def _find_revision_inputs(root, action, objects, identities, records, options):
@@ -384,20 +359,19 @@ def _find_revision_inputs(root, action, objects, identities, records, options):
     scans = inputs.acquisition.scans
     key = scans.cloud_content_version(root, cancelled=cancelled, remember=True)
     recording = FindRecording.capture_discovery(inputs.solution, objects, inputs.acquisition, key, pairs=pairs, prior=action)
-    evidence = _require_find_evidence(root, action, inputs, pairs, recording, evidence_key)
-    return _plan_search(inputs, key, pairs), recording, evidence
+    _require_find_evidence(root, action, inputs, pairs, recording, evidence_key)
+    return _plan_search(inputs, key, pairs), recording
 
 
 def revise_find(root, action, objects, identities, *, evidence_key, cancelled):
     """Calculate replacement Find targets in the original adjustment and settings."""
     with project_reader(root), capture_reads(include_missing=True) as records:
-        plan, recording, evidence = _find_revision_inputs(root, action, objects, identities, records, (evidence_key, cancelled))
+        plan, recording = _find_revision_inputs(root, action, objects, identities, records, (evidence_key, cancelled))
         keys = {identity: item.key for identity, item in plan.intents.items()}
         previous = load_face_candidates(root, recording.solution, keys, result_key=evidence_key)
     results = _calculate_regions(root, plan, previous, cancelled, lambda _done, _total: None, None)
     if results is None:
         return None
-    _check_unrecorded_mark_vertices(results, evidence)
     acquisition = _acquisition_record(recording, results, plan.notices)
     operation = recording.with_outcome(acquisition, action.values.get("outcome", {}).get("previous_result_key"))
     return FindRevision(operation, acquisition, SurveyReadSet(root, records), plan.inputs.acquisition.scans)

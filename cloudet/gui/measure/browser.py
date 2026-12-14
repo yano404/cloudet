@@ -266,6 +266,8 @@ class MeasureBrowser(QTabWidget):
 
 def _face_acquisition_text(face, found, photo_available, scans, marks, findings):
     if not scans:
+        if found is not None and found.stale:
+            return "stale · run Find again", found.reason
         count = len(set(face.photo) - set(face.excluded_photo))
         if not count or not photo_available:
             return "no photo points", "No photogrammetry points associated with this face."

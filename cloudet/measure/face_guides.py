@@ -3,13 +3,15 @@
 from dataclasses import dataclass
 
 from cloudet.data.photo_matches import current_matches
-from cloudet.data.face_acquisition import face_acquisition_path, load_face_acquisition
+from cloudet.data.face_acquisition import face_acquisition_path
 from cloudet.data.files import capture_reads, project_reader
 from cloudet.data.object_storage import load_object_listing
 from cloudet.data.pose_files import read_project_pose_snapshot
 from cloudet.data.objects import Objects
 from cloudet.measure.acquisition_scans import AcquisitionScans
-from cloudet.measure.acquisition_inputs import AcquisitionInputs, acquisition_photo_points, plane_pair_observations
+from cloudet.measure.acquisition_inputs import (
+    AcquisitionInputs, acquisition_photo_points, load_current_acquisition, plane_pair_observations,
+)
 from cloudet.measure.survey_solution import identify_adjustment
 from cloudet.surfaces.mark_guides import MarkGuide, MarkGuideCache, read_mark_guides
 from cloudet.surfaces.mark_surfaces import surfaces_from_marks
@@ -62,11 +64,11 @@ def read_face_guides(root, *, display: DisplayGuideInputs | None = None, cancell
         else:
             identity = display.identity
             objects, inputs = display.from_open_records(root)
-        versions = None
+        acquired = None
         if face_acquisition_path(root, identity).is_file():
             cloud_version = inputs.scans.cloud_content_version(root, cancelled=cancelled)
             versions = inputs.acquisition_versions(objects, cloud_version)
-        acquired = load_face_acquisition(root, identity, listing=True, versions=versions)
+            acquired = load_current_acquisition(root, identity, versions, listing=True)
     if display is not None:
         outlines = display.outlines.place_guides(display.catalogue.mark_planes, display.transforms, cancelled=cancelled)
     return FaceGuides(inputs.photos, outlines, acquired)

@@ -6,7 +6,7 @@ from cloudet.data.face_acquisition import cached_face_acquisition_path, face_acq
 from cloudet.data.objects import Objects
 from cloudet.data.pose_files import read_project_pose_snapshot
 from cloudet.data.survey.point_claims import FacePointClaims, merge_found_face_sources
-from cloudet.measure.acquisition_inputs import AcquisitionInputs
+from cloudet.measure.acquisition_inputs import AcquisitionInputs, load_current_acquisition
 from cloudet.data.survey.face_scope import restricted_face
 from cloudet.data.survey.source_vertices import FaceSourceUnavailable
 
@@ -66,7 +66,7 @@ def owned_faces(root, solution, objects, *, only=None, snapshot=None, audit=None
     blocked = mark_claims.blocked_scans
     cloud_version = inputs.scans.cloud_content_version(root)
     versions = inputs.acquisition_versions(objects, cloud_version, pairs=pairs, unreadable_mark_scans=blocked)
-    acquisition = load_face_acquisition(root, solution, only=only, versions=versions, result_key=result_key)
+    acquisition = load_current_acquisition(root, solution, versions, only=only, result_key=result_key)
     if acquisition is None:
         return pairs
     claims = FacePointClaims()

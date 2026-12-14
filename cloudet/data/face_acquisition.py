@@ -1,6 +1,6 @@
 """Store the scan regions and Mark planes found for one adjustment."""
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 import re
 
@@ -57,20 +57,6 @@ class FaceAcquisition:
     mark_claims: dict = field(default_factory=dict)
 
 
-@dataclass(frozen=True)
-class AcquisitionVersions:
-    """The current per-face inputs and the version of competing assignments."""
-
-    faces: dict[str, str]
-    ownership: str
-    scan_inputs: str | None = None
-    mark_claims: dict = field(default_factory=dict)
-    stat_scan_inputs: str | None = None
-    unreadable_mark_scans: frozenset[str] = frozenset()
-    recorded_ownership: str | None = None
-    recorded_mark_claims: dict = field(default_factory=dict)
-
-
 def face_acquisition_path(root, solution):
     """Locate the automatic result for an adjustment ID."""
     if not isinstance(solution, str) or ADJUSTMENT_ID.fullmatch(solution) is None:
@@ -85,8 +71,27 @@ def cached_face_acquisition_path(root, solution, result_key):
     return face_acquisition_path(root, solution).with_name(f"acquisition-{result_key}.json")
 
 
-def load_face_acquisition(root, solution, *, listing=False, only=None, versions=None, result_key=None):
-    """Read a result and all referenced regions from one saved index."""
+@dataclass(frozen=True)
+class AcquisitionIndex:
+    """An acquisition's metadata and face entries, with attachments still unopened."""
+
+    folder: Path
+    acquisition: FaceAcquisition
+    entries: dict
+
+    def load_face(self, identity, *, listing):
+        """Decode one saved face, loading vertex attachments only if requested."""
+        entry = self.entries[identity]
+        inputs = entry.get("inputs")
+        sources = tuple(source_from_record(row, self.folder, f"face {identity}", listing=listing)
+                        for row in entry["sources"])
+        return AcquiredFace(sources, entry["reason"], tuple(entry["stickers"]), tuple(entry["photogrammetry"]),
+                            inputs if isinstance(inputs, dict) else {},
+                            limited_by_assignments=entry.get("limited_by_assignments", False))
+
+
+def read_acquisition_index(root, solution, *, result_key=None):
+    """Read a saved Find index and check that it identifies the requested search."""
     path = (face_acquisition_path(root, solution) if result_key is None
             else cached_face_acquisition_path(root, solution, result_key))
     try:
@@ -97,74 +102,32 @@ def load_face_acquisition(root, solution, *, listing=False, only=None, versions=
         raise ValueError("face acquisition belongs to another adjustment")
     if result_key is not None and body.get("result_key") != result_key:
         raise ValueError("face acquisition belongs to another search")
-    saved_ownership = body.get("ownership_version")
-    saved_scans = body.get("scan_input_version")
-    stale_scans = (versions is not None and versions.scan_inputs != saved_scans
-                   and (saved_scans is None or versions.stat_scan_inputs != saved_scans))
-    saved_claims = body.get("mark_claims", {})
-    changed_claims = _changed_mark_claims(versions, saved_claims)
-    blocked = versions.unreadable_mark_scans if versions is not None else frozenset()
-    partial_claims = bool(changed_claims) and changed_claims <= blocked
-    ownership_matches = (versions is None or saved_ownership == versions.ownership
-                         or (saved_ownership is not None and saved_ownership == versions.recorded_ownership))
-    faces = {}
-    for identity, value in body["faces"].items():
-        if only is not None and identity != only:
-            continue
-        inputs = value.get("inputs")
-        limited = value.get("limited_by_assignments", False)
-        sources = (*value["sources"], *(value.get("candidates") or {}).get("sources", ()))
-        stale_claims = any(row["scan"] in changed_claims for row in sources) and not partial_claims
-        if versions is not None and (stale_scans or stale_claims
-                                     or (limited and not ownership_matches and not partial_claims)
-                                     or not isinstance(inputs, dict) or versions.faces.get(identity) != json_digest(inputs)):
-            if identity in versions.faces and (listing or value["sources"]):
-                reason = _stale_reason(stale_scans, saved_scans, stale_claims)
-                faces[identity] = AcquiredFace(reason=reason, stale=True)
-            continue
-        faces[identity] = AcquiredFace(
-            tuple(source_from_record(row, path.parent, f"face {identity}", listing=listing) for row in value["sources"]),
-            value["reason"], tuple(value["stickers"]), tuple(value["photogrammetry"]),
-            inputs if isinstance(inputs, dict) else {}, limited_by_assignments=limited,
-        )
-    return FaceAcquisition(solution, faces, tuple(body["notices"]), saved_ownership, body.get("result_key"),
-                           saved_scans, saved_claims)
+    acquisition = FaceAcquisition(solution, notices=tuple(body["notices"]), ownership_version=body.get("ownership_version"),
+                                  result_key=body.get("result_key"), scan_input_version=body.get("scan_input_version"),
+                                  mark_claims=body.get("mark_claims", {}))
+    return AcquisitionIndex(path.parent, acquisition, body["faces"])
 
 
-def _changed_mark_claims(versions, saved):
-    if versions is None:
-        return set()
-    current, recorded = versions.mark_claims, versions.recorded_mark_claims
-    return {scan for scan in saved.keys() | current.keys()
-            if saved.get(scan) != current.get(scan)
-            and (scan not in recorded or saved.get(scan) != recorded[scan])}
-
-
-def _stale_reason(stale_scans, saved_scans, stale_claims):
-    if stale_scans:
-        return "source cloud versions were not recorded" if saved_scans is None else "source clouds changed since Find"
-    if stale_claims:
-        return "Mark plane assignments changed since Find"
-    return "not found · find again after inputs changed"
+def load_face_acquisition(root, solution, *, listing=False, only=None, result_key=None):
+    """Read a result and its requested regions, independently of current inputs."""
+    index = read_acquisition_index(root, solution, result_key=result_key)
+    if index is None:
+        return None
+    faces = {identity: index.load_face(identity, listing=listing) for identity in index.entries
+             if only is None or identity == only}
+    return replace(index.acquisition, faces=faces)
 
 
 def load_face_candidates(root, solution, keys, *, result_key=None):
-    """Read extracted candidates from the current or an explicitly saved search."""
-    path = (face_acquisition_path(root, solution) if result_key is None
-            else cached_face_acquisition_path(root, solution, result_key))
-    try:
-        body = read_record(path, FACE_ACQUISITION)["body"]
-    except FileNotFoundError:
+    """Read the extracted regions whose inputs still match the requested search keys."""
+    index = read_acquisition_index(root, solution, result_key=result_key)
+    if index is None:
         return {}
-    if body["solution"] != solution:
-        raise ValueError("face acquisition belongs to another adjustment")
-    if result_key is not None and body.get("result_key") != result_key:
-        raise ValueError("face acquisition belongs to another search")
     candidates = {}
-    for identity, face in body["faces"].items():
+    for identity, face in index.entries.items():
         previous = face.get("candidates")
         if previous is not None and keys.get(identity) == previous["key"]:
-            sources = tuple(source_from_record(row, path.parent, f"face {identity}") for row in previous["sources"])
+            sources = tuple(source_from_record(row, index.folder, f"face {identity}") for row in previous["sources"])
             candidates[identity] = FaceCandidates(previous["key"], sources, previous["reason"])
     return candidates
 

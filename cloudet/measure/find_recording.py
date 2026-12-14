@@ -3,7 +3,7 @@
 from dataclasses import asdict, dataclass, replace
 
 from cloudet.data.face_acquisition import (
-    AcquisitionVersions, adopt_cached_face_acquisition, face_acquisition_path, load_face_acquisition,
+    adopt_cached_face_acquisition, face_acquisition_path, load_face_acquisition,
     prepare_acquisition_write, save_face_acquisition,
 )
 from cloudet.data.files import remove_file
@@ -12,6 +12,7 @@ from cloudet.data.operations.find_history import FIND_ACTION, edited_find_scope,
 from cloudet.data.operations.operation_history import Operation, read_operation_history
 from cloudet.data.operations.operation_updates import record_operation
 from cloudet.data.operations.project_seed import publish_project_actions
+from cloudet.measure.acquisition_inputs import AcquisitionVersions, load_current_acquisition
 from cloudet.measure.measurement_errors import InvalidMeasurement
 
 
@@ -71,8 +72,8 @@ class FindRecording:
 
     def reusable(self, root, *, retained=False):
         """Read a previous result only if the entire search key still applies."""
-        existing = load_face_acquisition(root, self.solution, listing=True, versions=self.versions,
-                                         result_key=self.key if retained else None)
+        existing = load_current_acquisition(root, self.solution, self.versions, listing=True,
+                                            result_key=self.key if retained else None)
         if (existing is not None and existing.result_key == self.key
                 and existing.faces.keys() == self.versions.faces.keys()
                 and not any(face.stale for face in existing.faces.values())):
