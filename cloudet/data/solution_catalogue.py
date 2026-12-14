@@ -31,7 +31,7 @@ from cloudet.data.operations.operation_updates import record_operation
 from cloudet.data.operations.project_seed import publish_project_actions
 from cloudet.data.formats import SOLUTION_NAMES, load_payload, store_payload
 
-__all__ = ["check_solution_name", "keep_in_use", "measure_solution", "next_solution_id",
+__all__ = ["check_solution_name", "initialize_solution_name", "keep_in_use", "measure_solution", "next_solution_id",
            "rename_solution", "solution_doc", "solution_label", "solution_names", "solution_stale"]
 
 _ID = re.compile(r"^s(\d{4,})$")
@@ -78,23 +78,34 @@ def solution_stale(root: str | Path, sol: SavedSolution) -> tuple[bool, list[str
     return bool(changed), changed
 
 
-def rename_solution(root: str | Path, sid: str, name: str, *, at: str | None = None, authored=False) -> None:
-    """Give a solution a name (the name before kept in the file's edits)."""
+def rename_solution(root: str | Path, sid: str, name: str, *, at: str | None = None) -> None:
+    """Record the operator's chosen name for an existing solution."""
     with project_writer(root):
-        if sid not in {r.id for r in load_solutions(root)}:
-            raise ValueError(f"no solution {sid!r}")
-        name = check_solution_name(root, name, sid)
-        p = solution_names_path(root)
-        doc = _load_names(root)
-        names = doc.setdefault("names", {})
-        doc.setdefault("edits", []).append(edit_entry("rename solution", sid, names.get(sid), name, at))
-        names[sid] = name
-        if authored:
-            action = record_operation("register.solution.rename", targets=(f"solution:{sid}",), values={"name": name})
-            with publish_project_actions(root, (action,), (p,)) as provenance:
-                store_payload(p, SOLUTION_NAMES, doc, root=root, inputs=(provenance,))
-        else:
-            store_payload(p, SOLUTION_NAMES, doc, root=root)
+        path, document = _solution_name_edit(root, sid, name, at=at)
+        action = record_operation("register.solution.rename", targets=(f"solution:{sid}",),
+                                  values={"name": document["names"][sid]})
+        with publish_project_actions(root, (action,), (path,)) as provenance:
+            store_payload(path, SOLUTION_NAMES, document, root=root, inputs=(provenance,))
+
+
+def initialize_solution_name(root, sid, name, *, inputs=()):
+    """Publish the initial display name as part of keeping the solution."""
+    with project_writer(root):
+        path, document = _solution_name_edit(root, sid, name, initial=True)
+        store_payload(path, SOLUTION_NAMES, document, root=root, inputs=inputs)
+
+
+def _solution_name_edit(root, sid, name, *, at=None, initial=False):
+    if sid not in {solution.id for solution in load_solutions(root)}:
+        raise ValueError(f"no solution {sid!r}")
+    name = check_solution_name(root, name, sid)
+    document = _load_names(root)
+    names = document.setdefault("names", {})
+    if initial and sid in names:
+        raise ValueError(f"solution {sid!r} already has a name")
+    document.setdefault("edits", []).append(edit_entry("rename solution", sid, names.get(sid), name, at))
+    names[sid] = name
+    return solution_names_path(root), document
 
 
 def solution_label(sid: str | None, names: dict) -> str:
@@ -136,7 +147,7 @@ def keep_in_use(root: str | Path, *, at: str | None = None, reserved=None) -> Sa
                               made=str(doc.get("created", "")))
         save_solution(root, sol)
         try:
-            rename_solution(root, sid, f"in use until {str(doc.get('created', ''))[:10] or 'replaced'}")
+            initialize_solution_name(root, sid, f"in use until {str(doc.get('created', ''))[:10] or 'replaced'}")
         except (OSError, ValueError):
             pass  # kept all the same; a name can be given in the tab
         return sol

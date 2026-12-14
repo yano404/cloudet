@@ -355,7 +355,7 @@ class SolutionsTab:
                 if sol is None:
                     raise ValueError("the solution in use could not be kept")
                 sid = sol.id
-            solution_catalogue.rename_solution(root, sid, name, authored=True)
+            solution_catalogue.rename_solution(root, sid, name)
         except (OSError, ValueError) as e:
             raise UserError(f"not renamed: {e}") from e
         finally:  # what is on the disk now, shown (a step that did happen before a failure included)

@@ -64,7 +64,7 @@ class NameRulesEditor:
         if before.name_rules != after.name_rules:
             if current.name_rules not in (before.name_rules, after.name_rules):
                 raise UserError("Name rules were changed in another window. Close and reopen Name rules…")
-            current = save_settings_changes(self.window.project_state.view.root, before, after, authored=True,
+            current = save_settings_changes(self.window.project_state.view.root, before, after, workspace="project",
                                             warn=partial(self.window.status, workspace="register"))
         self._create_catalogue_entries(current)
 

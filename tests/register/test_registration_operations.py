@@ -6,12 +6,13 @@ from math import hypot
 import pytest
 
 from cloudet.data import project_updates
-from cloudet.data.formats import SCANS, SOLUTION, TRANSFORMS
+from cloudet.data.formats import SCANS, SETTINGS, SOLUTION, TRANSFORMS
 from cloudet.data.operations.operation_history import PROJECT_SEED, operation_history_path, read_operation_history
 from cloudet.data.records import read_record
 from cloudet.data.registration_files import registration_dir, transforms_path
 from cloudet.data.scans import ScanSet, save_scans
 from cloudet.data.settings import load_settings, save_settings, save_settings_changes
+from cloudet.data.solution_catalogue import rename_solution
 from cloudet.data.solutions import solutions_dir
 from cloudet.register.matching import rematch_project
 from cloudet.register.network_recording import run_recorded_precheck
@@ -67,7 +68,7 @@ def test_first_position_preserves_its_seed(project_folder):
 
 
 def test_kept_solution_cites_its_adjustment(placed_network, added_actions):
-    pending, versions = adjustment_with_inputs(placed_network, HELD, authored=True)
+    pending, versions = adjustment_with_inputs(placed_network, HELD)
     action, = added_actions()
     saved, message = keep_solution(placed_network, pending, versions, name="Baseline")
     assert not message
@@ -107,13 +108,27 @@ def test_match_records_search_noise(placed_network, added_actions, photo_sigma):
     assert action.values["settings"]["sigma_mm"] == pytest.approx(hypot(photo_sigma, LLP_POINT_SIGMA_MM))
 
 
-def test_rule_edit_records_changed_values(placed_network, added_actions):
+@pytest.mark.parametrize("workspace", ("mark", "register"))
+def test_rule_edit_records_changed_values(placed_network, added_actions, workspace):
     before = load_settings(placed_network)
     after = replace(before, rules=replace(before.rules, suspect_p=0.02))
-    save_settings_changes(placed_network, before, after, sections=("rules",), authored=True)
+    save_settings_changes(placed_network, before, after, sections=("rules",), workspace=workspace)
 
     action, = added_actions()
     assert action.values["settings"] == {"rules": {"suspect_p": 0.02}}
+    assert action.kind == f"{workspace}.settings.apply"
+    assert read_record(placed_network / "settings.json", SETTINGS)["inputs"][0]["operation"] == action.identity
+
+
+def test_rename_records_the_solution(placed_network, added_actions):
+    pending, versions = adjustment_with_inputs(placed_network, HELD)
+    saved, _ = keep_solution(placed_network, pending, versions, name="Before")
+
+    rename_solution(placed_network, saved.id, "After")
+
+    assert [action.kind for action in added_actions()] == [
+        "register.adjust", "register.solution.keep", "register.solution.rename",
+    ]
 
 
 @pytest.mark.parametrize("change", ["first switch", "next switch", "adjust"])

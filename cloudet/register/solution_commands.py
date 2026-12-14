@@ -42,7 +42,7 @@ def keep_solution(root: str | Path, res, versions: dict, *, name: str = "", note
             save_solution(root, sol, inputs=published.inputs)
         if name:
             try:
-                solution_catalogue.rename_solution(root, sid, name)
+                solution_catalogue.initialize_solution_name(root, sid, name, inputs=(provenance,))
             except (OSError, ValueError) as e:
                 return sol, str(e)
         return sol, ""

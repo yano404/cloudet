@@ -124,19 +124,18 @@ def adjust_project(
     return out
 
 
-def adjustment_with_inputs(root: str | Path, params: RegistrationParams, *, authored=False) -> tuple[RegistrationResult, dict]:
-    """Compute an unsaved adjustment and record the settings and inputs read by the worker."""
+def adjustment_with_inputs(root: str | Path, params: RegistrationParams) -> tuple[RegistrationResult, dict]:
+    """Record an adjustment with its inputs before the operator chooses whether to keep it."""
     root = Path(root)
     with project_writer(root), capture_reads() as checked_records:
         if load_settings(root).registration != params:
             raise ValueError("Registration settings changed. Run Pre-check again.")
         result = _compute_adjustment(root, params)
         snapshot = InputSnapshot(root, checked_records)
-        if authored:
-            snapshot.require_current()
-            operation = _adjustment_action(result)
-            with publish_project_actions(root, (operation,), ()) as provenance:
-                result.inputs = (*result.inputs, provenance)
+        snapshot.require_current()
+        operation = _adjustment_action(result)
+        with publish_project_actions(root, (operation,), ()) as provenance:
+            result.inputs = (*result.inputs, provenance)
         return result, snapshot.versions()
 
 

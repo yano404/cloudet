@@ -171,7 +171,8 @@ class CloudetSettings:
     rules: RuleValues = RuleValues()
 
 
-def save_settings(project_dir: str | Path, settings: CloudetSettings) -> Path:
+def save_settings(project_dir: str | Path, settings: CloudetSettings, *, inputs=()) -> Path:
+    """Write a complete settings record with the inputs supplied by its writer."""
     path = Path(project_dir) / "settings.json"
     doc = {
         "version": 1,
@@ -184,12 +185,12 @@ def save_settings(project_dir: str | Path, settings: CloudetSettings) -> Path:
         "name_rules": asdict(settings.name_rules),
         "rules": asdict(settings.rules),
     }
-    return _write_settings_document(path, doc)
+    return _write_settings_document(path, doc, inputs=inputs)
 
 
-def _write_settings_document(path, doc):
+def _write_settings_document(path, doc, *, inputs):
     settings_from_document(doc, warn=lambda _message: None)
-    return store_payload(path, SETTINGS, doc)
+    return store_payload(path, SETTINGS, doc, inputs=inputs)
 
 
 SETTINGS_SECTIONS = ("detection", "features", "registration", "markers", "name_rules", "rules")
@@ -203,7 +204,7 @@ def _write_settings_fields(section, stored, changed, values):
 
 
 def save_settings_changes(project_dir: str | Path, before: CloudetSettings, after: CloudetSettings,
-                          warn=print, *, sections=None, authored=False) -> CloudetSettings:
+                          warn=print, *, sections=None, workspace="register") -> CloudetSettings:
     """Put on settings.json, as it is now (read just before), only the fields that differ between ``before``
     and ``after`` (what this writer changed): two windows may have one project open, and what the other saved
     is kept. Returns what was written."""
@@ -236,14 +237,15 @@ def save_settings_changes(project_dir: str | Path, before: CloudetSettings, afte
                 edits[sec] = {name: values[name] for name in changed}
         merged = CloudetSettings(**out)
         transaction = nullcontext()
-        if authored and edits:
-            action = record_operation("register.settings.apply", values={"settings": edits})
+        if edits:
+            action = record_operation(f"{workspace}.settings.apply", values={"settings": edits})
             transaction = publish_project_actions(project_dir, (action,), (path,))
-        with transaction:
+        with transaction as provenance:
+            inputs = () if provenance is None else (provenance,)
             if document is None:
-                save_settings(project_dir, merged)
+                save_settings(project_dir, merged, inputs=inputs)
             else:
-                _write_settings_document(path, document)
+                _write_settings_document(path, document, inputs=inputs)
         return merged
 
 
