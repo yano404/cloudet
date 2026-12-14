@@ -19,3 +19,4 @@ class TimelineOperand:
     label: str
     choices: tuple = ()
     text: str | None = None
+    selected: tuple[str, ...] | None = None

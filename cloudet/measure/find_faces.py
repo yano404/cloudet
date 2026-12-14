@@ -6,7 +6,7 @@ from pathlib import Path
 import numpy as np
 
 from cloudet.data.face_acquisition import (
-    AcquiredFace, FaceAcquisition, FaceCandidates, adopt_cached_face_acquisition, load_face_candidates,
+    AcquiredFace, FaceAcquisition, FaceCandidates, adopt_cached_face_acquisition, load_face_acquisition, load_face_candidates,
 )
 from cloudet.data.files import capture_reads, json_digest, project_reader, project_writer
 from cloudet.data.object_faces import Source
@@ -17,6 +17,7 @@ from cloudet.data.settings import load_settings
 from cloudet.measure.acquisition_inputs import AcquisitionInputs
 from cloudet.core.calculation_errors import SurfaceExtractionRefused
 from cloudet.core.plane_outline import outline
+from cloudet.core.plane_pick_candidates import PickParams
 from cloudet.data.mark_assignment import mark_links
 from cloudet.surfaces.mark_guides import MAX_OUTLINE_SAMPLES
 from cloudet.measure.face_point_claims import FacePointClaims
@@ -27,7 +28,7 @@ from cloudet.measure.photogrammetry_seed import photogrammetry_seed
 from cloudet.measure.pick_surface import surface_crops
 from cloudet.surfaces.coarse_face_search import CoarseFaceSearch
 from cloudet.measure.survey_reads import SurveyReadSet
-from cloudet.measure.survey_solution import identify_adjustment
+from cloudet.measure.survey_solution import identify_adjustment, resolve_survey_solution
 
 
 @dataclass(frozen=True)
@@ -42,14 +43,16 @@ class _Inputs:
 
 
 
-def _read_inputs(root, records):
-    objects = load_objects(root)
+def _read_inputs(root, records, *, objects=None, settings=None, suffix=""):
+    if objects is None:
+        objects = load_objects(root)
     if objects is None or not objects.faces():
         raise InvalidMeasurement("Create objects and faces in Register first.")
     scans = load_scans(root)
-    snapshot = read_project_pose_snapshot(root, scans=scans)
-    solution = identify_adjustment(root, "", snapshot.registration, records).identity
-    settings = load_settings(root)
+    snapshot = read_project_pose_snapshot(root, suffix, scans=scans)
+    solution = identify_adjustment(root, suffix, snapshot.registration, records).identity
+    if settings is None:
+        settings = load_settings(root)
     acquisition = AcquisitionInputs.read(root, snapshot, objects, settings, scans=scans)
     transforms = snapshot.pose.transforms
     placed = acquisition.scans.cloud_paths
@@ -156,6 +159,59 @@ def _assign_candidates(face, intent, candidates, details, claims):
                         limited_by_assignments=limited, candidates=candidates), outlines
 
 
+@dataclass(frozen=True)
+class _SearchPlan:
+    inputs: _Inputs
+    links: dict
+    notices: tuple
+    pairs: tuple
+    intents: dict
+
+
+def _plan_search(inputs, cloud_key, pairs):
+    links, notices = mark_links(inputs.objects, (surface.mark for surface in inputs.acquisition.surfaces.values()))
+    intents = {face.id: _face_search(inputs, face, links[face.id], cloud_key) for _, face in pairs}
+    return _SearchPlan(inputs, links, notices, tuple(pairs), intents)
+
+
+def _calculate_regions(root, plan, previous, cancelled, progress, found):
+    inputs = plan.inputs
+    pairs, intents = plan.pairs, plan.intents
+    claims = FacePointClaims()
+    for _, face in inputs.objects.faces():
+        sources = (*face.sources, *(_mark_source(link) for link in plan.links[face.id]))
+        claims.add_sources(face.id, sources, inputs.mark_indices)
+    crops = surface_crops(cancelled)
+    results = {}
+    progress(0, len(pairs))
+    search = CoarseFaceSearch(root, inputs.scan_paths, inputs.transforms, inputs.settings.detection, crops)
+    for index, (_, face) in enumerate(pairs, 1):
+        if cancelled():
+            return None
+        try:
+            intent = intents[face.id]
+            candidates, details = (previous[face.id], {}) if face.id in previous else _extract_candidates(
+                inputs, intent, search, cancelled, found is not None)
+            result, outlines = _assign_candidates(face, intent, candidates, details, claims)
+            result = replace(result, inputs=inputs.acquisition.for_face(face))
+        except InterruptedError:
+            if cancelled():
+                return None
+            raise
+        results[face.id] = result
+        claims.add_sources(face.id, result.sources, inputs.mark_indices)
+        if found is not None and not cancelled():
+            found(face.id, result, outlines)
+        progress(index, len(pairs))
+    return results
+
+
+def _acquisition_record(recording, results, notices):
+    versions = recording.versions
+    return FaceAcquisition(recording.solution, results, notices, versions.ownership, recording.key,
+                           scan_input_version=versions.scan_inputs, mark_claims=versions.mark_claims)
+
+
 def find_faces(root, *, cancelled, progress, found=None, solution=None, reuse=False):
     """Acquire all faces in the active adjustment and save one complete result."""
     root = Path(root).resolve()
@@ -180,12 +236,10 @@ def find_faces(root, *, cancelled, progress, found=None, solution=None, reuse=Fa
                 scans.verify_cloud_versions()
                 return existing
             retained = recording.reusable(root, retained=True)
-        links, notices = mark_links(inputs.objects, (surface.mark for surface in inputs.acquisition.surfaces.values()))
-        pairs = inputs.objects.faces()
-        intents = {face.id: _face_search(inputs, face, links[face.id], cloud_key) for _, face in pairs}
+        plan = _plan_search(inputs, cloud_key, inputs.objects.faces())
         previous = {}
         if reuse and retained is None:
-            previous = load_face_candidates(root, inputs.solution, {identity: item.key for identity, item in intents.items()})
+            previous = load_face_candidates(root, inputs.solution, {identity: item.key for identity, item in plan.intents.items()})
     if retained is not None:
         with project_writer(root):
             if cancelled():
@@ -194,34 +248,10 @@ def find_faces(root, *, cancelled, progress, found=None, solution=None, reuse=Fa
             scans.verify_cloud_versions()
             adopt_cached_face_acquisition(root, inputs.solution, recording.key)
         return retained
-    claims = FacePointClaims()
-    for _, face in pairs:
-        sources = (*face.sources, *intents[face.id].marks)
-        claims.add_sources(face.id, sources, inputs.mark_indices)
-    crops = surface_crops(cancelled)
-    results = {}
-    progress(0, len(pairs))
-    search = CoarseFaceSearch(root, inputs.scan_paths, inputs.transforms, inputs.settings.detection, crops)
-    for index, (_, face) in enumerate(pairs, 1):
-        if cancelled():
-            return None
-        try:
-            intent = intents[face.id]
-            candidates, details = (previous[face.id], {}) if face.id in previous else _extract_candidates(
-                inputs, intent, search, cancelled, found is not None)
-            result, outlines = _assign_candidates(face, intent, candidates, details, claims)
-            result = replace(result, inputs=inputs.acquisition.for_face(face))
-        except InterruptedError:
-            if cancelled():
-                return None
-            raise
-        results[face.id] = result
-        claims.add_sources(face.id, result.sources, inputs.mark_indices)
-        if found is not None and not cancelled():
-            found(face.id, result, outlines)
-        progress(index, len(pairs))
-    acquisition = FaceAcquisition(inputs.solution, results, notices, recording.versions.ownership, recording.key,
-                                  scan_input_version=cloud_key, mark_claims=recording.versions.mark_claims)
+    results = _calculate_regions(root, plan, previous, cancelled, progress, found)
+    if results is None:
+        return None
+    acquisition = _acquisition_record(recording, results, plan.notices)
     with project_writer(root):
         if cancelled():
             return None
@@ -229,3 +259,85 @@ def find_faces(root, *, cancelled, progress, found=None, solution=None, reuse=Fa
         scans.verify_cloud_versions()
         recording.publish_acquisition(root, acquisition, explicit=not reuse)
     return acquisition
+
+
+@dataclass(frozen=True)
+class FindRevision:
+    """A recomputed historical search whose files have yet to be published."""
+
+    operation: object
+    acquisition: FaceAcquisition
+    reads: SurveyReadSet
+    scans: object
+
+    def require_find_inputs(self):
+        """Refuse publication if any input changed during the calculation."""
+        self.reads.require_current()
+        self.scans.verify_cloud_versions()
+
+
+def _recorded_find_settings(root, action):
+    settings = load_settings(root)
+    distance, angle, circle_distance, circle_angle = action.values["limits"]
+    rules = replace(settings.rules, pick_same_face_mm=distance, pick_angle_mrad=angle,
+                    circle_plane_mm=circle_distance, circle_plane_deg=circle_angle)
+    return replace(settings, rules=rules, detection=PickParams(**action.values["detection"]))
+
+
+def _find_input_evidence(acquisition):
+    photos, marks = {}, {}
+    for face in acquisition.faces.values():
+        photos.update(face.inputs.get("photo_points", {}))
+        marks.update(((scan, plane), version) for scan, plane, version in face.inputs.get("mark_surfaces", ()))
+    return photos, marks
+
+
+def _require_find_evidence(root, action, inputs, pairs, evidence):
+    cloud_key, evidence_key = evidence
+    scans = inputs.acquisition.scans
+    if (cloud_key != action.values["scan_inputs"] or
+            [source.scan for source in scans.sources] != action.values["scans"]):
+        raise InvalidMeasurement("The source clouds changed since this Find was recorded.")
+    saved = load_face_acquisition(root, inputs.solution, listing=True, result_key=evidence_key)
+    if saved is None:
+        raise InvalidMeasurement("The original Find result and its input evidence are missing.")
+    photos, marks = _find_input_evidence(saved)
+    for _, face in pairs:
+        values = inputs.acquisition.for_face(face)
+        if any(name not in photos or photos[name] != xyz for name, xyz in values["photo_points"].items()):
+            raise InvalidMeasurement(f"{face.name}: the recorded photogrammetry is unavailable.")
+        if any((scan, plane) not in marks or marks[scan, plane] != version
+               for scan, plane, version in values.get("mark_surfaces", ())):
+            raise InvalidMeasurement(f"{face.name}: the recorded Mark plane has changed.")
+
+
+def _find_revision_inputs(root, action, objects, identities, records, options):
+    evidence_key, cancelled = options
+    selection = resolve_survey_solution(root, action.values["adjustment"])
+    if selection.suffix is None:
+        raise InvalidMeasurement("The adjustment used by this Find is no longer saved.")
+    settings = _recorded_find_settings(root, action)
+    inputs = _read_inputs(root, records, objects=objects, settings=settings, suffix=selection.suffix)
+    if inputs.solution != selection.identity:
+        raise InvalidMeasurement("The saved adjustment changed since this Find was recorded.")
+    by_id = {face.id: (owner, face) for owner, face in objects.faces()}
+    if not identities or not set(identities) <= by_id.keys():
+        raise InvalidMeasurement("Choose faces that were available when this Find was run.")
+    pairs = tuple(by_id[identity] for identity in dict.fromkeys(identities))
+    scans = inputs.acquisition.scans
+    key = scans.cloud_content_version(root, cancelled=cancelled, remember=True)
+    _require_find_evidence(root, action, inputs, pairs, (key, evidence_key))
+    recording = FindRecording.capture_discovery(inputs.solution, objects, inputs.acquisition, key, pairs=pairs, prior=action)
+    return _plan_search(inputs, key, pairs), recording
+
+
+def revise_find(root, action, objects, identities, *, evidence_key, cancelled):
+    """Calculate replacement Find targets in the original adjustment and settings."""
+    with project_reader(root), capture_reads(include_missing=True) as records:
+        plan, recording = _find_revision_inputs(root, action, objects, identities, records, (evidence_key, cancelled))
+    results = _calculate_regions(root, plan, {}, cancelled, lambda _done, _total: None, None)
+    if results is None:
+        return None
+    acquisition = _acquisition_record(recording, results, plan.notices)
+    operation = recording.with_outcome(acquisition, action.values.get("outcome", {}).get("previous_result_key"))
+    return FindRevision(operation, acquisition, SurveyReadSet(root, records), plan.inputs.acquisition.scans)

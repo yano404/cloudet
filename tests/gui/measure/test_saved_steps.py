@@ -1,12 +1,13 @@
 """Show a historical Measure state without changing the open project's data."""
 
 import pytest
+from PySide6.QtWidgets import QDialog, QMenu
 
 from cloudet.gui.common.errors import UserError
 from cloudet.surfaces.catalogue_edits import edit_objects
 from tests.measure.test_measure_assembly import fitted
 from tests.measure.test_measure_history import opposing_project
-from tests.measure.test_timeline import switched_project
+from tests.measure.test_timeline import dependent_build, switched_project
 from tests.support.register_testbed import open_window
 
 
@@ -40,3 +41,25 @@ def test_last_row_uses_its_own_solution(qtbot, switched_project):
         qtbot.waitUntil(lambda: timeline.preview is not None, timeout=30_000)
 
         assert timeline.preview.record.solution.identity == "first"
+
+
+@pytest.mark.rendering
+def test_edits_a_historical_row(qtbot, dependent_build, monkeypatch):
+    root, _, _ = dependent_build
+    with open_window(qtbot, root) as window:
+        window.set_workspace("measure")
+        timeline = window.measure_page.timeline
+        timeline.table.selectRow(0)
+        qtbot.waitUntil(lambda: timeline.preview is not None, timeout=30_000)
+
+        def accept_replacement(dialog):
+            return QDialog.Accepted
+
+        monkeypatch.setattr(window.dialogs, "run", accept_replacement)
+        point = timeline.table.visualRect(timeline.model.index(0, 1)).center()
+        timeline.table.customContextMenuRequested.emit(point)
+        menu = next(menu for menu in timeline.table.findChildren(QMenu) if menu.isVisible())
+        action = next(action for action in menu.actions() if action.text() == "Edit…")
+        action.trigger()
+
+        qtbot.waitUntil(lambda: timeline.rows[0].operation.targets == ("right",), timeout=30_000)

@@ -3,7 +3,10 @@
 from collections import Counter
 from typing import NamedTuple
 
-from PySide6.QtWidgets import QComboBox, QDialog, QDialogButtonBox, QInputDialog, QLabel, QMessageBox
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import (
+    QComboBox, QDialog, QDialogButtonBox, QInputDialog, QLabel, QListWidget, QListWidgetItem, QMessageBox, QVBoxLayout,
+)
 
 
 
@@ -114,3 +117,34 @@ def confirm_delete_face(window, title):
     dialog.button(QMessageBox.Yes).setText("Delete")
     dialog.setDefaultButton(QMessageBox.Cancel)
     return window.dialogs.run(dialog) == QMessageBox.Yes
+
+
+def choose_destinations(window, title, prompt, options, selected):
+    """Let the operator confirm an ordered set of existing project entries."""
+    dialog = QDialog(window)
+    dialog.setWindowTitle(title)
+    layout = QVBoxLayout(dialog)
+    layout.addWidget(QLabel(prompt))
+    choices = QListWidget()
+    for option in options:
+        row = QListWidgetItem(option.label)
+        row.setData(Qt.UserRole, option.identity)
+        row.setCheckState(Qt.Checked if option.identity in selected else Qt.Unchecked)
+        choices.addItem(row)
+    layout.addWidget(choices)
+    buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+    buttons.button(QDialogButtonBox.Ok).setText("Apply")
+    buttons.accepted.connect(dialog.accept)
+    buttons.rejected.connect(dialog.reject)
+    layout.addWidget(buttons)
+
+    def checked():
+        return tuple(choices.item(index).data(Qt.UserRole) for index in range(choices.count())
+                     if choices.item(index).checkState() == Qt.Checked)
+
+    def update_apply(_item=None):
+        buttons.button(QDialogButtonBox.Ok).setEnabled(bool(checked()))
+
+    choices.itemChanged.connect(update_apply)
+    update_apply()
+    return checked() if window.dialogs.run(dialog) == QDialog.Accepted else None

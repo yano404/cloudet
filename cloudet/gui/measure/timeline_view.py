@@ -13,7 +13,7 @@ from cloudet.data.solution_catalogue import solution_label, solution_names
 from cloudet.data.operations.operation_controls import DELETE_OPERATION, SUPPRESS_OPERATION
 from cloudet.data.operations.operation_replay import OperationStatus
 from cloudet.gui.common.jobs import JobAccess, RequestOptions
-from cloudet.gui.common.object_dialogs import Destination, ask_text, choose_destination
+from cloudet.gui.common.object_dialogs import Destination, ask_text, choose_destination, choose_destinations
 from cloudet.gui.common.action_menu import action_menu
 from cloudet.gui.common.status_marks import test_colour
 from cloudet.measure.timeline import measure_timeline, preview_measure_action
@@ -196,7 +196,9 @@ class TimelineView(QWidget):
     def _offer_edit(self, row):
         view = self.window.project_state.view
         request = _TimelineRequest(view.root, self.history.history_version, row.operation.identity, row.number)
-        self.page.run_edit("Reading the operation’s available targets …", self._retarget_steps(request))
+        status = "Reading the operation’s available targets …"
+        self.window.status_now(status, workspace="measure")
+        self.window.run_steps(status, self._retarget_steps(request), workspace="measure")
 
     def _retarget_steps(self, request):
         keys = (request.root, request.version, request.operation)
@@ -213,19 +215,27 @@ class TimelineView(QWidget):
                 return
             selected = choice.identity
         operand = operands[selected]
+        accepted, value = self._replacement_dialog(title, operand)
+        if not accepted:
+            return
+        self.show_current_state(reload=False)
+        self.window.files.require_editable()
+        self.window.status("Updating the Measure timeline …", workspace="measure")
+        updated = yield partial(retarget_measure_action, *keys, operand.location, value,
+                                cancelled=lambda: self.window.closed)
+        if updated is not None:
+            self.present_timeline_change(updated)
+
+    def _replacement_dialog(self, title, operand):
         if operand.text is not None:
             value = ask_text(self.window, title, operand.label, operand.text, write_button="Apply")
-            if value is None:
-                return
-        else:
-            options = [Destination(choice.identity, choice.label) for choice in operand.choices]
-            choice = choose_destination(self.window, title, f"Replacement for {operand.label}", options, confirm="Apply")
-            if choice is None:
-                return
-            value = choice.identity
-        self.show_current_state(reload=False)
-        updated = yield partial(retarget_measure_action, *keys, operand.location, value)
-        self.present_timeline_change(updated)
+            return value is not None, value
+        options = [Destination(choice.identity, choice.label) for choice in operand.choices]
+        if operand.selected is not None:
+            value = choose_destinations(self.window, title, operand.label, options, operand.selected)
+            return value is not None, value
+        choice = choose_destination(self.window, title, f"Replacement for {operand.label}", options, confirm="Apply")
+        return (False, None) if choice is None else (True, choice.identity)
 
     def _apply_change(self, row, kind, values):
         root = self.window.project_state.view.root

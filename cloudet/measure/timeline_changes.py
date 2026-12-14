@@ -3,8 +3,10 @@
 from dataclasses import dataclass
 from pathlib import Path
 
-from cloudet.data.face_acquisition import adopt_cached_face_acquisition, face_acquisition_path, load_face_acquisition
-from cloudet.data.files import json_digest, project_writer, remove_file
+from cloudet.data.face_acquisition import (
+    adopt_cached_face_acquisition, face_acquisition_path, load_face_acquisition, prepare_acquisition_write,
+)
+from cloudet.data.files import json_digest, project_reader, project_writer, remove_file
 from cloudet.data.object_storage import (
     load_objects, object_catalogue_payload, objects_from_payload, objects_path, store_catalogue_projection,
 )
@@ -26,8 +28,10 @@ from cloudet.measure.recipe_files import require_recipe_projection, store_recipe
 from cloudet.measure.recipe_operations import replay_recipe
 from cloudet.measure.survey_reads import RecipeLocation
 from cloudet.measure.survey_workflow import run_survey
-from cloudet.measure.timeline import is_find_action, is_measure_action, timeline_find_key
-from cloudet.measure.timeline_retarget import require_timeline_action, timeline_replacement_values
+from cloudet.measure.timeline import is_find_action, timeline_find_key
+from cloudet.measure.timeline_retarget import (
+    prepare_retargeted_find, require_timeline_action, timeline_replacement_values,
+)
 
 
 @dataclass(frozen=True)
@@ -52,23 +56,43 @@ def change_measure_action(root, version, identity, kind, values=None):
     """Apply a confirmed timeline edit to the version the operator examined."""
     root = Path(root).resolve(strict=True)
     with project_writer(root):
-        history, action = require_timeline_action(root, version, identity)
-        if not is_measure_action(action):
-            raise InvalidMeasurement("The Measure action is no longer on the timeline.")
+        history, _ = require_timeline_action(root, version, identity)
         if kind not in (DELETE_OPERATION, EDIT_OPERATION, SUPPRESS_OPERATION):
             raise InvalidMeasurement("Choose a timeline edit, suppression or deletion.")
         change = record_operation(kind, targets=(identity,), values=values)
         return _commit_timeline_change(root, history, change)
 
 
-def retarget_measure_action(root, version, identity, location, destination):
+def retarget_measure_action(root, version, identity, location, destination, *, cancelled=None):
     """Replay the action with a different operand and save the revised timeline."""
     root = Path(root).resolve(strict=True)
+    should_stop = cancelled if cancelled is not None else lambda: False
+    try:
+        with project_reader(root):
+            history, action = require_timeline_action(root, version, identity)
+            find = None
+            if is_find_action(action):
+                if location != ("find",):
+                    raise InvalidMeasurement("Choose the faces to find.")
+                find = prepare_retargeted_find(root, history, action, destination, cancelled=should_stop)
+                if find is None:
+                    return None
+    except InterruptedError:
+        if should_stop():
+            return None
+        raise
     with project_writer(root):
+        if should_stop():
+            return None
         history, action = require_timeline_action(root, version, identity)
-        values = timeline_replacement_values(root, history, action, location, destination)
+        if find is None:
+            values = timeline_replacement_values(root, history, action, location, destination)
+        else:
+            find.require_find_inputs()
+            revised = find.operation
+            values = {"targets": list(revised.targets), "values": revised.values}
         edit = record_operation(EDIT_OPERATION, targets=(identity,), values=values)
-        return _commit_timeline_change(root, history, edit)
+        return _commit_timeline_change(root, history, edit, acquisition=None if find is None else find.acquisition)
 
 
 def undo_measure_action(root, identity):
@@ -94,13 +118,14 @@ def _project_timeline(root, history, objects, adjustment):
     return _TimelineProjection(document, catalogue_objects, recipe.state, timeline_find_key(history, adjustment), skipped)
 
 
-def _commit_timeline_change(root, history, operation):
+def _commit_timeline_change(root, history, operation, *, acquisition=None):
     adjusted = active_adjustment_id(root, load_registration(root))
     objects = load_objects(root) or Objects()
     before = _project_timeline(root, history, objects, adjusted)
     revised = OperationHistory((*history.operations, operation))
     after = _project_timeline(root, revised, objects, adjusted)
-    targets = []
+    retained = None if acquisition is None else prepare_acquisition_write(root, acquisition, active=False)
+    targets = [] if retained is None else list(retained.paths)
     catalogue_changed = json_digest(before.document) != json_digest(after.document)
     if catalogue_changed:
         if json_digest(object_catalogue_payload(objects)) != json_digest(before.document):
@@ -117,12 +142,15 @@ def _commit_timeline_change(root, history, operation):
         targets.extend((location.target, previous_record_path(location.target)))
     find_changed = adjusted is not None and before.result_key != after.result_key
     if find_changed:
-        _require_find_result(root, adjusted, after.result_key)
+        if acquisition is None or (adjusted, after.result_key) != (acquisition.solution, acquisition.result_key):
+            _require_find_result(root, adjusted, after.result_key)
         targets.append(face_acquisition_path(root, adjusted))
     refit = adjusted is not None and (catalogue_changed or recipe_changed or find_changed)
     if refit:
         targets.append(result_path(root, adjusted))
     with publish_operations(root, history, (operation,), tuple(targets)) as provenance:
+        if retained is not None:
+            retained.store(root, inputs=(provenance,))
         if catalogue_changed:
             store_catalogue_projection(root, after.document, inputs=(provenance,))
         if recipe_changed:

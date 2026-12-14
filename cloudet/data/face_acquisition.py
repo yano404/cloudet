@@ -167,8 +167,41 @@ def _acquired_face_record(face, regions):
     return record
 
 
-def save_face_acquisition(root, acquisition, *, inputs=()):
-    """Publish the attachments first, and expose the whole result at once."""
+@dataclass(frozen=True)
+class AcquisitionWrite:
+    """The index and immutable region files of one acquisition publication."""
+
+    path: Path
+    cached: Path | None
+    body: dict
+    regions: dict
+    active: bool
+
+    @property
+    def paths(self):
+        """List files that will change, for rollback together with the operation."""
+        targets = [self.path] if self.active else []
+        if self.cached is not None and not self.cached.is_file():
+            targets.append(self.cached)
+        targets.extend(target for name in self.regions if not (target := self.path.parent / "picks" / name).is_file())
+        return tuple(targets)
+
+    def store(self, root, *, inputs):
+        """Write only the requested index and any missing point attachments."""
+        with project_writer(root):
+            for name, region in self.regions.items():
+                target = self.path.parent / "picks" / name
+                if not target.is_file():
+                    write_npy_atomic(target, region)
+            if self.cached is not None and not self.cached.is_file():
+                write_record(self.cached, FACE_ACQUISITION, self.body, root=root, inputs=inputs)
+            if self.active:
+                return write_record(self.path, FACE_ACQUISITION, self.body, root=root, inputs=inputs)
+        return self.cached
+
+
+def prepare_acquisition_write(root, acquisition, *, active=True):
+    """Prepare the complete index and point attachments without writing files."""
     path = face_acquisition_path(root, acquisition.solution)
     regions = {}
     body = {
@@ -182,16 +215,16 @@ def save_face_acquisition(root, acquisition, *, inputs=()):
         body["scan_input_version"] = acquisition.scan_input_version
     if acquisition.mark_claims:
         body["mark_claims"] = acquisition.mark_claims
-    with project_writer(root):
-        for name, region in regions.items():
-            target = path.parent / "picks" / name
-            if not target.is_file():
-                write_npy_atomic(target, region)
-        if acquisition.result_key is not None:
-            cached = cached_face_acquisition_path(root, acquisition.solution, acquisition.result_key)
-            if not cached.is_file():
-                write_record(cached, FACE_ACQUISITION, body, root=root, inputs=inputs)
-        return write_record(path, FACE_ACQUISITION, body, root=root, inputs=inputs)
+    key = acquisition.result_key
+    cached = None if key is None else cached_face_acquisition_path(root, acquisition.solution, key)
+    if not active and cached is None:
+        raise ValueError("A historical Find result needs a search key.")
+    return AcquisitionWrite(path, cached, body, regions, active)
+
+
+def save_face_acquisition(root, acquisition, *, inputs=()):
+    """Publish the attachments first, and expose the whole result at once."""
+    return prepare_acquisition_write(root, acquisition).store(root, inputs=inputs)
 
 
 def adopt_cached_face_acquisition(root, solution, result_key):
