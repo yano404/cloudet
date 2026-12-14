@@ -27,7 +27,6 @@ class FaceSearch(QObject):
         self.adjustment = None
         self.found.connect(self._preview, Qt.QueuedConnection)
         self.fitting.connect(self._show_fitting, Qt.QueuedConnection)
-        self.window.project_state.subscribe(self._face_inputs_changed)
         queue = self.window.job_queue
         self.reads = queue.latest(
             JobPurpose.REQUEST, self._prepare_guide_read, self._show_guides,
@@ -48,7 +47,8 @@ class FaceSearch(QObject):
         """Whether a face search is still finishing."""
         return self.work.worker is not None
 
-    def _face_inputs_changed(self, fields):
+    def update_face_guides(self, fields):
+        """Refresh guides after an input changes while Measure is open."""
         if self.window.workspace == "measure" and fields & {
                 "catalogue_objects", "catalogue_photo", "catalogue_markers", "catalogue_matches",
                 "catalogue_mark_planes", "settings"}:

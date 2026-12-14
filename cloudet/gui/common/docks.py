@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from contextlib import contextmanager
 from dataclasses import dataclass
 from functools import partial
 
@@ -54,7 +55,8 @@ class _DockEvents(QObject):
 
     def eventFilter(self, watched, event):  # noqa: N802 (Qt)
         if event.type() == QEvent.Resize and watched in self.orientations:
-            self.orientations[watched]()
+            _, update = self.orientations[watched]
+            update()
         if (event.type() == QEvent.ToolTip and isinstance(watched, QTabBar)
                 and self.owner.window.isAncestorOf(watched)):
             index = watched.tabAt(event.pos())
@@ -69,7 +71,7 @@ class _DockEvents(QObject):
 
     def bind_pane_shape(self, dock, content, arrange, dismiss):
         update = partial(self._arrange_orientation, dock, content, arrange)
-        self.orientations[content] = update
+        self.orientations[content] = dock, update
 
         def moved(_location):
             dismiss()
@@ -78,6 +80,14 @@ class _DockEvents(QObject):
         dock.dockLocationChanged.connect(moved)
         dock.topLevelChanged.connect(moved)
         update()
+
+    def forget_orientation(self, dock):
+        """Release orientation callbacks and unattached content for a removed dock."""
+        for content, (owner, _) in tuple(self.orientations.items()):
+            if owner is dock:
+                self.orientations.pop(content)
+                if not dock.isAncestorOf(content):
+                    content.deleteLater()
 
     @staticmethod
     def _arrange_orientation(dock, content, arrange):
@@ -114,7 +124,10 @@ class DockSet:
     def add(self, name, content) -> QDockWidget:
         """Place content in its declared dock, optionally building it with the dock as parent."""
         pane = self.panes[name]
+        if name in self.docks:
+            raise ValueError(f"pane {pane.title} is already mounted")
         dock = QDockWidget(pane.title, self.window)
+        self.docks[name] = dock
         dock.setToolTip(pane.help)
         dock.setObjectName(f"n2_dock_{name}")
         dock.setFeatures(
@@ -132,10 +145,24 @@ class DockSet:
         else:
             dock.setWidget(widget)
         self.contents[name] = widget
-        self.docks[name] = dock
         dock.hide()
         self.window.addDockWidget(pane.area, dock)
         return dock
+
+    @contextmanager
+    def preparing_panes(self):
+        """Forget panes added by a workspace that fails to build."""
+        existing = set(self.docks)
+        try:
+            yield
+        except BaseException:
+            for name in self.docks.keys() - existing:
+                dock = self.docks.pop(name)
+                self.contents.pop(name, None)
+                self._events.forget_orientation(dock)
+                self.window.removeDockWidget(dock)
+                dock.deleteLater()
+            raise
 
     def follow_orientation(self, dock, content, arrange, *, dismiss):
         """Follow the native dock's placement and close its popup when moved."""

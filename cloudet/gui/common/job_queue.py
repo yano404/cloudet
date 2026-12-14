@@ -148,6 +148,8 @@ class JobRequests:
             self.worker = worker
 
     def _complete(self, ticket, worker):
+        if self._order.running is not ticket:
+            return False
         self.worker = None
         inputs = ticket.inputs
         try:
@@ -218,6 +220,24 @@ class JobQueue:
         lane = JobRequests(start, self._request_generation, calculate, adopt, options)
         self._requests.append(lane)
         return lane
+
+    @contextmanager
+    def preparing_requests(self):
+        """Release only the request lanes created by a workspace that failed to build."""
+        first = len(self._requests)
+        try:
+            yield
+        except BaseException:
+            added = self._requests[first:]
+            for lane in added:
+                lane.cancel(stop_running=True)
+                lane.close()
+            del self._requests[first:]
+            for name, lane in tuple(self._named.items()):
+                if lane in added:
+                    self._named.pop(name)
+                    self._saved.pop(name, None)
+            raise
 
     def submit(self, name: JobName, calculate, done, *, options: JobOptions = JobOptions()):
         """Start a named calculation that receives a JobContext."""

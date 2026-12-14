@@ -1,17 +1,20 @@
 """Release a retiring project's resources at the same boundary on every exit."""
 
 import pytest
-from PySide6.QtWidgets import QApplication, QMessageBox
+from PySide6.QtWidgets import QApplication, QDockWidget, QMessageBox
 
 from cloudet.data.scans import ScanSet, save_scans
 from cloudet.gui import window as window_module
 from cloudet.gui.common import render_surface
 from cloudet.gui.mark.page import MarkPage
+from cloudet.gui.measure.page import MeasurePage
 from cloudet.gui.register.summary import SummaryPanel
 from cloudet.measure.survey_workflow import run_survey
 
 from cloudet.gui.project_selection import FaceKey
+from tests.support.photo_testbed import make_photo_window
 from tests.support.project_menu_testbed import choose, edited_mark, windows
+from tests.support.register_view_testbed import window
 from tests.support.survey_testbed import picked_project
 
 pytestmark = pytest.mark.rendering
@@ -73,6 +76,41 @@ def test_failed_mark_setup_preserves_edits(windows, edited_mark, tmp_path, monke
     assert original.mark_page.edits.get_plane(group) is not None
     assert original.mark_page.scans.has_dirty_planes()
     assert not list(target.glob(".cloudet-open-*.json"))
+
+
+@pytest.fixture(params=[("mark", MarkPage, "build"), ("measure", MeasurePage, "prepare_measure_panes")])
+def failed_switch(window, request, monkeypatch):
+    workspace, page_type, method = request.param
+    prepare = getattr(page_type, method)
+
+    def fail(page, *args):
+        prepare(page, *args)
+        raise ValueError("cannot finish preparing the page")
+
+    with monkeypatch.context() as failure:
+        failure.setattr(page_type, method, fail)
+        with pytest.raises(ValueError, match="cannot finish preparing"):
+            window.set_workspace(workspace)
+    return window, workspace
+
+
+def test_failed_switch_keeps_active_page(failed_switch):
+    window, _ = failed_switch
+
+    assert window.workspace == "register"
+    assert window.toolbar.commands["register"].isChecked()
+
+
+def test_can_retry_after_setup_failure(failed_switch, qtbot):
+    window, workspace = failed_switch
+    window.set_workspace(workspace)
+    expected = tuple(f"n2_dock_{name}" for name in window.dockset.names_of(workspace))
+
+    def panes_are_unique():
+        mounted = [dock.objectName() for dock in window.findChildren(QDockWidget)]
+        return bool(expected) and all(mounted.count(name) == 1 for name in expected)
+
+    qtbot.waitUntil(panes_are_unique)
 
 
 def test_close_drops_deferred_mark_warning(windows, tmp_path, monkeypatch):

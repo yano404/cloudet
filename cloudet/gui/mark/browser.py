@@ -30,13 +30,12 @@ class Browser:
         self.plane_actions = PlaneActions(page, self, self.cloud, save_pending_export)
         self._build_plane_commands()
         self.dock = self._build_dock(settings_widget)
-        page.window().job_queue.sequence.finished.connect(self.sync_action_states)
 
     def _build_plane_commands(self):
         window = self.page.window()
 
         def edit(title, run, **presentation):
-            return command(window, title, partial(window.guard, run, workspace="mark"), **presentation)
+            return command(self.page, title, partial(window.guard, run, workspace="mark"), **presentation)
 
         self.fit_plane = edit("Fit", self.plane_actions.fit_active_plane, shortcuts=[QKeySequence("F")],
                               tip="Fit a plane to the active plane (key F). Needed when Auto-fit after pick is off, "
@@ -61,10 +60,11 @@ class Browser:
     def bind_keys(self, keys, plotter):
         """Use the same plane commands from the Browser and its shortcuts."""
         window = self.page.window()
+        window.job_queue.sequence.finished.connect(self.sync_action_states)
         keys.add("mark", (
             self.fit_plane, self.delete_selection, self.save_planes,
-            command(window, "Add to selected plane", self.append_cb.toggle, shortcuts=[QKeySequence("M")]),
-            command(window, "Show only active plane", self.solo_cb.toggle, shortcuts=[QKeySequence("V")]),
+            command(self.page, "Add to selected plane", self.append_cb.toggle, shortcuts=[QKeySequence("M")]),
+            command(self.page, "Show only active plane", self.solo_cb.toggle, shortcuts=[QKeySequence("V")]),
         ))
         keys.add_view_keys("mark", plotter, {
             "greater": self.depth_next.trigger, ">": self.depth_next.trigger,
@@ -252,7 +252,7 @@ class Browser:
 
         depth_row = QHBoxLayout()
         window = self.page.window()
-        self.depth_prev = command(window, "<", partial(window.guard, partial(self.plane_actions.cycle_pick_depth, -1),
+        self.depth_prev = command(self.page, "<", partial(window.guard, partial(self.plane_actions.cycle_pick_depth, -1),
                                   workspace="mark"), tip="Nearer surface on the view ray (key <)")
         self.depth_prev_btn = CommandButton(self.depth_prev)
         self.depth_prev_btn.setObjectName("depthArrow")
@@ -262,7 +262,7 @@ class Browser:
         self.depth_label.setAlignment(Qt.AlignCenter)
         self.depth_label.setToolTip(DEPTH_TIP)
         depth_row.addWidget(self.depth_label, stretch=1)
-        self.depth_next = command(window, ">", partial(window.guard, partial(self.plane_actions.cycle_pick_depth, 1),
+        self.depth_next = command(self.page, ">", partial(window.guard, partial(self.plane_actions.cycle_pick_depth, 1),
                                   workspace="mark"), tip="Farther surface on the view ray (key >)")
         self.depth_next_btn = CommandButton(self.depth_next)
         self.depth_next_btn.setObjectName("depthArrow")

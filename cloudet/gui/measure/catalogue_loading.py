@@ -15,14 +15,14 @@ class MeasureCatalogue:
         self.reload_faces = reload_faces
         self._presented = None
         self._empty = Objects()
-        window.project_state.subscribe(self._catalogue_changed)
 
     def refresh(self):
         """Adopt the already-read assignments and load their measurement result."""
         self._show_saved_objects()
         self.reload_faces()
 
-    def _catalogue_changed(self, fields):
+    def adopt_catalogue_changes(self, fields):
+        """Present a newly adopted catalogue while Measure is active."""
         if "catalogue_objects" in fields and self.window.workspace == "measure":
             self._show_saved_objects()
 

@@ -49,6 +49,11 @@ class ViewportSessions:
             placed.clear_project()
         self._placed.clear()
 
+    def discard_unmounted_scene(self, placed):
+        """Drop a failed workspace's scene while keeping the shared display arrays."""
+        placed.pause_loading()
+        self._placed.remove(placed)
+
     def attach_controls(self, presentation, widget, point_picker=None):
         """Mount a presentation's controls once and enable its point picker if active."""
         presentation.controls = widget

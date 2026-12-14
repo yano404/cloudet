@@ -1,6 +1,6 @@
 """Coordinate workspace entry, deferred page creation and layout changes."""
 
-from contextlib import contextmanager, nullcontext
+from contextlib import ExitStack, contextmanager, nullcontext
 from dataclasses import replace
 from functools import partial
 
@@ -42,8 +42,7 @@ class ProjectWorkspaces:
             "mark": WorkspaceEntry(self.window.view3d, self._build_mark_page, self._show_mark,
                                    file_actions=mark_file_actions(self.window),
                                    leaving=self._leave_mark, command_scope=self._display_edit, reveal=self._reveal_mark),
-            "measure": WorkspaceEntry(self.window.view3d, self._build_measure_page, self._show_measure,
-                                      leaving=self._leave_measure),
+            "measure": WorkspaceEntry(self.window.view3d, self._build_measure_page, self._show_measure),
         }
         self._create_file_commands()
         self.entries["register"].build()
@@ -107,13 +106,15 @@ class ProjectWorkspaces:
 
     def _leave_workspace(self, workspace):
         leaving = self.entries[workspace].leaving
-        if leaving is not None and not leaving():
-            return False
-        self.window.dock_layout.save()
-        return True
+        return leaving is None or leaving()
 
     def _activate_workspace(self, workspace, *, changed):
+        entry = self.entries[workspace]
+        shown = entry.prepare() if changed else None
         if changed:
+            if self.window.workspace == "measure":
+                self.measure_page.leave()
+            self.window.dock_layout.save()
             self.window.dock_layout.select(workspace)
             self.window.context_label.hide()
             self.window.frame_label.hide()
@@ -121,16 +122,22 @@ class ProjectWorkspaces:
         self.window.keys.select(workspace)
         self.window.view_sessions.select(self.presentations.get(workspace))
         self._highlight_workspace(workspace)
-        self._show_workspace(self.entries[workspace], changed=changed)
-        self.window.toolbar.show_stage_selector(workspace == "measure")
-        self.window.show_solution_caption()
-
-    def _show_workspace(self, entry, *, changed):
-        shown = entry.prepare() if changed else None
         self.window.pages.setCurrentWidget(entry.widget)
         if shown is not None:
             self.window.dock_layout.restore()
             shown()
+        self.window.toolbar.show_stage_selector(workspace == "measure")
+        self.window.show_solution_caption()
+
+    @contextmanager
+    def _preparing_workspace(self):
+        with self.window.dockset.preparing_panes(), self.window.job_queue.preparing_requests(), ExitStack() as resources:
+            yield resources
+            resources.pop_all()
+
+    def _install_pane_actions(self, workspace):
+        for name in self.window.dockset.names_of(workspace):
+            self.window.view_controls.add_dock(name)
 
     def _show_register(self, _first):
         self.window.register_panes.enter()
@@ -139,23 +146,26 @@ class ProjectWorkspaces:
         # Load the survey operations and plots when the workspace is first opened.
         from cloudet.gui.measure.page import MeasurePage
 
-        self.measure_page = MeasurePage(self.window, self._bind_placed("measure", cache=False))
+        with self._preparing_workspace() as resources:
+            placed = self._bind_placed("measure", cache=False)
+            resources.callback(self.window.view_sessions.discard_unmounted_scene, placed)
+            page = MeasurePage(self.window)
+            resources.callback(page.deleteLater)
+            page.prepare_measure_panes(placed)
+        self.measure_page = page
+        self._install_pane_actions("measure")
+        page.attach_measure_state()
         presentation = self.presentations["measure"]
-        stages = self.measure_page.stages
+        stages = page.stages
         self.window.toolbar.mount_stage_selector(stages.selector)
         self.window.view_sessions.attach_controls(presentation, stages.view_controls)
-        self.window.view_sessions.attach_prompt(presentation, self.measure_page.stages.prompt)
+        self.window.view_sessions.attach_prompt(presentation, stages.prompt)
 
     def _show_measure(self, _first):
         self.measure_page.enter()
 
     def _leave_mark(self):
         return self.mark_page is None or self.mark_page.confirm_leave()
-
-    def _leave_measure(self):
-        if self.measure_page is not None:
-            self.measure_page.leave()
-        return True
 
     def _show_mark(self, first: bool) -> None:
         page = self.mark_page
@@ -173,11 +183,15 @@ class ProjectWorkspaces:
         # Load Mark's editing controls when the workspace is first opened.
         from cloudet.gui.mark.page import MarkPage
 
-        page = MarkPage(self.window)
+        with self._preparing_workspace() as resources:
+            page = MarkPage(self.window)
+            resources.callback(page.deleteLater)
+            resources.callback(page.finish_background)
+            page.build()
         self.window.lifetime.jobs.callback(page.finish_background)
-        page.build()
-        for name in self.window.dockset.names_of("mark"):
-            self.window.view_controls.add_dock(name)
+        self.window.lifetime.views.callback(page.scans.release_clouds)
+        self._install_pane_actions("mark")
+        page.attach_mark_controls()
         self.mark_page = page
 
     def includes(self, workspace):

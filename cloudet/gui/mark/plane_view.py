@@ -28,9 +28,12 @@ class PlaneView(QObject):
         self.region_selection = PlaneRegion(self)
         self._display_pending = False
         self._display_requested.connect(self._update_display, Qt.QueuedConnection)
-        page.window().job_queue.sequence.finished.connect(self._update_display)
         self.features = MarkerTools(page, execute_steps, self)
         self.dock = page.window().dockset.add("mark_face", self._build_pane)
+
+    def follow_plane_operations(self):
+        """Refresh the residual plots when a plane operation finishes."""
+        self.page.window().job_queue.sequence.finished.connect(self._update_display)
 
     def _build_pane(self, dock):
         self.plots = ResidualPlots(self.apply_map_region, self.click_map, PlaneMapSettings().range_mm)

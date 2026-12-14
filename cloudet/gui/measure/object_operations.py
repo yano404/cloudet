@@ -34,11 +34,14 @@ class ObjectOperations:
         editor.name.returnPressed.connect(lambda: self._guard(editor.save))
         tree.setContextMenuPolicy(Qt.CustomContextMenu)
         tree.customContextMenuRequested.connect(self._face_menu)
-        self.show_face = command(self.window, "Show only this face", self._toggle_visible_faces, tip="Shortcut: V")
-        self.window.keys.add_view_keys("measure", self.window.view3d.plotter, {"v": self.show_face.trigger})
+        self.show_face = command(page, "Show only this face", self._toggle_visible_faces, tip="Shortcut: V")
         for button, action in ((page.browser.new_object, self.new_object), (page.next_pick.new_face, self.new_face),
                                (page.add_mark_plane, self.add_mark_plane)):
             button.clicked.connect(lambda _checked=False, command=action: self.window.guard(command, workspace="measure"))
+
+    def bind_face_visibility_key(self):
+        """Use the face visibility command in the active Measure view."""
+        self.window.keys.add_view_keys("measure", self.window.view3d.plotter, {"v": self.show_face.trigger})
 
     def refresh_actions(self):
         """Enable the actions that apply to the current saved selection."""

@@ -97,7 +97,6 @@ class MarkPage(QWidget):
         self._work.callback(self.face.features.close_review)
         self.scan_markers = ScanMarkers(self)
         self.scans = MarkScans(self)
-        window.lifetime.views.callback(self.scans.release_clouds)
         self.scan_import = ScanImport(self)
         self.sticker_recording = StickerRecording(window.project_state.view.root)
         self.duplicate_stickers = DuplicateStickers(self)
@@ -120,11 +119,16 @@ class MarkPage(QWidget):
         self._build_point_sizes(plot_header)
         self.browser.plane_tree.refresh_tree()
         self._bind_widget_input()
+
+    def attach_mark_controls(self):
+        """Connect the completed Mark controls to the window."""
+        window = self.window()
+        self.face.follow_plane_operations()
         self.browser.bind_keys(window.keys, window.view3d.plotter)
         window.view_sessions.attach_controls(window.mark_view.presentation, self, self.browser.plane_actions.pick_point)
         self._mount_pane_prompt()
         self.state.set_view_listener(prepare=self._prepare_view_inputs, sync=self.publish_view)
-        window.project_state.subscribe(self._project_changed)
+        self._work.callback(window.project_state.subscribe(self._project_changed))
 
     def _mount_pane_prompt(self):
         window = self.window()

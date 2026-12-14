@@ -14,7 +14,7 @@ class WorkspaceLayout:
         self._size_after_show = None
 
     def select(self, workspace):
-        """Make the outgoing panes invisible before preparing the incoming widgets."""
+        """Hide the outgoing panes before arranging the prepared workspace."""
         self.workspace = workspace
         self._arranged = False
         self.docks.hide_other_workspaces(workspace)

@@ -24,9 +24,13 @@ from cloudet.gui.measure.viewport import MeasureViewport
 class MeasurePage(QWidget):
     """Present the recorded faces and the scans that support them."""
 
-    def __init__(self, window, placed):
-        super().__init__()
+    def __init__(self, window):
+        super().__init__(window)
         self.window = window
+
+    def prepare_measure_panes(self, placed):
+        """Build the panes before attaching the page to shared controls and state."""
+        window = self.window
         self.objects = Objects()
         self.viewport = MeasureViewport(self, placed)
         self.selection_view = MeasureSelectionView(self)
@@ -60,11 +64,18 @@ class MeasurePage(QWidget):
         self._mount_cards()
         self._mount_panes()
         self.assembly.build.comparison_changed.connect(self.show_stage_panes)
+
+    def attach_measure_state(self):
+        """Connect the completed page to project changes and shared selection."""
+        window = self.window
+        self.edits.bind_face_visibility_key()
         window.catalogue_edits.subscribe("measure", self._restore_catalogue, fitted=self.faces.show_record,
                                          reload_fit=self.faces.reload)
         window.project_state.subscribe(self._shared_choice_changed)
 
     def _shared_choice_changed(self, parts):
+        self.face_search.update_face_guides(parts)
+        self.catalogue.adopt_catalogue_changes(parts)
         if "selection" in parts and self.window.workspace == "measure":
             self.selection_view.present_mark_guide()
         if parts & {"project", "measure_solution_notice"}:
@@ -107,7 +118,6 @@ class MeasurePage(QWidget):
         }
         for key, widget in panes.items():
             docks.add(key, widget)
-            self.window.view_controls.add_dock(key)
 
     def enter(self):
         """Read saved assignments and show the solution's scans without caching to disk."""
