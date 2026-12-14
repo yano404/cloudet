@@ -205,12 +205,19 @@ def _write_vertices(source, output, src, mode, delimiter, chunk_rows, progress):
 
 
 def conversion_output_paths(inputs: list[Path], output: str | None) -> list[Path]:
-    """Return destinations for the requested point-cloud conversion."""
-    if output is None:
-        return [p.with_suffix(".ply") for p in inputs]
-    out = Path(output)
-    if len(inputs) == 1 and out.suffix.lower() == ".ply":
-        return [out]
-    if out.suffix.lower() == ".ply":
-        raise ValueError("-o must be a directory when converting several inputs")
-    return [out / (p.stem + ".ply") for p in inputs]
+    """Plan all conversion destinations and reject collisions before writing."""
+    directory = Path(output) if output is not None else None
+    if directory is not None and directory.suffix.lower() == ".ply":
+        if len(inputs) != 1:
+            raise ValueError("-o must be a directory when converting several inputs")
+        return [directory]
+
+    destinations = [source.with_suffix(".ply") if directory is None else directory / source.with_suffix(".ply").name
+                    for source in inputs]
+    seen = set()
+    for destination in destinations:
+        target = destination.resolve()
+        if target in seen:
+            raise ValueError(f"Multiple inputs map to the same output: {destination}")
+        seen.add(target)
+    return destinations

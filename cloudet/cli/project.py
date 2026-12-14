@@ -34,7 +34,7 @@ def _outputs(command, args) -> tuple[Path, ...]:
     if command == "convert":
         from cloudet.data.cloud_conversion import conversion_output_paths
 
-        return tuple(conversion_output_paths([Path(path) for path in args.inputs], args.output))
+        return tuple(conversion_output_paths(args.inputs, args.output))
     if command == "register" and args.report:
         output = Path(args.report)
         return output, output.with_suffix(".json")
@@ -72,13 +72,14 @@ def run_project_command(command, args, run) -> int:
             writers = set()
             if source is not None and _changes_project(command, args):
                 writers.add(source)
-            for target in _outputs(command, args):
+            destinations = _outputs(command, args)
+            for target in destinations:
                 writers.update(_destination_projects(target, source))
             for writer in sorted(writers):
                 access.enter_context(project_cli_writer(writer))
             if source is not None and source not in writers:
                 access.enter_context(project_reader(source))
-            return run(args)
+            return run(args, destinations) if command == "convert" else run(args)
     except (OSError, ValueError) as error:
         print(f"error: {error}", file=sys.stderr)
         return 1

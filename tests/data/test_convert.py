@@ -202,6 +202,18 @@ def test_writes_both_files_to_destination(converted_pair):
     assert read_ply_xyz(output / "b.ply").shape == (6, 3)
 
 
+@pytest.mark.parametrize("options", [[], ["--force"]])
+def test_refuses_colliding_destinations(converted_pair, capsys, options):
+    first, output = converted_pair
+    second = output / first.name
+    _write_text(second, _points(2, 3))
+    destination = output / "copies"
+
+    assert main(["convert", str(first), str(second), "-o", str(destination), *options]) == 1
+    assert "same output" in capsys.readouterr().err
+    assert not destination.exists()
+
+
 @pytest.fixture
 def skipped_conversion(converted_pair, capsys):
     first, output = converted_pair

@@ -37,6 +37,9 @@ def migrate_project(
     left as it is and the others are migrated; then :class:`MigrationError`
     names every such file (and carries the changed ones).
     """
+    for explicit in (recipe_path, geometry_path):
+        if explicit is not None and not Path(explicit).is_file():
+            raise FileNotFoundError(f"Migration input is missing or is not a file: {explicit}")
     changed: list[str] = []
     errors: list[str] = []
     _migrate_into(Path(project_dir), recipe_path, geometry_path, dry_run, changed, errors)

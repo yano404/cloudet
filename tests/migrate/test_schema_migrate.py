@@ -155,6 +155,17 @@ def test_cli_dry_run_does_not_write(older_project):
     assert "abcd" in read_project_json(group)["fit"]["planes"][0]
 
 
+@pytest.mark.parametrize("option", ["--recipe", "--geometry"])
+def test_missing_explicit_input_refuses_run(older_project, capsys, option):
+    root, group = older_project
+    original = group.read_bytes()
+    missing = root / "missing.json"
+
+    assert main(["migrate", str(root), option, str(missing)]) == 1
+    assert "Migration input is missing" in capsys.readouterr().err
+    assert group.read_bytes() == original
+
+
 @pytest.fixture
 def cli_migrated_project(older_project):
     root, _ = older_project

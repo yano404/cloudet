@@ -81,7 +81,7 @@ def build_convert_parser() -> argparse.ArgumentParser:
             "are skipped unless --force is given."
         ),
     )
-    p.add_argument("inputs", nargs="+", metavar="INPUT", help="text point cloud file(s)")
+    p.add_argument("inputs", nargs="+", type=Path, metavar="INPUT", help="text point cloud file(s)")
     p.add_argument(
         "-o",
         "--output",
@@ -197,13 +197,12 @@ def run_cache(args) -> int:
     return 1 if failed else 0
 
 
-def run_convert(args) -> int:
-    from cloudet.data.cloud_conversion import conversion_output_paths, text_xyz_to_ply
+def run_convert(args, destinations) -> int:
+    """Convert each input to the destination for which writing was authorised."""
+    from cloudet.data.cloud_conversion import text_xyz_to_ply
 
-    inputs = [Path(path) for path in args.inputs]
-    outputs = conversion_output_paths(inputs, args.output)
     failed = 0
-    for src, dst in zip(inputs, outputs):
+    for src, dst in zip(args.inputs, destinations, strict=True):
         if dst.exists() and not args.force:
             print(f"skip {src} ({dst} exists; use --force to overwrite)")
             continue
