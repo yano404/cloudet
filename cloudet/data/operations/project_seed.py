@@ -4,7 +4,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from cloudet.data.face_acquisition import cached_face_acquisition_path, load_face_acquisition
-from cloudet.data.files import project_reader, project_writer
+from cloudet.data.files import project_reader, project_writer, require_committed_update
 from cloudet.data.formats import EXCLUSIONS, MARKERS, MATCHES, PHOTOGRAMMETRY, REFERENCES, SCANS, SETTINGS, load_payload
 from cloudet.data.input_versions import input_versions
 from cloudet.data.markers import markers_path
@@ -21,7 +21,6 @@ from cloudet.data.overlap_exclusions import exclusions_path
 from cloudet.data.photo_matches import matches_path
 from cloudet.data.photogrammetry import photogrammetry_path
 from cloudet.data.pose_files import active_adjustment_id
-from cloudet.data.project_updates import require_committed_update
 from cloudet.data.references import references_path
 from cloudet.data.registration_files import load_registration
 from cloudet.data.scans import scans_path

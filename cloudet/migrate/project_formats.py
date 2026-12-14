@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Callable
 
 from cloudet.data.exports import export_record
-from cloudet.data.files import project_reader, project_writer, read_bytes
+from cloudet.data.files import project_reader, project_writer, read_bytes, require_committed_update
 from cloudet.data.formats import (
     GEOMETRY, GROUP, MARKERS, MARK_PLANE, MATCHES, OBJECTS, RECIPE, SETTINGS, TRANSFORMS, encode_payload, validate_payload,
 )
@@ -18,7 +18,6 @@ from cloudet.data.operations.catalogue_records import object_region_attachments,
 from cloudet.data.operations.operation_history import operation_history_path
 from cloudet.data.osfiles import glob_files
 from cloudet.data.operations.project_seed import initialize_project_history
-from cloudet.data.project_updates import require_committed_update
 from cloudet.data.records import conversion_backup_path
 from cloudet.data.registration_files import pending_previous
 from cloudet.data.scans import scans_path

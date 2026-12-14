@@ -13,12 +13,11 @@ from PySide6.QtWidgets import QMessageBox, QInputDialog, QDialog
 
 from cloudet.migrate.conversion_notice import project_conversion_notice
 from cloudet.data.registration_files import ACTIVE_SOLUTION, covariance_path, transforms_path
-from cloudet.data.files import project_reader, project_writer, track_publications
+from cloudet.data.files import InterruptedProjectUpdate, project_reader, project_writer, track_publications
 from cloudet.data.mark_planes.catalogue import saved_mark_planes
 from cloudet.data.pose_files import with_centre_sigmas
 from cloudet.data.operations.operation_history import read_operation_history
 from cloudet.data.operations.settings_edits import save_settings_changes
-from cloudet.data.project_updates import InterruptedProjectUpdate
 from cloudet.data.references import load_references
 from cloudet.data.scans import ScanSet, load_scans, scans_path
 from cloudet.data.settings import load_settings

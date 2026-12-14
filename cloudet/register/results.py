@@ -9,9 +9,7 @@ from contextlib import contextmanager
 from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 
-from cloudet.data.project_updates import (
-    InterruptedProjectUpdate, project_update, recover_project_update, require_committed_update,
-)
+from cloudet.data.project_updates import project_update, recover_project_update
 from cloudet.data.checks import archived_check_target, retain_check
 from cloudet.data.settings import RegistrationParams, load_settings
 from cloudet.data.input_versions import InputSnapshot
@@ -22,11 +20,13 @@ from cloudet.data.pose_files import read_pose_snapshot
 from cloudet.data.solution_catalogue import keep_in_use, measure_solution, next_solution_id, solution_names_path
 from cloudet.data.solutions import solutions_dir
 from cloudet.data.files import (
+    InterruptedProjectUpdate,
     capture_reads,
+    copy_atomic,
     file_digest,
     project_writer,
-    copy_atomic,
     remove_file,
+    require_committed_update,
 )
 from cloudet.register.adjustment_diagnostics import Adjustment
 

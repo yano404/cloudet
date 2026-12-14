@@ -6,22 +6,16 @@ import shutil
 import warnings
 from collections.abc import Iterator
 from contextlib import contextmanager
-from contextvars import ContextVar
 from pathlib import Path
 from stat import S_IFMT
 from uuid import uuid4
 
-from cloudet.core.calculation_errors import CalculationRefused
 from cloudet.data.files import (
-    copy_atomic, file_digest, json_digest, project_writer, publish_generation, read_json, track_publications,
-    write_json_atomic,
+    PROJECT_UPDATE_DIR, PROJECT_UPDATE_MANIFEST, InterruptedProjectUpdate,
+    active_project_targets, copy_atomic, file_digest, json_digest, project_writer, publish_generation,
+    read_json, track_project_update, track_publications, write_json_atomic,
 )
 from cloudet.data.osfiles import glob_files, is_os_junk
-
-_UPDATE_DIR = ".cloudet-update"
-_MANIFEST = "manifest.json"
-_active_update = ContextVar("active_project_update", default=None)
-
 
 def _record_path(root: Path, relative: str) -> Path:
     target = (root / relative).resolve()
@@ -42,27 +36,6 @@ def _discard_error(_operation, path, details):
     # exFAT removes an AppleDouble sidecar when its primary file is removed.
     if not isinstance(error, FileNotFoundError) or not is_os_junk(path):
         raise error
-
-
-class InterruptedProjectUpdate(CalculationRefused):
-    """The project has a partial update that must be recovered before use."""
-
-
-def require_committed_update(root: str | Path) -> None:
-    """Refuse to read a project with an unfinished publication."""
-    root = Path(root).resolve()
-    active = _active_update.get()
-    if active is not None and active[0] == root:
-        return
-    journal = root / _UPDATE_DIR
-    if not journal.exists():
-        return
-    try:
-        complete = read_json(journal / _MANIFEST)["complete"] is True
-    except (OSError, ValueError, TypeError, KeyError) as error:
-        raise InterruptedProjectUpdate("The pending project update cannot be read.") from error
-    if not complete:
-        raise InterruptedProjectUpdate("A project update was interrupted. Open the project for editing to recover it.")
 
 
 def _existing_digest(path: Path) -> str | None:
@@ -132,10 +105,10 @@ def _folder_renames(root, moves, *, restore=False):
 
 
 def _recover(root: Path) -> None:
-    journal = root / _UPDATE_DIR
+    journal = root / PROJECT_UPDATE_DIR
     if not journal.exists():
         return
-    manifest = read_json(journal / _MANIFEST)
+    manifest = read_json(journal / PROJECT_UPDATE_MANIFEST)
     if not manifest["complete"]:
         _verify_recovery(root, journal, manifest)
         undo_moves = _folder_renames(root, manifest.get("moves", ()), restore=True)
@@ -148,7 +121,7 @@ def _recover(root: Path) -> None:
             else:
                 source = _record_path(journal, backup)
                 copy_atomic(source, target)
-        write_json_atomic(journal / _MANIFEST, {**manifest, "complete": True}, sync=True)
+        write_json_atomic(journal / PROJECT_UPDATE_MANIFEST, {**manifest, "complete": True}, sync=True)
     _finish(journal)
 
 
@@ -165,10 +138,9 @@ def _finish(journal: Path) -> None:
 def recover_project_update(project: str | Path) -> None:
     """Restore the records of an interrupted update on an editable open."""
     root = Path(project).resolve()
-    current = _active_update.get()
-    if current is not None and current[0] == root:
+    if active_project_targets(root) is not None:
         return
-    if (root / _UPDATE_DIR).exists():
+    if (root / PROJECT_UPDATE_DIR).exists():
         with project_writer(root):
             _recover(root)
 
@@ -177,12 +149,12 @@ def recover_project_update(project: str | Path) -> None:
 def project_update(project: str | Path, targets: tuple[Path, ...], *, move_folders=()) -> Iterator[None]:
     """Keep file replacements and final folder moves recoverable as one update."""
     root = Path(project).resolve()
-    journal = root / _UPDATE_DIR
-    preparation = root / f"{_UPDATE_DIR}.preparing"
+    journal = root / PROJECT_UPDATE_DIR
+    preparation = root / f"{PROJECT_UPDATE_DIR}.preparing"
     with project_writer(root):
-        active = _active_update.get()
-        if active is not None and active[0] == root:
-            if move_folders or not {target.resolve() for target in targets}.issubset(active[1]):
+        active_targets = active_project_targets(root)
+        if active_targets is not None:
+            if move_folders or not {target.resolve() for target in targets}.issubset(active_targets):
                 raise ValueError("the project update does not include all records being changed")
             yield
             return
@@ -203,7 +175,7 @@ def project_update(project: str | Path, targets: tuple[Path, ...], *, move_folde
             manifest = {"records": records, "versions": versions, "complete": False}
             if moves:
                 manifest["moves"] = moves
-            write_json_atomic(preparation / _MANIFEST, manifest, sync=True)
+            write_json_atomic(preparation / PROJECT_UPDATE_MANIFEST, manifest, sync=True)
             publish_generation(((preparation, journal),))
         except BaseException:
             _discard(preparation)
@@ -220,21 +192,19 @@ def project_update(project: str | Path, targets: tuple[Path, ...], *, move_folde
             digest = None if source is None else file_digest(source)
             if digest not in known:
                 known.append(digest)
-                write_json_atomic(journal / _MANIFEST, manifest, sync=True)
+                write_json_atomic(journal / PROJECT_UPDATE_MANIFEST, manifest, sync=True)
 
-        token = _active_update.set((root, set(tracked)))
-        try:
-            with track_publications(before_replace):
-                yield
-            renames = _folder_renames(root, moves)
-            for _, target in renames:
-                target.parent.mkdir(parents=True, exist_ok=True)
-            if renames:
-                publish_generation(renames)
-            write_json_atomic(journal / _MANIFEST, {**manifest, "complete": True}, sync=True)
-        except BaseException:
-            _recover(root)
-            raise
-        finally:
-            _active_update.reset(token)
+        with track_project_update(root, set(tracked)):
+            try:
+                with track_publications(before_replace):
+                    yield
+                renames = _folder_renames(root, moves)
+                for _, target in renames:
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                if renames:
+                    publish_generation(renames)
+                write_json_atomic(journal / PROJECT_UPDATE_MANIFEST, {**manifest, "complete": True}, sync=True)
+            except BaseException:
+                _recover(root)
+                raise
         _finish(journal)

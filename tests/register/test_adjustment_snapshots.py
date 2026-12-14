@@ -13,7 +13,7 @@ pytest.importorskip("open3d")
 from cloudet.data.formats import TRANSFORMS
 from tests.support.project_records import write_project_record
 from cloudet.data.pose_files import read_pose_snapshot
-from cloudet.data.project_updates import InterruptedProjectUpdate
+from cloudet.data.files import InterruptedProjectUpdate
 from cloudet.data.registration_files import covariance_path, load_registration, perfect_photogrammetry_path, transforms_path
 from cloudet.data.registration_files import previous_dir
 from cloudet.migrate.project_formats import migrate_project

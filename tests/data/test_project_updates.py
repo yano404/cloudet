@@ -7,9 +7,9 @@ import sys
 import pytest
 
 from cloudet.cli import main
-from cloudet.data.files import project_reader, write_atomic
+from cloudet.data.files import InterruptedProjectUpdate, project_reader, write_atomic
 from cloudet.data.presence import ProjectPresence, project_cli_writer
-from cloudet.data.project_updates import InterruptedProjectUpdate, project_update, recover_project_update
+from cloudet.data.project_updates import project_update, recover_project_update
 
 
 def test_rollback_restores_the_prior_records(tmp_path):

@@ -20,6 +20,7 @@ from cloudet.core.calculation_errors import CalculationRefused
 
 _reads = ContextVar("project_reads", default=None)
 _before_publish = ContextVar("before_project_publish", default=None)
+_active_update = ContextVar("active_project_update", default=None)
 _held = local()
 
 
@@ -311,12 +312,50 @@ def project_writer(root: str | Path, *, wait: bool = True):
         lock.release()
 
 
+PROJECT_UPDATE_DIR = ".cloudet-update"
+PROJECT_UPDATE_MANIFEST = "manifest.json"
+
+
+def active_project_targets(root: Path) -> set[Path] | None:
+    """Return the targets tracked by this context for the resolved project."""
+    active = _active_update.get()
+    return active[1] if active is not None and active[0] == root else None
+
+
+@contextmanager
+def track_project_update(root: Path, targets: set[Path]):
+    """Identify the publication this context can read before it is committed."""
+    token = _active_update.set((root, targets))
+    try:
+        yield
+    finally:
+        _active_update.reset(token)
+
+
+class InterruptedProjectUpdate(CalculationRefused):
+    """The project has a partial update that must be recovered before use."""
+
+
+def require_committed_update(root: str | Path) -> None:
+    """Refuse to read a project with an unfinished publication."""
+    root = Path(root).resolve()
+    if active_project_targets(root) is not None:
+        return
+    journal = root / PROJECT_UPDATE_DIR
+    if not journal.exists():
+        return
+    try:
+        complete = read_json(journal / PROJECT_UPDATE_MANIFEST)["complete"] is True
+    except (OSError, ValueError, TypeError, KeyError) as error:
+        raise InterruptedProjectUpdate("The pending project update cannot be read.") from error
+    if not complete:
+        raise InterruptedProjectUpdate("A project update was interrupted. Open the project for editing to recover it.")
+
+
+
 @contextmanager
 def project_reader(root: str | Path):
     """Read a set of records without crossing a write publication."""
-    # The transaction module uses this lock to recover and publish its records.
-    from cloudet.data.project_updates import require_committed_update
-
     path = project_write_lock_path(root)
     if path in getattr(_held, "paths", ()):
         yield
