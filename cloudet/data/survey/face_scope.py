@@ -7,7 +7,7 @@ import numpy as np
 
 from cloudet.data.files import capture_reads, content_digest, json_digest
 from cloudet.data.object_faces import Source
-from cloudet.measure.face_source_points import source_vertex_numbers
+from cloudet.data.survey.source_vertices import recorded_source_vertices
 
 
 def restricted_face(root, face):
@@ -30,7 +30,7 @@ def restricted_face(root, face):
                 continue
             if scope is not None and scan not in scope:
                 continue
-            rows = source_vertex_numbers(root, source, records)
+            rows = recorded_source_vertices(root, source, records)
             if scope is not None:
                 rows = np.intersect1d(rows, scope[scan])
             if scan in removed:
@@ -55,7 +55,7 @@ def face_point_digest(root, face):
     indices = defaultdict(list)
     with capture_reads() as records:
         for source in face.sources:
-            indices[source.scan].append(source_vertex_numbers(root, source, records))
+            indices[source.scan].append(recorded_source_vertices(root, source, records))
     hashes = {scan: content_digest(memoryview(np.ascontiguousarray(np.unique(np.concatenate(parts)), dtype="<i8")))
               for scan, parts in indices.items()}
     return json_digest({"vertices": hashes, "photo": sorted(set(face.photo) - set(face.excluded_photo))})

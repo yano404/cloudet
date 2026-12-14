@@ -10,7 +10,7 @@ from cloudet.core.plane_opening import PlaneOpening
 from cloudet.data.object_storage import load_objects
 from cloudet.measure.face_inputs import measured_faces
 from cloudet.measure.face_residuals import read_face_samples
-from cloudet.measure.face_scope import face_point_digest
+from cloudet.data.survey.face_scope import face_point_digest
 from cloudet.measure.inspection_planes import split_opening
 from cloudet.measure.review_sources import review_sources
 

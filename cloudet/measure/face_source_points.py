@@ -6,12 +6,8 @@ import numpy as np
 
 from cloudet.core.plyio import read_ply_xyz_rows
 from cloudet.data.files import content_digest
-from cloudet.data.formats import MARK_PLANE
-from cloudet.data.mark_planes.reader import read_plane_record, read_vertex_attachment
-from cloudet.data.mark_planes.paths import PLANE_CONVERSION_ORIGIN, planes_dir
-from cloudet.data.layout import scan_dir
 from cloudet.data.object_faces import Source, SourceIdentity
-from cloudet.data.records import original_record_digest
+from cloudet.data.survey.source_vertices import FaceSourceUnavailable, mark_source_rows, recorded_source_vertices
 from cloudet.measure.measurement_errors import InvalidMeasurement
 
 
@@ -85,7 +81,10 @@ def _union_points(samples):
 
 def _source_coordinates(root, source, clouds, records):
     if source.kind == "mark":
-        plane, rows, indices = _mark_rows(root, source, records)
+        try:
+            plane, rows, indices = mark_source_rows(root, source, records)
+        except FaceSourceUnavailable as error:
+            raise InvalidMeasurement(str(error)) from error
         return plane.ply, rows, indices[rows]
     if source.region is None:
         raise InvalidMeasurement("Pick has no vertex indices. Pick the face again.")
@@ -109,43 +108,7 @@ def points_digest(points):
 
 def source_vertex_numbers(root, source, records):
     """Return the original vertices that determine one assigned source."""
-    if source.kind == "pick":
-        if source.region is None:
-            raise InvalidMeasurement("Pick has no vertex indices. Pick the face again.")
-        return source.region
-    _, rows, indices = _mark_rows(root, source, records)
-    return indices[rows]
-
-
-def _mark_region(root, source, records):
-    folder = planes_dir(scan_dir(root, source.scan))
     try:
-        plane = read_plane_record(folder, source.plane_id)
-    except (ValueError, EOFError) as error:
+        return recorded_source_vertices(root, source, records)
+    except FaceSourceUnavailable as error:
         raise InvalidMeasurement(str(error)) from error
-    contents = records[plane.source.resolve()]
-    if source.fingerprint and source.fingerprint != content_digest(contents):
-        original = original_record_digest(plane.source, MARK_PLANE, contents, PLANE_CONVERSION_ORIGIN)
-        if source.fingerprint != original:
-            raise InvalidMeasurement("Mark plane changed after assignment. Check the assignment in Mark.")
-    inliers_path = plane.inliers.get(("plane", None))
-    if plane.ply is None or plane.indices is None or inliers_path is None:
-        raise InvalidMeasurement("Mark plane has no saved inlier points")
-    try:
-        inliers = read_vertex_attachment(inliers_path)
-        indices = read_vertex_attachment(plane.indices)
-    except (ValueError, IndexError, EOFError) as error:
-        raise InvalidMeasurement(str(error)) from error
-    return plane, inliers, indices
-
-
-def _mark_rows(root, source, records):
-    plane, inliers, indices = _mark_region(root, source, records)
-    rows = np.flatnonzero(np.isin(indices, inliers))
-    if len(rows) != len(np.unique(inliers)):
-        raise InvalidMeasurement("Mark plane inliers do not match its point indices")
-    if source.region is not None:
-        rows = rows[np.isin(indices[rows], source.region)]
-        if len(rows) != len(source.region):
-            raise InvalidMeasurement("Saved face vertices no longer belong to this Mark plane.")
-    return plane, rows, indices

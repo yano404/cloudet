@@ -13,11 +13,11 @@ from cloudet.data.object_storage import objects_from_payload
 from cloudet.data.pose_files import active_adjustment_id, read_project_pose_snapshot
 from cloudet.data.registration_files import load_registration
 from cloudet.measure.face_inputs import FitCatalogue, measured_faces
-from cloudet.measure.face_scope import face_point_digest
+from cloudet.data.survey.face_scope import face_point_digest
 from cloudet.measure.face_source_points import source_vertex_numbers
 from cloudet.measure.measurement_errors import InvalidMeasurement
 from cloudet.measure.survey_solution import resolve_survey_solution
-from cloudet.measure.find_recording import timeline_find_key
+from cloudet.data.operations.find_history import timeline_find_key
 from cloudet.measure.timeline import preview_measure_action
 from cloudet.measure.timeline_placements import timeline_adjustments, timeline_clouds_recorded
 

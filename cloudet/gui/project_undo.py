@@ -8,7 +8,7 @@ from cloudet.gui.common.edit_history import UndoRecord
 from cloudet.measure.measure_records import load_active_survey
 from cloudet.measure.recipe_operations import is_build_edit
 from cloudet.measure.survey_workflow import refit_after_edit, undo_build_action
-from cloudet.measure.find_recording import is_find_action
+from cloudet.data.operations.find_history import is_find_action
 from cloudet.measure.timeline_changes import undo_measure_action
 from cloudet.register.match_history import MatchingUndo, is_matching_edit
 from cloudet.register.photo_inclusion import PhotoExclusionUndo, is_photo_exclusion

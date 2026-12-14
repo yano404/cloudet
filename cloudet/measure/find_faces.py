@@ -21,8 +21,9 @@ from cloudet.core.plane_outline import outline
 from cloudet.core.plane_pick_candidates import PickParams
 from cloudet.data.mark_assignment import mark_links
 from cloudet.surfaces.mark_guides import MAX_OUTLINE_SAMPLES
-from cloudet.measure.face_point_claims import FacePointClaims
-from cloudet.measure.find_recording import FIND_CALCULATION_VERSION, FindRecording, edited_find_scope
+from cloudet.data.survey.point_claims import FacePointClaims
+from cloudet.data.operations.find_history import FIND_CALCULATION_VERSION, edited_find_scope
+from cloudet.measure.find_recording import FindRecording
 from cloudet.measure.measurement_errors import InvalidMeasurement
 from cloudet.core.block_plane_fit import MIN_SURFACE_POINTS
 from cloudet.measure.photogrammetry_seed import photogrammetry_seed

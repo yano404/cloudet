@@ -14,7 +14,7 @@ from cloudet.data.operations.operation_replay import OperationStatus
 from cloudet.data.pose_files import active_adjustment_id, read_project_pose_snapshot
 from cloudet.data.registration_files import load_registration
 from cloudet.measure.face_inputs import FitCatalogue
-from cloudet.measure.find_recording import is_find_action, timeline_find_key
+from cloudet.data.operations.find_history import is_find_action, timeline_find_key
 from cloudet.measure.measure_records import RecordedSurvey, load_active_survey, survey_record_values
 from cloudet.measure.measure_survey import measure_survey
 from cloudet.measure.recipe_operations import evaluated_build_outcomes, is_build_edit, replay_recipe, unavailable_recipe_edits

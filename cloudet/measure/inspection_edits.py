@@ -16,7 +16,7 @@ from cloudet.data.object_undo import latest_catalogue_undo
 from cloudet.data.operations.catalogue_inspection import record_inspection_decision
 from cloudet.measure.face_inputs import measured_faces, owned_faces
 from cloudet.measure.face_point_rows import select_point_rows
-from cloudet.measure.face_scope import face_point_digest, restricted_face
+from cloudet.data.survey.face_scope import face_point_digest, restricted_face
 from cloudet.measure.face_source_points import source_vertex_numbers
 from cloudet.measure.measure_records import load_active_survey
 from cloudet.measure.measurement_errors import InvalidMeasurement

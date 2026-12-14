@@ -12,7 +12,7 @@ from cloudet.data.operations.operation_replay import OperationStatus
 from cloudet.measure.editable_recipe import (
     add_operation, available_geometry, change_operation, operation_dependents, recipe_from_result,
 )
-from cloudet.measure.face_scope import face_point_digest
+from cloudet.data.survey.face_scope import face_point_digest
 from cloudet.measure.inspection_edits import accept_face
 from cloudet.measure.measure_records import load_active_survey
 from cloudet.measure.timeline import measure_timeline, preview_measure_action

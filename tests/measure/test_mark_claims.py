@@ -14,7 +14,7 @@ from cloudet.data.object_storage import load_objects
 from cloudet.data.pose_files import read_project_pose_snapshot
 from cloudet.measure.acquisition_inputs import AcquisitionInputs
 from cloudet.measure.find_faces import find_faces, revise_find
-from cloudet.measure.find_recording import find_result_key
+from cloudet.data.operations.find_history import find_result_key
 from cloudet.measure.measurement_errors import InvalidMeasurement
 from cloudet.measure.survey_workflow import run_survey
 from cloudet.measure.timeline import measure_timeline

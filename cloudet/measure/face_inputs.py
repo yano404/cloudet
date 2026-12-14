@@ -2,16 +2,13 @@
 
 from dataclasses import dataclass, field, replace
 
-import numpy as np
-
 from cloudet.data.face_acquisition import cached_face_acquisition_path, face_acquisition_path, load_face_acquisition
-from cloudet.data.object_faces import Source
 from cloudet.data.objects import Objects
 from cloudet.data.pose_files import read_project_pose_snapshot
+from cloudet.data.survey.point_claims import FacePointClaims, merge_found_face_sources
 from cloudet.measure.acquisition_inputs import AcquisitionInputs
-from cloudet.measure.face_point_claims import FacePointClaims
-from cloudet.measure.face_scope import restricted_face
-from cloudet.measure.measurement_errors import InvalidMeasurement
+from cloudet.data.survey.face_scope import restricted_face
+from cloudet.data.survey.source_vertices import FaceSourceUnavailable
 
 
 @dataclass
@@ -37,7 +34,7 @@ def measured_faces(root, solution, objects, *, only=None, snapshot=None, audit=N
     for owner, face in owned_faces(root, solution, objects, only=only, snapshot=snapshot, audit=audit):
         try:
             face = restricted_face(root, face)
-        except (OSError, InvalidMeasurement) as error:
+        except (OSError, FaceSourceUnavailable) as error:
             if audit is None:
                 raise
             audit.unavailable[face.id] = str(error)
@@ -90,33 +87,5 @@ def owned_faces(root, solution, objects, *, only=None, snapshot=None, audit=None
                     names = ", ".join(sorted({source.scan for source in found.sources if source.scan in blocked}))
                     audit.acquisition_warnings[face.id] = f"Find sources omitted from {names}: unreadable Mark points."
                 found = replace(found, sources=safe_sources)
-        resolved.append((owner, _with_found_sources(face, found, mark_keys, claims)))
+        resolved.append((owner, merge_found_face_sources(face, found, mark_keys, claims)))
     return resolved
-
-
-def _with_found_sources(face, result, manual_marks, claims):
-    if result is None or not result.sources:
-        return face
-    sources = list(face.sources)
-    marked = {source.scan for source in sources if source.kind == "mark"}
-    picked = {source.scan: index for index, source in enumerate(sources) if source.kind == "pick"}
-    found_marks = {source.scan for source in result.sources
-                   if source.kind == "mark" and source.mark_key not in manual_marks}
-    for source in result.sources:
-        scan = source.scan
-        if source.kind == "mark":
-            if source.mark_key not in manual_marks and scan not in picked:
-                sources.append(source)
-        elif scan not in marked and scan not in found_marks:
-            available = claims.available(face.id, scan, source.region)
-            if not len(available):
-                continue
-            if scan not in picked:
-                sources.append(replace(source, region=available))
-            else:
-                index = picked[scan]
-                manual = sources[index]
-                if manual.region is not None:
-                    joined = np.union1d(manual.region, available)
-                    sources[index] = Source("pick", scan, region=joined, refs=manual.refs)
-    return replace(face, sources=sources)

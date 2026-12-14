@@ -1,0 +1,64 @@
+"""Select the saved discovery result applicable to an operation history."""
+
+from dataclasses import replace
+
+from cloudet.data.operations.operation_controls import effective_actions
+from cloudet.data.operations.operation_history import PROJECT_SEED
+from cloudet.data.operations.operation_results import operation_result_key
+
+
+FIND_CALCULATION_VERSION = 2
+FIND_ACTION = "measure.find"
+
+
+def find_result_key(operation):
+    """Locate the result of the inputs and settings saved by an explicit Find."""
+    values = operation.values
+    action = replace(operation, values={name: value for name, value in values.items() if name != "outcome"})
+    return operation_result_key(action, {"adjustment": values["adjustment"], "assignments": values["assignments"]},
+                                calculation_version=FIND_CALCULATION_VERSION)
+
+
+def is_find_action(operation):
+    """Recognize an explicit acquisition from the operation history."""
+    return operation.kind == FIND_ACTION
+
+
+def _find_actions(operations, adjustment):
+    return tuple(action for action in operations if is_find_action(action) and action.values.get("adjustment") == adjustment)
+
+
+def _effective_find(history, adjustment):
+    actions = _find_actions(effective_actions(history).values(), adjustment)
+    return next((action for action in reversed(actions) if not action.suppressed), None)
+
+
+def timeline_find_key(history, adjustment):
+    """Identify the applicable Find or the result saved before the first Find."""
+    action = _effective_find(history, adjustment)
+    if action is not None:
+        return find_result_key(action)
+    originals = _find_actions(history.operations, adjustment)
+    if originals and "outcome" in originals[0].values:
+        return originals[0].values["outcome"].get("previous_result_key")
+    seed = next((operation for operation in history.operations if operation.kind == PROJECT_SEED), None)
+    return None if seed is None else seed.values["acquisitions"].get(adjustment)
+
+
+def find_adjustments(history):
+    """List the adjustments with an explicit Find in this history."""
+    return {action.values["adjustment"] for action in history.operations if is_find_action(action)}
+
+
+def edited_find_scope(history, adjustment):
+    """Keep an edited Find's explicit face selection on subsequent refits."""
+    if history is None:
+        return None
+    originals = _find_actions(history.operations, adjustment)
+    if not originals:
+        return None
+    action = _effective_find(history, adjustment)
+    if action is None:
+        return ()
+    original = next(item for item in originals if item.identity == action.identity)
+    return action.targets if action.targets != original.targets else None
