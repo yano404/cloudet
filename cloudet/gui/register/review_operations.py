@@ -111,7 +111,6 @@ class ReviewOperations:
         window = self.window
         view = window.project_state.view
         root = Path(view.root)
-        window.status_now(overlap_review.review_start_message(root, look, index, placement, surface=face.kind), workspace="register")
         if face.kind == "curved":
             window.status(f"face {LABELS[index]}: not for this surface (its shape is not told: a plane or a cylinder is reviewed)", workspace="register")
             return None
@@ -157,6 +156,10 @@ class ReviewOperations:
                 )
 
         view.begin_calculation(request, request.placement)
+        face = self._face(request.look, request.index)
+        message = overlap_review.review_start_message(request.root, request.look, request.index,
+                                                      request.placement, surface=face.kind)
+        window.status_for_work(inputs, message, workspace="register", immediate=True)
         queue.submit(JobName.REVIEW, request.calculate, done, options=JobOptions(
                 inputs=inputs,
                 on_finished=lambda: view.end_calculation(request, visible=window.workspace == "register"),

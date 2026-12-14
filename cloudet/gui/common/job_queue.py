@@ -70,12 +70,13 @@ class _SavedResult:
 class JobRequests:
     """Run one request at a time and publish only the current inputs."""
 
-    def __init__(self, start, generation, calculate, adopt, options: RequestOptions):
+    def __init__(self, start, generation, calculate, adopt, options: RequestOptions, finish_status):
         self._start_worker = start
         self._generation = generation
         self._calculate = calculate
         self._adopt = adopt
         self._options = options
+        self._finish_status = finish_status
         self._order = OneAtATime(self._start)
         self._attempt = object()
         self.worker = None
@@ -120,7 +121,10 @@ class JobRequests:
     def _discard_waiting(self, *, unless=None):
         waiting = self._order.wanted
         if waiting is not None and waiting != self._order.running and waiting != unless:
-            self._discard(waiting.inputs)
+            try:
+                self._discard(waiting.inputs)
+            finally:
+                self._finish_status(waiting.inputs)
 
     def _discard(self, inputs):
         if self._options.discarded is not None:
@@ -135,15 +139,22 @@ class JobRequests:
         if not self._is_current(ticket):
             self._order.cancel()
             self._order.done(ticket)
-            self._discard(ticket.inputs)
-            if self._options.finished is not None:
-                self._options.finished(ticket.inputs)
+            try:
+                self._discard(ticket.inputs)
+            finally:
+                self._finish_request(ticket.inputs)
             return
         inputs = ticket.inputs
-        if self._options.began is not None:
-            self._options.began(inputs)
-        calculate = self._calculate(inputs)
-        worker = self._start_worker(inputs, calculate, lambda worker: self._complete(ticket, worker))
+        try:
+            if self._options.began is not None:
+                self._options.began(inputs)
+            calculate = self._calculate(inputs)
+            worker = self._start_worker(inputs, calculate, lambda worker: self._complete(ticket, worker))
+        except BaseException:
+            if self._order.running is ticket:
+                self._order.cancel()
+                self._finish_request(inputs)
+            raise
         if self._order.running is ticket:
             self.worker = worker
 
@@ -163,21 +174,28 @@ class JobRequests:
                 self._discard(inputs)
             return current
         finally:
+            self._finish_request(inputs)
+
+    def _finish_request(self, inputs):
+        try:
             if self._options.finished is not None:
                 self._options.finished(inputs)
+        finally:
+            self._finish_status(inputs)
 
 
 class JobQueue:
     """Own active jobs, replacement requests and deferred UI deliveries."""
 
     def __init__(self, parent, project, *, deliver, closed, changed, on_input_blocked=None,
-                 status=lambda: (0, "")):
+                 status=None):
         self._parent = parent
         self._project = project
         self._deliver = deliver
         self._window_closed = closed
         self._retired = False
         self._changed = changed
+        self._status = status
         self._named = {}
         self._saved = {}
         self._requests = []
@@ -185,9 +203,10 @@ class JobQueue:
         self._completed = []
         self._edit_depth = 0
         self.activity = WorkActivity(parent)
+        snapshot = status.snapshot if status is not None else lambda: (0, "")
         self.sequence = WorkSequence(parent, project, InputGate(parent, on_input_blocked),
                                      partial(self.launch, JobPurpose.OPERATION_STEP, access=JobAccess.PROJECT_RECORDS), self.accepts,
-                                     self.activity, status, closed=self._closed)
+                                     self.activity, snapshot, closed=self._closed)
         self.sequence.finished.connect(self.flush)
 
     @property
@@ -205,7 +224,8 @@ class JobQueue:
     def _request_generation(self):
         return None if self._closed() else self._project.project_generation
 
-    def latest(self, purpose, calculate, adopt, *, options: RequestOptions = RequestOptions()):
+    def latest(self, purpose, calculate, adopt, *, options: RequestOptions = RequestOptions(),
+               status_owner=lambda request: request):
         """Create a request lane with shared replacement, validation and delivery rules."""
         def start(inputs, compute, done):
             if options.retained is not None and (saved := options.retained(inputs)) is not None:
@@ -216,7 +236,11 @@ class JobQueue:
             return self.launch(purpose, compute, done, access=options.access, report_as=options.report_as,
                                label=title, progress_labels=labels)
 
-        lane = JobRequests(start, self._request_generation, calculate, adopt, options)
+        def finish_status(inputs):
+            if self._status is not None:
+                self._status.finish_work(status_owner(inputs))
+
+        lane = JobRequests(start, self._request_generation, calculate, adopt, options, finish_status)
         self._requests.append(lane)
         return lane
 
@@ -247,6 +271,7 @@ class JobQueue:
         if lane is None:
             lane = self.latest(
                 JobPurpose.REQUEST, lambda request: request.calculate, self._publish,
+                status_owner=lambda request: request.inputs,
                 options=RequestOptions(
                     access=JobAccess.PROJECT_RECORDS, current=self._named_current, discarded=self._named_discarded,
                     finished=self._named_finished, report_as=rejection_label, label=lambda request: request.label,

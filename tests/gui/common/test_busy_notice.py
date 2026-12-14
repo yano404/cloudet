@@ -49,3 +49,16 @@ def test_switch_keeps_workspace_messages(qtbot):
     status.restore_message()
 
     assert bar.currentMessage() == ""
+
+
+def test_finished_work_keeps_later_message(qtbot):
+    bar = QStatusBar()
+    qtbot.addWidget(bar)
+    status = WindowStatus(bar)
+    first, second = object(), object()
+    status.show_work(first, "Reviewing a face")
+    status.show_work(second, "Finding faces")
+
+    status.finish_work(first)
+
+    assert bar.currentMessage() == "Finding faces"

@@ -100,7 +100,7 @@ class ProjectWindow(QMainWindow):
         self.job_queue = JobQueue(
             self, self.project_state, deliver=partial(self.guard, completing=True),
             closed=lambda: self.closed, changed=self.register_panes.sync_buttons,
-            on_input_blocked=self._show_busy, status=self.status_line.snapshot,
+            on_input_blocked=self._show_busy, status=self.status_line,
         )
         self.lifetime.jobs.callback(self.job_queue.close)
         self.work_indicator = WorkIndicator(self.statusBar(), self.job_queue.activity)
@@ -268,6 +268,11 @@ class ProjectWindow(QMainWindow):
         """Paint immediate feedback without starting another event loop."""
         if not self.closed and self.workspace == workspace:
             self.status_line.show(msg, started=started, immediate=True)
+
+    def status_for_work(self, request, message, *, workspace, immediate=False):
+        """Display progress until the request ends or a new message supersedes it."""
+        if not self.closed and self.workspace == workspace:
+            self.status_line.show_work(request, message, immediate=immediate)
 
     def status_message(self, *, workspace) -> str:
         """Read the active workspace's status without taking ownership of the bar."""

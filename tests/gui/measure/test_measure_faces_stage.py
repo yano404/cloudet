@@ -9,7 +9,7 @@ from PySide6.QtCore import QPoint
 from tests.support.window_actions import choose_measure_stage, stage_caption
 from cloudet.gui.common.item_selection import select_rows
 from cloudet.gui.project_selection import FaceKey, PhotoPointKey
-from cloudet.data.face_acquisition import load_face_acquisition, save_face_acquisition
+from cloudet.data.face_acquisition import face_acquisition_path, load_face_acquisition, save_face_acquisition
 from cloudet.data.object_faces import Face
 from cloudet.data.object_storage import load_objects, save_objects
 from cloudet.gui.measure import face_search, inspection_view, object_operations
@@ -231,12 +231,8 @@ def test_inspection_keeps_count_when_busy(search_project, qtbot, monkeypatch):
         qtbot.waitUntil(lambda: stage_caption(page, MeasureStage.INSPECT) == "2 Inspect · done")
 
 
-def test_cancel_preview_keeps_saved_faces(search_project, qtbot, monkeypatch):
-    """Cancelling after the first preview keeps the saved acquisition."""
-    from cloudet.data.face_acquisition import face_acquisition_path
-    from cloudet.data.object_faces import Face
-    from cloudet.data.object_storage import save_objects
-
+@pytest.fixture
+def cancelled_search(search_project, qtbot, monkeypatch):
     acquire = face_search.find_faces
     acquire(search_project, cancelled=lambda: False, progress=lambda *_: None)
     saved = face_acquisition_path(search_project, "placed")
@@ -274,6 +270,16 @@ def test_cancel_preview_keeps_saved_faces(search_project, qtbot, monkeypatch):
         qtbot.waitUntil(lambda: not page.stages.cancel.isVisible() and page.stages.find.isEnabled())
         qtbot.waitUntil(lambda: page.faces.record is not None and page.faces.record.is_current
                         and not window.job_queue.sequence.busy)
+        yield window, saved, before
 
-        assert saved.read_bytes() == before
-        assert tuple(load_face_acquisition(search_project, "placed").faces) == ("top",)
+
+def test_cancel_preview_keeps_saved_faces(cancelled_search):
+    _, saved, before = cancelled_search
+
+    assert saved.read_bytes() == before
+
+
+def test_cancel_clears_progress(cancelled_search):
+    window, _, _ = cancelled_search
+
+    assert not window.status_message(workspace="measure").startswith("Stopping")

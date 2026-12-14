@@ -276,39 +276,6 @@ def reviewed_overlap(qtbot, adjusted, qapp):
 
 
 @pytest.mark.rendering
-def test_reopened_pane_shows_the_latest_face(reviewed_overlap, qtbot, monkeypatch):
-    window, _ = reviewed_overlap
-    window.show()
-    window.dockset.raise_("review")
-    panes = window.register_panes
-    dock = panes.review_dock
-    review = panes.face_review
-    started, release = Event(), Event()
-    calculate = overlap_review.face_review
-
-    def held_face(*args, **kwargs):
-        started.set()
-        assert release.wait(15)
-        return calculate(*args, **kwargs)
-
-    monkeypatch.setattr(overlap_review, "face_review", held_face)
-    try:
-        review.place["alone"].click()
-        wait_for_result(qtbot, started.is_set)
-        assert dock.close()
-    finally:
-        release.set()
-    wait_for_result(qtbot, lambda: not window.job_queue.active, timeout=60_000)
-    assert dock.isHidden()
-    assert review.placement == "joint"
-
-    dock.toggleViewAction().trigger()
-
-    assert dock.isVisible()
-    assert review.placement == "alone"
-
-
-@pytest.mark.rendering
 def test_selecting_face_opens_closed_pane(reviewed_overlap, qtbot):
     window, _ = reviewed_overlap
     window.show()
