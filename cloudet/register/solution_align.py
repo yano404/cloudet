@@ -12,16 +12,26 @@ the common shift (removed). No Qt here; nothing written."""
 from __future__ import annotations
 
 from dataclasses import dataclass
+from enum import Enum
 from pathlib import Path
 
 import numpy as np
+from cloudet.core.calculation_errors import DegenerateGeometry
 from cloudet.data.cache_paths import registration_points_files, registration_points_paths
 from cloudet.core.se3 import rotate_vector, transform_point, transform_rows
 
-__all__ = ["ALIGN_ALL", "ALIGN_FIXED", "Aligned", "aligned_moves", "kabsch", "scan_box_points"]
+__all__ = ["ALIGN_ALL", "ALIGN_FIXED", "Aligned", "AlignmentLimit", "aligned_moves", "kabsch", "scan_box_points"]
 
 ALIGN_ALL = "all scans"
 ALIGN_FIXED = "the fixed scan"
+
+
+class AlignmentLimit(Enum):
+    """Why the selected alignment did not determine a rigid motion."""
+
+    TOO_FEW_POINTS = "too_few_points"
+    RANK_DEFICIENT = "rank_deficient"
+    NO_COMMON_SCAN = "no_common_scan"
 
 
 def scan_box_points(root: str | Path, scan_ids, centres: dict | None = None) -> dict:
@@ -51,16 +61,19 @@ def scan_box_points(root: str | Path, scan_ids, centres: dict | None = None) -> 
 
 def kabsch(P: np.ndarray, Q: np.ndarray) -> np.ndarray:
     """The rigid motion G (4×4) minimising Σ |G p − q|² over the pairs (rows of P and Q)."""
-    P, Q = np.asarray(P, float), np.asarray(Q, float)
-    cp, cq = P.mean(axis=0), Q.mean(axis=0)
-    H = (P - cp).T @ (Q - cq)
-    U, _S, Vt = np.linalg.svd(H)
-    D = np.diag([1.0, 1.0, np.sign(np.linalg.det(Vt.T @ U.T)) or 1.0])
-    R = Vt.T @ D @ U.T
-    G = np.eye(4)
-    G[:3, :3] = R
-    G[:3, 3] = cq - R @ cp
-    return G
+    source, target = np.asarray(P, float), np.asarray(Q, float)
+    source_centre, target_centre = source.mean(axis=0), target.mean(axis=0)
+    covariance = (source - source_centre).T @ (target - target_centre)
+    left, singular_values, right_t = np.linalg.svd(covariance)
+    tolerance = singular_values[0] * max(covariance.shape) * np.finfo(covariance.dtype).eps
+    if singular_values[1] <= tolerance:
+        raise DegenerateGeometry("the alignment does not determine rotation about a line")
+    handedness = np.diag([1.0, 1.0, np.sign(np.linalg.det(right_t.T @ left.T))])
+    rotation = right_t.T @ handedness @ left.T
+    transform = np.eye(4)
+    transform[:3, :3] = rotation
+    transform[:3, 3] = target_centre - rotation @ source_centre
+    return transform
 
 
 @dataclass
@@ -71,13 +84,14 @@ class Aligned:
     centre: np.ndarray  # where G's translation is told (the points' centroid, first solution's frame)
     shift_um: float  # G's motion at ``centre``
     turn_urad: float
-    note: str = ""
+    anchor: str | None = None
+    limit: AlignmentLimit | None = None
 
     def common_text(self) -> str:
         um, ur = self.shift_um, self.turn_urad
         shift = f"{um:.0f} µm" if um < 10_000 else (f"{um / 1e3:.1f} mm" if um < 1e6 else f"{um / 1e6:.3f} m")
         turn = f"{ur:.0f} µrad" if ur < 10_000 else f"{np.degrees(ur * 1e-6):.2f}°"
-        return f"common shift: {shift}, {turn}" + (f" ({self.note})" if self.note else "")
+        return f"common shift: {shift}, {turn}"
 
 
 def _rotvec(R: np.ndarray) -> np.ndarray:
@@ -93,43 +107,46 @@ def aligned_moves(Ta: dict, Tb: dict, points: dict, centres: dict, *, mode: str 
     is put on a by G. ``points``: the scans' box points; ``centres``: each scan's centre (exported frame), where
     its difference is told. ``fixed``: the scan "the fixed scan" aligns by."""
     common = [s for s in Ta if s in Tb]
-    note = ""
-    if mode == ALIGN_FIXED and fixed in common:
-        G = np.asarray(Ta[fixed], float) @ np.linalg.inv(np.asarray(Tb[fixed], float))
-        pts = [points[s] @ np.asarray(Tb[s], float)[:3, :3].T + np.asarray(Tb[s], float)[:3, 3]
-               for s in common if s in points] or [np.zeros((1, 3))]
-    else:
-        if mode == ALIGN_FIXED:
-            note = "no scan fixed in both: by all scans"
-        mode = ALIGN_ALL
-        P, Q = [], []
-        for s in common:
-            X = points.get(s)
-            if X is None:
-                continue
-            A, B = np.asarray(Ta[s], float), np.asarray(Tb[s], float)
-            Q.append(transform_rows(A, X))
-            P.append(transform_rows(B, X))
-        if sum(len(x) for x in P) < 3:
-            G = np.eye(4)
-            note = "too few points to align"
+    first_points = _posed_points(Ta, points, common)
+    second_points = _posed_points(Tb, points, common)
+    anchor = None
+    limit = None
+    if mode == ALIGN_ALL:
+        if len(second_points) < 3:
+            limit = AlignmentLimit.TOO_FEW_POINTS
         else:
-            G = kabsch(np.vstack(P), np.vstack(Q))
-        pts = P or [np.zeros((1, 3))]
+            try:
+                alignment = kabsch(second_points, first_points)
+            except DegenerateGeometry:
+                limit = AlignmentLimit.RANK_DEFICIENT
+        if limit is not None:
+            mode = ALIGN_FIXED
+    if mode == ALIGN_FIXED:
+        anchor = fixed if fixed in common else min(common, default=None)
+        if anchor is None:
+            alignment = np.eye(4)
+            limit = AlignmentLimit.NO_COMMON_SCAN
+        else:
+            alignment = np.asarray(Ta[anchor], float) @ np.linalg.inv(np.asarray(Tb[anchor], float))
     moves = []
     for s in Ta:
         if s not in Tb:
             moves.append((s, None, None))
             continue
-        A, B = np.asarray(Ta[s], float), G @ np.asarray(Tb[s], float)
+        A, B = np.asarray(Ta[s], float), alignment @ np.asarray(Tb[s], float)
         c = np.asarray(centres.get(s) if centres.get(s) is not None else np.zeros(3), float)
         d = (transform_point(B, c)) - (transform_point(A, c))
         r = _rotvec(rotate_vector(B, A[:3, :3].T))
         moves.append((s, d * 1e3, r * 1e6))
     moves += [(s, None, None) for s in Tb if s not in Ta]  # in the second solution only
     moves.sort(key=lambda m: -(float(np.linalg.norm(m[1])) if m[1] is not None else -1.0))
-    allp = np.vstack([np.asarray(x, float) for x in pts])
-    ctr = allp.mean(axis=0)  # in b's frame (the points as b places them) — G's motion there
-    shift = float(np.linalg.norm(transform_point(G, ctr) - ctr)) * 1e3
-    turn = float(np.linalg.norm(_rotvec(G[:3, :3]))) * 1e6
-    return Aligned(mode, G, moves, ctr, shift, turn, note)
+    centre = second_points.mean(axis=0) if len(second_points) else np.zeros(3)
+    shift = float(np.linalg.norm(transform_point(alignment, centre) - centre)) * 1e3
+    turn = float(np.linalg.norm(_rotvec(alignment[:3, :3]))) * 1e6
+    return Aligned(mode, alignment, moves, centre, shift, turn, anchor, limit)
+
+
+def _posed_points(transforms, points, common):
+    placed = [transform_rows(np.asarray(transforms[scan], float), points[scan])
+              for scan in common if scan in points]
+    return np.vstack(placed) if placed else np.empty((0, 3))

@@ -6,20 +6,26 @@ import re
 from html import escape
 
 import numpy as np
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QSignalBlocker, Qt
 from PySide6.QtGui import QColor, QFont
 from PySide6.QtWidgets import (
     QComboBox, QHBoxLayout, QLabel, QTabWidget, QVBoxLayout, QWidget,
 )
 
 from cloudet.gui.common.appearance import CAUTION_COLOUR, PROBLEM_COLOUR
+from cloudet.gui.common.notices import Notice
 from cloudet.gui.common.scene_content import CameraFit
 from cloudet.gui.common.record_items import KEY_ROLE, RecordCell, RecordRow, report_table
-from cloudet.register.solution_align import ALIGN_ALL, ALIGN_FIXED, aligned_moves
+from cloudet.register.solution_align import ALIGN_ALL, ALIGN_FIXED, AlignmentLimit, aligned_moves
 
 from .comparison_marks import comparison_geometry
 
 ORANGE, RED = QColor(CAUTION_COLOUR), QColor(PROBLEM_COLOUR)
+ALIGNMENT_NOTICES = {
+    AlignmentLimit.TOO_FEW_POINTS: "Not aligned by all scans: fewer than three points are available.",
+    AlignmentLimit.RANK_DEFICIENT: "Not aligned by all scans: rotation about a line is undetermined.",
+    AlignmentLimit.NO_COMMON_SCAN: "The solutions have no scan in common.",
+}
 
 
 class CompareView(QWidget):
@@ -46,6 +52,9 @@ class CompareView(QWidget):
         self.common.setToolTip("The overall translation and rotation removed before comparing individual scans.")
         row.addWidget(self.common, 1)
         lay.addLayout(row)
+        self.alignment_notice = Notice(role="caution")
+        self.alignment_notice.hide()
+        lay.addWidget(self.alignment_notice)
         self.tabs = QTabWidget()
         self.moved = report_table(("scan", "|Δ| µm", "Δx", "Δy", "Δz", "|rotation| µrad", "about x", "about y", "about z"),
                                  sortable=True)
@@ -90,8 +99,14 @@ class CompareView(QWidget):
         self.head.setToolTip(f"what differs: {lb} against {la}\nNot yet: the comparison with one solution's weights "
                              "held, and the final quantities")
         mv = res["moves"]
-        self.common.setText(mv.common_text())
-        self.moved_head.setText(f"{lb} − {la} · axes of {la} · translation µm, rotation µrad (right-handed)")
+        with QSignalBlocker(self.align):
+            self.align.setCurrentText(mv.mode)
+        self.alignment_notice.set_notice(ALIGNMENT_NOTICES.get(mv.limit, ""))
+        self.common.setText(mv.common_text() if mv.limit is None else "")
+        relative = f" · relative to {mv.anchor}" if mv.anchor else ""
+        if mv.anchor and mv.anchor == res["align"]["fixed"]:
+            relative += " (the fixed scan)"
+        self.moved_head.setText(f"{lb} − {la}{relative} · axes of {la} · translation µm, rotation µrad (right-handed)")
         table = self.moved
         table.records.present_records(_scan_move(scan, delta, rotation) for scan, delta, rotation in mv.moves)
         table.sortByColumn(1, Qt.DescendingOrder)
@@ -114,10 +129,6 @@ class CompareView(QWidget):
             rows.append((f"left out by {leaver}", "", "", "head"))
             if block["note"]:
                 rows.append((block["note"], "", "", ""))
-            if block["total"] is not None:
-                c2, dof, p = block["total"]
-                n = sum(1 for _w, t_, _y in block["rows"] if t_ is not None)
-                rows.append((f"the {n} together", f"{c2:.1f} / {dof}", f"{p:.2g}", ""))
             for what, t_, why in block["rows"]:
                 if t_ is None:
                     rows.append((what, "—", why, ""))

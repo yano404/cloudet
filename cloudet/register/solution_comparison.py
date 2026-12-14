@@ -229,6 +229,9 @@ def _alignment_inputs(root, da: dict, db: dict) -> dict:
                for s in set(Ta) | set(Tb)}
     fixed = next((d.get("reference", {}).get("scan") for d in (da, db)
                   if (d.get("reference") or {}).get("kind") == "scan"), None)
+    if fixed not in Ta or fixed not in Tb:
+        fixed = next((scan for document in (da, db) for scan, data in (document.get("scans") or {}).items()
+                      if data.get("fixed") and scan in Ta and scan in Tb), None)
     return {"Ta": Ta, "Tb": Tb, "points": scan_box_points(root, sorted(set(Ta) | set(Tb)), centres),
             "centres": centres, "fixed": fixed}
 
@@ -237,12 +240,10 @@ def compare_solutions(root: str | Path, params, a: str, b: str, *, cancelled=Non
     """Two solutions (ids; ``ACTIVE_SOLUTION`` for the one in use without a record). Returns, in the order shown:
     {"differs": [(what, in a, in b)], "moves": Aligned (each scan's difference after the two are put on each
     other by all scans; "align": what to align them again another way), "left_out": [{"leaver", "keeper", "rows":
-    [(what, test, why)], "total": (chi2, dof, p) | None, "note"}], "sigmas": {word: (a, b)}, "inputs": [...]}.
+    [(what, test, why)], "note"}], "sigmas": {word: (a, b)}, "inputs": [...]}.
     The observations one uses and the other leaves out are tested against the one that leaves them out (its
     prediction, Baarda), that solution adjusted again from its inputs and settings as Check does. The weights
     used for an overlap's prediction when the solution leaving them out uses none are the other's."""
-    from scipy.stats import chi2 as chi2_dist
-
     sols = {r.id: r for r in load_solutions(root)}
     da, db = solution_doc(root, a), solution_doc(root, b)
     out: dict = {"a": a, "b": b, "differs": _differs(da, db), "left_out": []}
@@ -257,13 +258,8 @@ def compare_solutions(root: str | Path, params, a: str, b: str, *, cancelled=Non
         rows, note = _predict_left_out(root, params, keeper, leaver, dk, dl, cancelled)
         if not rows and not note:
             continue
-        tests = [t for _w, t, _y in rows if t is not None]
-        total = None
-        if tests:
-            c2, dof = sum(t.chi2 for t in tests), sum(t.dof for t in tests)
-            total = (c2, dof, float(chi2_dist.sf(c2, dof)))
         rows.sort(key=lambda r: (r[1] is None, r[1].p if r[1] is not None else 1.0))
-        out["left_out"].append({"leaver": leaver, "keeper": keeper, "rows": rows, "total": total, "note": note})
+        out["left_out"].append({"leaver": leaver, "keeper": keeper, "rows": rows, "note": note})
     sa, sb = _sigmas(da), _sigmas(db)
     out["sigmas"] = {k: (sa.get(k, "not used"), sb.get(k, "not used")) for k in dict.fromkeys(list(sa) + list(sb))}
     return out

@@ -19,6 +19,7 @@ from cloudet.data.settings import load_settings, save_settings
 from cloudet.data.solutions import load_solutions
 from cloudet.gui.register.solutions import INPUTS_MARK, NAME
 from cloudet.register.results import adjust_project, adjustment_with_inputs
+from cloudet.register.solution_align import aligned_moves
 from cloudet.register.solution_commands import keep_solution
 from cloudet.data.solution_catalogue import measure_solution, solution_names
 
@@ -147,6 +148,24 @@ def test_left_out_reports_the_overlap_test(compared_alternatives):
     rows = [[table.model().index(row, column).data() for column in range(3)] for row in range(table.model().rowCount())]
     excluded = next(row for row in rows if row[0] == "overlap a ↔ c")
     assert "/" in excluded[1] and float(excluded[2]) >= 0
+
+
+@pytest.mark.rendering
+def test_left_out_has_no_aggregate(compared_alternatives):
+    table = compared_alternatives.left
+    labels = (table.model().index(row, 0).data() for row in range(table.model().rowCount()))
+    assert not any("together" in label for label in labels)
+
+
+@pytest.mark.rendering
+def test_alignment_fallback_is_visible(compared_alternatives):
+    view = compared_alternatives
+    result = dict(view.res, align=dict(view.res["align"], points={}))
+    result["moves"] = aligned_moves(**result["align"])
+    view.show_result(result, *view.labels, pair=view.pair)
+    assert view.align.currentText() == "the fixed scan"
+    assert "fewer than three" in view.alignment_notice.text()
+    assert "relative to a (the fixed scan)" in view.moved_head.text()
 
 
 @pytest.mark.rendering

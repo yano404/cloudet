@@ -7,6 +7,9 @@ pytest.importorskip("open3d")
 
 from PySide6.QtCore import QItemSelectionModel
 
+from cloudet.core.se3 import make_transform, so3_exp
+from cloudet.register.solution_align import ALIGN_FIXED, AlignmentLimit, aligned_moves
+
 from tests.support.window_actions import wait_for_result
 from tests.support.adjustment_window_testbed import adjust_and_save, adjusted, project, qapp, walls
 
@@ -291,6 +294,18 @@ def test_shared_motion_ignores_alignment(alignment_scene):
     fixed_scan = aligned_moves(first, second, points, centres, mode=ALIGN_FIXED, fixed="s1")
     assert np.allclose(all_scans.G, fixed_scan.G)
     assert all_scans.shift_um == pytest.approx(fixed_scan.shift_um, rel=1e-9)
+
+
+@pytest.mark.parametrize(("count", "limit"), [(2, AlignmentLimit.TOO_FEW_POINTS), (3, AlignmentLimit.RANK_DEFICIENT)])
+def test_insufficient_geometry_uses_anchor(count, limit):
+    first = {f"s{i}": make_transform(np.eye(3), [100 * i, 0, 0]) for i in range(count)}
+    motion = make_transform(so3_exp([np.pi / 6, 0, 0]), [10, 20, 30])
+    second = {scan: motion @ transform for scan, transform in first.items()}
+    points = {scan: np.zeros((1, 3)) for scan in first}
+    result = aligned_moves(first, second, points, {}, fixed="s1")
+    assert (result.mode, result.anchor, result.limit) == (ALIGN_FIXED, "s1", limit)
+    assert all(np.linalg.norm(delta) < 1e-8 and np.linalg.norm(rotation) < 1e-8
+               for _, delta, rotation in result.moves)
 
 
 def test_mirrored_points_use_proper_rotation(alignment_scene):
