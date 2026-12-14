@@ -11,8 +11,9 @@ from cloudet.cli import main
 from cloudet.cli.commands import build_app_parser
 
 
-def test_version():
+def test_version_matches_package(capsys):
     assert main(["version"]) == 0
+    assert capsys.readouterr().out.strip() == cloudet.__version__
 
 
 def test_app_parser_cloud_alias():
@@ -41,10 +42,6 @@ def test_default_dispatches_to_app():
     finally:
         cli._run_app = orig
     assert called == {"project_dir": "myproj", "cloud": "c.ply"}
-
-
-def test_package_version_matches():
-    assert cloudet.__version__
 
 
 def test_cache_prepares_what_the_app_loads(tmp_path, capsys):

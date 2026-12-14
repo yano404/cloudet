@@ -122,7 +122,8 @@ def clouds_near_and_away_from_the_face(scene):
     rng = np.random.default_rng(12)
     _, clouds, _ = scene
     wall = np.c_[rng.normal(0, 0.01, 150_000), rng.uniform(-150, 150, 150_000), rng.uniform(0, 100, 150_000)]
-    return np.vstack([clouds["par"][::5], wall]), sample_plane(rng, 1000, z=50.0)
+    # Use enough wall points to contribute to these bins without masking the reference face.
+    return np.vstack([clouds["par"], wall[::10]]), sample_plane(rng, 1000, z=50.0)
 
 
 def test_ignores_crossing_wall(scene, clouds_near_and_away_from_the_face):
@@ -131,6 +132,7 @@ def test_ignores_crossing_wall(scene, clouds_near_and_away_from_the_face):
     crossing, _ = clouds_near_and_away_from_the_face
     g = compare_to_reference(face, S, crossing, "w")
     near = g.has & (np.abs((face.bins_i + 0.5) * face.bin_mm) < 10)
+    assert near.any()
     assert np.all(np.abs(g.d[near] * 1e3 - 400.0) < 30.0)
 
 

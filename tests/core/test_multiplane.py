@@ -82,17 +82,13 @@ def test_single_plane_returns_one():
     assert planes[0]["result"].status == "ok"
 
 
-def test_click_anchors_first_plane():
-    """With a click on the minor sheet, it must come out first."""
+def test_click_keeps_stacked_sheets():
+    """A click within stacked sheets keeps their separation."""
     rng = np.random.default_rng(4)
-    pts, n1 = parallel_pair(rng, separation=0.5, n1=80_000, n2=50_000)
+    points, _ = parallel_pair(rng, separation=0.5, n1=80_000, n2=50_000)
     clicked = np.array([0.0, 0.0, 0.5])  # on the smaller, upper sheet
 
-    planes = extract_planes(pts, MultiPlaneParams(), clicked=clicked)
+    planes = extract_planes(points, MultiPlaneParams(), clicked=clicked)
     assert len(planes) == 2
-    # NOTE: the click anchors the *component* choice, but RANSAC picks the
-    # dominant surface; the upper sheet fully overlaps the lower one, so the
-    # first plane is still the dominant (lower) one. The click matters for
-    # spatially separated components, not for stacked parallel sheets.
-    d = sorted(abs(p["result"].plane.d) for p in planes)
-    assert d[1] - d[0] == pytest.approx(0.5, abs=5e-3)
+    offsets = sorted(abs(plane["result"].plane.d) for plane in planes)
+    assert offsets[1] - offsets[0] == pytest.approx(0.5, abs=5e-3)

@@ -99,7 +99,7 @@ def test_voxel_indices_match_cpu():
     pts = rng.uniform(0, 100, size=(120_000, 3))
     cpu = voxel_downsample_indices(pts, voxel_size=2.0, compute_backend="numpy")
     gpu = voxel_downsample_indices(pts, voxel_size=2.0, compute_backend="cupy")
-    assert len(cpu) == len(gpu)
+    np.testing.assert_array_equal(cpu, gpu)
 
 
 @pytest.mark.skipif(not HAS_CUPY, reason="cupy not available")

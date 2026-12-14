@@ -6,7 +6,8 @@ and the test that relies on it passes without testing anything."""
 from __future__ import annotations
 
 import ast
-import importlib
+from functools import lru_cache
+from importlib.util import find_spec
 from pathlib import Path
 from tests.support.source_files import python_sources
 
@@ -24,17 +25,18 @@ def _module_aliases(tree: ast.AST) -> dict[str, str]:
             for a in node.names:
                 full = f"{node.module}.{a.name}"
                 try:
-                    if importlib.util.find_spec(full) is not None:
+                    if find_spec(full) is not None:
                         out[a.asname or a.name] = full
                 except (ImportError, ValueError):
                     pass
     return out
 
 
+@lru_cache(maxsize=None)
 def _reaches(module_name: str) -> set[str]:
     """The names a patch on the module acts on: those it defines at its top level and those its own
     code loads (in its functions or at its top level); not the ones it only imports and passes on."""
-    path = importlib.util.find_spec(module_name).origin
+    path = find_spec(module_name).origin
     tree = ast.parse(Path(path).read_text(encoding="utf-8"))
     names = set()
     for node in tree.body:
@@ -53,8 +55,10 @@ def _reaches(module_name: str) -> set[str]:
 def test_patches_reach_runtime_readers():
     """Every patch reaches code that reads the name."""
     missed = []
-    for f in python_sources(TESTS, "*.py"):
-        tree = ast.parse(f.read_text(encoding="utf-8"))
+    sources = python_sources(TESTS)
+    assert any(source.parent != TESTS for source in sources)
+    for source in sources:
+        tree = ast.parse(source.read_text(encoding="utf-8"))
         alias = _module_aliases(tree)
         for node in ast.walk(tree):
             if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
@@ -66,5 +70,5 @@ def test_patches_reach_runtime_readers():
                 continue
             mod = alias[target.id]
             if name.value not in _reaches(mod):
-                missed.append(f"{f.name}:{node.lineno}: {mod} neither defines nor reads {name.value}")
+                missed.append(f"{source.relative_to(TESTS)}:{node.lineno}: {mod} neither defines nor reads {name.value}")
     assert not missed, "patches that reach nothing:\n" + "\n".join(missed)

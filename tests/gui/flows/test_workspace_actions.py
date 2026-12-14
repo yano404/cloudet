@@ -7,6 +7,7 @@ from dataclasses import replace
 
 import pytest
 
+from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QApplication, QDialog, QInputDialog
 
 from cloudet.data.markers import MarkerSet, Observation, save_markers
@@ -17,7 +18,7 @@ from cloudet.measure.survey_workflow import run_survey
 from cloudet.register.overlaps import compute_edges
 from cloudet.register.position_edits import edit_position, move_scans
 from cloudet.register.results import adjust_project
-from cloudet.gui.project_selection import FaceKey
+from cloudet.gui.project_selection import FaceKey, ScanKey
 from tests.support.overlap_testbed import OVERLAP_SETTINGS, write_overlap_project
 from tests.support.photo_testbed import qapp
 from tests.support.register_testbed import open_window
@@ -76,8 +77,6 @@ def test_review_opens_scan_after_photo_edit(qtbot, tmp_path):
         review = page.faces.review
         page.faces.open_review()
         qtbot.waitUntil(lambda: review.legend is not None)
-        from PySide6.QtCore import Qt
-
         choices = [review.legend.item(index).data(Qt.UserRole) for index in range(1, review.legend.count())]
         for key in choices:
             review.view.choose(key)
@@ -87,6 +86,9 @@ def test_review_opens_scan_after_photo_edit(qtbot, tmp_path):
         qtbot.waitUntil(lambda: review.legend is not None)
         dict(review.commands("source 0"))["Open in Register"]()
         settle_window(qtbot, window)
+        assert window.workspace == "register"
+        assert window.register_panes.tabs.currentWidget() is window.register_panes.scans_tab.page
+        assert window.project_state.selection.first(ScanKey) == ScanKey("scan")
 
 
 
