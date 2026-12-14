@@ -10,7 +10,7 @@ from cloudet.cli import main
 from cloudet.data.files import content_digest
 from cloudet.data.object_faces import Face, Source
 from cloudet.data.objects import Objects
-from cloudet.data.object_storage import load_objects, save_objects
+from cloudet.data.object_storage import load_objects, objects_path, save_objects
 from cloudet.data.presence import project_cli_writer
 from cloudet.data.records import write_record
 from cloudet.data.registration_files import covariance_path, transforms_path
@@ -31,10 +31,15 @@ from cloudet.measure.survey_workflow import run_survey
 from tests.support.survey_testbed import picked_project
 
 
-def test_uses_cli_entry_point(tmp_path, capsys):
+@pytest.fixture
+def sampled_survey(tmp_path, request):
+    picked_project(tmp_path, with_photo=getattr(request, "param", False))
+    return tmp_path
+
+
+def test_uses_cli_entry_point(sampled_survey, capsys):
     """Measure faces uses the cli entry point."""
-    picked_project(tmp_path)
-    assert main(["measure", "faces", str(tmp_path)]) == 0
+    assert main(["measure", "faces", str(sampled_survey)]) == 0
     report = capsys.readouterr().out
     assert "laser only" in report
     assert "front (Front) | face | fit |" in report
@@ -53,12 +58,56 @@ def test_cli_reports_tilt_in_microradians(tmp_path, capsys):
     assert row.rsplit("|", 1)[1].strip() == f"{tilt[0] * 1e6:.3f} / {tilt[1] * 1e6:.3f}"
 
 
-def test_pick_records_selected_vertices(tmp_path):
+def test_pick_records_selected_vertices(sampled_survey):
     """Pick provenance is the selected rows."""
-    picked_project(tmp_path)
-    result = measure_survey(tmp_path)
+    result = measure_survey(sampled_survey)
     assert len(result.point_samples[0]["sha256_points"]) == 64
     assert all(not record["path"].endswith(".ply") for record in result.provenance())
+
+
+@pytest.mark.parametrize("sampled_survey", [True], indirect=True)
+def test_repeated_photo_keeps_same_fit(sampled_survey):
+    before = measure_survey(sampled_survey).faces[0]
+    path = objects_path(sampled_survey)
+    document = json.loads(path.read_bytes())
+    points = document["body"]["objects"][0]["faces"][0]["photo"]
+    points.append(points[0])
+    path.write_text(json.dumps(document))
+    original = path.read_bytes()
+
+    after = measure_survey(sampled_survey).faces[0]
+
+    assert any(source.label == "photogrammetry" for source in after.sources)
+    np.testing.assert_array_equal(after.value, before.value)
+    for part, covariance in before.covariance.items():
+        np.testing.assert_array_equal(after.covariance[part], covariance)
+    assert path.read_bytes() == original
+
+
+@pytest.mark.parametrize("sampled_survey", [True], indirect=True)
+def test_repeated_photo_saved_once(sampled_survey):
+    objects = load_objects(sampled_survey)
+    front = objects.face("front")
+    assignments = front.photo
+    front.photo = (*assignments, assignments[0])
+    path = save_objects(sampled_survey, objects)
+
+    document = json.loads(path.read_bytes())
+    assert document["body"]["objects"][0]["faces"][0]["photo"] == list(assignments)
+
+
+@pytest.mark.parametrize("sampled_survey", [True], indirect=True)
+def test_two_faces_cannot_share_photo(sampled_survey):
+    objects = load_objects(sampled_survey)
+    back = objects.face("back")
+    name = objects.face("front").photo[0]
+    back.photo = (*back.photo, name)
+    original = objects_path(sampled_survey).read_bytes()
+
+    with pytest.raises(ValueError, match=f"{name} on two faces: front, back"):
+        save_objects(sampled_survey, objects)
+
+    assert objects_path(sampled_survey).read_bytes() == original
 
 
 def test_an_old_pick_needs_to_be_made_again(tmp_path):

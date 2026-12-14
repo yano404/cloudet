@@ -9,6 +9,11 @@ import numpy as np
 from cloudet.data.face_decisions import FaceDecisions
 
 
+def unique_photo_names(names):
+    """Keep one assignment per photo point in the operator's original order."""
+    return tuple(dict.fromkeys(names))
+
+
 def validate_pick_indices(scan, region):
     """Require a one-dimensional sequence of nonnegative integer vertex indices."""
     if region.ndim != 1 or (region.size and (not np.issubdtype(region.dtype, np.integer) or region.min() < 0)):
@@ -114,6 +119,9 @@ class Face:
     assumed_error_mm: float | None = None
     excluded_photo: tuple[str, ...] = ()
     decisions: FaceDecisions = field(default_factory=FaceDecisions)
+
+    def __post_init__(self):
+        self.photo = unique_photo_names(self.photo)
 
     def picks(self, scan: str | None = None) -> list[Source]:
         return [s for s in self.sources if s.kind == "pick" and (scan is None or s.scan == scan)]

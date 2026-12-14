@@ -6,6 +6,7 @@ import numpy as np
 
 from cloudet.measure.measurement_errors import InvalidMeasurement
 from cloudet.core.plane import fit_plane_lsq
+from cloudet.data.object_faces import unique_photo_names
 from cloudet.data.photo_matches import current_matches
 from cloudet.measure.constants import DEFAULT_THICKNESS_MM, DEFAULT_THICKNESS_SIGMA_MM
 from cloudet.core.block_plane_fit import FaceChart
@@ -96,9 +97,8 @@ def _fit_heights(chart, points, covariance, rotation):
 
 def fit_photo_plane(face, photo, transforms, owner=None):
     """Fit the retained photo points and apply the known sticker correction."""
-    names = tuple(name for name in face.photo if name not in face.excluded_photo and name not in photo.disabled)
-    if len(set(names)) != len(names):
-        raise InvalidMeasurement("a photogrammetry point appears twice on the face")
+    names = tuple(name for name in unique_photo_names(face.photo)
+                  if name not in face.excluded_photo and name not in photo.disabled)
     missing = sorted(set(names) - photo.points.keys())
     if missing:
         raise InvalidMeasurement("missing photogrammetry point " + ", ".join(missing))

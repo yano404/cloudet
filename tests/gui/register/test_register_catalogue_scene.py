@@ -21,6 +21,7 @@ from cloudet.gui.measure.scene import SceneItem, SceneItemKind
 from cloudet.surfaces.catalogue_edits import edit_objects
 from tests.support.register_testbed import objects_root, open_window, root
 from tests.support.project_records import save_plane
+from tests.support.sticker_testbed import sticker_circle
 from tests.support.window_actions import drag, screen_point, tab, wait_for_result
 
 
@@ -36,15 +37,15 @@ def catalogue_project(objects_root):
     document["photogrammetry"] = {"similarity": {"rotation": identity.rotation.tolist(),
                                                "translation": identity.translation.tolist()}}
     store_payload(registration, TRANSFORMS, document, root=project)
-    circles = [{"circle_index": 0, "normal": [0., 0., 1.], "center": [110., 120., 30.],
-                "diameter_mm": 20.32}]
+    circles = [sticker_circle(0, (110., 120., 30.))]
     for plane_id, x in enumerate((90., 30.)):
         points = np.array([[x, 90., 30.], [x + 35., 90., 30.], [x + 35., 140., 30.], [x, 140., 30.]])
         fit = {"plane": {"normal": [0., 0., 1.], "d": -30.}, "circles": circles if plane_id == 0 else []}
         save_plane(scan_dir(project, "a"), plane_id, f"Panel {plane_id}", points, np.arange(4), None, None,
                    fit_summary=fit)
     markers = load_markers(project)
-    sticker = Observation("a", "S1", (110., 120., 30.), kind="sticker", plane_id=0, circle_index=0)
+    sticker = Observation("a", "S1", (110., 120., 30.), kind="sticker", plane_id=0, circle_index=0,
+                          normal=(0., 0., 1.), face_xyz=(110., 120., 30.), offset_mm=0.)
     save_markers(project, MarkerSet([*markers.observations, sticker], sigma_mm=markers.sigma_mm))
     save_matches(project, MatchResult(identity, [MatchPair("P1", "S1")], 2.))
     return project

@@ -10,7 +10,7 @@ import numpy as np
 
 from cloudet.data.face_decision_records import decision_attachments, decision_records, read_decisions
 from cloudet.data.files import content_digest
-from cloudet.data.object_faces import Face, PickAttachment, Source
+from cloudet.data.object_faces import Face, PickAttachment, Source, unique_photo_names
 
 
 def _region_name(region: np.ndarray) -> tuple[str, str]:
@@ -50,7 +50,7 @@ def face_to_record(face: Face, regions: dict) -> dict:
     record = {"id": face.id, "name": face.name}
     if face.direction:
         record["direction"] = face.direction
-    record["photo"] = list(face.photo)
+    record["photo"] = list(unique_photo_names(face.photo))
     record["sources"] = [source_to_record(source, regions) for source in face.sources]
     if face.made:
         record["made"] = dict(face.made)
@@ -73,6 +73,8 @@ def measured_object_values(document):
         out = []
         for face in faces:
             values = {key: face[key] for key in face_keys if key in face}
+            if "photo" in values:
+                values["photo"] = list(unique_photo_names(values["photo"] or ()))
             scopes = {key: value for key, value in face.get("decisions", {}).items()
                       if key in ("excluded_scans", "excluded_regions", "scope", "scope_photo", "excluded_marks")}
             if scopes:

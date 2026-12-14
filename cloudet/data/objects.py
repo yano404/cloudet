@@ -13,7 +13,7 @@ from cloudet.data.constants import MAX_ASSUMED_FACE_ERROR_MM
 from cloudet.data.face_decisions import FaceDecisions
 from cloudet.data.files import FileVersion
 from cloudet.data.object_face_records import face_from_record, face_to_record, source_to_record
-from cloudet.data.object_faces import Face, Obj, Source
+from cloudet.data.object_faces import Face, Obj, Source, unique_photo_names
 from cloudet.data.records import edit_timestamp
 
 
@@ -142,7 +142,7 @@ class Objects:
                 where = f"{owner.name} ({owner.id})" if owner is not None else "Unassigned"
                 out.append(f"two faces named {f.name!r} in {where}: {names[key]}, {f.id}")
             names.setdefault(key, f.id)
-            for n in f.photo:
+            for n in unique_photo_names(f.photo):
                 if n in photo and photo[n] != f.id:
                     out.append(f"photogrammetry point {n} on two faces: {photo[n]}, {f.id}")
                 photo.setdefault(n, f.id)
