@@ -118,8 +118,8 @@ def prepare_timeline_replacement(root, history, action, location, destination):
             require_timeline_point_versions(context)
             original = history.through(action.identity).operations[-1]
             return picked_operand_edit(action, original, context.document, context.base, (location, destination))
-        approval = inspection_replacement(context, location, destination)
-        return catalogue_operand_edit(action, context.document, location, destination, base=context.base, approval=approval)
+        inspection = inspection_replacement(context, location, destination)
+        return catalogue_operand_edit(action, context.document, location, destination, base=context.base, inspection=inspection)
     raise InvalidMeasurement("This action has no replaceable operand.")
 
 

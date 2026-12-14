@@ -1,11 +1,15 @@
 """Check the original vertices of an inspection when its preceding actions change."""
 
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
+from functools import partial
+
+import numpy as np
 
 from cloudet.data.face_acquisition import FaceAcquisition, load_face_acquisition
 from cloudet.data.face_decision_records import decision_attachments
-from cloudet.data.files import capture_reads
-from cloudet.data.object_face_records import source_from_record
+from cloudet.data.files import capture_reads, json_digest
+from cloudet.data.object_face_records import source_from_record, source_to_record
+from cloudet.data.object_faces import Source
 from cloudet.data.operations.catalogue_inspection import EXCLUDE_REGION, SCOPE
 from cloudet.data.operations.catalogue_records import objects_from_payload
 from cloudet.data.operations.find_history import is_find_action, timeline_find_key
@@ -25,6 +29,42 @@ class InspectionEvidence:
     acquisition: FaceAcquisition | None
 
 
+@dataclass(frozen=True)
+class InspectionMarkSupport:
+    """The saved Mark vertices that overlap a selection, keyed by source identity."""
+
+    records: dict
+    regions: dict
+
+
+def _mark_source_identity(source):
+    return json_digest(source_to_record(source))
+
+
+def capture_inspection_mark_support(root, objects, owned, selected):
+    """Retain the original Mark vertices that could supply the selected rows."""
+    rows = {source.scan: source.region for source in selected}
+    manual = [source for _, face in objects.faces() for source in face.sources]
+    support, regions = {}, {}
+    with capture_reads() as records:
+        for source in (*manual, *owned.sources):
+            if source.mark_key is None or source.scan not in rows:
+                continue
+            identity = _mark_source_identity(source)
+            if identity in support:
+                continue
+            try:
+                matching = np.intersect1d(rows[source.scan], recorded_source_vertices(root, source, records))
+            except (FaceSourceUnavailable, OSError):
+                continue
+            support[identity] = (source_to_record(Source("pick", source.scan, region=matching), regions)
+                                 if len(matching) else None)
+    return InspectionMarkSupport(support, regions)
+
+
+_UNCHANGED_REGIONS = {"catalogue.rename_object", "catalogue.rename_face", "catalogue.assume_face_error", "catalogue.move_face"}
+
+
 def inspection_replay_evidence(history, acquisitions):
     """Identify inspections whose earlier ownership or Find may have changed."""
     effective = effective_actions(history)
@@ -37,7 +77,7 @@ def inspection_replay_evidence(history, acquisitions):
             prefix = history.timeline_prefix(operation.identity, include_selected=False)
             key = None if adjustment is None else timeline_find_key(prefix, adjustment)
             evidence[operation.identity] = InspectionEvidence(adjustment, key, acquisitions.get((adjustment, key)))
-        if operation.kind.startswith("catalogue.") or is_find_action(operation):
+        if (operation.kind.startswith("catalogue.") and operation.kind not in _UNCHANGED_REGIONS) or is_find_action(operation):
             changed |= operation != surviving
     return evidence
 
@@ -65,28 +105,26 @@ def _found_inspection_face(root, identity, evidence):
     return None if acquisition is None else acquisition.faces.get(identity)
 
 
-def _evidenced_face(root, objects, face, evidence):
+def _evidenced_face(root, objects, face, evidence, vertex_rows):
     found = _found_inspection_face(root, face.id, evidence)
     if found is None or not found.sources:
         return face
     faces = [candidate for _, candidate in objects.faces()]
-    scans = {source.scan for source in found.sources}
-    marks, unavailable = {}, set()
-    with capture_reads() as records:
-        for candidate in faces:
-            for source in candidate.sources:
-                if source.mark_key is not None and source.scan in scans:
-                    try:
-                        marks[source.mark_key] = recorded_source_vertices(root, source, records)
-                    except (FaceSourceUnavailable, OSError):
-                        unavailable.add(source.scan)
+    marks = {source.mark_key: vertex_rows(root, source, None) for candidate in faces for source in candidate.sources
+             if source.mark_key is not None and source.region is None}
     claims = FacePointClaims()
     for candidate in faces:
         claims.add_sources(candidate.id, candidate.sources, marks)
     assigned = {source.mark_key for candidate in faces for source in candidate.sources if source.mark_key is not None}
-    if unavailable:
-        found = replace(found, sources=tuple(source for source in found.sources if source.scan not in unavailable))
     return merge_found_face_sources(face, found, assigned, claims)
+
+
+def _archived_vertices(root, source, records, *, marks):
+    if source.region is not None:
+        return source.region
+    if source.mark_key is not None:
+        return marks.get(_mark_source_identity(source), np.empty(0, dtype=np.int64))
+    return recorded_source_vertices(root, source, records)
 
 
 def verify_inspection_vertices(document, operation, evidence, base, regions):
@@ -100,9 +138,19 @@ def verify_inspection_vertices(document, operation, evidence, base, regions):
     objects = objects_from_payload(document, base, regions=regions)
     face = objects.face(identity)
     selected = tuple(source_from_record(source, base, face.name, regions) for source in sources)
+    support = operation.values.get("mark_support")
+    marks = {key: source_from_record(source, base, face.name, regions).region
+             for key, source in (support or {}).items() if source is not None}
+    vertex_rows = partial(_archived_vertices, marks=marks)
     try:
-        available = restricted_face(root, _evidenced_face(root, objects, face, evidence))
-        owns_vertices = contains_recorded_vertices(root, available, selected)
+        owned = _evidenced_face(root, objects, face, evidence, vertex_rows)
+        requested_scans = {source.scan for source in selected}
+        # A historical scope without a receipt cannot prove the rows of an unclipped Mark plane.
+        if support is None and any(source.mark_key is not None and source.region is None
+                                   and source.scan in requested_scans for source in owned.sources):
+            return
+        available = restricted_face(root, owned, vertices=vertex_rows)
+        owns_vertices = contains_recorded_vertices(root, available, selected, vertices=vertex_rows)
     except OSError as error:
         raise OperationUnavailable("Saved points are unavailable for this region.") from error
     if not owns_vertices or not photos <= set(available.photo) - set(available.excluded_photo):

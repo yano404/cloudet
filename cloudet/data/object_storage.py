@@ -50,7 +50,8 @@ def require_saved_object_version(root, expected):
         raise ValueError("The object list changed. Read it again before editing.")
 
 
-def save_objects(root: str | Path, objs: Objects, *, action: str | CatalogueAction | Operation | None = None) -> Path:
+def save_objects(root: str | Path, objs: Objects, *, action: str | CatalogueAction | Operation | None = None,
+                 additional_regions=None) -> Path:
     """Write ``objects/objects.json``: the regions not there yet first (named by content, never overwritten),
     then the JSON, then remove regions no longer referenced. An authored action
     publishes the catalogue and its history together."""
@@ -59,7 +60,7 @@ def save_objects(root: str | Path, objs: Objects, *, action: str | CatalogueActi
         raise ValueError("objects not saved: " + "; ".join(bad))
     path = objects_path(root)
     picks = path.parent / "picks"
-    regions: dict = {}
+    regions = {} if additional_regions is None else dict(additional_regions)
     doc = object_catalogue_payload(objs, regions)
     with project_writer(root):
         with capture_reads(isolated=True):

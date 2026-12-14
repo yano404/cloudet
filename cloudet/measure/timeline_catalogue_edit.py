@@ -216,25 +216,33 @@ def _replace_catalogue_command(operation, role, destination):
     return replace(operation, targets=targets, values=values)
 
 
-def catalogue_operand_edit(operation, document, location, destination, *, base, approval=None):
+def catalogue_operand_edit(operation, document, location, destination, *, base, inspection=None):
     """Apply the original decision to a replacement and validate its catalogue."""
     objects = objects_from_payload(document, base, listing=True)
     selected = next((item for item in catalogue_operands(operation, objects) if item.location == location), None)
     if selected is None or (selected.text is None and all(choice.identity != destination for choice in selected.choices)):
         raise InvalidMeasurement("That target was not available at this point in the timeline.")
+    approval = None if inspection is None else inspection.approval
+    support = None if inspection is None else inspection.mark_support
+    regions = {} if support is None else support.regions
     if is_catalogue_command(operation):
         revised = _replace_catalogue_command(operation, location[0], destination)
+        values = revised.values
         if approval is not None:
-            revised = replace(revised, values={**revised.values, "decision": {"approved": approval}})
-        replay_catalogue_command(document, revised, base)
-        return {"targets": list(revised.targets), "values": revised.values}, {}
+            values = {**values, "decision": {"approved": approval}}
+        if support is not None:
+            values = {**values, "mark_support": support.records}
+        replay_catalogue_command(document, replace(revised, values=values), base, regions=regions)
+        return {"targets": list(revised.targets), "values": values}, regions
     if location == ("faces", _receiving_face(operation)):
         return _retarget_point_destination(operation, document, base, selected, destination)
     targets, values = _edit_targets(operation, selected, destination, document)
     if approval is not None:
         after = values["faces"]["after"][destination]["face"]
         after.setdefault("decisions", {})["approved"] = approval
-    return _finish_catalogue_replacement(document, targets, values, base, {})
+    if support is not None:
+        values["mark_support"] = support.records
+    return _finish_catalogue_replacement(document, targets, values, base, regions)
 
 
 def _finish_catalogue_replacement(document, targets, values, base, regions):

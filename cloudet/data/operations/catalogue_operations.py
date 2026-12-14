@@ -11,6 +11,7 @@ from cloudet.data.operations.catalogue_marks import MARK_COMMANDS, apply_mark_co
 from cloudet.data.operations.catalogue_photos import APPLY_NAME_RULES, FACE_FROM_PHOTO, MOVE_PHOTO, apply_photo_move
 from cloudet.data.operations.catalogue_rule_assignments import apply_rule_assignments
 from cloudet.data.operations.inspection_evidence import inspection_replay_evidence, verify_inspection_vertices
+from cloudet.data.operations.operation_controls import EDIT_OPERATION
 from cloudet.data.files import json_digest
 from cloudet.data.object_face_records import face_source_records, split_face_records, stored_object_faces
 from cloudet.data.object_faces import Face
@@ -302,3 +303,5 @@ def _historical_catalogue_sources(operation):
         yield from face_source_records(face)
     if operation.kind in INSPECTION_COMMANDS and "decision" in operation.values:
         yield from decision_attachments(operation.values["decision"])
+    values = operation.values.get("values", {}) if operation.kind == EDIT_OPERATION else operation.values
+    yield from (source for source in values.get("mark_support", {}).values() if source is not None)

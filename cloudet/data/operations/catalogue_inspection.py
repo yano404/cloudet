@@ -16,7 +16,7 @@ EXCLUDE_REGION = "catalogue.region_exclusion"
 INSPECTION_COMMANDS = frozenset((APPROVAL, SCOPE, EXCLUDE_SCAN, EXCLUDE_MARK, EXCLUDE_REGION))
 
 
-def record_inspection_decision(face, name, revised):
+def record_inspection_decision(face, name, revised, *, mark_support=None):
     """Save the fields changed by the particular decision and their evidence."""
     kind = f"catalogue.{name}"
     previous = saved_face_decision_values(face.decisions)
@@ -26,7 +26,10 @@ def record_inspection_decision(face, name, revised):
     scans = dict.fromkeys((*selected.get("excluded_scans", {}), *(source["scan"] for source in decision_attachments(selected))))
     targets = (f"face:{face.id}", *(f"scan:{scan}" for scan in scans), *marks,
                *(f"photo:{name}" for name in selected.get("scope_photo", ())))
-    return record_operation(kind, targets=targets, values={"decision": selected})
+    values = {"decision": selected}
+    if mark_support is not None:
+        values["mark_support"] = mark_support
+    return record_operation(kind, targets=targets, values=values)
 
 
 def _inspection_selection(kind, previous, selected):

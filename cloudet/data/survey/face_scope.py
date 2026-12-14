@@ -10,7 +10,7 @@ from cloudet.data.object_faces import Source
 from cloudet.data.survey.source_vertices import recorded_source_vertices
 
 
-def restricted_face(root, face):
+def restricted_face(root, face, *, vertices=recorded_source_vertices):
     """Apply the operator's scan, part and range decisions to a working face."""
     choices = face.decisions
     sources = [source for source in face.sources
@@ -30,7 +30,7 @@ def restricted_face(root, face):
                 continue
             if scope is not None and scan not in scope:
                 continue
-            rows = recorded_source_vertices(root, source, records)
+            rows = vertices(root, source, records)
             if scope is not None:
                 rows = np.intersect1d(rows, scope[scan])
             if scan in removed:
@@ -61,14 +61,14 @@ def face_point_digest(root, face):
     return json_digest({"vertices": hashes, "photo": sorted(set(face.photo) - set(face.excluded_photo))})
 
 
-def contains_recorded_vertices(root, face, selected):
+def contains_recorded_vertices(root, face, selected, *, vertices=recorded_source_vertices):
     """Check that each selected scan's vertices still belong to this face."""
     scans = {source.scan for source in selected}
     indexed = defaultdict(list)
     with capture_reads() as records:
         for source in face.sources:
             if source.scan in scans:
-                indexed[source.scan].append(recorded_source_vertices(root, source, records))
-        return all(indexed[source.scan] and np.isin(recorded_source_vertices(root, source, records),
+                indexed[source.scan].append(vertices(root, source, records))
+        return all(indexed[source.scan] and np.isin(vertices(root, source, records),
                                                     np.concatenate(indexed[source.scan])).all()
                    for source in selected)

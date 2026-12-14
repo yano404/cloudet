@@ -7,7 +7,9 @@ import pytest
 
 from cloudet.core.plyio import read_ply_xyz, write_ply_xyz
 from cloudet.data import object_storage
-from cloudet.data.object_faces import Face
+from cloudet.data.files import content_digest
+from cloudet.data.layout import scan_dir
+from cloudet.data.object_faces import Face, Source
 from cloudet.data.object_storage import load_objects, objects_version
 from cloudet.data.operations.operation_controls import DELETE_OPERATION, SUPPRESS_OPERATION
 from cloudet.data.operations.operation_history import read_operation_history
@@ -26,8 +28,10 @@ from cloudet.measure.survey_workflow import run_survey, save_survey_recipe
 from cloudet.register.solution_commands import use_in_measure
 from cloudet.surfaces.catalogue_edits import edit_objects
 from tests.measure.test_find_faces import search_project
+from tests.measure.test_inspection import fitted_project
 from tests.measure.test_measure_assembly import _save_offset, fitted
 from tests.measure.test_measure_history import opposing_project
+from tests.support.project_records import save_plane
 
 
 @pytest.fixture
@@ -96,6 +100,37 @@ def test_skips_scope_after_find_reassigned(found_scope_project):
 
     _, revised = measure_timeline(root)
     assert revised[-1].status is OperationStatus.UNAVAILABLE
+
+
+@pytest.fixture
+def mark_scope_resaved(fitted_project):
+    root = fitted_project
+    objects = load_objects(root)
+    left, right = np.array_split(objects.face("front").sources[0].region, 2)
+    points = read_ply_xyz(root / "sample.ply")
+    folder = scan_dir(root, "scan")
+    fit = {"plane": {"normal": [0., 0., 1.], "d": 0., "inlier_source": left}}
+    plane = save_plane(folder, 1, "Side", points[left], left, None, None, fit_summary=fit)
+    objects.face("front").sources = [
+        Source("mark", "scan", plane_id=1, fingerprint=content_digest(plane.read_bytes()))
+    ]
+    other = objects.add_face(Face("other", "Other", sources=[Source("pick", "scan", region=right[:1000])]))
+    object_storage.save_objects(root, objects)
+    other.sources = [Source("pick", "scan", region=right)]
+    object_storage.save_objects(root, objects, action="pick")
+    run_survey(root)
+    fit_in_region(root, "front", load_active_survey(root), lambda uv: uv[:, 0] < np.median(uv[:, 0]),
+                  expected_version=objects_version(root))
+    history, rows = measure_timeline(root)
+    change_measure_action(root, history.history_version, rows[0].operation.identity, SUPPRESS_OPERATION, {"suppressed": True})
+    save_plane(folder, 1, "Renamed side", points[left], left, None, None, fit_summary=fit)
+    return root
+
+
+def test_unrelated_fit_survives_mark_resave(mark_scope_resaved):
+    run_survey(mark_scope_resaved)
+
+    assert load_active_survey(mark_scope_resaved).face("other").plane is not None
 
 
 def test_delete_skips_only_its_dependants(dependent_build):

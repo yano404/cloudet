@@ -1,15 +1,16 @@
 """Verify inspection changes against the chosen face's historical evidence."""
 
-from dataclasses import asdict
+from dataclasses import asdict, dataclass
 
 from cloudet.data.face_decisions import FaceApproval
 from cloudet.data.face_decision_records import decision_attachments
 from cloudet.data.object_face_records import source_from_record
 from cloudet.data.object_storage import objects_from_payload
+from cloudet.data.operations.inspection_evidence import InspectionMarkSupport, capture_inspection_mark_support
 from cloudet.data.pose_files import active_adjustment_id, read_project_pose_snapshot
 from cloudet.data.registration_files import load_registration
-from cloudet.measure.face_inputs import FitCatalogue, measured_faces
-from cloudet.data.survey.face_scope import contains_recorded_vertices, face_point_digest
+from cloudet.measure.face_inputs import FitCatalogue, owned_faces
+from cloudet.data.survey.face_scope import contains_recorded_vertices, face_point_digest, restricted_face
 from cloudet.measure.measurement_errors import InvalidMeasurement
 from cloudet.measure.survey_solution import resolve_survey_solution
 from cloudet.data.operations.find_history import timeline_find_key
@@ -18,6 +19,15 @@ from cloudet.measure.timeline_placements import timeline_adjustments, timeline_c
 
 
 _INSPECTION_KINDS = {"approval", "fit_scope", "scan_exclusion", "mark_exclusion", "region_exclusion", "split"}
+
+
+@dataclass(frozen=True)
+class InspectionReplacement:
+    """Evidence captured for an inspection rebound to another face."""
+
+    approval: dict | None = None
+    mark_support: InspectionMarkSupport | None = None
+
 
 
 def require_timeline_point_versions(context):
@@ -40,8 +50,8 @@ def _inspection_face(context, identity):
     snapshot = read_project_pose_snapshot(root, solution.suffix)
     objects = objects_from_payload(context.document, context.base)
     inputs = FitCatalogue(objects, timeline_find_key(context.prefix, adjustment))
-    _, face = next(iter(measured_faces(root, adjustment, inputs, only=identity, snapshot=snapshot)))
-    return adjustment, face
+    _, face = next(iter(owned_faces(root, adjustment, inputs, only=identity, snapshot=snapshot)))
+    return adjustment, objects, face
 
 
 def _selected_regions(action, source):
@@ -63,6 +73,7 @@ def _require_vertices(context, face, selected):
     sources = tuple(source_from_record(region, context.base, face.name) for region in selected)
     if not contains_recorded_vertices(context.root, face, sources):
         raise InvalidMeasurement(f"{face.name} does not contain the points recorded by this operation.")
+    return sources
 
 
 def _require_exclusions(before, after, face):
@@ -86,13 +97,14 @@ def inspection_replacement(context, location, destination):
         require_timeline_point_versions(context)
     if kind not in _INSPECTION_KINDS:
         return None
-    adjustment, face = _inspection_face(context, destination)
+    adjustment, objects, owned = _inspection_face(context, destination)
+    face = restricted_face(context.root, owned)
     if kind == "approval":
         state = preview_measure_action(context.root, context.history.history_version, context.action.identity)
         fitted = None if state.record is None else state.record.face(destination)
         if fitted is None or fitted.plane is None:
             raise InvalidMeasurement(f"{face.name} has no fitted plane to approve.")
-        return asdict(FaceApproval(adjustment, face_point_digest(context.root, face)))
+        return InspectionReplacement(approval=asdict(FaceApproval(adjustment, face_point_digest(context.root, face))))
     source = location[1]
     if "decision" in context.action.values:
         before, after = {}, context.action.values["decision"]
@@ -104,5 +116,8 @@ def inspection_replacement(context, location, destination):
         selected = _selected_regions(context.action, source)
     _require_exclusions(before, after, face)
     if selected:
-        _require_vertices(context, face, selected)
+        sources = _require_vertices(context, face, selected)
+        if kind in {"fit_scope", "region_exclusion"}:
+            support = capture_inspection_mark_support(context.root, objects, owned, sources)
+            return InspectionReplacement(mark_support=support)
     return None
