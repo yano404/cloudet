@@ -6,13 +6,12 @@ from dataclasses import dataclass
 
 import numpy as np
 from cloudet.core.plane import Plane
-from cloudet.core.plane_geometry import project_plane_coordinates
+from cloudet.core.plane_geometry import plane_uv_basis, project_plane_coordinates
 from cloudet.core.circle_refinement import (
     Circle,
     CircleFitResult,
     RIM_FINISH_BAND_MM,
     RIM_SEED_BANDS_MM,
-    plane_uv_basis,
     robust_fit_circle,
 )
 

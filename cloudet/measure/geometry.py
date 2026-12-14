@@ -17,6 +17,7 @@ import numpy as np
 
 from cloudet.core.calculation_errors import DegenerateGeometry
 from cloudet.core.plane import Plane
+from cloudet.core.plane_geometry import plane_uv_basis
 
 __all__ = [
     "Line",
@@ -291,16 +292,6 @@ def rotate_line_about_line(target: Line, axis: Line, angle_deg: float) -> Line:
     return Line(p_rot, d_rot)
 
 
-def _plane_basis(normal: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-    n = np.asarray(normal, dtype=np.float64)
-    n = n / max(float(np.linalg.norm(n)), 1e-12)
-    a = np.array([1.0, 0.0, 0.0]) if abs(n[0]) < 0.9 else np.array([0.0, 1.0, 0.0])
-    u = np.cross(n, a)
-    u /= max(float(np.linalg.norm(u)), 1e-12)
-    v = np.cross(n, u)
-    return u, v
-
-
 def plane_patch_corners(
     plane: Plane,
     *,
@@ -314,7 +305,7 @@ def plane_patch_corners(
         # Project onto plane so the patch is coplanar.
         center = np.asarray(center, dtype=np.float64).reshape(3)
         center = center - plane.signed_distances(center.reshape(1, 3))[0] * plane.normal
-    u, v = _plane_basis(plane.normal)
+    u, v = plane_uv_basis(plane.normal)
     h = 0.5 * float(size_mm)
     return np.stack([
         center + h * (-u - v),

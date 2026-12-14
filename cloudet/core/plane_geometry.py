@@ -6,7 +6,11 @@ from dataclasses import dataclass
 import numpy as np
 from cloudet.core.calculation_errors import DegenerateGeometry
 from cloudet.core.array_backend import ArrayContext, get_context
-from cloudet.core.constants import PLANE_SCATTER_CHUNK_POINTS
+from cloudet.core.constants import PLANE_BASIS_SWITCH_COSINE, PLANE_SCATTER_CHUNK_POINTS
+
+
+_X_AXIS = np.array([1.0, 0.0, 0.0])
+_Y_AXIS = np.array([0.0, 1.0, 0.0])
 
 
 def project_plane_coordinates(points: np.ndarray, origin: np.ndarray,
@@ -17,14 +21,23 @@ def project_plane_coordinates(points: np.ndarray, origin: np.ndarray,
 
 
 def inplane_basis(normal: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-    """Return a deterministic orthonormal basis for a plane with a unit normal."""
-    axis = np.array([1.0, 0.0, 0.0])
-    if abs(normal @ axis) > 0.9:
-        axis = np.array([0.0, 1.0, 0.0])
+    """Return the basis of a unit normal, retaining the x reference at the switch."""
+    axis = _Y_AXIS if abs(normal @ _X_AXIS) > PLANE_BASIS_SWITCH_COSINE else _X_AXIS
+    return _orthonormal_plane_axes(normal, axis)
+
+
+def plane_uv_basis(normal: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Normalize the normal for circle and patch coordinates, using y at the switch."""
+    normal = np.asarray(normal, dtype=np.float64).reshape(3)
+    normal = normal / np.linalg.norm(normal)
+    axis = _X_AXIS if abs(normal[0]) < PLANE_BASIS_SWITCH_COSINE else _Y_AXIS
+    return _orthonormal_plane_axes(normal, axis)
+
+
+def _orthonormal_plane_axes(normal, axis):
     u = np.cross(normal, axis)
     u /= np.linalg.norm(u)
-    v = np.cross(normal, u)
-    return u, v
+    return u, np.cross(normal, u)
 
 
 @dataclass(frozen=True)

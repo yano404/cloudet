@@ -12,7 +12,6 @@ from cloudet.data.marker_types import marker_point
 from cloudet.mark.constants import FEW_DOT_POINTS, RIM_MAX_MOVE_MM, SPARSE_LINES_MM
 from cloudet.data.constants import STICKER_CENTRE_WARNING_MM as DETECT_DISAGREE_MM
 from cloudet.core.circle import (
-    plane_uv_basis,
     marker_circle_stats,
     marker_dot,
     rim_fit_finish,
@@ -20,6 +19,7 @@ from cloudet.core.circle import (
 )
 from cloudet.core.circle_feature import CircleFeatureParams, FeatureFrame, fit_circle_feature
 from cloudet.core.constants import FIT_MAX_THRESHOLD_MM as RIM_THRESHOLD_MM
+from cloudet.core.plane_geometry import plane_uv_basis
 from cloudet.data.schema import circle_from_json, circle_to_json, plane_from_json
 from cloudet.mark.plane_state import thaw
 

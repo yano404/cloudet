@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 import numpy as np
 from cloudet.core.circle_geometry import circle_from_three_points
-from cloudet.core.plane_geometry import project_plane_coordinates
+from cloudet.core.plane_geometry import plane_uv_basis, project_plane_coordinates
 from cloudet.core.plane import PlaneFitOptions, Plane, fit_plane_lsq, mad_sigma, residual_stats, robust_fit_plane
 
 
@@ -16,16 +16,6 @@ def _sample_indices(n: int, size: int, rng: np.random.Generator) -> np.ndarray:
     if size >= n:
         return np.arange(n, dtype=np.int64)
     return rng.choice(n, size=size, replace=False).astype(np.int64, copy=False)
-
-
-def plane_uv_basis(normal: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-    n = np.asarray(normal, dtype=np.float64).reshape(3)
-    n = n / np.linalg.norm(n)
-    tmp = np.array([1.0, 0.0, 0.0]) if abs(n[0]) < 0.9 else np.array([0.0, 1.0, 0.0])
-    u = np.cross(n, tmp)
-    u = u / np.linalg.norm(u)
-    v = np.cross(n, u)
-    return u, v
 
 
 def fit_circle_2d_lsq(

@@ -17,6 +17,7 @@ from __future__ import annotations
 
 
 from cloudet.core.plane import Plane
+from cloudet.core.plane_geometry import plane_uv_basis
 
 __all__ = [
     "Circle",
@@ -53,7 +54,6 @@ from cloudet.core.circle_refinement import (
     CircleFitResult,
     fit_circle_2d_lsq,
     marker_circle_stats,
-    plane_uv_basis,
     ransac_circle,
     robust_fit_circle,
     sticker_height,
