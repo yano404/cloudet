@@ -9,6 +9,7 @@ from pathlib import Path
 import numpy as np
 from cloudet.core.surface_review import ReviewLegendEntry
 from cloudet.core.surface_sections import PointSection, SECTION_BAND_MM, SECTION_SMOOTH_MM as SMOOTH_MM, height_range, thin
+from cloudet.data.exports import export_directory, identified_export, json_export, publish_exports
 from cloudet.register.face_comparison import (spread_per_bin)
 from cloudet.surfaces.face_sampling import (OverlapFaceSamples)
 from cloudet.register.face_sections import face_gap_section
@@ -103,8 +104,6 @@ def save_pictures(face: OverlapFaceSamples, gaps, out_dir: str | Path, *, projec
     ``gaps``: every scan's :class:`Gap`; ``at_mm``: the line's place
     (default: through the pick)."""
     import matplotlib
-
-    from cloudet.data.exports import export_directory, identified_export, json_export, publish_exports
 
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt

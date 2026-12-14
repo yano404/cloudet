@@ -16,6 +16,7 @@ import numpy as np
 
 from cloudet.core.calculation_errors import DegenerateGeometry
 from cloudet.core.se3 import make_transform
+from cloudet.data.schema import plane_from_json, plane_to_json
 from cloudet.measure.differential import Differential, vector_dot, vector_length
 from cloudet.measure.geometry import Line
 from cloudet.core.plane import Plane
@@ -309,8 +310,6 @@ class RigidFrame:
 
 def transform_record(kind: str, record: dict, frame: RigidFrame) -> dict:
     """Copy an entity record and rewrite geometric fields into ``frame``."""
-    from cloudet.data.schema import plane_from_json, plane_to_json
-
     rec = copy.deepcopy(record)
     if kind == "plane" and ("abcd" in rec or ("normal" in rec and "d" in rec)):
         plane = frame.apply_plane(plane_from_json(rec))

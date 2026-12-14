@@ -19,7 +19,7 @@ def network():
     )
 
 
-def test_projection_uses_x_and_z(network):
+def test_projection_uses_xz_plane(network):
     assert projected_centres(network, None) == {"A": (0., 0.), "B": (50., 100.)}
 
 

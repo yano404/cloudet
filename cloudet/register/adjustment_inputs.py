@@ -32,6 +32,7 @@ from cloudet.data.markers import MarkerSet, load_markers
 from cloudet.data.observation_ownership import resolve_position_cones
 from cloudet.data.scans import ScanSet, load_scans
 from cloudet.data.markers import STICKER_CLASS
+from cloudet.data.sticker_export_status import pending_export_message
 
 from cloudet.register.overlaps import EdgeSet, load_edges
 from cloudet.data.overlap_exclusions import exclusions_from_doc, load_edge_exclusions
@@ -277,8 +278,6 @@ def _read_adjustment_inputs(root, params, exclude, exclude_edges, require_overla
         if not datum and any(s.fixed for s in scans.enabled() if s.id in excluded):
             raise ValueError("the reference (fixed) scan cannot be left out")
         scans = replace(scans, scans=[replace(s, enabled=False) if s.id in excluded else s for s in scans.scans])
-    from cloudet.data.sticker_export_status import pending_export_message
-
     if message := pending_export_message(root):
         raise ValueError(message)
     markers = resolve_position_cones(load_markers(root), scans)
