@@ -4,6 +4,7 @@ import pytest
 
 pytest.importorskip("PySide6")
 
+from cloudet.gui.register.position_overview import ALL_POSITIONS
 from tests.support.photo_testbed import qapp, sample_edges
 from tests.support.window_actions import table_rows
 from tests.support.photo_testbed import make_photo_window
@@ -169,6 +170,23 @@ def test_return_from_mark_restores_docks(window):
     assert window.pages.currentWidget() is window.view3d and window.dockset.docks["observations"].isVisibleTo(window)
     tabs = window.register_panes.tabs
     assert [tabs.tabText(index) for index in range(tabs.count())] == ["Objects", "Positions", "Solutions", "Settings"]
+
+
+@pytest.mark.rendering
+def test_positions_hide_empty_detail(window):
+    """The overview leaves space for the tree when there is no detail."""
+    panes = window.register_panes
+    positions = panes.scans_tab
+    panes.tabs.setCurrentWidget(positions.page)
+    tree = positions.tree
+    model = tree.model()
+    overview = model.index_for_branch(ALL_POSITIONS)
+    tree.setCurrentIndex(overview)
+    assert panes.card_box.isHidden()
+    tree.setCurrentIndex(model.index_for_branch(("scan", "scan_1")))
+    assert not panes.card_box.isHidden()
+    tree.setCurrentIndex(overview)
+    assert panes.card_box.isHidden()
 
 
 @pytest.mark.rendering

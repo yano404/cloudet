@@ -255,6 +255,7 @@ class RegisterPanes:
         self.card.setWordWrap(True)
         self.card.setTextInteractionFlags(Qt.TextSelectableByMouse)
         self.card_box = QWidget()
+        self.card_box.hide()
         cb = QVBoxLayout(self.card_box)
         cb.setContentsMargins(0, 0, 0, 0)
         cb.addWidget(self.card)
@@ -335,6 +336,7 @@ class RegisterPanes:
                 button.clicked.connect(lambda _=False, invoke=run: self.window.guard(invoke))
             self.card_buttons.addWidget(button)
             self.card_button[button.text()] = button
+        self.card_box.setVisible(bool(text or table is not None or self.card_buttons.count()))
 
     def _present_card_rows(self, content):
         table = self.card_table
