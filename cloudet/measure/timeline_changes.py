@@ -4,9 +4,9 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from cloudet.data.face_acquisition import (
-    adopt_cached_face_acquisition, face_acquisition_path, load_face_acquisition, prepare_acquisition_write,
+    face_acquisition_path, load_face_acquisition, prepare_acquisition_write,
 )
-from cloudet.data.files import json_digest, project_reader, project_writer, remove_file
+from cloudet.data.files import json_digest, project_reader, project_writer
 from cloudet.data.object_storage import (
     catalogue_region_paths, load_objects, object_catalogue_payload, objects_from_payload, objects_path, store_catalogue_projection,
 )
@@ -28,7 +28,8 @@ from cloudet.measure.recipe_files import require_recipe_projection, store_recipe
 from cloudet.measure.recipe_operations import replay_recipe
 from cloudet.measure.survey_reads import RecipeLocation
 from cloudet.measure.survey_workflow import run_survey
-from cloudet.measure.timeline import is_find_action, timeline_find_key, timeline_rows
+from cloudet.measure.find_recording import find_adjustments, is_find_action, select_find_result, timeline_find_key
+from cloudet.measure.timeline import timeline_rows
 from cloudet.measure.timeline_retarget import (
     prepare_retargeted_find, prepare_timeline_replacement, require_timeline_action,
 )
@@ -47,7 +48,6 @@ class TimelineChangeResult:
 class _TimelineProjection:
     document: dict
     recipe: dict
-    result_key: str | None
 
 
 def change_measure_action(root, version, identity, kind, values=None):
@@ -110,21 +110,21 @@ def _can_undo_timeline(operation):
     return is_find_action(operation) or is_timeline_change(operation)
 
 
-def _project_timeline(root, history, objects, adjustment, *, regions=None):
+def _project_timeline(root, history, objects, *, regions=None):
     catalogue = replay_catalogue_operations(history)
     document = catalogue.state or object_catalogue_payload(objects)
     catalogue_objects = objects_from_payload(document, objects_path(root).parent, listing=True, regions=regions)
     faces = {face.id for _, face in catalogue_objects.faces()}
     recipe = replay_recipe(history, faces)
-    return _TimelineProjection(document, recipe.state, timeline_find_key(history, adjustment))
+    return _TimelineProjection(document, recipe.state)
 
 
 def _commit_timeline_change(root, history, operation, *, acquisition=None, regions=None):
     adjusted = active_adjustment_id(root, load_registration(root))
     objects = load_objects(root) or Objects()
-    before = _project_timeline(root, history, objects, adjusted)
+    before = _project_timeline(root, history, objects)
     revised = OperationHistory((*history.operations, operation))
-    after = _project_timeline(root, revised, objects, adjusted, regions=regions)
+    after = _project_timeline(root, revised, objects, regions=regions)
     retained = None if acquisition is None else prepare_acquisition_write(root, acquisition, active=False)
     targets = [] if retained is None else list(retained.paths)
     catalogue_changed = json_digest(before.document) != json_digest(after.document)
@@ -141,12 +141,9 @@ def _commit_timeline_change(root, history, operation, *, acquisition=None, regio
         if before.recipe:
             require_recipe_projection(location.target, before.recipe, history)
         targets.extend((location.target, previous_record_path(location.target)))
-    find_changed = adjusted is not None and before.result_key != after.result_key
-    if find_changed:
-        if acquisition is None or (adjusted, after.result_key) != (acquisition.solution, acquisition.result_key):
-            _require_find_result(root, adjusted, after.result_key)
-        targets.append(face_acquisition_path(root, adjusted))
-    refit = adjusted is not None and (catalogue_changed or recipe_changed or find_changed)
+    finds = _changed_find_results(root, history, revised, acquisition)
+    targets.extend(face_acquisition_path(root, adjustment) for adjustment in finds)
+    refit = adjusted is not None and (catalogue_changed or recipe_changed or adjusted in finds)
     if refit:
         targets.append(result_path(root, adjusted))
     with publish_operations(root, history, (operation,), tuple(targets)) as provenance:
@@ -157,8 +154,8 @@ def _commit_timeline_change(root, history, operation, *, acquisition=None, regio
         if recipe_changed:
             location.require_current()
             store_recipe_projection(root, location.target, after.recipe, provenance)
-        if find_changed:
-            _select_find_result(root, adjusted, after.result_key)
+        for adjustment, key in finds.items():
+            select_find_result(root, adjustment, key)
         if refit:
             run_survey(root)
     objects = load_objects(root) or Objects()
@@ -168,13 +165,18 @@ def _commit_timeline_change(root, history, operation, *, acquisition=None, regio
     return TimelineChangeResult(objects, record, skipped)
 
 
+def _changed_find_results(root, before, after, acquisition):
+    changes = {}
+    for adjustment in sorted(find_adjustments(before) | find_adjustments(after)):
+        key = timeline_find_key(after, adjustment)
+        if key == timeline_find_key(before, adjustment):
+            continue
+        if acquisition is None or (adjustment, key) != (acquisition.solution, acquisition.result_key):
+            _require_find_result(root, adjustment, key)
+        changes[adjustment] = key
+    return changes
+
+
 def _require_find_result(root, adjustment, key):
     if key is not None and load_face_acquisition(root, adjustment, listing=True, result_key=key) is None:
         raise InvalidMeasurement("The saved Find result is unavailable. Run Find again before changing its history.")
-
-
-def _select_find_result(root, adjustment, key):
-    if key is None:
-        remove_file(face_acquisition_path(root, adjustment))
-    else:
-        adopt_cached_face_acquisition(root, adjustment, key)

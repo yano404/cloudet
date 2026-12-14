@@ -8,18 +8,22 @@ import pytest
 from cloudet.core.plyio import read_ply_xyz
 from cloudet.data.layout import scan_dir
 
-from cloudet.data.face_acquisition import load_face_acquisition
+from cloudet.data.face_acquisition import adopt_cached_face_acquisition, load_face_acquisition
+from cloudet.data.formats import TRANSFORMS, store_payload
 from cloudet.data.object_faces import Face
 from cloudet.data.object_storage import load_objects, save_objects
 from cloudet.data.settings import load_settings, save_settings
+from cloudet.data.registration_files import covariance_path, load_registration, transforms_path
+from cloudet.data.solutions import record_solution, save_solution
 from cloudet.data.operations.operation_replay import OperationStatus
 from cloudet.measure.editable_recipe import available_geometry
 from cloudet.measure.measure_records import load_active_survey
-from cloudet.measure.survey_workflow import run_survey
+from cloudet.measure.survey_workflow import refit_after_switch, run_survey
 from cloudet.measure.measurement_errors import InvalidMeasurement
 from cloudet.measure.timeline import measure_timeline
 from cloudet.measure.timeline_changes import retarget_measure_action
 from cloudet.measure.timeline_retarget import timeline_replacements
+from cloudet.register.solution_commands import use_in_measure
 from tests.measure.test_find_faces import changed_cloud, find, manually_claimed_mark, search_project
 from tests.measure.test_measure_assembly import _save_offset
 from tests.support.project_records import save_plane
@@ -116,3 +120,44 @@ def test_rejects_changed_competing_mark(manually_claimed_mark):
         retarget_measure_action(*_latest_request(root), ("find",), ("top",))
 
     assert load_face_acquisition(root, saved.solution).result_key == saved.result_key
+
+
+def _saved_search_poses(root):
+    for name, identity, shift in (("s0001", "placed", 0), ("s0002", "shifted", 0.1)):
+        registration = load_registration(root)
+        registration["adjustment_id"] = identity
+        registration["transforms"]["second"][1][3] += shift
+        path = transforms_path(root, name)
+        store_payload(path, TRANSFORMS, registration, root=root)
+        with np.load(covariance_path(root), allow_pickle=False) as archive:
+            np.savez(covariance_path(root, name), **{**dict(archive), "adjustment_id": identity})
+        save_solution(root, record_solution(name, {}, adjustment_id=identity, transforms=path.name))
+
+
+@pytest.fixture
+def edited_inactive_search(recorded_search):
+    root, original = recorded_search
+    _saved_search_poses(root)
+    run_survey(root)
+    request = _latest_request(root)
+    use_in_measure(root, "s0002")
+    refit_after_switch(root, "shifted", "placed")
+    history = measure_timeline(root)[0]
+    retarget_measure_action(root, history.history_version, request[2], ("find",), ("unused",))
+    return root, original
+
+
+def test_updates_the_inactive_acquisition(edited_inactive_search):
+    root, original = edited_inactive_search
+
+    assert tuple(load_face_acquisition(root, original.solution).faces) == ("unused",)
+
+
+def test_scope_survives_a_solution_switch(edited_inactive_search):
+    root, original = edited_inactive_search
+    adopt_cached_face_acquisition(root, original.solution, original.result_key)
+
+    use_in_measure(root, "s0001")
+    refit_after_switch(root, "placed", "shifted")
+
+    assert tuple(load_face_acquisition(root, original.solution).faces) == ("unused",)

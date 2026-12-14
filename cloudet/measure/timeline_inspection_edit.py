@@ -16,7 +16,8 @@ from cloudet.measure.face_scope import face_point_digest
 from cloudet.measure.face_source_points import source_vertex_numbers
 from cloudet.measure.measurement_errors import InvalidMeasurement
 from cloudet.measure.survey_solution import resolve_survey_solution
-from cloudet.measure.timeline import preview_measure_action, timeline_find_key
+from cloudet.measure.find_recording import timeline_find_key
+from cloudet.measure.timeline import preview_measure_action
 from cloudet.measure.timeline_placements import timeline_adjustments, timeline_clouds_recorded
 
 

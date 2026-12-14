@@ -10,9 +10,9 @@ from cloudet.data.operations.operation_controls import deleted_actions, effectiv
 from cloudet.data.operations.operation_history import OperationHistory, read_operation_history
 from cloudet.measure.measurement_errors import InvalidMeasurement
 from cloudet.measure.recipe_operations import is_build_edit, replay_recipe
-from cloudet.measure.timeline import is_find_action, is_measure_action, preview_measure_action
+from cloudet.measure.timeline import is_measure_action, preview_measure_action
 from cloudet.measure.find_faces import revise_find
-from cloudet.measure.find_recording import find_result_key
+from cloudet.measure.find_recording import find_result_key, is_find_action
 from cloudet.measure.timeline_operands import TargetChoice, TimelineOperand
 from cloudet.measure.timeline_build_edit import (
     build_operand_edit, build_operands, geometry_edit_operands, geometry_edit_values, recorded_geometry_edit,

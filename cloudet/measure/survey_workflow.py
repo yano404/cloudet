@@ -17,6 +17,7 @@ from cloudet.data.registration_files import load_registration
 from cloudet.measure.recipe_files import load_recipe, require_recipe_projection, scoped_face_recipe, store_recipe_projection
 from cloudet.measure.measure_records import has_recorded_survey, load_active_survey, read_recorded_survey, save_measure_results
 from cloudet.measure.find_faces import find_faces
+from cloudet.measure.find_recording import restore_edited_find
 from cloudet.measure.measure_survey import SurveyMeasurement, measure_survey
 from cloudet.measure.measurement_errors import InvalidMeasurement
 from cloudet.measure.recipe_checks import CheckedRecipe, check_recipe
@@ -124,8 +125,10 @@ def refit_stale(project, solution):
 
 def refit_after_switch(project, solution, previous=None, *, cancelled=lambda: False, progress=lambda *_: None):
     """Adopt a current result or acquire and rebuild for the newly active adjustment."""
-    _require_active_adjustment(project, solution)
-    record = load_active_survey(project)
+    with project_writer(project):
+        _require_active_adjustment(project, solution)
+        restore_edited_find(project, solution)
+        record = load_active_survey(project)
     previous_record = None
     if previous is not None and has_recorded_survey(project, previous):
         previous_record = read_recorded_survey(project, previous)

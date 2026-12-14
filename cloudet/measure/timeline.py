@@ -7,12 +7,12 @@ from cloudet.data.object_storage import load_objects, objects_from_payload, obje
 from cloudet.data.objects import Objects
 from cloudet.data.operations.catalogue_operations import catalogue_seed_document, replay_catalogue_operations
 from cloudet.data.operations.operation_controls import deleted_actions, effective_actions
-from cloudet.data.operations.operation_history import PROJECT_SEED, Operation, OperationHistory, read_operation_history
+from cloudet.data.operations.operation_history import Operation, OperationHistory, read_operation_history
 from cloudet.data.operations.operation_replay import OperationStatus
 from cloudet.data.pose_files import active_adjustment_id, read_project_pose_snapshot
 from cloudet.data.registration_files import load_registration
 from cloudet.measure.face_inputs import FitCatalogue
-from cloudet.measure.find_recording import find_result_key
+from cloudet.measure.find_recording import is_find_action, timeline_find_key
 from cloudet.measure.measure_records import RecordedSurvey, load_active_survey, survey_record_values
 from cloudet.measure.measure_survey import measure_survey
 from cloudet.measure.recipe_operations import evaluated_build_outcomes, is_build_edit, replay_recipe, unavailable_recipe_edits
@@ -22,7 +22,6 @@ from cloudet.measure.survey_solution import resolve_survey_solution
 from cloudet.measure.timeline_placements import timeline_adjustments, timeline_clouds_recorded
 
 
-_FIND_ACTION = "measure.find"
 _FACE_ACTIONS = {
     "pick": "Pick points", "replace_pick": "Replace picked points", "approval": "Looks right",
     "fit_scope": "Fit in region", "scan_exclusion": "Exclude scan", "mark_exclusion": "Exclude Mark plane",
@@ -60,14 +59,9 @@ class TimelineState:
 
 def is_measure_action(operation):
     """List the deliberate actions made in Measure, excluding its imported state."""
-    return (operation.kind == _FIND_ACTION or is_build_edit(operation)
+    return (is_find_action(operation) or is_build_edit(operation)
             or operation.values.get("workspace") == "measure"
             or operation.kind.removeprefix("catalogue.") in _FACE_ACTIONS)
-
-
-def is_find_action(operation):
-    """Recognize an explicit acquisition that can be replayed from its saved result."""
-    return operation.kind == _FIND_ACTION
 
 
 def measure_timeline(root, *, objects=None, adjustment=None):
@@ -142,20 +136,6 @@ def _catalogue_at(root, document, history):
     return objects_from_payload(document, objects_path(root).parent)
 
 
-def timeline_find_key(history, adjustment):
-    """Identify the last applicable explicit Find in the chosen adjustment."""
-    finds = [operation for operation in effective_actions(history).values() if not operation.suppressed
-             and operation.kind == _FIND_ACTION and operation.values.get("adjustment") == adjustment]
-    if finds:
-        return find_result_key(finds[-1])
-    original = next((operation for operation in history.operations if is_find_action(operation)
-                     and operation.values.get("adjustment") == adjustment), None)
-    if original is not None and "outcome" in original.values:
-        return original.values["outcome"].get("previous_result_key")
-    seed = next((operation for operation in history.operations if operation.kind == PROJECT_SEED), None)
-    return None if seed is None else seed.values["acquisitions"].get(adjustment)
-
-
 def _timeline_row(operation, number, adjustment, objects, outcome, geometry_unavailable):
     label, target, result = _row_words(operation, objects)
     status = (OperationStatus.SUPPRESSED if operation.suppressed else
@@ -165,7 +145,7 @@ def _timeline_row(operation, number, adjustment, objects, outcome, geometry_unav
 
 
 def _row_words(operation, objects):
-    if operation.kind == _FIND_ACTION:
+    if is_find_action(operation):
         count = len(operation.targets)
         found = operation.values.get("outcome", {}).get("found")
         return "Find faces from photogrammetry", f"{count} faces", "" if found is None else f"{found} found"

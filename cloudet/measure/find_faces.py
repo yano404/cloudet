@@ -11,6 +11,7 @@ from cloudet.data.face_acquisition import (
 from cloudet.data.files import capture_reads, json_digest, project_reader, project_writer
 from cloudet.data.object_faces import Source
 from cloudet.data.object_storage import load_objects
+from cloudet.data.operations.operation_history import read_operation_history
 from cloudet.data.pose_files import read_project_pose_snapshot
 from cloudet.data.scans import load_scans
 from cloudet.data.settings import load_settings
@@ -21,7 +22,7 @@ from cloudet.core.plane_pick_candidates import PickParams
 from cloudet.data.mark_assignment import mark_links
 from cloudet.surfaces.mark_guides import MAX_OUTLINE_SAMPLES
 from cloudet.measure.face_point_claims import FacePointClaims
-from cloudet.measure.find_recording import FIND_CALCULATION_VERSION, FindRecording
+from cloudet.measure.find_recording import FIND_CALCULATION_VERSION, FindRecording, edited_find_scope
 from cloudet.measure.measurement_errors import InvalidMeasurement
 from cloudet.core.block_plane_fit import MIN_SURFACE_POINTS
 from cloudet.measure.photogrammetry_seed import photogrammetry_seed
@@ -212,6 +213,20 @@ def _acquisition_record(recording, results, notices):
                            scan_input_version=versions.scan_inputs, mark_claims=versions.mark_claims)
 
 
+def _find_scope(root, inputs, reuse):
+    if not reuse:
+        return None
+    return edited_find_scope(read_operation_history(root), inputs.solution)
+
+
+def _scoped_pairs(objects, scope):
+    pairs = objects.faces()
+    if scope is None:
+        return pairs
+    by_id = {face.id: (owner, face) for owner, face in pairs}
+    return [by_id[identity] for identity in scope if identity in by_id]
+
+
 def find_faces(root, *, cancelled, progress, found=None, solution=None, reuse=False):
     """Acquire all faces in the active adjustment and save one complete result."""
     root = Path(root).resolve()
@@ -221,6 +236,10 @@ def find_faces(root, *, cancelled, progress, found=None, solution=None, reuse=Fa
         inputs = _read_inputs(root, records)
         if solution is not None and solution != inputs.solution:
             raise InvalidMeasurement("The adjustment changed before acquiring faces.")
+        scope = _find_scope(root, inputs, reuse)
+        if scope == ():
+            return load_face_acquisition(root, inputs.solution, listing=True)
+        pairs = _scoped_pairs(inputs.objects, scope)
         scans = inputs.acquisition.scans
         try:
             cloud_key = scans.cloud_content_version(root, cancelled=cancelled, remember=True)
@@ -228,7 +247,7 @@ def find_faces(root, *, cancelled, progress, found=None, solution=None, reuse=Fa
             if cancelled():
                 return None
             raise
-        recording = FindRecording.capture_discovery(inputs.solution, inputs.objects, inputs.acquisition, cloud_key)
+        recording = FindRecording.capture_discovery(inputs.solution, inputs.objects, inputs.acquisition, cloud_key, pairs=pairs)
         retained = None
         if reuse:
             existing = recording.reusable(root)
@@ -236,7 +255,7 @@ def find_faces(root, *, cancelled, progress, found=None, solution=None, reuse=Fa
                 scans.verify_cloud_versions()
                 return existing
             retained = recording.reusable(root, retained=True)
-        plan = _plan_search(inputs, cloud_key, inputs.objects.faces())
+        plan = _plan_search(inputs, cloud_key, pairs)
         previous = {}
         if reuse and retained is None:
             previous = load_face_candidates(root, inputs.solution, {identity: item.key for identity, item in plan.intents.items()})
@@ -323,10 +342,10 @@ def _find_revision_inputs(root, action, objects, identities, records, options):
     inputs = _read_inputs(root, records, objects=objects, settings=settings, suffix=selection.suffix)
     if inputs.solution != selection.identity:
         raise InvalidMeasurement("The saved adjustment changed since this Find was recorded.")
-    by_id = {face.id: (owner, face) for owner, face in objects.faces()}
-    if not identities or not set(identities) <= by_id.keys():
+    selected = tuple(dict.fromkeys(identities))
+    pairs = _scoped_pairs(objects, selected)
+    if not pairs or len(pairs) != len(selected):
         raise InvalidMeasurement("Choose faces that were available when this Find was run.")
-    pairs = tuple(by_id[identity] for identity in dict.fromkeys(identities))
     scans = inputs.acquisition.scans
     key = scans.cloud_content_version(root, cancelled=cancelled, remember=True)
     recording = FindRecording.capture_discovery(inputs.solution, objects, inputs.acquisition, key, pairs=pairs, prior=action)
@@ -338,7 +357,9 @@ def revise_find(root, action, objects, identities, *, evidence_key, cancelled):
     """Calculate replacement Find targets in the original adjustment and settings."""
     with project_reader(root), capture_reads(include_missing=True) as records:
         plan, recording = _find_revision_inputs(root, action, objects, identities, records, (evidence_key, cancelled))
-    results = _calculate_regions(root, plan, {}, cancelled, lambda _done, _total: None, None)
+        keys = {identity: item.key for identity, item in plan.intents.items()}
+        previous = load_face_candidates(root, recording.solution, keys, result_key=evidence_key)
+    results = _calculate_regions(root, plan, previous, cancelled, lambda _done, _total: None, None)
     if results is None:
         return None
     acquisition = _acquisition_record(recording, results, plan.notices)

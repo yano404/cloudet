@@ -138,15 +138,18 @@ def _stale_reason(stale_scans, saved_scans, stale_claims):
     return "not found · find again after inputs changed"
 
 
-def load_face_candidates(root, solution, keys):
-    """Read only the extracted candidates whose face search inputs still apply."""
-    path = face_acquisition_path(root, solution)
+def load_face_candidates(root, solution, keys, *, result_key=None):
+    """Read extracted candidates from the current or an explicitly saved search."""
+    path = (face_acquisition_path(root, solution) if result_key is None
+            else cached_face_acquisition_path(root, solution, result_key))
     try:
         body = read_record(path, FACE_ACQUISITION)["body"]
     except FileNotFoundError:
         return {}
     if body["solution"] != solution:
         raise ValueError("face acquisition belongs to another adjustment")
+    if result_key is not None and body.get("result_key") != result_key:
+        raise ValueError("face acquisition belongs to another search")
     candidates = {}
     for identity, face in body["faces"].items():
         previous = face.get("candidates")
