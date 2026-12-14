@@ -8,6 +8,7 @@ import numpy as np
 
 from cloudet.core.plane import Plane
 from cloudet.data.survey.paths import result_path
+from cloudet.data.survey.point_inputs import PROJECT_POINT_FILE_VERSION, point_files_version
 from cloudet.data.files import capture_reads, project_reader, track_publications
 from cloudet.data.input_versions import measurement_version_changes
 from cloudet.data.pose_files import lone_scan, read_project_pose_snapshot
@@ -207,6 +208,8 @@ def survey_cloud_change(root, inputs):
         return "scan point files changed"
     current = AcquisitionScans.capture_placed_files(root, scans, set(identities))
     expected = saved["scan_input_version"]
+    if saved.get("scan_version_kind") == PROJECT_POINT_FILE_VERSION:
+        return None if expected == point_files_version(current.sources, project=root) else "scan point files changed"
     if expected == current.stat_token:
         return None
     if saved.get("scan_version_kind") != "file" and expected == current.cloud_content_version(root):

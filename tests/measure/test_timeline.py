@@ -149,3 +149,15 @@ def test_missing_receipt_hides_measurement(opposing_project, monkeypatch):
     assert not past.transforms
     assert "were not recorded" in past.limitation
     assert past.objects.face("left").name == "Boundary"
+
+
+def test_renaming_folder_keeps_point_receipt(opposing_project):
+    root = opposing_project
+    edit_objects(root, "rename face", "left", "Boundary", authored="measure")
+    history, rows = measure_timeline(root)
+    before = preview_measure_action(root, history.history_version, rows[0].operation.identity)
+    moved = root.rename(root.with_name("renamed-project"))
+
+    after = preview_measure_action(moved, history.history_version, rows[0].operation.identity)
+
+    assert after.record.body == before.record.body
