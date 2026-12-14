@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 import numpy as np
+from cloudet.core.plane_geometry import plane_uv_basis
 from cloudet.core.plyio import read_ply_xyz
 from cloudet.data.mark_planes.files import scan_plane_files, warn_unreadable
 from cloudet.data.layout import scan_dir
@@ -75,9 +76,7 @@ def entry_face_plane(scan: str, name: str, plane_id: int, p: dict, pts: np.ndarr
         inl, known = pts[mask], True
     c = inl.mean(axis=0)
     c = c - (n @ c + float(p.get("d", -(n @ c)))) * n  # onto the fitted plane
-    u = np.cross(n, [1.0, 0.0, 0.0] if abs(n[0]) < 0.9 else [0.0, 1.0, 0.0])
-    u /= np.linalg.norm(u)
-    w = np.cross(n, u)
+    u, w = plane_uv_basis(n, normalized=True)
     q = (inl - c) @ np.c_[u, w]
     _, _, vt = np.linalg.svd(q - q.mean(axis=0), full_matrices=False)
     a1 = vt[0, 0] * u + vt[0, 1] * w

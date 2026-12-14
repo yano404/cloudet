@@ -30,6 +30,7 @@ from cloudet.register.constants import (
 from cloudet.data.constants import ICP_NORMAL_RADIUS_MM, ICP_ROBUST_K_MM, OVERLAP_RADIUS_MM
 from cloudet.core.se3 import transform_rows
 from cloudet.core.local_planes import voxel_key
+from cloudet.core.plane_geometry import plane_uv_basis
 from cloudet.data.formats import load_cache
 
 __all__ = ["FacesFound", "LABELS", "OverlapFace", "OverlapFaceOptions", "cached_thinned_cloud", "cell_planes",
@@ -289,9 +290,7 @@ def _classify_surface(grid, points, members, plane_deg, cylinder_deg):
 def _wide_plane(grid, members, normal, cell_mm) -> bool:
     """A plane part wide both ways in its plane (≥ SPLIT_SPAN_MM), not a strip of a curved surface."""
     nrm = np.asarray(normal, float)
-    u = np.cross(nrm, [1.0, 0.0, 0.0] if abs(nrm[0]) < 0.9 else [0.0, 1.0, 0.0])
-    u /= np.linalg.norm(u)
-    v = np.cross(nrm, u)
+    u, v = plane_uv_basis(nrm, normalized=True)
     c = grid.centers[members]
     return min(float(np.ptp(c @ u)), float(np.ptp(c @ v))) + cell_mm >= SPLIT_SPAN_MM
 
@@ -324,9 +323,7 @@ def _fit_cylinder(points, centres, normals, axis):
     from cloudet.core.cylinder import Cylinder, refine_cylinder_geometric
 
     a = np.asarray(axis, float) / np.linalg.norm(axis)
-    u = np.cross(a, [1.0, 0.0, 0.0] if abs(a[0]) < 0.9 else [0.0, 1.0, 0.0])
-    u /= np.linalg.norm(u)
-    v = np.cross(a, u)
+    u, v = plane_uv_basis(a, normalized=True)
     x, y = centres @ u, centres @ v
     Am = np.c_[2 * x, 2 * y, np.ones_like(x)]
     try:
@@ -404,9 +401,7 @@ def named_faces(found) -> list:
 def _sigma_across(axis, lam, vec) -> float:
     """The largest 1σ (µm) across a cylinder: over the directions ⟂ its axis."""
     a = np.asarray(axis, float) / np.linalg.norm(axis)
-    u = np.cross(a, [1.0, 0.0, 0.0] if abs(a[0]) < 0.9 else [0.0, 1.0, 0.0])
-    u /= np.linalg.norm(u)
-    v = np.cross(a, u)
+    u, v = plane_uv_basis(a, normalized=True)
     return max(_sigma_along(np.cos(t) * u + np.sin(t) * v, lam, vec) for t in np.linspace(0, np.pi, 36, endpoint=False))
 
 

@@ -12,6 +12,7 @@ from pathlib import Path
 import numpy as np
 
 from cloudet.core.calculation_errors import CalculationRefused
+from cloudet.core.plane_geometry import plane_uv_basis
 from cloudet.core.se3 import rotate_vector, transform_point
 from cloudet.data.constants import REVIEW_BAND_MM
 
@@ -100,8 +101,7 @@ def face_review(root: str | Path, look: OverlapLook, face_index: int, placement:
     c = on[int(np.argmin(np.sum((on - c) ** 2, axis=1)))] if len(on) else c
     x = transform_point(Tt, c)
     n = rotate_vector(Tt, np.asarray(f.normal, float))
-    up = np.cross(n, [1.0, 0.0, 0.0]) if abs(n[0]) < 0.9 else np.cross(n, [0.0, 1.0, 0.0])
-    up /= np.linalg.norm(up)
+    up, _ = plane_uv_basis(n, normalized=True)
     regions = RegionOptions(band_mm=band_mm) if values is None else RegionOptions(
         band_mm=band_mm, same_face=(values.same_plane_mm, values.same_plane_deg),
     )

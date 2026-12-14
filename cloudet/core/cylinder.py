@@ -6,6 +6,8 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from cloudet.core.plane_geometry import plane_uv_basis
+
 __all__ = ["Cylinder", "distances_to_axis", "refine_cylinder_geometric"]
 
 
@@ -74,15 +76,6 @@ class Cylinder:
 
     def distances(self, points: np.ndarray) -> np.ndarray:
         return np.abs(self.residuals(points))
-
-
-def _cylinder_tangents(u: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-    """Orthonormal pair perpendicular to unit direction ``u``."""
-    tmp = np.array([1.0, 0.0, 0.0]) if abs(u[0]) < 0.9 else np.array([0.0, 1.0, 0.0])
-    e1 = np.cross(u, tmp)
-    e1 /= np.linalg.norm(e1)
-    e2 = np.cross(u, e1)
-    return e1, e2
 
 
 def _fit_samples(points, max_points, seed):
@@ -177,7 +170,7 @@ def refine_cylinder_geometric(
 
 
 def _pack_axis(u, p, r, centroid, lock_direction, fixed) -> np.ndarray:
-    e1, e2 = _cylinder_tangents(u)
+    e1, e2 = plane_uv_basis(u, normalized=True)
     a = float((p - centroid) @ e1)
     b = float((p - centroid) @ e2)
     if lock_direction:
@@ -194,7 +187,7 @@ def _pack_axis(u, p, r, centroid, lock_direction, fixed) -> np.ndarray:
 
 
 def _decode_axis(x, u, r, centroid, lock_direction, fixed) -> tuple[np.ndarray, np.ndarray, float]:
-    e1, e2 = _cylinder_tangents(u)
+    e1, e2 = plane_uv_basis(u, normalized=True)
     uu = u
     if not lock_direction:
         uu = u + float(x[2]) * e1 + float(x[3]) * e2
@@ -205,7 +198,7 @@ def _decode_axis(x, u, r, centroid, lock_direction, fixed) -> tuple[np.ndarray, 
             uu = uu / nu
         if float(uu @ u) < 0.0:
             uu = -uu
-        e1, e2 = _cylinder_tangents(uu)
+        e1, e2 = plane_uv_basis(uu, normalized=True)
     pp = centroid + float(x[0]) * e1 + float(x[1]) * e2
     pp = pp + float((centroid - pp) @ uu) * uu
     rr = r if fixed else max(float(x[-1]), 1e-6)
