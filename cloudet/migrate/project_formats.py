@@ -19,7 +19,7 @@ from cloudet.data.schema import recipe_needs_conversion
 from cloudet.data.settings import settings_from_document
 from cloudet.data.survey.paths import FACE_RECIPE_EXPORT, MEASURE_GEOMETRY_EXPORT
 from cloudet.data.survey.result_format import MEASURE_RESULTS, validate_survey_record
-from cloudet.migrate.check_locations import migrate_check_locations
+from cloudet.migrate.check_locations import migrate_check_locations, require_consistent_check_index
 from cloudet.migrate.geometry_records import geometry_needs_migrate, migrate_geometry, migrate_saved_plane
 from cloudet.migrate.input_backups import convert_input_backups
 from cloudet.migrate.marker_records import migrate_markers_doc
@@ -72,6 +72,7 @@ def migrate_project(
             require_mark_planes(root)
         if pending_previous(root):
             raise ValueError("A solution save was interrupted. Recover it before converting this project.")
+        require_consistent_check_index(root)
         migration.convert_directory(root, explicit)
         migration.convert_related_records()
         if operation_history and not migration.errors:

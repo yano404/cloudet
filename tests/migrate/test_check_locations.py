@@ -1,5 +1,9 @@
 """Verify that earlier checks are indexed without replacing their originals."""
 
+import json
+
+import pytest
+
 from cloudet.data.checks import check_for_adjustment, leave_one_out_path
 from cloudet.data.formats import CHECK, store_payload
 from cloudet.data.registration_files import CHECK_FILENAME, registration_dir
@@ -34,3 +38,18 @@ def test_keeps_existing_index_entry(project_root):
 
     assert migrate_project(project_root) == []
     assert check_for_adjustment(project_root, adjustment)["checks"]["marker"]["p"] == 0.7
+
+
+@pytest.mark.parametrize("dry_run", [False, True])
+def test_conflict_preserves_both_records(project_root, dry_run):
+    source = registration_dir(project_root) / CHECK_FILENAME
+    target = leave_one_out_path(project_root, "selected")
+    store_payload(target, CHECK, {"adjustment_id": "other", "checks": {"marker": {"p": 0.7}}}, root=project_root)
+    source.write_text(json.dumps({"version": 1, "units": "mm", "adjustment_id": "selected",
+                                  "checks": {"marker": {"p": 0.02}}}))
+    before = source.read_bytes(), target.read_bytes()
+
+    with pytest.raises(ValueError, match="leave_one_out_selected.json holds the Check for adjustment 'other'"):
+        migrate_project(project_root, dry_run=dry_run)
+
+    assert (source.read_bytes(), target.read_bytes()) == before

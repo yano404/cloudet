@@ -12,6 +12,28 @@ from cloudet.data.registration_files import CHECK_FILENAME, previous_dir, regist
 from cloudet.migrate.record_conversion import decode_conversion_record
 
 
+def require_consistent_check_index(root: Path) -> None:
+    """Refuse conversion before rewriting a Check whose saved ID disagrees with its name."""
+    directory = registration_dir(root) / "checks"
+    for path in sorted(glob_files(directory, "leave_one_out_*.json")):
+        if path.name.endswith(".bak.json") or not path.resolve().is_relative_to(root) or not path.is_file():
+            continue
+        try:
+            document, _ = decode_conversion_record(CHECK, read_bytes(path), path)
+            payload = validate_payload(path, CHECK, document["body"])
+        except (OSError, ValueError, TypeError, KeyError):
+            # The format conversion reports unreadable records with their decoding errors.
+            continue
+        identity = payload.get("adjustment_id")
+        try:
+            expected = leave_one_out_path(root, identity)
+        except ValueError:
+            expected = None
+        if expected != path:
+            raise ValueError(f"{path.relative_to(root)} holds the Check for adjustment {identity!r}. "
+                             "Conversion requires the filename and adjustment ID to agree.")
+
+
 def migrate_check_locations(root: Path, *, dry_run: bool) -> tuple[Path, ...]:
     """Copy the first Check for each adjustment without replacing its indexed copy."""
     folder = registration_dir(root)
