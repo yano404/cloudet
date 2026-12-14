@@ -4,6 +4,7 @@ from dataclasses import replace
 
 import pytest
 
+from cloudet.surfaces.catalogue_edits import edit_objects
 from cloudet.data.operations.operation_history import OperationHistory, read_operation_history
 from cloudet.data.operations.operation_replay import OperationStatus
 
@@ -117,6 +118,33 @@ def test_skips_edit_with_missing_operand(fitted):
     result = replay_recipe(history, {"left", "right"})
 
     assert result.outcomes[-1].status is OperationStatus.UNAVAILABLE
+
+
+def test_keeps_independent_edit(fitted):
+    root, record, choices = fitted
+    _save_offset(root, record, choices["left"], "Left limit")
+    _save_offset(root, load_active_survey(root), choices["right"], "Right limit")
+    edit_objects(root, "delete face", "left", authored=True)
+
+    history = read_operation_history(root)
+    replayed = replay_recipe(history, {"right"})
+    outcomes = {row.identity: row.status for row in replayed.outcomes}
+    _seed, left, right = (item for item in history.operations if item.kind.startswith("measure.recipe"))
+
+    assert outcomes[left.identity] is OperationStatus.UNAVAILABLE
+    assert outcomes[right.identity] is OperationStatus.APPLIED
+    assert right.targets == ("right",)
+    measured = run_survey(root).assembly.planes
+    assert "Right limit" in measured and "Left limit" not in measured
+
+
+def test_continues_without_bound_faces(fitted):
+    root, record, choices = fitted
+    _save_offset(root, record, choices["left"], "Left limit")
+    for face in ("left", "right"):
+        edit_objects(root, "delete face", face, authored=True)
+
+    assert not run_survey(root).assembly.planes
 
 
 def test_keeps_referenced_centre_geometry(fitted):

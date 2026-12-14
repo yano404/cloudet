@@ -53,7 +53,7 @@ def _assembly_recipe(root, location, *, project_recipe):
         if history is not None:
             replayed = replay_recipe(history, _catalogue_face_ids(root))
             if replayed.outcomes:
-                return replayed.state
+                return replayed.state if replayed.state.get("faces") else None
     return projected
 
 

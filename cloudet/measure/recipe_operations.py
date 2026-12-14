@@ -5,7 +5,7 @@ from copy import deepcopy
 from cloudet.data.operations.operation_history import OperationHistory
 from cloudet.data.operations.operation_replay import OperationUnavailable, replay_operations
 from cloudet.data.operations.operation_updates import record_operation
-from cloudet.measure.editable_recipe import recipe_from_result
+from cloudet.measure.editable_recipe import change_operation, operation_dependents, recipe_from_result
 from cloudet.measure.frame import is_aligned_id
 from cloudet.measure.measurement_errors import InvalidMeasurement
 from cloudet.measure.ops import RECIPE_OPERAND_KEYS
@@ -79,12 +79,19 @@ def _apply_recipe_edit(recipe, operation):
     return updated
 
 
-def _seed_recipe(_recipe, operation):
-    return deepcopy(operation.values["recipe"])
+def _seed_recipe(operation, available_faces):
+    recipe = deepcopy(operation.values["recipe"])
+    faces = recipe.get("faces", {})
+    missing = [alias for alias, spec in faces.items() if spec["face_id"] not in available_faces]
+    for alias in missing:
+        dependent = operation_dependents(recipe, alias)
+        change_operation(recipe, alias, remove=dependent)
+        faces.pop(alias)
+    return recipe
 
 
-def _check_targets(recipe, available_faces, targets):
-    missing = set(targets) - available_faces
+def _require_usable_recipe(recipe, available_faces):
+    missing = {spec["face_id"] for spec in recipe.get("faces", {}).values()} - available_faces
     if missing:
         raise OperationUnavailable(f"Build faces are unavailable: {', '.join(sorted(missing))}.")
     geometry = set(recipe.get("faces", ()))
@@ -105,18 +112,48 @@ def _check_operands(step, available, frame):
             raise OperationUnavailable(f"Build operand {operand!r} is unavailable.")
 
 
+def _revised_ids(change):
+    return change.get("add", {}).keys() | change.get("edit", {}).keys()
+
+
+def _edit_face_targets(recipe, delta):
+    faces = recipe["faces"]
+    sections = delta["sections"]
+    rows = {step["id"]: step for kind in _ROW_SECTIONS for step in recipe.get(kind) or ()}
+    pending = set().union(*(_revised_ids(sections.get(kind, {})) for kind in ("faces", *_ROW_SECTIONS)))
+    frame = recipe.get("frame")
+    if "frame" in _revised_ids(delta["fields"]):
+        pending.update(frame_ref_ids(frame))
+    seen = set()
+    targets = set()
+    while pending:
+        operand = pending.pop()
+        if operand in seen:
+            continue
+        seen.add(operand)
+        if operand in faces:
+            targets.add(faces[operand]["face_id"])
+        elif is_aligned_id(operand):
+            pending.update(frame_ref_ids(frame))
+        elif operand in rows:
+            step = rows[operand]
+            pending.update(step[field] for field in RECIPE_OPERAND_KEYS if field in step)
+    return tuple(sorted(targets))
+
+
 def replay_recipe(history, available_faces):
     """Rebuild the recipe in this catalogue and report any skipped Build edit."""
-    actions = {_SEED: _seed_recipe, _EDIT: _apply_recipe_edit}
-    recipe_history = OperationHistory(tuple(op for op in history.operations if op.kind in actions))
+    kinds = (_SEED, _EDIT)
+    recipe_history = OperationHistory(tuple(op for op in history.operations if op.kind in kinds))
 
     def apply_edit(recipe, operation):
-        updated = actions[operation.kind](recipe, operation)
-        if operation.kind == _EDIT:
-            _check_targets(updated, available_faces, operation.targets)
+        if operation.kind == _SEED:
+            return _seed_recipe(operation, available_faces)
+        updated = _apply_recipe_edit(recipe, operation)
+        _require_usable_recipe(updated, available_faces)
         return updated
 
-    return replay_operations({}, recipe_history, dict.fromkeys(actions, apply_edit))
+    return replay_operations({}, recipe_history, dict.fromkeys(kinds, apply_edit))
 
 
 def prepare_recipe_edit(previous, proposed, history, available_faces):
@@ -129,7 +166,7 @@ def prepare_recipe_edit(previous, proposed, history, available_faces):
     else:
         before = replay_recipe(history, available_faces).state
     delta = _recipe_delta(before, proposed)
-    targets = sorted({spec["face_id"] for spec in proposed["faces"].values()})
+    targets = _edit_face_targets(proposed, delta)
     operation = record_operation(_EDIT, targets=targets, values=delta)
     operations = (*operations, operation)
     result = replay_recipe(OperationHistory((*prefix, *operations)), available_faces)
