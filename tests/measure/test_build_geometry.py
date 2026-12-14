@@ -73,7 +73,7 @@ def test_recipe_resolves_names_after_move(fitted):
     assert rebound["faces"]["face:left"]["face_id"] == "different"
 
 
-def test_portable_export_refuses_ambiguous_face(fitted):
+def test_refuses_ambiguous_portable_face(fitted):
     root, record, choices = fitted
     recipe = add_operation(recipe_from_result(record), action="offset", name="limit",
                            choices={"plane": choices["left"]}, values={"distance_mm": 2.5})

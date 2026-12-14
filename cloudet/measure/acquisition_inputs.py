@@ -98,7 +98,7 @@ class AcquisitionInputs:
     def ownership_version(self, objects):
         """Identify the ordered search and the manual sources it must respect."""
         return json_digest([
-            (face.id, self.for_face(face), sorted(face.decisions.excluded_marks),
+            (face.id, self.for_face(face), face.photo, sorted(face.decisions.excluded_marks),
              [self._claim_values(source) for source in face.sources])
             for _, face in objects.faces()
         ])

@@ -239,8 +239,10 @@ def test_released_vertices_mark_result_stale(released_vertices):
     assert guides.acquired.faces["top"].stale
 
 
-def test_reuse_returns_released_vertices(released_vertices):
+def test_reuse_returns_released_vertices(released_vertices, monkeypatch):
     """A fresh search can claim points released by a different face."""
+    monkeypatch.setattr(coarse_face_search.CoarseFaceSearch, "refine_surface",
+                        lambda *_: pytest.fail("the search inputs for this face did not change"))
     current = find_faces(released_vertices, cancelled=lambda: False, progress=lambda *_: None, reuse=True)
     assert current.faces["top"].scans == ("first", "second")
 

@@ -5,8 +5,10 @@ from pathlib import Path
 
 import numpy as np
 
-from cloudet.data.face_acquisition import AcquiredFace, FaceAcquisition, adopt_cached_face_acquisition
-from cloudet.data.files import capture_reads, project_reader, project_writer
+from cloudet.data.face_acquisition import (
+    AcquiredFace, FaceAcquisition, FaceCandidates, adopt_cached_face_acquisition, load_face_candidates,
+)
+from cloudet.data.files import capture_reads, json_digest, project_reader, project_writer
 from cloudet.data.object_faces import Source
 from cloudet.data.object_storage import load_objects
 from cloudet.data.pose_files import read_project_pose_snapshot
@@ -18,7 +20,7 @@ from cloudet.core.plane_outline import outline
 from cloudet.data.mark_assignment import mark_links
 from cloudet.surfaces.mark_guides import MAX_OUTLINE_SAMPLES
 from cloudet.measure.face_point_claims import FacePointClaims
-from cloudet.measure.find_recording import FindRecording
+from cloudet.measure.find_recording import FIND_CALCULATION_VERSION, FindRecording
 from cloudet.measure.measurement_errors import InvalidMeasurement
 from cloudet.core.block_plane_fit import MIN_SURFACE_POINTS
 from cloudet.measure.photogrammetry_seed import photogrammetry_seed
@@ -118,33 +120,52 @@ def _preview_outline(region, available):
     return outline(grown.to_world(*scan_part.uvh[retained[samples]].T))
 
 
-def _find_one(inputs, face, links, claims, search, cancelled, preview):
+@dataclass(frozen=True)
+class _FaceSearch:
+    marks: tuple
+    key: str
+    placed_photos: tuple
+    sticker_names: tuple
+    blocked_scans: frozenset
+
+
+def _face_search(inputs, face, links):
     marks = tuple(_mark_source(link) for link in links)
     names = tuple(name for name in face.photo if name in inputs.acquisition.photos and name not in face.excluded_photo)
     stickers = tuple(sorted({name for mark in links for name in mark.photo if name in face.photo}))
+    blocked = frozenset(source.scan for source in (*face.sources, *marks) if source.kind == "mark")
+    key = json_digest({"face_inputs": inputs.acquisition.for_face(face), "photo_order": names,
+                       "scans": inputs.scans, "blocked": sorted(blocked), "version": FIND_CALCULATION_VERSION})
+    return _FaceSearch(marks, key, names, stickers, blocked)
+
+
+def _extract_candidates(inputs, intent, search, cancelled, preview):
     try:
-        seed = photogrammetry_seed([inputs.acquisition.photos[name] for name in names])
+        seed = photogrammetry_seed([inputs.acquisition.photos[name] for name in intent.placed_photos])
     except InvalidMeasurement as error:
-        reason = str(error) if not marks else ""
-        return AcquiredFace(marks, reason, stickers, names), {}
-    marked_scans = {source.scan for source in (*face.sources, *marks) if source.kind == "mark"}
-    regions, refusals = _find_points(inputs, seed, search, marked_scans, cancelled, preview)
+        return FaceCandidates(intent.key, reason=str(error)), {}
+    regions, refusals = _find_points(inputs, seed, search, intent.blocked_scans, cancelled, preview)
+    sources = tuple(Source("pick", scan, region=rows) for scan, (rows, _) in regions.items())
+    detail = {scan: region for scan, (_, region) in regions.items() if region is not None}
+    return FaceCandidates(intent.key, sources, next(iter(refusals), "not found in any scan")), detail
+
+
+def _assign_candidates(face, intent, candidates, details, claims):
     sources, outlines = [], {}
     limited = any(source.kind == "mark" for source in face.sources)
-    for scan, (rows, region) in regions.items():
+    for candidate in candidates.sources:
+        scan, rows = candidate.scan, candidate.region
         available = claims.available(face.id, scan, rows)
         limited |= len(available) < len(rows)
         if len(available) >= MIN_SURFACE_POINTS:
             sources.append(Source("pick", scan, region=available))
-            if region is not None:
-                outlines[scan] = _preview_outline(region, available)
+            if scan in details:
+                outlines[scan] = _preview_outline(details[scan], available)
     reason = ""
-    if not (marks or sources):
-        if regions:
-            reason = "taken by another face"
-        else:
-            reason = next(iter(refusals), "not found in any scan")
-    return AcquiredFace((*marks, *sources), reason, stickers, names, limited_by_assignments=limited), outlines
+    if not (intent.marks or sources):
+        reason = "taken by another face" if candidates.sources else candidates.reason
+    return AcquiredFace((*intent.marks, *sources), reason, intent.sticker_names, intent.placed_photos,
+                        limited_by_assignments=limited, candidates=candidates), outlines
 
 
 def find_faces(root, *, cancelled, progress, found=None, solution=None, reuse=False):
@@ -154,13 +175,19 @@ def find_faces(root, *, cancelled, progress, found=None, solution=None, reuse=Fa
         inputs = _read_inputs(root, records)
         if solution is not None and solution != inputs.solution:
             raise InvalidMeasurement("The adjustment changed before acquiring faces.")
-        recording = FindRecording.capture_discovery(inputs.solution, inputs.objects, inputs.acquisition)
+        recording = FindRecording.capture_discovery(inputs.solution, inputs.objects, inputs.acquisition, inputs.scans)
         retained = None
         if reuse:
             existing = recording.reusable(root)
             if existing is not None:
                 return existing
             retained = recording.reusable(root, retained=True)
+        links, notices = mark_links(inputs.objects, (surface.mark for surface in inputs.acquisition.surfaces.values()))
+        pairs = inputs.objects.faces()
+        intents = {face.id: _face_search(inputs, face, links[face.id]) for _, face in pairs}
+        previous = {}
+        if reuse and retained is None:
+            previous = load_face_candidates(root, inputs.solution, {identity: item.key for identity, item in intents.items()})
     if retained is not None:
         with project_writer(root):
             if cancelled():
@@ -168,21 +195,22 @@ def find_faces(root, *, cancelled, progress, found=None, solution=None, reuse=Fa
             SurveyReadSet(root, records).require_current()
             adopt_cached_face_acquisition(root, inputs.solution, recording.key)
         return retained
-    links, notices = mark_links(inputs.objects, (surface.mark for surface in inputs.acquisition.surfaces.values()))
     claims = FacePointClaims()
-    pairs = inputs.objects.faces()
-    for owner, face in pairs:
-        sources = (*face.sources, *map(_mark_source, links[face.id]))
+    for _, face in pairs:
+        sources = (*face.sources, *intents[face.id].marks)
         _claim_sources(claims, face.id, sources, inputs.mark_indices)
     crops = surface_crops(cancelled)
     results = {}
     progress(0, len(pairs))
     search = CoarseFaceSearch(root, inputs.transforms, inputs.settings.detection, crops)
-    for index, (owner, face) in enumerate(pairs, 1):
+    for index, (_, face) in enumerate(pairs, 1):
         if cancelled():
             return None
         try:
-            result, outlines = _find_one(inputs, face, links[face.id], claims, search, cancelled, found is not None)
+            intent = intents[face.id]
+            candidates, details = (previous[face.id], {}) if face.id in previous else _extract_candidates(
+                inputs, intent, search, cancelled, found is not None)
+            result, outlines = _assign_candidates(face, intent, candidates, details, claims)
             result = replace(result, inputs=inputs.acquisition.for_face(face))
         except InterruptedError:
             if cancelled():

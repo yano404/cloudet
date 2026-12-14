@@ -16,6 +16,15 @@ RESULT_KEY = re.compile(r"[0-9a-f]{64}")
 
 
 @dataclass(frozen=True)
+class FaceCandidates:
+    """Extracted original vertices before allocating them to a face."""
+
+    key: str
+    sources: tuple[Source, ...] = ()
+    reason: str = ""
+
+
+@dataclass(frozen=True)
 class AcquiredFace:
     """Sources found automatically, or the reason no scan region was found."""
 
@@ -26,6 +35,7 @@ class AcquiredFace:
     inputs: dict = field(default_factory=dict)
     stale: bool = False
     limited_by_assignments: bool = False
+    candidates: FaceCandidates | None = None
 
     @property
     def scans(self):
@@ -98,18 +108,42 @@ def load_face_acquisition(root, solution, *, listing=False, only=None, versions=
     return FaceAcquisition(solution, faces, tuple(body["notices"]), saved_ownership, body.get("result_key"))
 
 
+def load_face_candidates(root, solution, keys):
+    """Read only the extracted candidates whose face search inputs still apply."""
+    path = face_acquisition_path(root, solution)
+    try:
+        body = read_record(path, FACE_ACQUISITION)["body"]
+    except FileNotFoundError:
+        return {}
+    if body["solution"] != solution:
+        raise ValueError("face acquisition belongs to another adjustment")
+    candidates = {}
+    for identity, face in body["faces"].items():
+        previous = face.get("candidates")
+        if previous is not None and keys.get(identity) == previous["key"]:
+            sources = tuple(source_from_record(row, path.parent, f"face {identity}") for row in previous["sources"])
+            candidates[identity] = FaceCandidates(previous["key"], sources, previous["reason"])
+    return candidates
+
+
+def _acquired_face_record(face, regions):
+    record = {"sources": [source_to_record(source, regions) for source in face.sources],
+              "reason": face.reason, "stickers": face.sticker_names, "photogrammetry": face.photo_names,
+              "inputs": face.inputs, "limited_by_assignments": face.limited_by_assignments}
+    if face.candidates is not None:
+        candidate = face.candidates
+        record["candidates"] = {"key": candidate.key, "reason": candidate.reason,
+                                "sources": [source_to_record(source, regions) for source in candidate.sources]}
+    return record
+
+
 def save_face_acquisition(root, acquisition, *, inputs=()):
     """Publish the attachments first, and expose the whole result at once."""
     path = face_acquisition_path(root, acquisition.solution)
     regions = {}
     body = {
         "solution": acquisition.solution,
-        "faces": {
-            identity: {"sources": [source_to_record(source, regions) for source in face.sources],
-                       "reason": face.reason, "stickers": face.sticker_names, "photogrammetry": face.photo_names,
-                       "inputs": face.inputs, "limited_by_assignments": face.limited_by_assignments}
-            for identity, face in acquisition.faces.items()
-        },
+        "faces": {identity: _acquired_face_record(face, regions) for identity, face in acquisition.faces.items()},
         "notices": acquisition.notices,
         "ownership_version": acquisition.ownership_version,
         "result_key": acquisition.result_key,

@@ -12,7 +12,7 @@ from cloudet.data.operations.operation_results import operation_result_key
 from cloudet.data.operations.operation_updates import publish_operations, record_operation
 
 
-_CALCULATION_VERSION = 1
+FIND_CALCULATION_VERSION = 2
 
 
 @dataclass(frozen=True)
@@ -25,17 +25,17 @@ class FindRecording:
     key: str
 
     @classmethod
-    def capture_discovery(cls, solution, objects, inputs):
+    def capture_discovery(cls, solution, objects, inputs, scans):
         """Record the search settings and the fixed face IDs in search order."""
         faces = {face.id: json_digest(inputs.for_face(face)) for _, face in objects.faces()}
         versions = AcquisitionVersions(faces, inputs.ownership_version(objects))
         rules = inputs.settings.rules
-        values = {"adjustment": solution, "assignments": versions.ownership,
+        values = {"adjustment": solution, "assignments": versions.ownership, "scans": list(scans),
                   "detection": asdict(inputs.settings.detection),
                   "limits": [rules.pick_same_face_mm, rules.pick_angle_mrad, rules.circle_plane_mm, rules.circle_plane_deg]}
         operation = record_operation("measure.find", targets=tuple(faces), values=values)
         key = operation_result_key(operation, {"adjustment": solution, "assignments": versions.ownership},
-                                   calculation_version=_CALCULATION_VERSION)
+                                   calculation_version=FIND_CALCULATION_VERSION)
         return cls(operation, versions, solution, key)
 
     def reusable(self, root, *, retained=False):
