@@ -22,6 +22,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass, replace
 
 
+from cloudet.data.cloud_identity import CloudSource
 from cloudet.data.mark_planes.files import PartialCommit
 
 __all__ = [
@@ -152,6 +153,21 @@ class ProjectModel:
             self._require(sid)
             self._open = sid
             self._touch("opened", sid)
+
+    def use_point_source(self, source: CloudSource) -> None:
+        """Bind the open scan's vertex indices to the file that was read."""
+        with self._command():
+            scan, document = self._target(None)
+            if document.point_source is not None and document.point_source != source and (document.planes or document.dirty):
+                raise OSError(f"{scan}: the scan points changed after they were opened.")
+            self._docs[scan] = replace(document, point_source=source)
+
+    def check_point_source(self, sid: str) -> None:
+        """Check that the file behind the scan's plane indices is still current."""
+        document = self.doc(sid)
+        source = document.point_source if document is not None else None
+        if source is not None and not source.matches_point_file():
+            raise OSError(f"{sid}: the scan points changed after they were opened.")
 
     def add_plane(
         self,
@@ -303,6 +319,7 @@ class ProjectModel:
                 view=d.view,
                 next_plane_id=d.next_plane_id,
                 unreadable=d.unreadable,
+                point_source=d.point_source,
             )
             self._touch("saved", sid)
         if partial is not None:
@@ -314,9 +331,11 @@ class ProjectModel:
         self._no_tx("discard")
         with self._command():
             sid = self._sid(sid)
-            self._docs.pop(sid, None)
+            discarded = self._docs.pop(sid, None)
             if sid == self._open:
-                self._require(sid)
+                restored = self._require(sid)
+                if discarded is not None:
+                    self._docs[sid] = replace(restored, point_source=discarded.point_source)
             self._touch("discarded", sid)
 
     def discard_all(self) -> list[str]:

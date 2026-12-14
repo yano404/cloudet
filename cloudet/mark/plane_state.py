@@ -10,6 +10,7 @@ from functools import cached_property
 from typing import Any
 import numpy as np
 from cloudet.core.plyio import vertex_row_indices
+from cloudet.data.cloud_identity import CloudSource
 from cloudet.data.files import json_bytes
 from cloudet.data.mark_planes.fit_records import fit_content
 
@@ -283,6 +284,7 @@ class ScanDoc:
     # planes the repository has but could not read: id -> reason. They are
     # never deleted or overwritten, and their ids are never reused.
     unreadable: Mapping[int, str] = field(default_factory=FrozenDict)
+    point_source: CloudSource | None = None
 
     @classmethod
     def make(
@@ -293,6 +295,7 @@ class ScanDoc:
         view: ScanView = ScanView(),
         next_plane_id: int = 0,
         unreadable: Mapping[int, str] | None = None,
+        point_source: CloudSource | None = None,
     ) -> ScanDoc:
         planes = tuple(sorted(planes, key=lambda g: g.id))
         ids = [g.id for g in planes]
@@ -309,6 +312,7 @@ class ScanDoc:
             view=_normalize_view(view, planes),
             disk=FrozenDict({int(k): str(v) for k, v in disk.items()}),
             unreadable=unreadable,
+            point_source=point_source,
         )
 
     @classmethod
@@ -359,6 +363,7 @@ class ScanDoc:
             view=self.view if view is None else view,
             next_plane_id=self.next_plane_id,
             unreadable=self.unreadable,
+            point_source=self.point_source,
         )
 
 

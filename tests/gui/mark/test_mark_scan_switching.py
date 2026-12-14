@@ -10,6 +10,7 @@ pytest.importorskip("PySide6")
 
 from cloudet.core.plyio import write_ply_xyz
 from cloudet.data.layout import scan_dir
+from cloudet.data.sticker_export_status import pending_scans
 from tests.support.project_records import load_scan_docs
 from tests.support.scan_project_testbed import (
     open_scan,
@@ -195,3 +196,23 @@ def test_switch_reloads_replaced_points(project_with_saved_sticker):
     open_scan(window, "scan_5")
 
     np.testing.assert_allclose(window.state.full_points, changed, atol=0.0001, rtol=0)
+
+
+@pytest.mark.rendering
+def test_inactive_save_refuses_replacement(project_with_saved_sticker):
+    mark, root = project_with_saved_sticker
+    model = mark.window().project_state.mark
+    model.add_plane(np.arange(12), clicked=mark.state.full_points[0])
+    selected = mark.scans.scan_cloud_path("scan_5")
+    changed = mark.state.full_points + [500, 0, 0]
+    stat = selected.stat()
+    open_scan(mark, "scan_6")
+    write_ply_xyz(selected, changed)
+    os.utime(selected, ns=(stat.st_atime_ns, stat.st_mtime_ns))
+
+    with pytest.raises(OSError, match="the scan points changed"):
+        mark.stickers.save_all_scans()
+
+    assert model.is_dirty("scan_5")
+    assert load_scan_docs(root, "scan_5") == []
+    assert pending_scans(root) == {}

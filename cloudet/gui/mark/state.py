@@ -160,6 +160,8 @@ class MarkState:
                 raise UserError(misfit)
             if display is not None and display_key is None:
                 raise ValueError("display points need the display settings they were made with")
+            if source is not None and self.open_scan is not None:
+                self.project.mark.use_point_source(source)
             self._cloud = LoadedCloud(points=points, path=str(path), display=display, display_key=display_key,
                                       grid=grid, source=source)
         self.view_inputs_changed()

@@ -9,7 +9,7 @@ import numpy as np
 
 from cloudet.core.plyio import read_ply_count
 from cloudet.mark.plane_model import DiskPlaneRepository
-from cloudet.data.cloud_identity import capture_cloud_source
+from cloudet.data.cloud_identity import CloudSource, capture_cloud_source
 from cloudet.data.cloud_memory_cache import CloudRamCache, cloud_cache_key
 from cloudet.data.manifest import SourceInfo
 from cloudet.data.layout import scan_dir
@@ -85,31 +85,32 @@ class MarkScans:
         self.page.window().status(f"multi-scan project: {n} scans; {sid} open "
                          f"({len(self.page.state.full_points):,} points)", workspace="mark")
 
+    def _point_source_for_save(self, sid: str) -> CloudSource:
+        selected = capture_cloud_source(self.scan_cloud_path(sid))
+        document = self.page.window().project_state.mark.doc(sid)
+        if document is not None and document.point_source is not None and selected != document.point_source:
+            raise OSError(f"{sid}: the scan points changed after they were opened. Unsaved planes were kept.")
+        selected.require_same_cloud()
+        return selected
+
     def _points_for_save(self, sid: str) -> np.ndarray:
-        """Source cloud of ``sid`` for saving its planes (open scan, RAM cache, else the PLY)."""
-        if sid == self.page.state.open_scan and len(self.page.state.full_points):
-            source = self.page.state.cloud_source
-            if source is not None:
-                source.require_same_cloud()
-            return self.page.state.full_points
-        selected = self.scan_cloud_path(sid)
-        source = capture_cloud_source(selected)
+        """Read only the point-file version associated with the scan's plane indices."""
+        source = self._point_source_for_save(sid)
+        state = self.page.state
+        if sid == state.open_scan and len(state.full_points):
+            return state.full_points
         key = cloud_cache_key(source)
         slot = None if self._cloud_cache is None or key is None else self._cloud_cache.peek(sid, key=key)
         if slot is not None:
-            source.require_same_cloud()
             return slot["points"]
-        # runs inside ProjectModel.save: show progress without running the event loop
-        self.page.window().status_now(f"{sid}: reading {selected.name} to save its planes ...", workspace="mark")
+        self.page.window().status_now(f"{sid}: reading {source.selected.name} to save its planes ...", workspace="mark")
         return source.read_points()
 
     def _source_for_save(self, sid: str) -> SourceInfo:
-        cloud = resolve_cloud_path(self.page.window().project_state.view.root, self.page.window().project_state.view.scans.get(sid))
-        return SourceInfo(
-            path=str(cloud),
-            n_points=int(read_ply_count(cloud)),
-            size_bytes=cloud.stat().st_size if cloud.is_file() else None,
-        )
+        source = self._point_source_for_save(sid)
+        count = read_ply_count(source.path)
+        source.require_same_cloud()
+        return SourceInfo(path=str(source.selected), n_points=count, size_bytes=source.version.size_bytes)
 
     def project_scan_ids(self) -> list[str]:
         """Ids of the project's enabled scans, in scans.json order ([] outside a multi-scan project)."""
@@ -290,6 +291,9 @@ class MarkScans:
         cloud = self.scan_cloud_path(sid)
         if load_cloud and not cloud.is_file():
             raise FileNotFoundError(f"{sid}: cloud not found: {cloud}")
+        model = page.window().project_state.mark
+        if load_cloud and (model.is_dirty(sid) or model.planes(sid)):
+            model.check_point_source(sid)
         prev = self.page.state.open_scan
         keep_cloud = load_cloud and self._reusable_open_cloud(sid)
         cached = None

@@ -67,6 +67,8 @@ class StickerRecording:
         saved_scans = []
         if dirty_scans:
             with project_writer(self.root):
+                for scan_id in dirty_scans:
+                    model.check_point_source(scan_id)
                 pending = pending_scans(self.root)
                 for scan_id in dirty_scans:
                     pending[scan_id] = uuid4().hex
