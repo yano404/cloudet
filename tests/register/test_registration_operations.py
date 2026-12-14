@@ -1,6 +1,7 @@
 """Connect explicit Register commands to the results they publish."""
 
 from dataclasses import replace
+from math import hypot
 
 import pytest
 
@@ -13,6 +14,7 @@ from cloudet.data.settings import load_settings, save_settings, save_settings_ch
 from cloudet.data.solutions import solutions_dir
 from cloudet.register.matching import rematch_project
 from cloudet.register.network_recording import run_recorded_precheck
+from cloudet.register.photo_matching import LLP_POINT_SIGMA_MM, match_project
 from cloudet.register.precheck import precheck
 from cloudet.register.results import adjust_project, adjustment_with_inputs
 from cloudet.register.solution_commands import keep_solution, use_in_measure
@@ -75,6 +77,15 @@ def test_matching_undo_is_recorded(placed_network, added_actions):
     computed, restored = added_actions()
     assert computed.kind == "register.match.compute"
     assert restored.targets == (computed.identity,)
+
+
+@pytest.mark.parametrize("photo_sigma", [0.05, 0.5])
+def test_match_records_search_noise(placed_network, added_actions, photo_sigma):
+    params = replace(HELD, photogrammetry_sigma_mm=photo_sigma)
+    match_project(placed_network, params)
+
+    action, = added_actions()
+    assert action.values["settings"]["sigma_mm"] == pytest.approx(hypot(photo_sigma, LLP_POINT_SIGMA_MM))
 
 
 def test_rule_edit_records_changed_values(placed_network, added_actions):

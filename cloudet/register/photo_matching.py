@@ -462,7 +462,8 @@ def match_project(root: str | Path, params, *, pairs=None, near_mm=None, save=Tr
         res = match_from_pairs(llp, photo, pairs, options=options, previous=previous)
     else:  # The triangles' sides include the noise of both the photos and the stickers.
         noise = float(np.hypot(params.photogrammetry_sigma_mm, LLP_POINT_SIGMA_MM))
-        res = match_auto(llp, photo, options=replace(options, sigma_mm=noise), previous=previous)
+        options = replace(options, sigma_mm=noise)
+        res = match_auto(llp, photo, options=options, previous=previous)
     if save:
         with project_writer(root):
             for record, previous_bytes in records.items():
