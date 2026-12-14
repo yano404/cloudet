@@ -81,6 +81,7 @@ class RegisterPanes:
             chooser.overlap_chosen.connect(lambda pair: self.window.guard(lambda: self.select_overlap(pair)))
         self.compare_view = CompareView(self.window)
         ds = self.window.dockset
+        ds.after_pane_reveal(lambda name: self.window.guard(lambda: self._pane_revealed(name)))
         ds.add("browser", left)
         ds.add("observations", self.table.widget)
         self.review_dock = ds.add("review", self.face_review)
@@ -208,26 +209,34 @@ class RegisterPanes:
         self.window.project_state.show_diagnostic("precheck", note, stale_reason="" if current else PRECHECK_STALE)
         self.summary.connections.set_current(current)
 
-    def present_result(self, command, show, *, current):
+    def present_result(self, command, show, *, current, reveal=None):
         """Show an active result or keep its data until the workspace can display it."""
         self.discard_presentation(command)
-        if self.window.workspace == "register":
+        if self.window.workspace == "register" and (reveal is None or self.window.dockset.accepts_reveal(reveal)):
             show(True)
         else:
-            self._waiting_to_present[command] = show, current
+            self._waiting_to_present[command] = show, current, reveal
 
     def present_waiting_result(self, command):
-        """Use a result still current after returning to the active workspace."""
+        """Use a deferred result that still applies and is ready for display."""
         if self.window.workspace != "register":
             return False
-        waiting = self._waiting_to_present.pop(command, None)
+        waiting = self._waiting_to_present.get(command)
         if waiting is None:
             return False
-        show, current = waiting
+        show, current, reveal = waiting
+        if reveal is not None and not self.window.dockset.accepts_reveal(reveal):
+            return False
+        self.discard_presentation(command)
         if not current():
             return False
         show(False)
         return True
+
+    def _pane_revealed(self, name):
+        for command, (_, _, reveal) in tuple(self._waiting_to_present.items()):
+            if reveal is not None and reveal.name == name:
+                self.present_waiting_result(command)
 
     def discard_presentation(self, command):
         """Forget a result superseded by a new display of the same command."""

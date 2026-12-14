@@ -6,7 +6,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from functools import partial
 
-from PySide6.QtCore import QEvent, QObject, QSettings, Qt
+from PySide6.QtCore import QEvent, QObject, QSettings, Qt, Signal
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtWidgets import QApplication, QDockWidget, QFrame, QMainWindow, QScrollArea, QTabBar, QToolTip
 
@@ -41,12 +41,22 @@ class PaneLayout:
     width_groups: tuple[dict[str, int], ...] = ()
 
 
+@dataclass(frozen=True)
+class PaneReveal:
+    """The state of a pane when a requested result was started."""
+
+    name: str
+    dismissals: int
+
+
 def layout_settings() -> QSettings:
     """Open the persistent settings shared by the window layouts."""
     return QSettings(ORG, APP)
 
 
 class _DockEvents(QObject):
+    revealed = Signal(str)
+
     def __init__(self, owner):
         super().__init__(owner.window)
         self.owner = owner
@@ -54,6 +64,8 @@ class _DockEvents(QObject):
         QApplication.instance().installEventFilter(self)
 
     def eventFilter(self, watched, event):  # noqa: N802 (Qt)
+        if event.type() == QEvent.Close and isinstance(watched, QDockWidget):
+            self.owner._dock_closed(watched)
         if event.type() == QEvent.Resize and watched in self.orientations:
             _, update = self.orientations[watched]
             update()
@@ -110,6 +122,7 @@ class DockSet:
         self.panes = {pane.name: pane for layout in layouts for pane in layout.panes}
         self.workspace_of = {pane.name: layout.workspace for layout in layouts for pane in layout.panes}
         self.docks: dict[str, QDockWidget] = {}
+        self._dismissals: dict[str, int] = {}
         self.diagnostic_notices = {}
         self._events = _DockEvents(self)
         window.setDockOptions(QMainWindow.AllowTabbedDocks | QMainWindow.AllowNestedDocks | QMainWindow.AnimatedDocks)
@@ -128,6 +141,9 @@ class DockSet:
             raise ValueError(f"pane {pane.title} is already mounted")
         dock = QDockWidget(pane.title, self.window)
         self.docks[name] = dock
+        self._dismissals[name] = 0
+        action = dock.toggleViewAction()
+        action.triggered.connect(lambda: self._toggle_pane(name, action.isChecked()))
         dock.setToolTip(pane.help)
         dock.setObjectName(f"n2_dock_{name}")
         dock.setFeatures(
@@ -159,10 +175,35 @@ class DockSet:
             for name in self.docks.keys() - existing:
                 dock = self.docks.pop(name)
                 self.contents.pop(name, None)
+                self._dismissals.pop(name, None)
                 self._events.forget_orientation(dock)
                 self.window.removeDockWidget(dock)
                 dock.deleteLater()
             raise
+
+    def _dock_closed(self, dock):
+        name = next((name for name, widget in self.docks.items() if widget is dock), None)
+        if name is not None:
+            self._dismissals[name] += 1
+
+    def _toggle_pane(self, name, visible):
+        if visible:
+            self._events.revealed.emit(name)
+        else:
+            self._dismissals[name] += 1
+
+    def after_pane_reveal(self, callback):
+        """Notify a listener when someone opens a pane through its visibility action."""
+        self._events.revealed.connect(callback)
+
+    def request_reveal(self, name):
+        """Capture the visibility request associated with a newly started operation."""
+        return PaneReveal(name, self._dismissals[name])
+
+    def accepts_reveal(self, request):
+        """Keep results from reopening a pane that was closed after the operation started."""
+        return (self._dismissals[request.name] == request.dismissals
+                or not self.docks[request.name].isHidden())
 
     def follow_orientation(self, dock, content, arrange, *, dismiss):
         """Follow the native dock's placement and close its popup when moved."""

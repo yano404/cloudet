@@ -155,6 +155,7 @@ class RegistrationCommands:
         key = self.window.project_state.registration_versions()
         panes = self.window.register_panes
         queue = self.window.job_queue
+        reveal = self.window.dockset.request_reveal("compare")
         inputs = self.window.project_state.request(JobName.COMPARE, pair, key)
 
         def present(res, foreground):
@@ -175,7 +176,8 @@ class RegistrationCommands:
 
         def done(res):
             if res is not None:
-                panes.present_result(JobName.COMPARE, lambda foreground: present(res, foreground), current=current)
+                panes.present_result(JobName.COMPARE, lambda foreground: present(res, foreground),
+                                     current=current, reveal=reveal)
 
         def calculate(job):
             return solution_comparison.compare_solutions(root, params, *pair, cancelled=job.cancelled)

@@ -112,6 +112,7 @@ class ReviewOperations:
         panes = window.register_panes
         view = panes.face_review
         queue = window.job_queue
+        reveal = window.dockset.request_reveal("review")
         inputs = window.project_state.request(JobName.REVIEW, request.selection, request.versions)
 
         def versions():
@@ -124,7 +125,7 @@ class ReviewOperations:
             if result is not None:
                 panes.present_result(
                     JobName.REVIEW, lambda foreground: show(request, *result, foreground=foreground),
-                    current=lambda: current() and queue.accepts(inputs, versions),
+                    current=lambda: current() and queue.accepts(inputs, versions), reveal=reveal,
                 )
 
         view.begin_calculation(request, request.placement)

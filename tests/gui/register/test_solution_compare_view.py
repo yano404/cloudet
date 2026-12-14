@@ -229,6 +229,26 @@ def test_compare_draws_only_in_register(comparison_in_flight, qtbot):
 
 
 @pytest.mark.rendering
+def test_reopened_pane_shows_the_latest_pair(comparison_in_flight, qtbot):
+    window, pair, release = comparison_in_flight
+    window.show()
+    window.dockset.raise_("compare")
+    panes = window.register_panes
+    dock = panes.compare_dock
+
+    dock.toggleViewAction().trigger()
+    release.set()
+    wait_for_result(qtbot, lambda: not window.job_queue.active, timeout=60_000)
+    assert dock.isHidden()
+    assert panes.compare_view.pair is None
+
+    dock.toggleViewAction().trigger()
+
+    assert dock.isVisible()
+    assert set(panes.compare_view.pair) == set(pair)
+
+
+@pytest.mark.rendering
 def test_return_shows_completed_comparison(comparison_in_flight, qtbot):
     """Returning to register shows completed comparison."""
     window, pair, release = comparison_in_flight

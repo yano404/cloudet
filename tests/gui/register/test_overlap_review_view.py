@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from threading import Event
+
 import numpy as np
 import pytest
 
@@ -10,6 +12,7 @@ from PySide6.QtCore import Qt
 
 from cloudet.gui.common.jobs import JobName
 from cloudet.gui.common.scene_content import CameraFit
+from cloudet.register import overlap_review
 from tests.support.adjustment_window_testbed import adjusted, project, qapp, walls
 
 
@@ -268,6 +271,52 @@ def reviewed_overlap(qtbot, adjusted, qapp):
     wait_for_result(qtbot, lambda: not window.job_queue.active, timeout=60_000)
     assert panes.face_review.matches_selection and len(window.placed_view.overlay_lines) == 2
     return window, items[1]
+
+
+@pytest.mark.rendering
+def test_reopened_pane_shows_the_latest_face(reviewed_overlap, qtbot, monkeypatch):
+    window, _ = reviewed_overlap
+    window.show()
+    window.dockset.raise_("review")
+    panes = window.register_panes
+    dock = panes.review_dock
+    review = panes.face_review
+    started, release = Event(), Event()
+    calculate = overlap_review.face_review
+
+    def held_face(*args, **kwargs):
+        started.set()
+        assert release.wait(15)
+        return calculate(*args, **kwargs)
+
+    monkeypatch.setattr(overlap_review, "face_review", held_face)
+    try:
+        review.place["alone"].click()
+        wait_for_result(qtbot, started.is_set)
+        assert dock.close()
+    finally:
+        release.set()
+    wait_for_result(qtbot, lambda: not window.job_queue.active, timeout=60_000)
+    assert dock.isHidden()
+    assert review.placement == "joint"
+
+    dock.toggleViewAction().trigger()
+
+    assert dock.isVisible()
+    assert review.placement == "alone"
+
+
+@pytest.mark.rendering
+def test_selecting_face_opens_closed_pane(reviewed_overlap, qtbot):
+    window, _ = reviewed_overlap
+    window.show()
+    panes = window.register_panes
+    panes.review_dock.close()
+
+    panes.scans_tab.review_face(0, "alone")
+    wait_for_result(qtbot, lambda: not window.job_queue.active, timeout=60_000)
+
+    assert panes.review_dock.isVisible()
 
 
 @pytest.mark.rendering
