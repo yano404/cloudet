@@ -39,3 +39,14 @@ def test_uses_recorded_solution_evidence(photo_adjustment):
     migrate_project(root)
 
     assert load_registration(root, name)[FITTED_PHOTO_INPUT_VERSION] == fitted_photo_input_version(photos, ("fitted",))
+
+
+def test_rejects_other_adjustments(photo_adjustment):
+    root, _, _, document = photo_adjustment
+    name = "s0001"
+    store_payload(transforms_path(root, name), TRANSFORMS, document, root=root)
+    save_solution(root, record_solution(name, input_versions(root), adjustment_id="unrelated"))
+
+    migrate_project(root)
+
+    assert FITTED_PHOTO_INPUT_VERSION not in load_registration(root, name)

@@ -9,7 +9,7 @@ import numpy as np
 from cloudet.core.calculation_errors import CalculationRefused
 from cloudet.data.files import content_digest, file_digest, read_bytes
 from cloudet.data.formats import TRANSFORMS, load_payload
-from cloudet.data.records import original_record_digest, read_record
+from cloudet.data.records import original_record_digest
 
 __all__ = [
     "registration_dir",
@@ -123,9 +123,3 @@ def load_transforms(root: str | Path) -> dict[str, np.ndarray] | None:
         return None
     require_converged_solution(doc)
     return {sid: np.asarray(T, dtype=np.float64) for sid, T in doc["transforms"].items()}
-
-
-def registration_provenance(root: str | Path, name: str = ACTIVE_SOLUTION) -> list[dict]:
-    """The input bytes named by the saved adjustment."""
-    return [entry for entry in read_record(transforms_path(root, name), TRANSFORMS)["inputs"]
-            if entry["role"] != TRANSFORMS_CONVERSION_ORIGIN]

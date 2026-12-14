@@ -3,15 +3,16 @@
 from cloudet.data.calculation_values import (
     FITTED_PHOTO_INPUT_VERSION, VALUE_VERSION, calculation_input_version, fitted_photo_input_version,
 )
-from cloudet.data.files import content_digest, read_bytes
+from cloudet.data.files import content_digest, json_file_bytes, read_bytes
 from cloudet.data.formats import PHOTOGRAMMETRY, TRANSFORMS
 from cloudet.data.photogrammetry import load_photogrammetry, photogrammetry_path
 from cloudet.data.record_backups import backup_contents
 from cloudet.data.records import record_backup_paths
 from cloudet.data.registration_files import registration_dir, registration_identity
-from cloudet.data.solution_catalogue import saved_solution_identity, solution_for_registration
-from cloudet.data.solutions import load_solution_entry
+from cloudet.data.solution_catalogue import saved_solution_identity
+from cloudet.data.solutions import load_solution_entry, load_solutions
 from cloudet.migrate.observation_versions import migrate_observation_document
+from cloudet.migrate.record_conversion import decode_conversion_record
 
 
 def migrate_adjustment_document(root, path, document, *, preview=None):
@@ -51,17 +52,29 @@ def _recorded_photo_version(root, path, document, relative):
     for entry in document["inputs"]:
         if entry["path"] == relative and entry.get("present", True):
             return entry["digest"]
-    if path.parent != registration_dir(root):
-        return None
     try:
-        name = path.stem.removeprefix("transforms").removeprefix("_")
-        entry = load_solution_entry(root, name or solution_for_registration(root, body))
-        if entry is None or saved_solution_identity(root, entry) != registration_identity(root, body, name):
-            return None
+        entry = _matching_solution(root, path, body)
     except (OSError, ValueError, KeyError, TypeError):
+        return None
+    if entry is None:
         return None
     recorded = entry.inputs.get("photogrammetry", {})
     return recorded.get("sha256") if recorded.get("path") == relative else None
+
+
+def _matching_solution(root, path, body):
+    identity = body.get("adjustment_id")
+    if not identity:
+        original = read_bytes(path)
+        document, version = decode_conversion_record(TRANSFORMS, original, path)
+        contents = json_file_bytes(document) if version is not None else original
+        identity = registration_identity(root, body, contents=contents)
+    if path.parent == registration_dir(root):
+        name = path.stem.removeprefix("transforms").removeprefix("_")
+        entry = load_solution_entry(root, name)
+        if entry is not None and saved_solution_identity(root, entry) == identity:
+            return entry
+    return next((entry for entry in load_solutions(root) if saved_solution_identity(root, entry) == identity), None)
 
 
 def _photo_sources(path, preview):
