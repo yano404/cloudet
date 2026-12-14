@@ -3,6 +3,7 @@
 from functools import partial
 
 from cloudet.data.operations.catalogue_operations import is_catalogue_edit
+from cloudet.data.operations.catalogue_inspection import APPROVAL
 from cloudet.data.operations.operation_controls import is_timeline_change
 from cloudet.gui.common.edit_history import UndoRecord
 from cloudet.measure.measure_records import load_active_survey
@@ -26,7 +27,7 @@ def project_undo_actions(window):
 
 def catalogue_fit_after_undo(root, action):
     """Refit an existing measurement when restored catalogue values affect it."""
-    if action != "approval" and load_active_survey(root) is not None:
+    if action != APPROVAL and load_active_survey(root) is not None:
         return partial(refit_after_edit, root)
     return None
 

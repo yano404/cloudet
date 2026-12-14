@@ -4,7 +4,9 @@ from dataclasses import dataclass
 from functools import partial
 from typing import Callable
 
-from cloudet.data.object_storage import undo_catalogue_action
+from cloudet.data.files import FileVersion
+from cloudet.data.object_storage import objects_version, undo_catalogue_action
+from cloudet.data.operations.catalogue_inspection import APPROVAL
 from cloudet.data.operations.catalogue_operations import catalogue_action_label
 from cloudet.gui.common.edit_history import UndoRecord
 
@@ -16,6 +18,8 @@ class RestoredCatalogue:
     objects: object
     refit: Callable | None = None
     face: str | None = None
+    message: str = ""
+    approval_version: FileVersion | None = None
 
 
 class CatalogueEdits:
@@ -32,20 +36,23 @@ class CatalogueEdits:
 
     def saved_undo(self, root, operation):
         """Restore a catalogue action and refresh the currently visible workspace."""
-        action = operation.kind.removeprefix("catalogue.")
         label = catalogue_action_label(operation)
         face = next((target.split(":", 1)[1] for target in operation.targets if target.startswith("face:")), None)
-        restore = partial(self._restore_saved_catalogue, operation.identity, action, face)
+        restore = partial(self._restore_saved_catalogue, operation, face, label)
         return UndoRecord(label, root, restore, self._publish, background=True)
 
-    def _restore_saved_catalogue(self, operation, action, face, root):
-        refit = self.fit_after_undo(root, action)
-        objects = undo_catalogue_action(root, operation)
-        return RestoredCatalogue(objects, refit, face)
+    def _restore_saved_catalogue(self, operation, face, label, root):
+        refit = self.fit_after_undo(root, operation.kind)
+        approval_version = objects_version(root) if operation.kind == APPROVAL else None
+        objects = undo_catalogue_action(root, operation.identity)
+        subject = next(((owner, item) for owner, item in objects.faces() if item.id == face), None)
+        name = "" if subject is None else " › ".join(item.name for item in subject if item is not None)
+        suffix = f" on {name}" if name else ""
+        return RestoredCatalogue(objects, refit, face, f"Undid {label}{suffix}.", approval_version)
 
     def _publish(self, result, workspace):
         restore, fitted, reload_fit = self.listeners.get(workspace, (None, None, None))
-        message = "Catalogue edit undone."
+        message = result.message
         if restore is not None:
             restore(result, message)
         else:
@@ -59,6 +66,6 @@ class CatalogueEdits:
                 if fitted is not None:
                     fitted(record)
         elif reload_fit is not None:
-            reload_fit()
+            yield from reload_fit(result)
         if workspace != "register" or result.refit:
             self.window.status(message, workspace=workspace)

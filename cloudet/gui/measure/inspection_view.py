@@ -309,3 +309,16 @@ class InspectionView:
         self.show_result(self.result.with_approval(target.face, rules.inspect_scan_faces))
         if not self.issues:
             self.page.browser.clear_catalogue_choice()
+
+    def refresh_reopened_approval(self, identity, previous_version, saved_version):
+        """Recheck the unapproved face while retaining the other findings."""
+        view = self.window.project_state.view
+        record, rules = self.record, view.settings.rules
+        if not self.ready or self.shown_inputs != (record, rules, previous_version):
+            return False
+        review = yield partial(inspect_faces, view.root, record, rules, only=identity, cancelled=lambda: self.window.closed)
+        if self.record is not record or self.page.objects.saved_version != saved_version:
+            return False
+        self.shown_inputs = record, rules, saved_version
+        self.show_result(self.result.with_face_review(identity, review, rules.inspect_scan_faces))
+        return True

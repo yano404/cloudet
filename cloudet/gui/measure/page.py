@@ -71,7 +71,7 @@ class MeasurePage(QWidget):
         window = self.window
         self.edits.bind_face_visibility_key()
         window.catalogue_edits.subscribe("measure", self._restore_catalogue, fitted=self.faces.show_record,
-                                         reload_fit=self.faces.reload)
+                                         reload_fit=self._refresh_restored_findings)
         window.project_state.subscribe(self._shared_choice_changed)
 
     def _shared_choice_changed(self, parts):
@@ -271,6 +271,15 @@ class MeasurePage(QWidget):
         self.apply_objects(restored.objects, refitting=restored.refit is not None)
         if restored.face is not None:
             self.browser.choose_face(restored.face)
+
+    def _refresh_restored_findings(self, restored):
+        if restored.approval_version is not None and restored.face is not None:
+            updated = yield from self.inspection.refresh_reopened_approval(
+                restored.face, restored.approval_version, restored.objects.saved_version,
+            )
+            if updated:
+                return
+        self.faces.reload()
 
     def _show_objects(self, objects):
         self.objects = objects

@@ -132,12 +132,18 @@ class InspectionResult:
 
     def with_approval(self, identity, minimum_faces):
         """Remove one approved face and regroup the existing scan findings."""
+        return self.with_face_review(identity, InspectionResult(approved=frozenset((identity,))), minimum_faces)
+
+    def with_face_review(self, identity, review, minimum_faces):
+        """Replace only one face's findings, then regroup the combined list."""
         raw = self.issues if self.individual is None else self.individual
-        remaining = tuple(issue for issue in raw if identity not in issue.faces)
-        return InspectionResult(group_scan_issues(remaining, minimum_faces), self.approved | {identity}, remaining)
+        checked = review.issues if review.individual is None else review.individual
+        combined = (*(issue for issue in raw if identity not in issue.faces), *checked)
+        approved = (self.approved - {identity}) | review.approved
+        return InspectionResult(group_scan_issues(combined, minimum_faces), approved, combined)
 
 
-def inspect_faces(root, record, rules, *, cancelled):
+def inspect_faces(root, record, rules, *, cancelled, only=None):
     """Read the current fitted faces, excluding approvals for unchanged inputs."""
     if record is None or not record.is_current:
         return InspectionResult()
@@ -146,6 +152,8 @@ def inspect_faces(root, record, rules, *, cancelled):
         return InspectionResult()
     issues, approved = [], set()
     for _, face in objects.faces():
+        if only is not None and face.id != only:
+            continue
         if cancelled():
             return InspectionResult()
         identity = face.id

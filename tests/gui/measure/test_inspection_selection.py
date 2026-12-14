@@ -224,6 +224,29 @@ def test_approval_keeps_other_findings(findings, qtbot, monkeypatch):
     assert load_objects(root).face("left").decisions.approved is not None
 
 
+def test_undo_rechecks_only_approved_face(findings, qtbot, monkeypatch):
+    page, _root = findings
+    window = page.window
+    initial = page.inspection.issues
+    panel = page.inspection.panel
+    panel.issues.setCurrentRow(1)
+    _choose(_issue_menu(panel), "Looks right")
+    qtbot.waitUntil(lambda: page.inspection.ready and "left" in page.inspection.approved)
+    reads = []
+
+    def read_subset(*_, only=None, **_options):
+        reads.append(only)
+        return InspectionResult(tuple(issue for issue in initial if only in issue.faces))
+
+    monkeypatch.setattr(inspection_view, "inspect_faces", read_subset)
+    window.edit_history.action.trigger()
+    qtbot.waitUntil(lambda: not window.job_queue.sequence.busy and "left" not in page.inspection.approved)
+
+    assert reads == ["left"]
+    assert set(issue.key for issue in page.inspection.issues) == set(issue.key for issue in initial)
+    assert window.status_message(workspace="measure") == "Undid Looks right on Housing › Left."
+
+
 def test_undo_follows_cross_workspace_order(findings, qtbot):
     """Menu undo uses the order of register and measure edits."""
     from tests.support.window_actions import wait_for_result
