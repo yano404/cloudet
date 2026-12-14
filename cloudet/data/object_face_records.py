@@ -117,11 +117,8 @@ def source_from_record(record, base, where, regions=None, *, listing=False):
     attachment = points = None
     if record.get("region") is not None:
         attachment = _attachment(record["region"])
-        if regions is not None:
-            points = regions.get(Path(attachment.file).name)
-            if points is None:
-                raise ValueError(f"{where}: the pick's region {attachment.file} is missing")
-        else:
+        points = None if regions is None else regions.get(Path(attachment.file).name)
+        if points is None:
             path = _attachment_path(base, attachment, where)
             if not listing:
                 points = np.load(path)

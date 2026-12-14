@@ -1,15 +1,21 @@
 """Retarget Measure's saved face, point and object choices."""
 
 from copy import deepcopy
+from dataclasses import replace
+
+import numpy as np
 
 from cloudet.data.operations.catalogue_changes import apply_catalogue_changes, catalogue_changes, catalogue_face_rows
 from cloudet.data.operations.catalogue_retarget import CatalogueTarget, rebase_catalogue_target
-from cloudet.data.object_storage import objects_from_payload
+from cloudet.data.object_face_records import source_from_record
+from cloudet.data.object_source_edits import append_scan_source
+from cloudet.data.object_storage import object_catalogue_payload, objects_from_payload
 from cloudet.measure.measurement_errors import InvalidMeasurement
 from cloudet.measure.timeline_operands import TargetChoice, TimelineOperand
 
 
 _PHOTO_USE = "catalogue.use_photo_point_in_face"
+_PICK_EDITS = {"catalogue.pick", "catalogue.replace_pick"}
 
 
 def _face_choices(objects):
@@ -71,6 +77,9 @@ def catalogue_operands(operation, objects):
         except KeyError:
             return ()
     faces = _face_choices(objects)
+    if operation.kind in _PICK_EDITS:
+        changed = operation.values["faces"]["after"]
+        return (*_pick_destinations(faces, changed), *_object_roles(operation, objects))
     owners = tuple(TargetChoice(owner.id, owner.name) for owner in objects.objects)
     return (*_row_roles(operation, "faces", faces), *_row_roles(operation, "objects", owners),
             *_object_roles(operation, objects))
@@ -153,4 +162,69 @@ def catalogue_operand_edit(operation, document, location, destination, *, base, 
         after.setdefault("decisions", {})["approved"] = approval
     projected = apply_catalogue_changes(document, values)
     objects_from_payload(projected, base, listing=True)
-    return {"targets": targets, "values": {**values, **catalogue_changes(document, projected)}}
+    return {"targets": targets, "values": {**values, **catalogue_changes(document, projected)}}, {}
+
+
+def _pick_destinations(faces, changed):
+    for identity, after in changed.items():
+        if after is None:
+            continue
+        choices = _available_choices(faces, changed)
+        if choices:
+            yield TimelineOperand(("pick_destination", identity), "Destination for the picked points", choices)
+
+
+def _picked_by_scan(row):
+    return {source["scan"]: source for source in row["face"].get("sources", ())
+            if source["kind"] == "pick"} if row is not None else {}
+
+
+def _transfer_pick(face, before, after, base, *, replacing):
+    counts = {}
+    for scan in dict.fromkeys((*before, *after)):
+        previous, revised = before.get(scan), after.get(scan)
+        if previous == revised:
+            continue
+        if replacing:
+            face.sources = [source for source in face.sources if source.kind != "pick" or source.scan != scan]
+        if revised is None:
+            continue
+        recorded = source_from_record(revised, base, face.name)
+        points = recorded.region
+        if points is None:
+            raise InvalidMeasurement(f"{scan}: the Pick did not record its original vertices.")
+        if not replacing and previous is not None:
+            old = source_from_record(previous, base, face.name)
+            if old.region is not None:
+                points = np.setdiff1d(points, old.region, assume_unique=True)
+        original = next(iter(face.picks(scan)), None)
+        length = 0 if original is None or original.region is None else len(original.region)
+        append_scan_source(face, replace(recorded, region=points, attachment=None, refs=()))
+        combined = next(iter(face.picks(scan)))
+        counts[scan] = len(combined.region) - length
+    face.decisions = replace(face.decisions, approved=None)
+    return counts
+
+
+def picked_operand_edit(operation, original, document, base, selection):
+    """Apply the recorded point addition or replacement to another face."""
+    location, destination = selection
+    objects = objects_from_payload(document, base)
+    targets = _pick_destinations(_face_choices(objects), operation.values["faces"]["after"])
+    if operation.kind not in _PICK_EDITS or not any(
+        choice.identity == destination for operand in targets if operand.location == location for choice in operand.choices
+    ):
+        raise InvalidMeasurement("Choose another face that was available for this Pick.")
+    choices = original.values["faces"]
+    identity, = choices["after"]
+    before = _picked_by_scan(choices["before"][identity])
+    after = _picked_by_scan(choices["after"][identity])
+    face = objects.face(destination)
+    counts = _transfer_pick(face, before, after, base, replacing=operation.kind == "catalogue.replace_pick")
+    for saved in operation.values["edits"].get("append", ()):
+        if saved["op"] == "pick region":
+            objects.edits.append({**saved, "target": destination, "after": {**saved["after"], "scans": counts}})
+    regions = {}
+    projected = object_catalogue_payload(objects, regions)
+    delta = catalogue_changes(document, projected)
+    return {"targets": [f"face:{destination}"], "values": {**operation.values, **delta}}, regions

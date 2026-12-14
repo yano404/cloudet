@@ -23,13 +23,20 @@ from cloudet.measure.timeline_placements import timeline_adjustments, timeline_c
 _INSPECTION_KINDS = {"approval", "fit_scope", "scan_exclusion", "mark_exclusion", "region_exclusion", "split"}
 
 
-def _inspection_face(context, identity):
+def require_timeline_point_versions(context):
+    """Verify the scan files used by the operation before moving its vertices."""
     root = context.root
     active = active_adjustment_id(root, load_registration(root))
     adjustment = timeline_adjustments(context.history, active)[context.action.identity]
     prefix = context.history.timeline_prefix(context.action.identity)
     if adjustment is None or not timeline_clouds_recorded(root, prefix, adjustment):
         raise InvalidMeasurement("The point versions for this action were not recorded.")
+    return adjustment
+
+
+def _inspection_face(context, identity):
+    root = context.root
+    adjustment = require_timeline_point_versions(context)
     solution = resolve_survey_solution(root, adjustment)
     if solution.suffix is None:
         raise InvalidMeasurement("The adjustment used by this operation is no longer saved.")

@@ -17,8 +17,8 @@ from cloudet.measure.timeline_operands import TargetChoice, TimelineOperand
 from cloudet.measure.timeline_build_edit import (
     build_operand_edit, build_operands, geometry_edit_operands, geometry_edit_values, recorded_geometry_edit,
 )
-from cloudet.measure.timeline_catalogue_edit import catalogue_operand_edit, catalogue_operands
-from cloudet.measure.timeline_inspection_edit import inspection_replacement
+from cloudet.measure.timeline_catalogue_edit import catalogue_operand_edit, catalogue_operands, picked_operand_edit
+from cloudet.measure.timeline_inspection_edit import inspection_replacement, require_timeline_point_versions
 
 
 @dataclass(frozen=True)
@@ -105,7 +105,7 @@ def timeline_replacements(root, version, identity):
         return ()
 
 
-def timeline_replacement_values(root, history, action, location, destination):
+def prepare_timeline_replacement(root, history, action, location, destination):
     """Revalidate a replacement against the history held by the project writer."""
     context = _edit_context(root, history, action)
     if is_build_edit(action):
@@ -114,9 +114,14 @@ def timeline_replacement_values(root, history, action, location, destination):
             command = context.geometry_edit(recipe)
             if command is None:
                 raise InvalidMeasurement("This operation does not rename or remove geometry.")
-            return geometry_edit_values(recipe, action, command, destination)
-        return build_operand_edit(context.prefix, action, context.objects(), context.build_geometry(), location, destination)
+            return geometry_edit_values(recipe, action, command, destination), {}
+        values = build_operand_edit(context.prefix, action, context.objects(), context.build_geometry(), location, destination)
+        return values, {}
     if is_catalogue_edit(action):
+        if location[0] == "pick_destination":
+            require_timeline_point_versions(context)
+            original = history.through(action.identity).operations[-1]
+            return picked_operand_edit(action, original, context.document, context.base, (location, destination))
         approval = inspection_replacement(context, location, destination)
         return catalogue_operand_edit(action, context.document, location, destination, base=context.base, approval=approval)
     raise InvalidMeasurement("This action has no replaceable operand.")

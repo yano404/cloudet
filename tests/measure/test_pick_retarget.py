@@ -1,0 +1,87 @@
+"""Move the vertices of a saved Pick without moving earlier assignments."""
+
+from dataclasses import replace
+
+import numpy as np
+import pytest
+
+from cloudet.data.object_faces import Face, Source
+from cloudet.data.object_storage import load_objects, objects_path, save_objects
+from cloudet.data.operations.operation_history import read_operation_history
+from cloudet.measure import timeline_changes
+from cloudet.measure.timeline import measure_timeline
+from cloudet.measure.timeline_changes import retarget_measure_action
+from cloudet.measure.timeline_retarget import timeline_replacements
+from tests.measure.test_measure_assembly import fitted
+
+
+@pytest.fixture
+def recorded_addition(fitted):
+    root, _, _ = fitted
+    objects = load_objects(root)
+    left = objects.face("left")
+    source, = left.sources
+    earlier = source.region[:12]
+    selected = source.region[12:24]
+    left.sources = [replace(source, region=earlier, attachment=None)]
+    save_objects(root, objects)
+    original, = objects.face("right").sources
+    left.sources = [replace(source, region=np.r_[earlier, selected], attachment=None)]
+    save_objects(root, objects, action="pick")
+    history, rows = measure_timeline(root)
+    request = root, history.history_version, rows[0].operation.identity
+    operand, = timeline_replacements(*request)
+    return request, operand.location, original.region, earlier, selected
+
+
+def test_keeps_existing_destination_vertices(recorded_addition):
+    request, location, original, _, selected = recorded_addition
+
+    retarget_measure_action(*request, location, "right")
+
+    right, = load_objects(request[0]).face("right").sources
+    np.testing.assert_array_equal(right.region, np.union1d(original, selected))
+
+
+def test_keeps_earlier_origin_vertices(recorded_addition):
+    request, location, _, earlier, _selected = recorded_addition
+
+    retarget_measure_action(*request, location, "right")
+
+    left, = load_objects(request[0]).face("left").sources
+    np.testing.assert_array_equal(left.region, earlier)
+
+
+def test_rolls_back_combined_region(recorded_addition, monkeypatch):
+    request, location, _, _earlier, _selected = recorded_addition
+    root, version, _identity = request
+    attachments = objects_path(root).parent / "picks"
+    before = set(attachments.glob("*.npy"))
+
+    def fail_saving(_root):
+        raise OSError("fixture refuses the refit")
+
+    monkeypatch.setattr(timeline_changes, "run_survey", fail_saving)
+    with pytest.raises(OSError, match="refuses the refit"):
+        retarget_measure_action(*request, location, "right")
+
+    assert set(attachments.glob("*.npy")) == before
+    assert read_operation_history(root).history_version == version
+
+
+def test_creation_can_use_an_existing_face(fitted):
+    root, _, _ = fitted
+    objects = load_objects(root)
+    original = objects.face("right").sources[0].region
+    points = objects.face("left").sources[0].region[:5]
+    objects.unassigned.append(Face("addition", "Picked", sources=[Source("pick", "scan", region=points)]))
+    save_objects(root, objects, action="pick")
+    history, rows = measure_timeline(root)
+    request = root, history.history_version, rows[0].operation.identity
+    operand = next(item for item in timeline_replacements(*request) if item.label == "Destination for the picked points")
+
+    retarget_measure_action(*request, operand.location, "right")
+
+    revised = load_objects(root)
+    assert all(face.id != "addition" for _, face in revised.faces())
+    np.testing.assert_array_equal(revised.face("right").sources[0].region, np.union1d(original, points))

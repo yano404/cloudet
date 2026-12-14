@@ -111,9 +111,7 @@ def _record_objects(root, path, document, regions, action, history):
 
 
 def _publish_catalogue(root, path, document, regions, history, operations):
-    picks = path.parent / "picks"
-    attachments = tuple(picks / name for name in regions if not (picks / name).is_file())
-    targets = (path, previous_record_path(path), *attachments)
+    targets = (path, previous_record_path(path), *catalogue_region_paths(root, regions))
     with publish_operations(root, history, operations, targets) as provenance:
         _store_objects(root, path, document, regions, inputs=(provenance,))
 
@@ -148,11 +146,18 @@ def _store_objects(root, path, document, regions, *, inputs=()):
     store_payload(path, OBJECTS, document, root=root, inputs=inputs)
 
 
-def store_catalogue_projection(root, document, *, inputs):
-    """Publish replayed assignments whose immutable Pick regions are already saved."""
+def catalogue_region_paths(root, regions):
+    """List missing immutable Pick regions for a recoverable catalogue update."""
+    picks = objects_path(root).parent / "picks"
+    return tuple(picks / name for name in regions if not (picks / name).is_file())
+
+
+def store_catalogue_projection(root, document, *, inputs, regions=None):
+    """Publish replayed assignments together with newly combined Pick regions."""
     path = objects_path(root)
-    objects_from_payload(document, path.parent)
-    _store_objects(root, path, document, {}, inputs=inputs)
+    regions = {} if regions is None else regions
+    objects_from_payload(document, path.parent, regions=regions)
+    _store_objects(root, path, document, regions, inputs=inputs)
 
 
 def _discard_unused_regions(picks, retained):
@@ -183,26 +188,26 @@ def _preserve_equivalent_measurement_input(path, document):
         write_atomic(backup, lambda file: file.write(previous), sync=True)
 
 
-def objects_from_payload(doc: dict, base: Path, *, listing=False) -> Objects:
+def objects_from_payload(doc: dict, base: Path, *, listing=False, regions=None) -> Objects:
     """The objects of ``doc`` (regions read from ``base``); refused when what must hold across faces does not."""
     if int(doc.get("version", 1)) > OBJECTS.version:
         raise ValueError(f"objects.json version {doc.get('version')} is newer than this cloudet reads")
     objects = [
         Obj(
             str(owner["id"]), str(owner["name"]), owner.get("symbol"),
-            [face_from_record(face, base, listing=listing) for face in owner.get("faces") or ()],
+            [face_from_record(face, base, listing=listing, regions=regions) for face in owner.get("faces") or ()],
         )
         for owner in doc.get("objects") or ()
     ]
     objs = Objects(
         objects,
-        [face_from_record(face, base, listing=listing) for face in doc.get("unassigned") or ()],
+        [face_from_record(face, base, listing=listing, regions=regions) for face in doc.get("unassigned") or ()],
         [dict(proposal) for proposal in doc.get("proposals") or ()],
         [] if listing else [dict(edit) for edit in doc.get("edits") or ()],
         dict(doc.get("origin") or {}),
     )
     for face in split_face_records(objs.edits):
-        face_to_record(face_from_record(face, base), objs.split_regions)
+        face_to_record(face_from_record(face, base, regions=regions), objs.split_regions)
     bad = objs.problems()
     if bad:
         raise ValueError("objects.json: " + "; ".join(bad))
