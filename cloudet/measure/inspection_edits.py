@@ -10,7 +10,7 @@ import numpy as np
 from cloudet.data.face_decisions import FaceApproval, FaceDecisions, FaceExclusion
 from cloudet.data.files import capture_reads, project_writer
 from cloudet.data.object_faces import Face
-from cloudet.data.object_face_records import source_to_record
+from cloudet.data.object_face_records import saved_face_decision_values, source_to_record
 from cloudet.data.object_storage import ANY_OBJECTS_VERSION, load_objects, save_objects, undo_catalogue_action
 from cloudet.data.object_undo import latest_catalogue_undo
 from cloudet.data.operations.catalogue_inspection import record_inspection_decision
@@ -105,7 +105,7 @@ def change_inspection(root, identity, change, *, expected_version, kind=None):
         face = objects.face(identity)
         previous = face.decisions
         revised = change(previous)
-        if revised == previous:
+        if saved_face_decision_values(revised) == saved_face_decision_values(previous):
             return InspectionEdit(objects, previous, kind)
         action = None if kind is None else record_inspection_decision(face, kind.name.lower(), revised)
         _save_face_decision(root, objects, face, revised, action)

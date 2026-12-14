@@ -65,6 +65,11 @@ def face_to_record(face: Face, regions: dict | None, *, preserve_attachments=Fal
     return record
 
 
+def saved_face_decision_values(decisions):
+    """Describe decisions with the same attachment identities used on disk."""
+    return decision_records(decisions, source_to_record)
+
+
 
 def measured_object_values(document):
     """Describe only objects that contribute faces and the values used to fit them."""

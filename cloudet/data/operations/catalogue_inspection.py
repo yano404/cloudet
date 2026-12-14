@@ -3,8 +3,8 @@
 from dataclasses import replace
 from functools import partial
 
-from cloudet.data.face_decision_records import decision_attachments, decision_records, read_decisions
-from cloudet.data.object_face_records import source_from_record, source_to_record
+from cloudet.data.face_decision_records import decision_attachments, read_decisions
+from cloudet.data.object_face_records import saved_face_decision_values, source_from_record
 from cloudet.data.operations.operation_updates import record_operation
 
 
@@ -19,8 +19,8 @@ INSPECTION_COMMANDS = frozenset((APPROVAL, SCOPE, EXCLUDE_SCAN, EXCLUDE_MARK, EX
 def record_inspection_decision(face, name, revised):
     """Save the fields changed by the particular decision and their evidence."""
     kind = f"catalogue.{name}"
-    previous = decision_records(face.decisions, source_to_record)
-    candidate = decision_records(revised, source_to_record)
+    previous = saved_face_decision_values(face.decisions)
+    candidate = saved_face_decision_values(revised)
     selected = _inspection_selection(kind, previous, candidate)
     marks = tuple(f"mark:{scan}:{plane}" for scan, plane in selected.get("excluded_marks", ()))
     scans = dict.fromkeys((*selected.get("excluded_scans", {}), *(source["scan"] for source in decision_attachments(selected))))

@@ -172,14 +172,29 @@ def test_undo_scope_restores_vertices(fitted_project):
     np.testing.assert_array_equal(effective.picks()[0].region, np.arange(2500))
 
 
-def test_replaced_scope_retains_vertices(fitted_project):
+@pytest.fixture
+def repeated_scope(fitted_project):
     root = fitted_project
     record = load_active_survey(root)
     first = fit_in_region(root, "front", record, rectangle_contains((-200., 0., -200., 200.)),
                           expected_version=objects_version(root))
     vertices = first.objects.face("front").decisions.scope[0].region
-    second = change_inspection(root, "front", lambda _: FaceDecisions(), expected_version=objects_version(root),
-                               kind=InspectionChange.FIT_SCOPE)
+    run_survey(root)
+    second = fit_in_region(root, "front", load_active_survey(root), lambda uv: uv[:, 1] > np.median(uv[:, 1]),
+                           expected_version=objects_version(root))
+    return root, vertices, second
+
+
+def test_replaces_scope_on_the_same_scan(repeated_scope):
+    root, first, _edit = repeated_scope
+
+    scope = load_objects(root).face("front").decisions.scope[0].region
+
+    assert 0 < len(scope) < len(first)
+
+
+def test_replaced_scope_retains_vertices(repeated_scope):
+    root, vertices, second = repeated_scope
 
     second.undo(root, expected_version=objects_version(root))
 
