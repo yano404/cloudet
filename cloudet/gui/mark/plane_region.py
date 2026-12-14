@@ -98,7 +98,7 @@ class PlaneRegion:
             self._publish_histogram(self.page.edits.aux_peek(geometry)["residual_hist"], bounds, threshold)
             return
         request = _RegionWork(displayed.version, bounds, threshold,
-                              self.face.cache.region_request(region, geometry, bounds, threshold))
+                              self.face.residual_map.cache.region_request(region, geometry, bounds, threshold))
         if self._region_jobs.wanted != request:
             self._result = None
             self.face.plots.clear_histogram("Counting region points …")

@@ -57,8 +57,8 @@ def test_display_gear_commits_bin_once(mark_window, qapp, qtbot):
 def map_pos(panel, u, v):
     from PySide6.QtCore import QPointF
 
-    view = panel.map_plot.getViewBox()
-    return panel.plot_widget.mapFromScene(view.mapViewToScene(QPointF(u, v)))
+    view = panel.plots.map.getViewBox()
+    return panel.plots.widget.mapFromScene(view.mapViewToScene(QPointF(u, v)))
 
 
 def drag_region(panel, start, end):
@@ -66,7 +66,7 @@ def drag_region(panel, start, end):
     from PySide6.QtGui import QMouseEvent
     from PySide6.QtWidgets import QApplication
 
-    viewport = panel.plot_widget.viewport()
+    viewport = panel.plots.widget.viewport()
     a, b = map_pos(panel, *start), map_pos(panel, *end)
     for kind, point, button, pressed in (
         (QEvent.MouseButtonPress, a, Qt.LeftButton, Qt.LeftButton),
@@ -113,7 +113,7 @@ def _marker_row(table, name):
 
 def _click_marker(face, index):
     marker = next(marker for marker in face.face_markers.markers if marker.index == index)
-    QTest.mouseClick(face.plot_widget.viewport(), Qt.LeftButton, pos=map_pos(face, marker.u, marker.v))
+    QTest.mouseClick(face.plots.widget.viewport(), Qt.LeftButton, pos=map_pos(face, marker.u, marker.v))
 
 
 @pytest.mark.rendering

@@ -37,10 +37,10 @@ class PlaneView(QObject):
 
     def _build_pane(self, dock):
         self.plots = ResidualPlots(self.apply_map_region, self.click_map, PlaneMapSettings().range_mm)
-        self.region_selection.attach(self.map_plot)
+        self.region_selection.attach(self.plots.map)
         self.uv_meta_label = QLabel("Fit a plane to see residuals.")
         self.uv_meta_label.setObjectName("muted")
-        self.display = MapDisplay(self.plot_widget, self.request_display, self._change_range)
+        self.display = MapDisplay(self.plots.widget, self.request_display, self._change_range)
         self.uv_bin_mm_spin = self.display.bin_mm
         self.uv_range_spin = self.display.range_um
         self.display_settings = self.display.gear
@@ -50,7 +50,7 @@ class PlaneView(QObject):
         self.uv_refit_btn = self.controls.fit_plane
         self.uv_clear_rect_btn = self.controls.clear
         self.fit_region_btn = self.controls.fit_region
-        pane = PlanePane(dock, self.plot_widget, self.map_plot, self.histogram_plot,
+        pane = PlanePane(dock, self.plots.widget, self.plots.map, self.plots.histogram,
                         self.uv_meta_label, self.controls.widget, self.face_markers)
         dock.setMinimumWidth(360)
         self.page.window().dockset.follow_orientation(dock, pane, pane.orient_plots,
@@ -58,26 +58,6 @@ class PlaneView(QObject):
         self.controls.widget.show()
         self.sync_controls()
         return pane
-
-    @property
-    def plot_widget(self):
-        """Widget containing the map and histogram."""
-        return self.plots.widget
-
-    @property
-    def map_plot(self):
-        """Plot used by the marker overlays and the map."""
-        return self.plots.map
-
-    @property
-    def histogram_plot(self):
-        """Plot that adapts to the dock's shape."""
-        return self.plots.histogram
-
-    @property
-    def cache(self):
-        """Derived map cache used by plane edits and marker fits."""
-        return self.residual_map.cache
 
     @property
     def displayed_map(self):
@@ -184,7 +164,7 @@ class PlaneView(QObject):
         display = self.display_values()
         self.page.window().status(f"rebuilding residual display ({display.bin_mm:g} mm, ±{display.range_mm * 1e3:.0f} µm) ...", workspace="mark")
         self.page.edits.aux(geometry).pop("uv_key", None)
-        uv = yield from self.cache.prepare(region, geometry)
+        uv = yield from self.residual_map.cache.prepare(region, geometry)
         self.show_uv_for_selection()
         if uv is None:
             self.page.window().status(str(self.page.edits.aux_peek(geometry).get("uv_none") or "no residual map"), workspace="mark")

@@ -157,7 +157,7 @@ class MarkerTools:
         self._clear_feature_candidates()
         self.page.window().status(f"detecting circular features (Φ {diam:.2f} mm) on {g['name']} ...", workspace="mark")
         if self.page.edits.aux(p).get("uv") is None:
-            uv = yield from self.face.cache.prepare(g, p)
+            uv = yield from self.face.residual_map.cache.prepare(g, p)
             if uv is None:
                 raise UserError("u–v map missing; Fit the plane again first")
         basis = dict(self.page.edits.aux(p)["uv_basis"])
@@ -366,7 +366,7 @@ class MarkerTools:
     def remove_feature_overlay(self) -> None:
         for it in self._feat_overlay_items:
             try:
-                self.face.map_plot.removeItem(it)
+                self.face.plots.map.removeItem(it)
             except Exception:
                 pass
         self._feat_overlay_items = []
@@ -375,7 +375,7 @@ class MarkerTools:
         target = self._candidates_target()
         if self._feat_review is not None:
             self._feat_review.set_current(target is not None)
-        if self.face.map_plot is None:
+        if self.face.plots.map is None:
             return
         self.remove_feature_overlay()
         if self.face.displayed_map is None:
@@ -394,12 +394,12 @@ class MarkerTools:
             # A contrasting underlay keeps the selected rim readable over the residual colours.
             outline = pg.mkPen("white", width=5) if selected else None
             curve = pg.PlotCurveItem(cu + r * np.cos(t), cv + r * np.sin(t), pen=pen, shadowPen=outline)
-            self.face.map_plot.addItem(curve)
+            self.face.plots.map.addItem(curve)
             self._feat_overlay_items.append(curve)
             if label:
                 txt = pg.TextItem(label, color=color, anchor=(0.5, 1.2))
                 txt.setPos(cu, cv + r)
-                self.face.map_plot.addItem(txt)
+                self.face.plots.map.addItem(txt)
                 self._feat_overlay_items.append(txt)
 
         for c in (g.get("fit") or {}).get("circles") or []:

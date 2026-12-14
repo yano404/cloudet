@@ -160,7 +160,7 @@ class PlaneEdits:
         )
         fitted = perf_counter()
         page.edits.aux(entry)["uv_basis"] = page.edits.aux_peek(target.geometry).get("uv_basis")
-        yield from self.face.cache.prepare(target.region, entry)
+        yield from self.face.residual_map.cache.prepare(target.region, entry)
         elapsed = perf_counter() - started
         page.feedback.log_fit_timing({
             "plane": name, "n_pts": count, "compute": detection.compute_backend,

@@ -198,7 +198,7 @@ class MarkPage(QWidget):
 
 
     def _bind_widget_input(self):
-        plot = self.face.plot_widget
+        plot = self.face.plots.widget
         bin_editor = self.face.uv_bin_mm_spin
         self._face_key_targets = (plot, plot.viewport())
         self._input_widgets = (*self._face_key_targets, bin_editor, bin_editor.lineEdit(), self.browser.tree.viewport())

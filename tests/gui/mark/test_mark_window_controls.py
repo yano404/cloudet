@@ -170,7 +170,7 @@ def test_escape_cancels_marker_fit(mark_window, qtbot):
     from PySide6.QtCore import Qt
 
     host = mark_window.mark_page
-    face = host.face.plot_widget
+    face = host.face.plots.widget
     mark_window.activateWindow()
     face.setFocus()
     qtbot.waitUntil(face.hasFocus)

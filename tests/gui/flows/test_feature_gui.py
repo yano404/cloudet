@@ -38,7 +38,7 @@ def test_accept_names_circles(make_face):
     """Accept assigns names to fitted circles."""
     trial = make_face(sticker_face())
     dialog, table = trial.detect()
-    assert table.rowCount() == 2
+    assert table.model().rowCount() == 2
     trial.accept(dialog, table, checked={0, 1})
     assert sorted(circle["name"] for circle in trial.circles) == ["S001", "S002"]
     assert all(circle["name_auto"] for circle in trial.circles)
@@ -67,7 +67,7 @@ def test_detect_skips_accepted_markers(make_face):
     dialog, table = trial.detect()
     trial.accept(dialog, table, checked={0})
     dialog, table = trial.detect()
-    assert table.rowCount() == 1
+    assert table.model().rowCount() == 1
     trial.accept(dialog, table, checked={0})
     assert trial.detect() == (None, None)
     assert "found 2 circles, all already registered" in trial.mark.window().status_message(workspace="mark")
@@ -78,7 +78,7 @@ def test_new_detection_keeps_its_review_open(make_face):
     trial = make_face(sticker_face())
     previous, _ = trial.detect()
     current, table = trial.detect()
-    assert current is not previous and table.rowCount() == 2
+    assert current is not previous and table.model().rowCount() == 2
 
 
 @pytest.mark.rendering
@@ -97,10 +97,10 @@ def test_warning_has_contrasting_rim(make_face, monkeypatch):
     monkeypatch.setattr(marker_tools, "detect_markers", warn)
     trial = make_face(sticker_face())
     _, table = trial.detect()
-    assert table.item(0, 0).checkState() == Qt.Unchecked
+    assert table.model().index(0, 0).data(Qt.CheckStateRole) == Qt.Unchecked
     table.selectRow(0)
 
-    selected, = [item for item in trial.view.map_plot.items
+    selected, = [item for item in trial.view.plots.map.items
                  if isinstance(item, PlotCurveItem) and item.opts.get("shadowPen") is not None]
     assert selected.isVisible() and selected.opts["pen"].color().name() == "#c0187a"
 
@@ -112,7 +112,7 @@ def test_diameter_edit_clears_candidates(make_face):
     review, _ = trial.detect()
 
     def candidate_labels():
-        return [item for item in trial.view.map_plot.items
+        return [item for item in trial.view.plots.map.items
                 if isinstance(item, TextItem) and item.textItem.toPlainText().startswith("#")]
 
     assert candidate_labels()

@@ -134,7 +134,7 @@ class PlaneMarkers(RecordTable):
         self.highlight.setPen(pg.mkPen("#286dcc", width=3))
         self.highlight.setZValue(20)
         self.highlight.hide()
-        self.panel.map_plot.addItem(self.highlight, ignoreBounds=True)
+        self.panel.plots.map.addItem(self.highlight, ignoreBounds=True)
 
     def sizeHint(self):  # noqa: N802 (Qt)
         return QSize(320, self.maximumHeight())
@@ -385,7 +385,7 @@ class PlaneMarkers(RecordTable):
     def choose_at(self, u, v):
         if not self.markers:
             return False
-        view = self.panel.map_plot.getViewBox()
+        view = self.panel.plots.map.getViewBox()
         padding = 4 * max(view.viewPixelSize())
         marker = min(self.markers, key=lambda m: hypot(u - m.u, v - m.v))
         if hypot(u - marker.u, v - marker.v) > marker.radius + padding:

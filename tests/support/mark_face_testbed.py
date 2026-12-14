@@ -5,7 +5,7 @@ from dataclasses import dataclass
 import numpy as np
 import pytest
 from PySide6.QtCore import QPointF, Qt
-from PySide6.QtWidgets import QDialog, QTableView, QTableWidget
+from PySide6.QtWidgets import QDialog, QTableView
 
 from cloudet.gui.window import ProjectWindow
 from cloudet.core.plyio import write_ply_xyz
@@ -63,8 +63,8 @@ def face_coordinates(face, xyz):
 
 def map_point(face, u, v):
     """Locate a face coordinate on the plot widget."""
-    plot = face.face.map_plot.getViewBox()
-    return face.face.plot_widget.mapFromScene(plot.mapViewToScene(QPointF(u, v)))
+    plot = face.face.plots.map.getViewBox()
+    return face.face.plots.widget.mapFromScene(plot.mapViewToScene(QPointF(u, v)))
 
 
 def screen_point(face, xyz):
@@ -77,7 +77,7 @@ def select_region(qtbot, face, center, half_width=13.0):
     u, v = face_coordinates(face, center)
     start = map_point(face, u - half_width, v - half_width)
     end = map_point(face, u + half_width, v + half_width)
-    viewport = face.face.plot_widget.viewport()
+    viewport = face.face.plots.widget.viewport()
     assert viewport.rect().contains(start) and viewport.rect().contains(end)
     drag(viewport, start, end, Qt.ControlModifier)
     wait_for_result(qtbot, face.face.fit_region_btn.isEnabled)
@@ -177,14 +177,16 @@ class FaceTrial:
         self.ready()
         for dialog in self.mark.findChildren(QDialog):
             if dialog.isVisible() and dialog.windowTitle() == "Circular feature candidates":
-                return dialog, dialog.findChild(QTableWidget)
+                return dialog, dialog.findChild(QTableView)
         return None, None
 
     def accept(self, dialog, table, checked=None):
         """Apply the reviewed candidate selection and wait for the fit."""
         if checked is not None:
-            for row in range(table.rowCount()):
-                table.item(row, 0).setCheckState(Qt.Checked if row in checked else Qt.Unchecked)
+            model = table.model()
+            for row in range(model.rowCount()):
+                state = Qt.Checked if row in checked else Qt.Unchecked
+                assert model.setData(model.index(row, 0), state, Qt.CheckStateRole)
         button(dialog, "Accept checked").click()
         self.ready()
 

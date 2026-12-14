@@ -267,7 +267,7 @@ class PlaneActions:
             cloud, region, ransac_backend=detection.ransac_backend, compute_backend=compute,
         )
         fitted = time.perf_counter()
-        yield from self.page.face.cache.prepare(plane, fit["plane"])
+        yield from self.page.face.residual_map.cache.prepare(plane, fit["plane"])
         with model.transaction():
             model.update_plane(region.id, fit=fit)
             if region.id == self.page.edits.active_plane_id:

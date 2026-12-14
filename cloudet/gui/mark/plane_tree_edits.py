@@ -70,7 +70,7 @@ class PlaneTreeEdits:
             merge, cloud, detection, settings.features, settings.markers.rim_max_move_mm,
             saved_observations=() if saved is None else saved,
         )
-        yield from page.face.cache.prepare(result.plane.to_dict(), result.plane.fit["plane"])
+        yield from page.face.residual_map.cache.prepare(result.plane.to_dict(), result.plane.fit["plane"])
         with model.transaction():
             model.replace_planes(ids, (result.plane,))
             model.select(region.id)

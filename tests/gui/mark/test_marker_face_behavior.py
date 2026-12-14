@@ -118,7 +118,7 @@ def test_escape_cancels_armed_fit(face):
     control = face.face.uv_fit_circle_btn
     control.click()
     assert control.isChecked()
-    viewport = face.face.plot_widget.viewport()
+    viewport = face.face.plots.widget.viewport()
     QTest.keyClick(viewport, Qt.Key_Escape)
     assert not control.isChecked()
     QTest.mouseClick(viewport, Qt.LeftButton, pos=screen_point(face, STICKERS[0]))
@@ -132,7 +132,7 @@ def test_fit_uses_clicked_location(qtbot, face):
     """
     center = STICKERS[0]
     face.face.uv_fit_circle_btn.click()
-    QTest.mouseClick(face.face.plot_widget.viewport(), Qt.LeftButton, pos=screen_point(face, center))
+    QTest.mouseClick(face.face.plots.widget.viewport(), Qt.LeftButton, pos=screen_point(face, center))
     wait_for_result(qtbot, lambda: bool(marker_circles(face)))
     circle, = marker_circles(face)
     np.testing.assert_allclose(circle["center"][:2], center[:2], atol=0.3)
