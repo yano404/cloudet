@@ -9,7 +9,7 @@ import numpy as np
 
 from cloudet.data.face_decisions import FaceApproval, FaceDecisions, FaceExclusion
 from cloudet.data.files import capture_reads, project_writer
-from cloudet.data.object_faces import Face, Source
+from cloudet.data.object_faces import Face
 from cloudet.data.object_face_records import source_to_record
 from cloudet.data.object_storage import ANY_OBJECTS_VERSION, load_objects, save_objects
 from cloudet.measure.face_inputs import measured_faces, owned_faces

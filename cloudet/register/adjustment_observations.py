@@ -76,7 +76,6 @@ from cloudet.register.observation_linearization import (
     group_test,
     marker_class_key,
     prediction_test,
-    quick_tests,
 )
 from cloudet.register.photogrammetry_model import (
     PhotogrammetryObservations,

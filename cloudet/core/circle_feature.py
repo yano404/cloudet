@@ -34,9 +34,6 @@ __all__ = [
 ]
 
 
-#: Finest centre lattice step; ``center_sigma_mm`` below it is not resolved.
-
-
 from cloudet.core.circle_detection import detect_circle_features
 from cloudet.core.circle_fitting import (
     CircleFeatureFit,
@@ -45,5 +42,4 @@ from cloudet.core.circle_fitting import (
     FeatureFrame,
     SIGMA_FLOOR_MM,
     fit_circle_feature,
-    fit_ring_plane,
 )

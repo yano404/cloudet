@@ -5,7 +5,8 @@ from dataclasses import dataclass
 import numpy as np
 
 from cloudet.core.calculation_errors import CalculationRefused
-from cloudet.core.circle import rim_fit_finish, rim_fit_from_seed, robust_fit_circle
+from cloudet.core.circle_features import rim_fit_finish, rim_fit_from_seed
+from cloudet.core.circle_refinement import robust_fit_circle
 from cloudet.core.constants import FIT_MAX_THRESHOLD_MM
 from cloudet.core.mainplane import MainPlaneParams, extract_main_plane
 from cloudet.core.multiplane import bimodality_flag

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from importlib import import_module
+
 import numpy as np
 from cloudet.core.array_backend import cupy_available, get_context
 
@@ -97,7 +99,7 @@ def resolve_display_backend(backend: str = "auto") -> str:
         return "cupy"
     if backend == "open3d":
         try:
-            import open3d  # noqa: F401
+            import_module("open3d")
         except ImportError as e:
             raise ImportError(
                 "display downsample backend 'open3d' requested but open3d "

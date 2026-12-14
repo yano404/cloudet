@@ -14,7 +14,6 @@ from pathlib import Path
 import numpy as np
 
 from cloudet.data.cloud_identity import cloud_identity
-from cloudet.data.files import read_json
 from cloudet.data.scans import resolve_cloud_path
 from cloudet.data.cache_paths import registration_points_paths
 from cloudet.register.constants import (

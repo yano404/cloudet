@@ -5,7 +5,6 @@ from __future__ import annotations
 from PySide6.QtCore import QItemSelectionModel, QModelIndex, Qt
 from PySide6.QtGui import QBrush, QColor, QFont
 
-from cloudet.data.marker_types import circle_key
 from cloudet.gui.common.item_selection import select_rows
 from cloudet.gui.common.record_items import RecordCell, RecordTreeModel, TreeRecord
 from cloudet.gui.common.scan_row import scan_dot

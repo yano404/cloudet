@@ -7,16 +7,11 @@ from dataclasses import dataclass
 from functools import partial
 from typing import Mapping
 import numpy as np
-from cloudet.core.circle_features import MarkerDotOptions
+from cloudet.core.circle_features import MarkerDotOptions, marker_dot, rim_fit_finish, scan_line_coverage
+from cloudet.core.circle_refinement import marker_circle_stats
 from cloudet.data.marker_types import marker_point
 from cloudet.mark.constants import FEW_DOT_POINTS, RIM_MAX_MOVE_MM, SPARSE_LINES_MM
 from cloudet.data.constants import STICKER_CENTRE_WARNING_MM as DETECT_DISAGREE_MM
-from cloudet.core.circle import (
-    marker_circle_stats,
-    marker_dot,
-    rim_fit_finish,
-    scan_line_coverage,
-)
 from cloudet.core.circle_feature import CircleFeatureParams, FeatureFrame, fit_circle_feature
 from cloudet.core.constants import FIT_MAX_THRESHOLD_MM as RIM_THRESHOLD_MM
 from cloudet.core.plane_geometry import plane_uv_basis
@@ -217,7 +212,7 @@ def rim_fit_from_detect(plane_points: np.ndarray, plane, center, diameter_mm: fl
                         plane_indices, features=None, max_move_mm: float = RIM_MAX_MOVE_MM,
                         threshold: float = RIM_THRESHOLD_MM, up_normal=None) -> RimRefit:
     """The rim fit of a sticker Detect found: the finish every rim fit ends
-    with (:func:`cloudet.core.circle.rim_fit_finish`, a narrow band about the
+    with (:func:`cloudet.core.circle_features.rim_fit_finish`, a narrow band about the
     radius) started at Detect's centre, which is within ~0.3 mm (no wide
     bands: on a dense flat face they let the circle slide). One that still
     moves more than ``max_move_mm`` in the face has not held to this

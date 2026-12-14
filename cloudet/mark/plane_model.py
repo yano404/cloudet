@@ -57,7 +57,6 @@ from cloudet.mark.plane_state import (
     entity_list,
     fingerprint,
     freeze,
-    log,
     thaw,
 )
 

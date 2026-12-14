@@ -69,9 +69,9 @@ class ProjectWorkspaces:
     def enable_file_commands(self, workspace, *, editable):
         """Enable editing only in the active workspace of a writable project."""
         for owner, commands in self.file_actions.items():
-            for command in commands:
-                command.setEnabled(owner == workspace and editable)
-                command.setToolTip("" if owner == workspace else f"Available in the {owner.title()} workspace.")
+            for action in commands:
+                action.setEnabled(owner == workspace and editable)
+                action.setToolTip("" if owner == workspace else f"Available in the {owner.title()} workspace.")
 
     def _bind_placed(self, workspace, *, cache=True):
         return self.window.view_sessions.bind_placed(

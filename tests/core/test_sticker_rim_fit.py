@@ -3,6 +3,7 @@ from __future__ import annotations
 import numpy as np
 import pytest
 from cloudet.core.circle import Circle, marker_circle_stats
+from cloudet.core.circle_features import rim_fit_finish, rim_fit_from_seed, scan_line_coverage
 from tests.support.sticker_testbed import STICKER_RADIUS_MM, sticker_circle, _lined_sticker
 
 
@@ -68,7 +69,6 @@ def test_missing_ring_points_omit_offset():
 
 def test_off_centre_seed_can_find_rim():
     """Rim fit from seed finds the rim from off centre seeds."""
-    from cloudet.core.circle import rim_fit_from_seed
     from cloudet.core.plane import Plane
 
     pts = sticker_cloud(np.random.default_rng(0))
@@ -83,8 +83,6 @@ def test_off_centre_seed_can_find_rim():
 
 def test_coverage_measures_scan_line_spacing():
     """Scan line coverage measures the line spacing."""
-    from cloudet.core.circle import scan_line_coverage
-
     c = Circle(np.zeros(3), np.array([0.0, 0.0, 1.0]), 2 * STICKER_RADIUS_MM, True)
     for spacing in (0.3, 1.5):
         pts, order = _lined_sticker(spacing=spacing)
@@ -189,7 +187,6 @@ def _rim_scene(rng, decoy=None):
 
 def test_nearby_starts_find_same_centre():
     """The rim fit finish converges to one centre from any nearby start."""
-    from cloudet.core.circle import rim_fit_finish
     from cloudet.core.plane import Plane
 
     rng = np.random.default_rng(4)
@@ -234,8 +231,6 @@ def rim_with_nearby_decoy():
 
 def test_wider_band_can_fit_nearby_edge(rim_with_nearby_decoy):
     """Wide band can fit denser nearby edge."""
-    from cloudet.core.circle import rim_fit_from_seed
-
     points, plane, seed = rim_with_nearby_decoy
     wide, _ = rim_fit_from_seed(points, plane, 2 * STICKER_RADIUS_MM, seed, threshold=0.5)
     assert np.linalg.norm(np.asarray(wide.circle.center)[:2] - [5.0, 0.0]) < 0.5

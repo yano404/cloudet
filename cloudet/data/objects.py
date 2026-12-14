@@ -13,7 +13,7 @@ from cloudet.data.constants import MAX_ASSUMED_FACE_ERROR_MM
 from cloudet.data.face_decisions import FaceDecisions
 from cloudet.data.files import FileVersion
 from cloudet.data.object_face_records import face_from_record, face_to_record, source_to_record
-from cloudet.data.object_faces import Face, Obj, Source, unique_photo_names
+from cloudet.data.object_faces import Face, Obj, unique_photo_names
 from cloudet.data.records import edit_timestamp
 
 

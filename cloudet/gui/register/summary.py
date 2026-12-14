@@ -14,7 +14,6 @@ from PySide6.QtWidgets import (
     QComboBox,
     QGridLayout,
     QHeaderView,
-    QHBoxLayout,
     QLabel,
     QScrollArea,
     QSizePolicy,

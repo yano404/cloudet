@@ -6,9 +6,10 @@ import numpy as np
 
 from cloudet.core.pose_uncertainty import largest_point_sigma
 from cloudet.core.se3 import inverse_transform, pose_from_shifted_frames, so3_log, transform_point
-from cloudet.register import adjustment_observations as obs_mod
 from cloudet.register.adjustment_diagnostics import Adjustment, ScanDiagnostics
 from cloudet.register.adjustment_problem import AdjustmentProblem
+from cloudet.register.observation_linearization import PHOTO, quick_tests
+from cloudet.register.photogrammetry_model import PhotogrammetryObservations
 
 
 def report_adjustment(problem: AdjustmentProblem, scans, fit) -> Adjustment:
@@ -103,7 +104,7 @@ def _observation_reports(observations, solution, covariance, rotation):
     }
     for observation in observations:
         linearization = observation.linearize(solution) if observation.classes() else None
-        tests = obs_mod.quick_tests(linearization, covariance) if linearization is not None else []
+        tests = quick_tests(linearization, covariance) if linearization is not None else []
         observation.report(solution, tests, rotation, reports)
     return reports
 
@@ -131,13 +132,13 @@ def _photo_cross(observations, sol, Ninv):
     dx/dy = −N⁻¹ Jᵀ W ∂r/∂y, ∂r/∂y = s R per point; with W = scale (s² R C Rᵀ)⁻¹ and the points'
     covariance C / scale (as weighted), dx/dy · C/scale = −N⁻¹ Jᵀ blockdiag(R / s). Returns (n × 3k, the
     points' names, their covariance as weighted)."""
-    ob = next((o for o in observations if isinstance(o, obs_mod.PhotogrammetryObservations) and o.k), None)
+    ob = next((o for o in observations if isinstance(o, PhotogrammetryObservations) and o.k), None)
     if ob is None or not Ninv.size:
         return np.zeros((0, 0)), (), np.zeros((0, 0))
     lin = ob.linearize(sol)
     M = np.kron(np.eye(ob.k), ob.R / ob.s)
     cross = -Ninv[:, lin.cols] @ lin.J.T @ M
-    return cross, tuple(ob.names), ob.C / sol.scale[obs_mod.PHOTO]
+    return cross, tuple(ob.names), ob.C / sol.scale[PHOTO]
 
 
 def _turned_rows(X, Rg, scan_col, marker_col):
