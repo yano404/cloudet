@@ -13,8 +13,11 @@ from cloudet.data.objects import Objects
 from cloudet.data.object_storage import ANY_OBJECTS_VERSION, load_objects, require_saved_object_version, save_objects
 from cloudet.data.operations.catalogue_operations import CatalogueAction, has_catalogue_command, record_catalogue_command
 from cloudet.data.operations.catalogue_photos import FACE_FROM_PHOTO, apply_photo_move, previous_photo_faces, record_photo_move
+from cloudet.data.operations.catalogue_splits import record_split_rejection, replace_split_proposal
 from cloudet.data.photogrammetry import load_photogrammetry
+from cloudet.data.settings import load_settings
 from cloudet.surfaces.face_links import FaceLinks
+from cloudet.surfaces.level_proposals import level_proposals
 
 
 def edit_objects(root: str | Path, op: str, target: str, value=None, *, at: str | None = None,
@@ -29,7 +32,10 @@ def edit_objects(root: str | Path, op: str, target: str, value=None, *, at: str 
             require_saved_object_version(root, snapshot.saved_version)
             objects = deepcopy(snapshot)
         workspace = authored if isinstance(authored, str) else None
-        if authored and op == "move photo":
+        if op == "reject split":
+            proposal = _current_split_proposal(root, objects, target, value)
+            action = record_split_rejection(objects, target, proposal, workspace=workspace)
+        elif authored and op == "move photo":
             names = (target,) if isinstance(target, str) else tuple(target)
             require_current_photo_points(root, objects, names, from_face)
             action = record_photo_move(objects, names, value, workspace=workspace)
@@ -64,6 +70,18 @@ def _add_selected_photo_links(root, objects, names, created, notices):
                    values={**created.values, "previous_faces": previous, "mark_links": values})
 
 
+def _current_split_proposal(root, objects, identity, expected):
+    points = load_photogrammetry(root)
+    photo = {point.name: point.xyz for point in points.points} if points is not None else {}
+    settings = load_settings(root)
+    proposal = level_proposals(objects, photo, settings.rules, only=identity, name_rules=settings.name_rules).get(identity)
+    if proposal is None:
+        raise ValueError(f"{identity}: no split is proposed")
+    if expected is not None and proposal != expected:
+        raise ValueError(f"{identity}: split proposal changed. Select the face again.")
+    return proposal
+
+
 def _edit_objects(root, objs, op, target, value, at, *, from_face, notices):
     if op == "rename object":
         objs.rename_object(target, value)
@@ -81,27 +99,10 @@ def _edit_objects(root, objs, op, target, value, at, *, from_face, notices):
     elif op == "use photo point in face":
         name, use = value
         objs.set_face_photo_use(target, name, use)
-    elif op in ("apply split", "reject split"):
-        from cloudet.surfaces.level_proposals import level_proposals
-        from cloudet.data.settings import load_settings
-        points = load_photogrammetry(root)
-        photo = {p.name: p.xyz for p in points.points} if points is not None else {}
-        settings = load_settings(root)
-        proposal = level_proposals(objs, photo, settings.rules, only=target, name_rules=settings.name_rules).get(target)
-        if proposal is None:
-            raise ValueError(f"{target}: no split is proposed")
-        if value is not None and proposal != value:
-            raise ValueError(f"{target}: split proposal changed. Select the face again.")
-        recorded = objs.proposal(target)
-        if recorded is None:
-            objs.proposals.append(proposal)
-        elif recorded is not proposal:
-            recorded.clear()
-            recorded.update(proposal)
-        if op == "apply split":
-            objs.apply_proposal(target, at=at)
-        else:
-            objs.reject_proposal(target, at=at)
+    elif op == "apply split":
+        proposal = _current_split_proposal(root, objs, target, value)
+        replace_split_proposal(objs, target, proposal)
+        objs.apply_proposal(target, at=at)
     elif op == "undo split":
         objs.undo_split(target, at=at)
     elif op == "new object":

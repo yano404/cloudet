@@ -334,15 +334,6 @@ class Objects:
             raise ValueError(f"{fid}: no split is proposed")
         return self.split_face(fid, pr["parts"], names=names, at=at)
 
-    def reject_proposal(self, fid: str, *, at: str | None = None) -> None:
-        """The person turns down the split proposed for face ``fid`` (it stays one face; the proposal is kept,
-        marked rejected)."""
-        pr = self.proposal(fid)
-        if pr is None:
-            raise ValueError(f"{fid}: no split is proposed")
-        pr["status"] = "rejected"
-        self.edits.append(edit_entry("reject split", fid, "proposed", "rejected", at))
-
     def undo_split(self, fid: str, *, expected_part=None, at: str | None = None) -> Face:
         """The split of face ``fid`` taken back: its parts (still holding exactly the split's points, in one object)
         are one face again with the id and name it had; a proposal it applied is proposed again."""

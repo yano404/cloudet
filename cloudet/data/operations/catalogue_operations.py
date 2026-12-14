@@ -14,6 +14,7 @@ from cloudet.data.operations.catalogue_rule_assignments import apply_rule_assign
 from cloudet.data.operations.catalogue_scan_moves import (
     MOVE_MEASURED_POINTS, SCAN_MOVE_COMMANDS, apply_measured_point_move, apply_scan_source_move,
 )
+from cloudet.data.operations.catalogue_splits import REJECT_SPLIT, replace_split_proposal
 from cloudet.data.operations.inspection_evidence import inspection_replay_evidence, verify_inspection_vertices
 from cloudet.data.operations.operation_controls import EDIT_OPERATION
 from cloudet.data.files import json_digest
@@ -76,7 +77,7 @@ def is_catalogue_command(operation):
     kind = operation.kind
     return "faces" not in operation.values and (kind in _COMMANDS or kind in _CREATIONS or kind in INSPECTION_COMMANDS
                                                 or kind in (*MARK_COMMANDS, *PICK_COMMANDS, *SCAN_MOVE_COMMANDS,
-                                                            MOVE_PHOTO, APPLY_NAME_RULES))
+                                                            MOVE_PHOTO, APPLY_NAME_RULES, REJECT_SPLIT))
 
 
 def record_catalogue_command(objects, name, identity, value, *, workspace=None, at=None):
@@ -150,6 +151,11 @@ def _apply_catalogue_command(objects, operation, *, base=None, regions=None):
         _create_catalogue_entity(objects, operation)
         return
     entity, _, identity = next(iter(operation.targets), "").partition(":")
+    if operation.kind == REJECT_SPLIT:
+        if entity != "face" or not identity:
+            raise ValueError("The split decision needs its original face.")
+        replace_split_proposal(objects, identity, operation.values["proposal"], status="rejected")
+        return
     if operation.kind in PICK_COMMANDS:
         if entity != "face" or not identity:
             raise ValueError("The Pick needs its destination face.")

@@ -105,12 +105,14 @@ def test_reload_keeps_level_history(tmp_path, rejected_split):
     """Reloading keeps the history of level edits."""
     from cloudet.surfaces.catalogue_edits import edit_objects
 
-    edit_objects(tmp_path, "new object", "chamber", "Chamber", at="t5")
-    edit_objects(tmp_path, "rename face", "BOX_U", "BOX upstream", at="t6")
-    loaded = load_objects(tmp_path)
-    assert [edit["op"] for edit in loaded.edits] == [
-        "split face", "undo split", "reject split",
-    ]
+    project = tmp_path
+    edit_objects(project, "new object", "chamber", "Chamber", at="t5", authored=True)
+    edit_objects(project, "rename face", "BOX_U", "BOX upstream", at="t6", authored=True)
+    loaded = load_objects(project)
+    assert [edit["op"] for edit in loaded.edits] == ["split face", "undo split"]
+    rejection = next(operation for operation in read_operation_history(project).operations
+                     if operation.kind == "catalogue.reject_split")
+    assert rejection.values["proposal"]["face"] == "BL1_D"
     assert loaded.face("BOX_U").name == "BOX upstream" and loaded.object("chamber").name == "Chamber"
 
 
