@@ -4,18 +4,17 @@ from collections import Counter
 from dataclasses import dataclass, field, replace
 from enum import Enum, auto
 
-from PySide6.QtCore import QAbstractItemModel, QModelIndex, QSortFilterProxyModel, Qt, Signal
+from PySide6.QtCore import QAbstractItemModel, QModelIndex, Qt, Signal
 from PySide6.QtGui import QBrush
 
 from cloudet.data.object_faces import SourceIdentity
 from cloudet.data.objects import Objects
 from cloudet.data.scan_colours import object_colour
+from cloudet.gui.common.record_table import KEY_ROLE, SORT_ROLE, RowFilter
 from cloudet.gui.common.scan_row import scan_dot
 from cloudet.gui.project_selection import FaceInputKey, FaceKey, ObjectKey
 
 
-KEY_ROLE = Qt.UserRole
-SORT_ROLE = Qt.UserRole + 1
 REGISTER_ROW_ROLE = Qt.UserRole + 2
 _REGISTER_PRESENTATION = Qt.UserRole + 3
 _MEASURE_ROW = Qt.UserRole + 4
@@ -411,20 +410,15 @@ class ObjectsModel(QAbstractItemModel):
         return rule is not None and self._edit_rule(rule.key, index.column(), value)
 
 
-class ObjectsProxy(QSortFilterProxyModel):
+class ObjectsProxy(RowFilter):
     """Show the evidence appropriate to one view of the same object catalogue."""
 
     def __init__(self, objects, parent, *, view=CatalogueView.MEASURE):
-        super().__init__(parent)
         self._view = view
-        self._row_role, sort_role = _VIEW_ROLES[view]
+        row_role, sort_role = _VIEW_ROLES[view]
+        super().__init__(lambda index: bool(index.data(row_role)), parent)
         self.setSourceModel(objects)
         self.setSortRole(sort_role)
-
-    def filterAcceptsRow(self, row, parent):
-        """Show only rows with evidence available in the selected view."""
-        source = self.sourceModel().index(row, 0, parent)
-        return bool(source.data(self._row_role))
 
     def filterAcceptsColumn(self, column, _parent):
         """Show the columns belonging to this catalogue view."""

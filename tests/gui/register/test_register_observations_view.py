@@ -5,6 +5,7 @@ import pytest
 pytest.importorskip("PySide6")
 
 from tests.support.photo_testbed import qapp, sample_edges
+from tests.support.window_actions import table_rows
 from tests.support.photo_testbed import make_photo_window
 from tests.support.register_view_testbed import window
 
@@ -79,7 +80,7 @@ def test_fit_card_help_lists_weights(window):
 def test_unfiltered_table_shows_all_types(window):
     """Unfiltered table shows each observation type."""
     table = window.register_panes.table.table
-    kinds = [table.item(row, 1).text() for row in range(table.rowCount())]
+    kinds = [row[1] for row in table_rows(table)]
     assert kinds.count("cone") == 2 and kinds.count("ICP overlap") == 1 and kinds.count("photogrammetry") > 10
 
 
@@ -89,15 +90,16 @@ def test_overlap_pair_has_no_point_sigma(window):
     observations = window.register_panes.table
     observations.set_kind("ICP overlap")
     table = observations.table
-    assert table.rowCount() == 1 and table.item(0, 2).text() == "1 ↔ 2"
-    assert table.item(0, 5).text() == "—"
+    rows = table_rows(table)
+    assert len(rows) == 1 and rows[0][2] == "1 ↔ 2"
+    assert rows[0][5] == "—"
 
 
 @pytest.mark.rendering
 def test_cone_filter_shows_the_default_sigma(window):
     observations = window.register_panes.table
     observations.set_kind("cone")
-    assert observations.table.item(0, 5).text() == "0.03 (file default)"
+    assert table_rows(observations.table)[0][5] == "0.03 (file default)"
 
 
 @pytest.mark.rendering
@@ -105,7 +107,7 @@ def test_cleared_rows_stay_clear(window):
     """Explicitly deselected observations do not come back on refresh."""
     observations = window.register_panes.table
     observations.set_kind("cone")
-    records = [row.key for row in observations.rows]
+    records = [row.key for row in observations.visible_observations]
     assert observations.select_keys(records) == 2
 
     observations.table.selectionModel().clearSelection()
@@ -115,13 +117,17 @@ def test_cleared_rows_stay_clear(window):
 
 
 @pytest.mark.rendering
-def test_filter_retains_hidden_rows(window):
+def test_filter_retains_hidden_rows(window, monkeypatch):
     """A filter hides the selected rows until they are visible again."""
     observations = window.register_panes.table
     observations.set_kind("cone")
-    records = [row.key for row in observations.rows]
+    records = [row.key for row in observations.visible_observations]
     assert observations.select_keys(records) == 2
 
+    def unexpected_read(*args, **kwargs):
+        pytest.fail("Changing the filter should not reload observations")
+
+    monkeypatch.setattr("cloudet.gui.register.observations.load_observation_rows", unexpected_read)
     observations.set_kind("photogrammetry")
     observations.set_kind(None)
 

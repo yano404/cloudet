@@ -61,9 +61,9 @@ def test_observation_selects_overlap(qtbot, network):
     panes.table.set_kind("ICP overlap")
     window.dockset.raise_("observations")
     table = panes.table.table
-    item = table.item(0, 1)
+    index = table.model().index(0, 1)
 
-    QTest.mouseClick(table.viewport(), Qt.LeftButton, pos=table.visualItemRect(item).center())
+    QTest.mouseClick(table.viewport(), Qt.LeftButton, pos=table.visualRect(index).center())
     wait_for_result(qtbot, lambda: panes.scans_tab.look_result is not None)
 
     assert panes.scans_tab.current_pair() == pair
@@ -79,11 +79,11 @@ def test_cone_selection_replaces_overlap(qtbot, network, device):
     panes.table.set_kind("cone")
     window.dockset.raise_("observations")
     table = panes.table.table
-    item = table.item(0, 1)
-    table.scrollToItem(item)
+    index = table.model().index(0, 1)
+    table.scrollTo(index)
 
     if device == "mouse":
-        QTest.mouseClick(table.viewport(), Qt.LeftButton, pos=table.visualItemRect(item).center())
+        QTest.mouseClick(table.viewport(), Qt.LeftButton, pos=table.visualRect(index).center())
     else:
         table.setFocus()
         table.selectionModel().setCurrentIndex(table.model().index(0, 1), QItemSelectionModel.NoUpdate)

@@ -126,11 +126,12 @@ def test_vendor_import_matches_cli(window, tmp_path_factory):
     assert doc["points"][0]["covariance_mm2"][0][0] == pytest.approx(0.222 ** 2)  # σ per axis kept
     # the table shows one row a point, those tied to no sticker too
     w.register_panes.table.set_kind("photogrammetry")
-    status = {w.register_panes.table.table.item(i, 3).text().split(" ")[0]: w.register_panes.table.table.item(i, w.register_panes.table.STATUS).text()
-              for i in range(w.register_panes.table.table.rowCount())}
+    model = w.register_panes.table.table.model()
+    rows = [(model.index(row, 3).data().split()[0], model.index(row, 5).data(),
+             model.index(row, w.register_panes.table.STATUS).data()) for row in range(model.rowCount())]
+    status = {name: status for name, _, status in rows}
     assert set(status) == {"ZBL1D11", "ZBL1D12", "ZBL1D13", "ZBOXL11", "XYZ9"} and status["XYZ9"] == "no sticker"
-    sig = {w.register_panes.table.table.item(i, 3).text().split(" ")[0]: w.register_panes.table.table.item(i, 5).text()
-           for i in range(w.register_panes.table.table.rowCount())}
+    sig = {name: sigma for name, sigma, _ in rows}
     assert sig["ZBL1D11"] == "0.22/0.10/0.16 (file)" and sig["XYZ9"] == "0.2 (setting)"
 
 

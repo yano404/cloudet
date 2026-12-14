@@ -190,7 +190,7 @@ def test_filter_keeps_cone_sorting(register):
     table = register.register_panes.table
     table.filter_buttons["cone"].click()
     target = headers(table.table).index("target · component")
-    table.table.sortItems(target, Qt.DescendingOrder)
+    table.table.sortByColumn(target, Qt.DescendingOrder)
     rows = table_rows(table.table)
     assert rows
     assert {row[1] for row in rows} == {"cone"}

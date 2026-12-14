@@ -100,15 +100,15 @@ class RegisterPanes:
         self.window.project_state.subscribe(self._project_changed)
 
     def _project_changed(self, fields):
+        if fields & {"registration", "solution", "pending", "input_revision", "catalogue_objects",
+                     "catalogue_photo", "catalogue_markers", "catalogue_matches"}:
+            self.table.records_changed()
         if self.window.workspace != "register":
             return
         if "overlap" in fields:
             self._reflect_overlap()
         if fields & {"registration", "solution", "pending"}:
             self.summary.fill()
-        if fields & {"registration", "solution", "pending", "input_revision", "catalogue_objects",
-                     "catalogue_photo", "catalogue_markers", "catalogue_matches"}:
-            self.table.fill()
         page = self.tabs.currentWidget()
         if page is self.objects_tab.page and fields & {
                 "catalogue_objects", "catalogue_photo", "catalogue_markers", "catalogue_matches",
@@ -148,6 +148,8 @@ class RegisterPanes:
 
     def enter(self) -> None:
         """Refresh the active tab before showing results received while away."""
+        if self.table.show_pending_rows():
+            self.summary.fill()
         self.on_tab()
         if self.precheck.result is None:
             self.precheck.after_reload()

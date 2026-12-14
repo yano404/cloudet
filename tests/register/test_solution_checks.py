@@ -5,6 +5,8 @@ import pytest
 
 pytest.importorskip("open3d")
 
+from PySide6.QtCore import Qt
+
 from tests.support.project_records import read_project_json
 from tests.support.window_actions import wait_for_result
 from tests.support.adjustment_window_testbed import adjust_and_save, adjusted, project, qapp, walls
@@ -48,13 +50,18 @@ def test_check_keeps_saved_transforms(checked_saved_run):
     assert transforms_path(root, run).read_bytes() == kept
 
 
+def _observation_tooltips(table, column):
+    model = table.model()
+    return [model.index(row, column).data(Qt.ToolTipRole) for row in range(model.rowCount())]
+
+
 @pytest.mark.rendering
 def test_check_discloses_approximation(checked_saved_run):
     """Check discloses approximate probabilities."""
     window, *_ = checked_saved_run
     observations = window.register_panes.table
     table = observations.table
-    tooltips = [table.item(row, observations.P).toolTip() for row in range(table.rowCount())]
+    tooltips = _observation_tooltips(table, observations.P)
     assert any("Approximate Check" in tip for tip in tooltips)
 
 
@@ -96,9 +103,7 @@ def test_check_follows_its_solution(qtbot, adjusted, project):
         observations = window.register_panes.table
 
         def exact_tooltips():
-            table = observations.table
-            return {table.item(row, observations.P).toolTip() for row in range(table.rowCount())
-                    if "recalculated" in table.item(row, observations.P).toolTip()}
+            return {tip for tip in _observation_tooltips(observations.table, observations.P) if "recalculated" in tip}
 
         assert exact_tooltips()
         solutions = window.register_panes.solutions_tab

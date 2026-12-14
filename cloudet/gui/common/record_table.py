@@ -6,7 +6,29 @@ from PySide6.QtCore import QAbstractTableModel, QModelIndex, QSortFilterProxyMod
 from PySide6.QtGui import QBrush
 from PySide6.QtWidgets import QTableView
 
-from cloudet.gui.common.objects_model import KEY_ROLE, SORT_ROLE
+KEY_ROLE = Qt.UserRole
+SORT_ROLE = Qt.UserRole + 1
+
+
+class RowFilter(QSortFilterProxyModel):
+    """Apply a predicate to source indices without replacing the records."""
+
+    def __init__(self, includes, parent=None):
+        super().__init__(parent)
+        self.includes = includes
+        self.updating = False
+
+    def refresh_filter(self):
+        """Reevaluate the current predicate without writing back view selections."""
+        self.updating = True
+        try:
+            self.invalidateFilter()
+        finally:
+            self.updating = False
+
+    def filterAcceptsRow(self, row, parent):
+        """Test the source row at its first column."""
+        return self.includes(self.sourceModel().index(row, 0, parent))
 
 
 @dataclass(frozen=True)
@@ -22,6 +44,7 @@ class RecordCell:
     editable: bool = False
     alignment: Qt.AlignmentFlag | None = None
     enabled: bool = True
+    checkable: bool = True
 
     def table_value(self, role):
         """Return the value for a standard role or the shared sort role."""
@@ -53,9 +76,10 @@ class RecordTableModel(QAbstractTableModel):
     edited = Signal(object, int, object, object)
     rows_presented = Signal()
 
-    def __init__(self, headers, parent=None):
+    def __init__(self, headers, parent=None, *, header_help=None):
         super().__init__(parent)
         self._headers = tuple(headers)
+        self._header_help = dict(header_help or {})
         self._rows = []
         self._positions = {}
         self._presenting = False
@@ -120,9 +144,14 @@ class RecordTableModel(QAbstractTableModel):
                 self._rows.insert(index, self._rows.pop(previous))
                 self._reindex_records(index, previous + 1)
                 self.endMoveRows()
-            if row != self._rows[index]:
-                self._rows[index] = row
-                self.dataChanged.emit(self.index(index, 0), self.index(index, len(self._headers) - 1))
+            self.update_record(row)
+
+    def update_record(self, row):
+        """Publish the changed cells of an existing record."""
+        position = self._positions[row.key]
+        if row != self._rows[position]:
+            self._rows[position] = row
+            self.dataChanged.emit(self.index(position, 0), self.index(position, len(self._headers) - 1))
 
     def _reindex_records(self, first, stop=None):
         for index in range(first, len(self._rows) if stop is None else stop):
@@ -138,8 +167,11 @@ class RecordTableModel(QAbstractTableModel):
 
     def headerData(self, section, orientation, role=Qt.DisplayRole):
         """Show the column labels supplied by the presentation."""
-        if orientation == Qt.Horizontal and role == Qt.DisplayRole and 0 <= section < len(self._headers):
-            return self._headers[section]
+        if orientation == Qt.Horizontal and 0 <= section < len(self._headers):
+            if role == Qt.DisplayRole:
+                return self._headers[section]
+            if role == Qt.ToolTipRole:
+                return self._header_help.get(section)
         return super().headerData(section, orientation, role)
 
     def data(self, index, role=Qt.DisplayRole):
@@ -155,7 +187,7 @@ class RecordTableModel(QAbstractTableModel):
         if not index.isValid():
             return items
         cell = self._rows[index.row()].cells[index.column()]
-        if cell.checked is not None:
+        if cell.checked is not None and cell.checkable:
             items |= Qt.ItemIsUserCheckable
         if cell.editable:
             items |= Qt.ItemIsEditable
@@ -169,7 +201,7 @@ class RecordTableModel(QAbstractTableModel):
             return False
         row = self._rows[index.row()]
         cell = row.cells[index.column()]
-        if not cell.enabled or (role == Qt.CheckStateRole and cell.checked is None) or (role == Qt.EditRole and not cell.editable):
+        if not cell.enabled or (role == Qt.CheckStateRole and (cell.checked is None or not cell.checkable)) or (role == Qt.EditRole and not cell.editable):
             return False
         self.edited.emit(row.key, index.column(), value, role)
         return True
@@ -193,6 +225,10 @@ class RecordTable(QTableView):
         if sortable:
             self.setSortingEnabled(True)
             self.sortByColumn(-1, Qt.AscendingOrder)
+
+    def record_at(self, index):
+        """Read the record at an index in the active view."""
+        return self.records.payload_for_record(index.data(KEY_ROLE)) if index.isValid() else None
 
     def index_for_row(self, key, column=0):
         """Find a row by its record key in the active view."""

@@ -6,7 +6,7 @@ from PySide6.QtCore import QModelIndex, Qt
 
 from cloudet.gui.measure.stages import MeasureStage
 from cloudet.gui.project_selection import FaceInputKey, ObjectKey
-from tests.support.window_actions import choose_measure_stage, table_rows, tree_command, tree_rows
+from tests.support.window_actions import choose_measure_stage, headers, table_rows, tree_command, tree_rows
 
 
 def settle_window(qtbot, window):
@@ -121,7 +121,7 @@ def check_register_tabs(w, root, monkeypatch):
 
     assert not load_settings(root).name_rules.configured
     assert not w.register_panes.objects_tab.create_btn.isEnabled()
-    assert w.register_panes.table.rows
+    assert w.register_panes.table.visible_observations
     browser_tabs = w.register_panes.tabs.tabBar()
     assert [browser_tabs.tabText(i) for i in range(browser_tabs.count())] == [
         "Objects", "Positions", "Solutions", "Settings"]
@@ -248,9 +248,10 @@ def check_position_card(qtbot, w):
     settle_window(qtbot, w)
     assert "fixed frame" in scans.card.pose_label.text()
     w.register_panes.table.set_kind("cone")
-    row = next(i for i in range(w.register_panes.table.table.rowCount()) if w.register_panes.table.table.item(i, 1).text() == "cone")
-    assert w.register_panes.table.table.item(row, 2).text() == "a"
-    assert w.register_panes.table.table.item(row, w.register_panes.table.POSITION).text() == "位置 1"
+    columns = headers(w.register_panes.table.table)
+    row = next(row for row in table_rows(w.register_panes.table.table) if row[1] == "cone")
+    assert row[2] == "a"
+    assert row[columns.index("position")] == "位置 1"
     w.register_panes.table.set_kind(None)
     scans.card.name_editor.setText("Position renamed on the card")
     scans.card.name_editor.editingFinished.emit()
@@ -370,19 +371,20 @@ def visit_observations(qtbot, w, pressed):
             if b.isVisibleTo(w):
                 b.click()
                 settle_window(qtbot, w)
-        for i in range(t.table.rowCount()):
-            t.table.selectRow(i)
+        model = t.table.model()
+        for row in range(model.rowCount()):
+            t.table.selectRow(row)
         settle_window(qtbot, w)
         # the use check of every row that can be switched: off and on again (the table is filled again after each)
-        keys = [r.key for r in t.rows if r.switchable]
+        keys = [r.key for r in t.visible_observations if r.switchable]
         for key in keys:
             for _twice in range(2):
-                row = next((i for i in range(t.table.rowCount())
-                            if t.table.item(i, 0).data(Qt.UserRole + 1) == key), None)
-                if row is None:
+                indexes = (model.index(row, 0) for row in range(model.rowCount()))
+                index = next((index for index in indexes if t.table.record_at(index).key == key), None)
+                if index is None:
                     break
-                it = t.table.item(row, 0)
-                it.setCheckState(Qt.Unchecked if it.checkState() == Qt.Checked else Qt.Checked)
+                state = Qt.Unchecked if index.data(Qt.CheckStateRole) == Qt.Checked else Qt.Checked
+                model.setData(index, state, Qt.CheckStateRole)
                 pressed.append("use check")
                 settle_window(qtbot, w)
 

@@ -355,7 +355,8 @@ def test_register_reads_sticker_on_exit(sticker_saved_on_leaving_mark):
     assert any(row.marker == "SAVED_MARK" and row.kind == "sticker" for row in markers.observations)
     observations = window.register_panes.table
     observations.set_kind("sticker")
-    assert any("SAVED_MARK" in observations.table.item(row, 3).text() for row in range(observations.table.rowCount()))
+    model = observations.table.model()
+    assert any("SAVED_MARK" in model.index(row, 3).data() for row in range(model.rowCount()))
 
 
 def test_mark_keeps_saved_snapshot(sticker_saved_on_leaving_mark):

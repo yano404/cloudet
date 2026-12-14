@@ -28,8 +28,8 @@ class RegistrationCommands:
 
         if message := pending_export_message(self.window.project_state.view.root):
             raise UserError(message)
-        self.window.status_now("Adjusting …", workspace="register")
         self.window.files.refresh_from_disk()
+        self.window.status_now("Adjusting …", workspace="register")
         precheck = self.window.register_panes.precheck
         if precheck.stale() or not precheck.result.ok:
             raise UserError("Pre-check first: " + ("the settings or the inputs changed since" if precheck.stale()
@@ -73,8 +73,8 @@ class RegistrationCommands:
         name = self.check_target()
         if name is None:
             raise UserError("Check checks a saved solution: save the adjustment first (Save solution…)")
-        self.window.status_now("Checking the solution …", workspace="register")
         self.window.files.refresh_from_disk()
+        self.window.status_now("Checking the solution …", workspace="register")
         root, params = self.window.project_state.view.root, self.window.project_state.view.settings.registration
         key = self.window.project_state.registration_versions()
 
@@ -89,11 +89,11 @@ class RegistrationCommands:
             path = leave_one_out_path(root, res["adjustment_id"])
             detail = (f"{exact} observations checked by refitting. {len(tests) - exact} screened with fixed weights.\n"
                       f"Saved in {path.name}.")
+            self.window.files.reload_registration()
             self.window.status(
                 f"Checked {len(tests)} observations · {flagged} look wrong (p < {threshold:g})",
                 workspace="register", details=detail,
             )
-            self.window.files.reload_registration()
 
         def calculate(job):
             return loo.leave_one_out(

@@ -336,7 +336,7 @@ class SummaryPanel:
         # Position cones can be fitted under the representative scan and stored under the position ID.
         scan = window.project_state.view.scans.get(key[1])
         if scan is not None and scan.position_key:
-            keys = [row.key for row in window.register_panes.table.rows if row.key[-1] == key[-1] and scan.position_key in row.position_ids]
+            keys = [row.key for row in window.register_panes.table.visible_observations if row.key[-1] == key[-1] and scan.position_key in row.position_ids]
             if keys:
                 window.register_panes.table.select_keys(keys[:1])
 

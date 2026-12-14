@@ -15,8 +15,8 @@ from PySide6.QtWidgets import (
 from cloudet.data.name_rules import PATTERN, example_name_rules, pattern_parts
 from cloudet.gui.common.appearance import CAUTION_COLOUR
 from cloudet.gui.common.item_selection import select_rows
-from cloudet.gui.common.objects_model import CatalogueView, KEY_ROLE, ObjectsProxy
-from cloudet.gui.common.record_table import RecordCell, RecordRow, RecordTable, RecordTableModel
+from cloudet.gui.common.objects_model import CatalogueView, ObjectsProxy
+from cloudet.gui.common.record_table import KEY_ROLE, RecordCell, RecordRow, RecordTable, RecordTableModel
 from cloudet.gui.register.name_rule_draft import NameRuleDraft
 from cloudet.gui.register.objects_ops import name_rule_marker_rows
 PART_COLOURS = {"{sym}": "#d8eeeb", "{face}": "#ebe0f5", "{num}": "#f9e5d0"}

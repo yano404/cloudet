@@ -3,8 +3,11 @@ and test are of) and the solution's state and weights lines the right-hand summa
 
 from __future__ import annotations
 
+from collections import Counter
+from dataclasses import replace
+
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QBrush, QColor
+from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QButtonGroup,
@@ -12,8 +15,6 @@ from PySide6.QtWidgets import (
     QHeaderView,
     QLabel,
     QPushButton,
-    QTableWidget,
-    QTableWidgetItem,
     QVBoxLayout,
     QWidget,
 )
@@ -21,6 +22,7 @@ from PySide6.QtWidgets import (
 from cloudet.gui.project_selection import ObservationKey, OverlapKey
 from cloudet.gui.common.errors import UserError
 from cloudet.gui.common.item_selection import select_rows
+from cloudet.gui.common.record_table import KEY_ROLE, RecordCell, RecordRow, RecordTable, RecordTableModel, RowFilter
 from cloudet.gui.common.status_marks import test_colour
 from cloudet.gui.register.observation_rows import TEST_NOTE, load_observation_rows
 from cloudet.register.use_switch import set_note, set_use
@@ -58,7 +60,8 @@ class ObservationsTable:
         self.window = window
         self.kind = None
         self.position_filter = None
-        self.rows = []
+        self._detail = ""
+        self._records_pending = True
         self.widget = QWidget()
         lay = QVBoxLayout(self.widget)
         lay.setContentsMargins(0, 0, 0, 0)
@@ -93,28 +96,28 @@ class ObservationsTable:
             row.addWidget(b)
             self.input_buttons[label] = (b, kinds)
         lay.addLayout(row)
-        t = QTableWidget(0, len(self.HEADERS))
-        t.setHorizontalHeaderLabels(self.HEADERS)
-        t.horizontalHeaderItem(self.HEADERS.index("photogrammetry")).setToolTip(
-            "Paired photo point and the distance recorded when the pair was made.")
-        t.horizontalHeaderItem(self.P).setToolTip(
-            "Baarda's test compares this observation against all the others. Degrees of freedom: "
-            "cone 3, ICP overlap 6, sticker normal 1, sticker in face 2. "
-            "Check can show approximate p values from the fixed-weight test. "
-            "Hover a value to see how it was calculated.")
-        t.verticalHeader().setVisible(False)
-        t.setEditTriggers(QAbstractItemView.DoubleClicked | QAbstractItemView.EditKeyPressed)
-        t.setSelectionBehavior(QAbstractItemView.SelectRows)
-        t.horizontalHeader().setSectionResizeMode(QHeaderView.Interactive)
-        t.horizontalHeader().setStretchLastSection(True)
-        t.setSortingEnabled(True)
-        lay.addWidget(t, 1)
-        self.table = t
-        self.notes: dict = {}  # a note typed for a row whose note is saved with its use change (kept till then)
-        t.itemChanged.connect(lambda it: self.window.guard(lambda: self._changed(it)))
-        t.itemSelectionChanged.connect(self._remember_selection)
-        t.itemClicked.connect(self._choose_overlap)
-        t.itemActivated.connect(self._choose_overlap)
+        header_help = {
+            self.PHOTO: "Paired photo point and the distance recorded when the pair was made.",
+            self.P: (
+                "Baarda's test compares this observation against all the others. Degrees of freedom: "
+                "cone 3, ICP overlap 6, sticker normal 1, sticker in face 2. "
+                "Check can show approximate p values from the fixed-weight test. "
+                "Hover a value to see how it was calculated."
+            ),
+        }
+        records = RecordTableModel(self.HEADERS, header_help=header_help)
+        self.table = RecordTable(records, sortable=True, proxy=RowFilter(self._includes_observation))
+        self.table.verticalHeader().setVisible(False)
+        self.table.setEditTriggers(QAbstractItemView.DoubleClicked | QAbstractItemView.EditKeyPressed)
+        self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
+        self.table.horizontalHeader().setSectionResizeMode(QHeaderView.Interactive)
+        self.table.horizontalHeader().setStretchLastSection(True)
+        lay.addWidget(self.table, 1)
+        self.notes: dict = {}  # Overlaps and pairs keep the note until their use changes.
+        records.edited.connect(lambda *edit: self.window.guard(lambda: self._changed(*edit)))
+        self.table.selectionModel().selectionChanged.connect(self._remember_selection)
+        self.table.clicked.connect(self._choose_overlap)
+        self.table.activated.connect(self._choose_overlap)
         self._sync_buttons()
 
     def _sync_buttons(self) -> None:
@@ -129,12 +132,25 @@ class ObservationsTable:
         self.kind = kind
         self.filter_buttons[kind].setChecked(True)
         self._sync_buttons()
-        self.fill()
+        self._apply_filter()
 
     def set_position(self, pid):
         if pid != self.position_filter:
             self.position_filter = pid
-            self.fill()
+            self._apply_filter()
+
+    def records_changed(self):
+        """Present modified inputs now or when the workspace is next shown."""
+        self._records_pending = True
+        if self.window.workspace == "register":
+            self.show_pending_rows()
+
+    def show_pending_rows(self):
+        """Publish records changed while the workspace was hidden."""
+        if not self._records_pending:
+            return False
+        self.fill()
+        return True
 
     def fill(self) -> None:
         window = self.window
@@ -150,81 +166,95 @@ class ObservationsTable:
             window.files.note_read_problem("Observations", e)
         else:
             window.files.note_read_problem("Observations", None)
-        pid = self.position_filter
-        label_text = (window.project_state.view.scans.position_name(pid) or "Not in a position") if pid is not None else ""
-        self.position_caption.setText(f"filtered: {label_text}" if label_text else "")
-        self.rows = [r for r in rows if (self.kind is None or r.kind == self.kind)
-                     and (pid is None or pid in r.position_ids or not pid and not r.position_ids)]
-        what = (f"{label} · residuals of the fit" if doc else
-                "not adjusted: the inputs only")
-        n_use = sum(1 for r in self.rows if r.status == "use")
-        t = self.table
-        t.blockSignals(True)
-        t.setSortingEnabled(False)
-        t.setRowCount(len(self.rows))
-        t.setColumnHidden(self.POSITION, self.kind not in (None, "cone", "sticker", "photogrammetry"))
-        t.setColumnHidden(self.PHOTO, self.kind not in (None, "sticker"))
-        header = t.horizontalHeader()
-        header.setToolTip(f"{what} · {len(self.rows)} rows · {n_use} used\n{TEST_NOTE}")
+        self._detail = f"{label} · residuals of the fit" if doc else "not adjusted: the inputs only"
+        occurrences = Counter()
+        records = []
+        for observation in rows:
+            identity = observation.key, occurrences[observation.key]
+            occurrences[observation.key] += 1
+            records.append(self._table_row(identity, observation))
+        self.table.records.present_records(records)
+        self._records_pending = False
+        self._sync_buttons()
+        self._apply_filter()
+
+    @property
+    def visible_observations(self):
+        """Read only the observations that pass the current filter."""
+        model = self.table.model()
+        return [self.table.record_at(model.index(row, 0)) for row in range(model.rowCount())]
+
+    def _includes_observation(self, index):
+        observation = index.model().payload_for_record(index.data(KEY_ROLE))
+        if self.kind is not None and observation.kind != self.kind:
+            return False
+        position = self.position_filter
+        return position is None or position in observation.position_ids or not position and not observation.position_ids
+
+    def _apply_filter(self):
+        self.table.proxy.refresh_filter()
+        scans = self.window.project_state.view.scans
+        position = self.position_filter
+        label = (scans.position_name(position) or "Not in a position") if position is not None else ""
+        self.position_caption.setText(f"filtered: {label}" if label else "")
+        self.table.setColumnHidden(self.POSITION, self.kind not in (None, "cone", "sticker", "photogrammetry"))
+        self.table.setColumnHidden(self.PHOTO, self.kind not in (None, "sticker"))
+        header = self.table.horizontalHeader()
+        rows = self.visible_observations
+        used = sum(observation.status == "use" for observation in rows)
+        header.setToolTip(f"{self._detail} · {len(rows)} rows · {used} used\n{TEST_NOTE}")
         header.moveSection(header.visualIndex(self.POSITION), 2 if self.kind == "sticker" else self.POSITION)
         header.moveSection(header.visualIndex(self.PHOTO), 5 if self.kind == "sticker" else self.PHOTO)
-        for i, r in enumerate(self.rows):
-            use = QTableWidgetItem("")
-            use.setData(Qt.UserRole + 1, r.key)
-            use.setData(Qt.UserRole, 1 if r.use else 0)  # sorts by the check
-            flags = Qt.ItemIsSelectable | (Qt.ItemIsEnabled | Qt.ItemIsUserCheckable if r.switchable and not self.window.files.read_only else Qt.NoItemFlags)
-            use.setFlags(flags)
-            use.setCheckState(Qt.Checked if r.use else Qt.Unchecked)
-            use.setToolTip("used by the next Adjust" if r.use else "left out of the next Adjust" if r.switchable
-                           else f"not switched here: {r.status}")
-            t.setItem(i, self.USE, use)
-            status = ("* " if r.differs else "") + r.status
-            if r.kind == "sticker" and r.photogrammetry == "—":
-                status += " · no photogrammetry point"
-            vals = (r.kind, r.scans, r.target, r.residual, r.sigma,
-                    "" if r.p is None else f"{r.p:.2g}", status, self.notes.get(r.key, r.note),
-                    " · ".join(window.project_state.view.scans.position_name(p) or "—" for p in r.position_ids), r.photogrammetry)
-            for c, v in enumerate(vals, start=1):
-                it = QTableWidgetItem(v)
-                it.setData(Qt.UserRole + 1, r.key)
-                it.setToolTip(v if c != self.STATUS or not r.differs else
-                              f"{v} — * the solution shown and the next Adjust treat it differently")
-                if c == 3 and r.source:
-                    it.setToolTip(f"{v}\nSource: {r.source}")
-                if c == self.NOTE and r.switchable and not self.window.files.read_only:
-                    it.setFlags(Qt.ItemIsEnabled | Qt.ItemIsSelectable | Qt.ItemIsEditable)
-                    it.setToolTip("note (optional): why it is left out")
-                else:
-                    it.setFlags(Qt.ItemIsEnabled | Qt.ItemIsSelectable)
-                if c == self.P and r.p is not None:
-                    it.setToolTip(f"p = {r.p:g} · {r.test}")
-                    it.setData(Qt.UserRole, r.p)
-                    level = window.project_state.view.settings.rules.test_level(r.p)
-                    if level != "ok" and not r.approximate_check:
-                        it.setForeground(QBrush(test_colour(level)))
-                if r.status != "use" and c != self.P:
-                    it.setForeground(QBrush(GREY))
-                t.setItem(i, c, it)
-        t.setSortingEnabled(True)
-        t.blockSignals(False)
-        t.resizeColumnsToContents()
+        self.table.resizeColumnsToContents()
         self.reflect_selection()
 
-    def row_of(self, key):
-        return next((r for r in self.rows if r.key == key), None)
+    def _table_row(self, identity, observation):
+        view = self.window.project_state.view
+        switchable = observation.switchable and not self.window.files.read_only
+        use_tip = ("used by the next Adjust" if observation.use else
+                   "left out of the next Adjust" if observation.switchable else
+                   f"not switched here: {observation.status}")
+        use = RecordCell(tooltip=use_tip, checked=observation.use, sort_value=int(observation.use),
+                         enabled=switchable, checkable=switchable)
+        status = ("* " if observation.differs else "") + observation.status
+        if observation.kind == "sticker" and observation.photogrammetry == "—":
+            status += " · no photogrammetry point"
+        position = " · ".join(view.scans.position_name(key) or "—" for key in observation.position_ids)
+        values = (observation.kind, observation.scans, observation.target, observation.residual,
+                  observation.sigma, "", status, self.notes.get(observation.key, observation.note),
+                  position, observation.photogrammetry)
+        colour = None if observation.status == "use" else GREY
+        cells = [use, *(RecordCell(value, value, colour=colour) for value in values)]
+        if observation.source:
+            cells[3] = replace(cells[3], tooltip=f"{observation.target}\nSource: {observation.source}")
+        if observation.differs:
+            cells[self.STATUS] = replace(
+                cells[self.STATUS], tooltip=f"{status} — * the solution shown and the next Adjust treat it differently")
+        if switchable:
+            cells[self.NOTE] = replace(cells[self.NOTE], editable=True, tooltip="note (optional): why it is left out")
+        cells[self.P] = self._probability_cell(observation)
+        return RecordRow(identity, tuple(cells), observation)
 
-    def _changed(self, item) -> None:
+    def _probability_cell(self, observation):
+        probability = observation.p
+        if probability is None:
+            return RecordCell()
+        level = self.window.project_state.view.settings.rules.test_level(probability)
+        colour = test_colour(level) if level != "ok" and not observation.approximate_check else None
+        return RecordCell(f"{probability:.2g}", f"p = {probability:g} · {observation.test}",
+                          sort_value=probability, colour=colour)
+
+    def _changed(self, identity, column, value, _role) -> None:
         if self.window.files.read_only:
             return
-        """The use check or the note of a row changed by hand: saved where its kind keeps it (next Adjust)."""
-        key = item.data(Qt.UserRole + 1)
-        r = self.row_of(key)
+        r = self.table.records.payload_for_record(identity)
         if r is None:
             return
+        key = r.key
         window = self.window
         records = {"cone": ("markers",), "sticker": ("markers",), "photogrammetry": ("matches",)}.get(r.kind, ())
-        if item.column() == self.USE:
-            use = item.checkState() == Qt.Checked
+        if column == self.USE:
+            use = value in (Qt.Checked, Qt.Checked.value)
             if use == r.use:
                 return
             note = self.notes.pop(key, "" if use else r.note)
@@ -235,8 +265,8 @@ class ObservationsTable:
                 raise UserError(f"not changed: {e}") from e
             window.status(said + " — applies at the next Adjust; Pre-check runs again", workspace="register")
             window.files.inputs_changed(records=records)
-        elif item.column() == self.NOTE:
-            text = item.text().strip()
+        elif column == self.NOTE:
+            text = str(value).strip()
             if r.note_editable:
                 try:
                     window.status(set_note(window.project_state.view.root, key, text), workspace="register")
@@ -246,37 +276,40 @@ class ObservationsTable:
                 window.files.inputs_changed(records=records)
             else:  # saved with the use change (an overlap or a pair left out takes it as its reason)
                 self.notes[key] = text
+                self.table.records.update_record(self._table_row(identity, r))
                 window.status("note kept: it is saved as the reason when the use is unticked", workspace="register")
 
     def select_keys(self, keys) -> int:
         """The rows of ``keys`` selected (the tree's choice shown in the table); returns how many."""
         keys = set(keys)
         table = self.table
-        indexes = [table.model().index(row, 0) for row in range(table.rowCount())
-                   if table.item(row, 0).data(Qt.UserRole + 1) in keys]
+        model = table.model()
+        indexes = [index for row in range(model.rowCount())
+                   if table.record_at(index := model.index(row, 0)).key in keys]
         select_rows(table.selectionModel(), indexes)
         if indexes:
             table.scrollTo(indexes[0])
         return len(indexes)
 
     def selected_keys(self) -> list:
-        return [self.table.item(ix.row(), 0).data(Qt.UserRole + 1)
-                for ix in self.table.selectionModel().selectedRows() if self.table.item(ix.row(), 0) is not None]
+        return [self.table.record_at(index).key for index in self.table.selectionModel().selectedRows()]
 
     def _remember_selection(self) -> None:
+        if self.table.records.presenting or self.table.proxy.updating:
+            return
         selected = self.selected_keys()
         if set(selected) == self._projected_keys() or any(key[0] == "overlap" for key in selected):
             return
         state = self.window.project_state
-        visible = {row.key for row in self.rows}
+        visible = {row.key for row in self.visible_observations}
         hidden = tuple(key for key in state.selection.of_type(ObservationKey) if key.record not in visible)
         chosen = tuple(ObservationKey(key) for key in selected)
         state.update_selection((ObservationKey, OverlapKey), chosen + hidden, current=next(iter(chosen), None))
 
-    def _choose_overlap(self, item):
-        key = item.data(Qt.UserRole + 1)
-        if key and key[0] == "overlap":
-            self.window.guard(lambda: self.window.register_panes.select_overlap(key[1:], switch_filter=False))
+    def _choose_overlap(self, index):
+        observation = self.table.record_at(index)
+        if observation is not None and observation.key[0] == "overlap":
+            self.window.guard(lambda: self.window.register_panes.select_overlap(observation.key[1:], switch_filter=False))
 
     def reflect_selection(self, *, reveal_overlap=False):
         """Show the shared observation or overlap wherever it passes the filter."""
@@ -293,5 +326,5 @@ class ObservationsTable:
         selection = self.window.project_state.selection
         overlap = selection.first(OverlapKey)
         records = {key.record for key in selection.of_type(ObservationKey)}
-        return {row.key for row in self.rows if row.key in records
+        return {row.key for row in self.visible_observations if row.key in records
                 or (overlap is not None and row.key[0] == "overlap" and overlap.matches(row.key[1:]))}

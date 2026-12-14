@@ -47,18 +47,16 @@ def window(qtbot, qapp, walls, tmp_path):  # noqa: F811
     w.close()
 
 
-def _row(w, key):
-
-    t = w.register_panes.table.table
-    for i in range(t.rowCount()):
-        if t.item(i, 0).data(Qt.UserRole + 1) == key:
-            return i
-    raise AssertionError(f"no row {key}")
+def _observation_index(window, key, column=0):
+    table = window.register_panes.table.table
+    model = table.model()
+    return next(model.index(row, column) for row in range(model.rowCount())
+                if table.record_at(model.index(row, 0)).key == key)
 
 
-def _tick(w, key, on: bool):
-
-    w.register_panes.table.table.item(_row(w, key), 0).setCheckState(Qt.Checked if on else Qt.Unchecked)
+def _tick(window, key, on: bool):
+    index = _observation_index(window, key)
+    index.model().setData(index, Qt.Checked if on else Qt.Unchecked, Qt.CheckStateRole)
 
 
 @pytest.fixture
@@ -104,9 +102,8 @@ def test_table_marks_excluded_overlap(precheck_excluding_overlap):
     """Table marks an excluded overlap as left out."""
     window, key, _ = precheck_excluding_overlap
     observations = window.register_panes.table
-    row = _row(window, key)
-    assert observations.table.item(row, 0).checkState() == Qt.Unchecked
-    assert "left out" in observations.table.item(row, observations.STATUS).text()
+    assert _observation_index(window, key).data(Qt.CheckStateRole) == Qt.Unchecked
+    assert "left out" in _observation_index(window, key, observations.STATUS).data()
 
 
 def test_rechecking_removes_exclusion(precheck_excluding_overlap):
@@ -122,7 +119,8 @@ def test_existing_note_becomes_reason(window):
     w = window
     w.register_panes.table.set_kind("ICP overlap")
     key = ("overlap", "a", "c")
-    w.register_panes.table.table.item(_row(w, key), w.register_panes.table.NOTE).setText("mirror faces")
+    index = _observation_index(w, key, w.register_panes.table.NOTE)
+    index.model().setData(index, "mirror faces")
     _tick(w, key, False)
     assert [e.reason for e in load_edge_exclusions(w.project_state.view.root)] == ["mirror faces"]
 
@@ -152,9 +150,9 @@ def test_sticker_needs_silver_dot_for_use(window):
     """A sticker without a silver dot cannot be ticked."""
     observations = window.register_panes.table
     observations.set_kind("sticker")
-    row = _row(window, ("sticker", "a", "S1"))
-    assert not (observations.table.item(row, 0).flags() & Qt.ItemIsUserCheckable)
-    assert "silver-dot" in observations.table.item(row, observations.STATUS).text()
+    key = "sticker", "a", "S1"
+    assert not (_observation_index(window, key).flags() & Qt.ItemIsUserCheckable)
+    assert "silver-dot" in _observation_index(window, key, observations.STATUS).data()
 
 
 def test_used_sticker_note_is_not_lost(window):
@@ -178,8 +176,7 @@ def test_photo_use_follows_its_pair(window):
 
     w = window
     w.register_panes.table.set_kind("photogrammetry")
-    t = w.register_panes.table.table
-    assert not (t.item(_row(w, ("photo", "P2")), 0).flags() & Qt.ItemIsUserCheckable)  # no sticker: greyed
+    assert not (_observation_index(w, ("photo", "P2")).flags() & Qt.ItemIsUserCheckable)  # no sticker: greyed
     _tick(w, ("photo", "P1"), False)
     res = load_matches(w.project_state.view.root)
     assert res.pairs[0].excluded and res.edits[-1]["op"] == "exclude" and res.edits[-1]["reason"] == ""
@@ -199,6 +196,6 @@ def test_rule_rejected_overlap_cannot_toggle(window):
     save_settings(w.project_state.view.root, replace(s, registration=replace(s.registration, min_blocks=10 ** 6)))
     w.files.refresh_from_disk()
     w.register_panes.table.set_kind("ICP overlap")
-    i = _row(w, ("overlap", "a", "b"))
-    assert not (w.register_panes.table.table.item(i, 0).flags() & Qt.ItemIsUserCheckable)
-    assert "blocks" in w.register_panes.table.table.item(i, w.register_panes.table.STATUS).text()
+    key = "overlap", "a", "b"
+    assert not (_observation_index(w, key).flags() & Qt.ItemIsUserCheckable)
+    assert "blocks" in _observation_index(w, key, w.register_panes.table.STATUS).data()
