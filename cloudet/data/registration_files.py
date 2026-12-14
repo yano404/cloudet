@@ -7,7 +7,7 @@ from pathlib import Path
 import numpy as np
 
 from cloudet.core.calculation_errors import CalculationRefused
-from cloudet.data.files import content_digest, read_bytes
+from cloudet.data.files import content_digest, file_digest, read_bytes
 from cloudet.data.formats import TRANSFORMS, load_payload
 from cloudet.data.records import read_record
 
@@ -17,6 +17,8 @@ __all__ = [
     "transforms_path",
     "covariance_path",
     "perfect_photogrammetry_path",
+    "previous_dir",
+    "pending_previous",
     "load_registration",
     "registration_identity",
     "load_transforms",
@@ -26,6 +28,9 @@ __all__ = [
 
 # The active pose and covariance use filenames without a saved solution suffix.
 ACTIVE_SOLUTION = ""
+ADJUSTMENT_FILES = ("transforms.json", "covariance.npz", "covariance_perfect_photogrammetry.npz")
+COMPLETE_FILENAME = "complete.json"
+CHECK_FILENAME = "leave_one_out.json"
 
 
 def registration_dir(root: str | Path) -> Path:
@@ -34,6 +39,26 @@ def registration_dir(root: str | Path) -> Path:
 
 def edges_dir(root: str | Path) -> Path:
     return registration_dir(root) / "edges"
+
+
+def previous_dir(root: str | Path) -> Path:
+    """Locate the complete copy of the previously active adjustment."""
+    return registration_dir(root) / "previous"
+
+
+def pending_previous(root: str | Path) -> bool:
+    """Tell whether an adjustment publication has an unfinished stage."""
+    registration = registration_dir(root)
+    return (registration / "previous.new").exists() or (registration / "previous.old").exists()
+
+
+def verify_previous_files(folder: Path, files: dict) -> None:
+    """Check the stored hashes before using or replacing an adjustment archive."""
+    if not isinstance(files, dict) or ADJUSTMENT_FILES[0] not in files:
+        raise ValueError("The previous record does not name the transforms file.")
+    for name, digest in files.items():
+        if name not in (*ADJUSTMENT_FILES, CHECK_FILENAME) or file_digest(folder / name) != digest:
+            raise ValueError(f"The previous record's hash for {name} does not match.")
 
 
 def _suffix(name: str) -> str:

@@ -10,9 +10,9 @@ import pytest
 from cloudet.cli import main
 from cloudet.cli.storage import build_migrate_parser
 from cloudet.core.plane import Plane
-from cloudet.data.files import read_json, write_json_atomic
+from cloudet.data.files import file_digest, read_json, write_json_atomic
 from cloudet.data.formats import (
-    EDGES, MARKERS, MARK_PLANE, MATCHES, OBJECTS, PHOTOGRAMMETRY, REFERENCES,
+    COMPLETE, EDGES, MARKERS, MARK_PLANE, MATCHES, OBJECTS, PHOTOGRAMMETRY, REFERENCES,
     SCANS, SETTINGS, SOLUTION, SOLUTION_NAMES, TRANSFORMS, load_payload, store_payload,
 )
 from cloudet.data.markers import MarkerSet, Observation, load_markers, save_markers
@@ -20,6 +20,7 @@ from cloudet.data.osfiles import glob_files
 from cloudet.data.record_backups import restore_record_backup
 from cloudet.data.records import edit_timestamp, record_backup_paths
 from cloudet.data.references import RefObservation, RefPoint, References, load_references, save_references
+from cloudet.data.registration_files import previous_dir, verify_previous_files
 from cloudet.data.scans import DevicePosition, Scan, ScanSet, load_scans, save_scans
 from cloudet.data.solution_catalogue import solution_names
 from cloudet.data.solutions import load_solutions
@@ -422,3 +423,41 @@ def test_migrates_saved_comparison_text(project_root):
     updated = read_json(run.saved)
     assert updated["version"] == MEASURE_RESULTS.version
     assert updated["body"]["comparisons"]["front"][0]["investigation"] == "one_source"
+
+
+@pytest.fixture
+def previous_adjustment(project_root):
+    transform = write_flat(project_root, "registration/previous/transforms.json",
+                           {"transforms": {"a": np.eye(4).tolist()}})
+    covariance = transform.parent / "covariance.npz"
+    np.savez(covariance, pose=np.eye(6))
+    manifest = store_payload(transform.parent / "complete.json", COMPLETE, {
+        "files": {path.name: file_digest(path) for path in (transform, covariance)},
+    }, root=project_root)
+    return transform, covariance, manifest
+
+
+def test_previous_hashes_match_afterwards(project_root, previous_adjustment):
+    transform, covariance, manifest = previous_adjustment
+    original_covariance = covariance.read_bytes()
+    assert set(migrate_project(project_root)) == {str(transform), str(manifest)}
+    verify_previous_files(previous_dir(project_root), load_payload(manifest, COMPLETE)["files"])
+    assert covariance.read_bytes() == original_covariance
+
+
+def test_invalid_bundle_is_kept(project_root, previous_adjustment):
+    _, covariance, _ = previous_adjustment
+    covariance.write_bytes(b"replacement")
+    before = snapshot(project_root)
+    with pytest.raises(MigrationError, match="hash for covariance.npz"):
+        migrate_project(project_root)
+    assert snapshot(project_root) == before
+
+
+def test_interrupted_save_blocks_conversion(project_root):
+    (project_root / "registration" / "previous.new").mkdir(parents=True)
+    source = write_flat(project_root, "settings.json", {"registration": {}})
+    previous = source.read_bytes()
+    with pytest.raises(ValueError, match="solution save was interrupted"):
+        migrate_project(project_root)
+    assert source.read_bytes() == previous

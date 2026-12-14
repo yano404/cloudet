@@ -14,9 +14,11 @@ from cloudet.data.osfiles import glob_files, list_dir
 from cloudet.data.position_migration import migrate_positions
 from cloudet.data.project_updates import require_committed_update
 from cloudet.data.records import decode_record, write_record
+from cloudet.data.registration_files import pending_previous
 from cloudet.data.schema import migrate_recipe, recipe_needs_migrate
 from cloudet.data.survey.result_format import MEASURE_RESULTS, validate_survey_record
 from cloudet.migrate.geometry_records import geometry_needs_migrate, migrate_geometry
+from cloudet.migrate.previous_adjustment import migrate_previous_adjustment
 from cloudet.migrate.previous_mark_records import group_doc_needs_migrate, migrate_group_doc, previous_mark_attachments
 from cloudet.migrate.record_locations import project_records
 from cloudet.migrate.solution_locations import migrate_solution_locations
@@ -47,6 +49,8 @@ def migrate_project(
     access = project_reader if dry_run else project_writer
     with access(root):
         require_committed_update(root)
+        if pending_previous(root):
+            raise ValueError("A solution save was interrupted. Recover it before converting this project.")
         migration.convert_directory(root, explicit)
         migration.convert_related_records()
     if migration.errors:
@@ -64,7 +68,7 @@ class _ProjectMigration:
 
     def convert_related_records(self):
         """Convert position links and solution locations after individual records."""
-        for operation in (migrate_positions, migrate_solution_locations):
+        for operation in (migrate_positions, migrate_solution_locations, migrate_previous_adjustment):
             try:
                 paths = operation(self.root, dry_run=self.dry_run)
             except (OSError, ValueError, KeyError, TypeError) as error:

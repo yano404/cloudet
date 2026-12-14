@@ -6,7 +6,6 @@ from cloudet.data.formats import (
     CHECK, EDGES, EXCLUSIONS, EXPORT_PENDING, MANIFEST, MARKERS, MARK_PLANE, MATCHES,
     OBJECTS, PHOTOGRAMMETRY, REFERENCES, RECIPE, SCANS, SETTINGS, SOLUTION, SOLUTION_NAMES, TRANSFORMS,
 )
-from cloudet.data.checks import CHECK_FILENAME
 from cloudet.data.mark_planes.paths import parse_name, planes_dir
 from cloudet.data.markers import markers_path
 from cloudet.data.object_storage import objects_path
@@ -15,7 +14,7 @@ from cloudet.data.overlap_exclusions import exclusions_path
 from cloudet.data.photo_matches import matches_path
 from cloudet.data.photogrammetry import photogrammetry_path
 from cloudet.data.references import references_path
-from cloudet.data.registration_files import edges_dir, registration_dir, transforms_path
+from cloudet.data.registration_files import CHECK_FILENAME, edges_dir, registration_dir, transforms_path
 from cloudet.data.scans import scans_path
 from cloudet.data.solutions import NAMES_FILE, solutions_dir
 from cloudet.data.sticker_export_status import pending_path

@@ -12,7 +12,7 @@ from pathlib import Path
 from cloudet.data.project_updates import (
     InterruptedProjectUpdate, project_update, recover_project_update, require_committed_update,
 )
-from cloudet.data.checks import CHECK_FILENAME, retain_check
+from cloudet.data.checks import retain_check
 from cloudet.data.settings import RegistrationParams, load_settings
 from cloudet.data.input_versions import InputSnapshot
 from cloudet.data.pose_files import read_pose_snapshot
@@ -28,12 +28,18 @@ from cloudet.data.files import (
 from cloudet.register.adjustment_diagnostics import Adjustment
 
 from cloudet.data.registration_files import (
+    ADJUSTMENT_FILES,
+    CHECK_FILENAME,
+    COMPLETE_FILENAME,
     covariance_path,
     load_registration,
+    pending_previous,
     perfect_photogrammetry_path,
+    previous_dir,
     registration_dir,
     require_converged_solution,
     transforms_path,
+    verify_previous_files,
 )
 from cloudet.register.adjustment_inputs import adjustment_inputs
 from cloudet.data.records import preserve_legacy_record, record_inputs
@@ -42,8 +48,6 @@ from cloudet.data.formats import COMPLETE, TRANSFORMS, load_payload, store_paylo
 __all__ = [
     "RegistrationResult",
     "adjust_project",
-    "previous_dir",
-    "pending_previous",
     "recover_previous",
     "restore_previous",
     "registration_doc",
@@ -219,7 +223,7 @@ def _install_kept(root: Path, name: str, doc: dict) -> None:
     src = {"transforms.json": transforms_path(root, name), "covariance.npz": covariance_path(root, name),
            "covariance_perfect_photogrammetry.npz": perfect_photogrammetry_path(root, name)}
     preserve_legacy_record(reg / "transforms.json", TRANSFORMS)
-    for filename in _SET[1:] + _SET[:1]:
+    for filename in ADJUSTMENT_FILES[1:] + ADJUSTMENT_FILES[:1]:
         target = reg / filename
         if filename == "transforms.json":
             _install_record(root, src[filename], target, TRANSFORMS, doc)
@@ -238,17 +242,12 @@ def _install_kept(root: Path, name: str, doc: dict) -> None:
 # replaced is told by its transforms.json's content, not by an id it may lack. recover_previous
 # finishes or undoes a sequence cut short; a failure undoes it at once.
 
-_SET = ("transforms.json", "covariance.npz", "covariance_perfect_photogrammetry.npz")
-_VERIFIED_FILES = (*_SET, CHECK_FILENAME)
-_COMPLETE = "complete.json"
-
-
 @contextmanager
 def _replace_active_registration(root: Path):
     recover_project_update(root)
     recover_previous(root)
     if not transforms_path(root).is_file():
-        with project_update(root, tuple(registration_dir(root) / filename for filename in _SET)):
+        with project_update(root, tuple(registration_dir(root) / filename for filename in ADJUSTMENT_FILES)):
             yield
         return
     try:
@@ -258,10 +257,6 @@ def _replace_active_registration(root: Path):
     except BaseException:
         _undo(root)
         raise
-
-
-def previous_dir(root: str | Path) -> Path:
-    return registration_dir(root) / "previous"
 
 
 def _sync(path: Path) -> None:
@@ -280,12 +275,8 @@ def _verified(d: Path) -> dict | None:
     """``{file: sha256}`` of the set in ``d`` when complete.json names a transforms.json and every
     file it names is there with that content; else None."""
     try:
-        files = load_payload(d / _COMPLETE, COMPLETE)["files"]
-        if "transforms.json" not in files:
-            return None
-        for name, digest in files.items():
-            if name not in _VERIFIED_FILES or file_digest(d / name) != digest:
-                return None
+        files = load_payload(d / COMPLETE_FILENAME, COMPLETE)["files"]
+        verify_previous_files(d, files)
         return files
     except (OSError, ValueError, KeyError, TypeError):
         return None
@@ -300,12 +291,12 @@ def _stage_current(root: Path) -> bool:
     shutil.rmtree(new, ignore_errors=True)
     new.mkdir()
     files = {}
-    for name in _SET:
+    for name in ADJUSTMENT_FILES:
         if (reg / name).is_file():
             copy_atomic(reg / name, new / name, preserve_metadata=True)
             files[name] = file_digest(new / name)
-    store_payload(new / _COMPLETE, COMPLETE, {"files": files}, root=root)
-    _sync(new / _COMPLETE)
+    store_payload(new / COMPLETE_FILENAME, COMPLETE, {"files": files}, root=root)
+    _sync(new / COMPLETE_FILENAME)
     return True
 
 
@@ -328,7 +319,7 @@ def _install(src: Path, reg: Path, files: dict, *, explicit: bool = False) -> No
         original = src / "transforms.json"
         doc = load_payload(original, TRANSFORMS)
         preserve_legacy_record(reg / "transforms.json", TRANSFORMS)
-    for name in _SET[1:] + _SET[:1]:
+    for name in ADJUSTMENT_FILES[1:] + ADJUSTMENT_FILES[:1]:
         target = reg / name
         if explicit and name == "transforms.json":
             _install_record(reg.parent, original, target, TRANSFORMS, doc)
@@ -336,12 +327,6 @@ def _install(src: Path, reg: Path, files: dict, *, explicit: bool = False) -> No
             copy_atomic(src / name, target, preserve_metadata=True)
         else:
             target.unlink(missing_ok=True)
-
-
-def pending_previous(root: str | Path) -> bool:
-    """Whether a keep / restore was cut short (recover_previous has something to do)."""
-    reg = registration_dir(root)
-    return (reg / "previous.new").exists() or (reg / "previous.old").exists()
 
 
 def recover_previous(root: str | Path) -> None:

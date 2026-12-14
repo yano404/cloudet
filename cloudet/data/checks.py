@@ -5,9 +5,7 @@ from pathlib import Path
 from cloudet.data.files import write_atomic
 from cloudet.data.formats import CHECK, load_payload
 from cloudet.data.osfiles import glob_files
-from cloudet.data.registration_files import registration_dir
-
-CHECK_FILENAME = "leave_one_out.json"
+from cloudet.data.registration_files import CHECK_FILENAME, previous_dir, registration_dir
 
 
 def _valid_id(value) -> bool:
@@ -36,7 +34,7 @@ def check_for_adjustment(root: str | Path, adjustment_id: str) -> dict | None:
     if current and current.get("adjustment_id") == adjustment_id:
         return current
     folder = registration_dir(root)
-    old_paths = [folder / CHECK_FILENAME, folder / "previous" / CHECK_FILENAME]
+    old_paths = [folder / CHECK_FILENAME, previous_dir(root) / CHECK_FILENAME]
     old_paths.extend(sorted(glob_files(folder, "leave_one_out_*.json")))
     for path in old_paths:
         if path.name.endswith(".bak.json"):

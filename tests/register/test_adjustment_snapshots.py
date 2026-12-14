@@ -13,7 +13,8 @@ pytest.importorskip("open3d")
 from cloudet.data.pose_files import read_pose_snapshot
 from cloudet.data.project_updates import InterruptedProjectUpdate
 from cloudet.data.registration_files import covariance_path, load_registration, perfect_photogrammetry_path, transforms_path
-from cloudet.register.results import adjust_project, previous_dir, recover_registration_on_open, restore_previous
+from cloudet.data.registration_files import previous_dir
+from cloudet.register.results import adjust_project, recover_registration_on_open, restore_previous
 from tests.support.project_records import read_project_json
 from tests.support.overlap_testbed import OVERLAP_SETTINGS, saved_adjustment_ids, unadjusted_copy, project_with_stickers, project
 
