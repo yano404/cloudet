@@ -4,6 +4,7 @@
 import numpy as np
 import pytest
 
+from cloudet.data.face_acquisition import face_acquisition_path, load_face_acquisition
 from cloudet.data.files import read_bytes
 from cloudet.data.formats import RECIPE, TRANSFORMS, store_payload
 from cloudet.data.input_versions import InputSnapshot
@@ -12,10 +13,11 @@ from cloudet.data.registration_files import load_registration, transforms_path
 from cloudet.data.object_storage import load_objects, save_objects
 from cloudet.core.plyio import read_ply_xyz, write_ply_xyz
 from cloudet.measure.assembly_rows import assembly_rows
+from cloudet.measure.find_faces import find_faces
 from cloudet.measure.measure_records import compare_measure_results, load_active_survey
 from cloudet.measure.survey_workflow import refit_after_switch, run_survey
 from cloudet.register.solution_commands import use_in_measure
-from tests.support.survey_testbed import fixed_adjustment, opposing_scans_project, picked_project
+from tests.support.survey_testbed import fixed_adjustment, opposing_scans_project, photogrammetry_search_project, picked_project
 
 
 @pytest.fixture
@@ -114,28 +116,30 @@ def test_unavailable_face_names_failed_step(tmp_path):
     assert rows["from right"].warning == "Housing › Right is not found in Revised."
 
 
-def test_switch_reacquires_automatic_faces(tmp_path):
-    """Switching reacquires automatic faces under the new adjustment."""
-    from cloudet.data.face_acquisition import face_acquisition_path, load_face_acquisition
-    from cloudet.measure.find_faces import find_faces
-    from tests.support.survey_testbed import photogrammetry_search_project
-
+@pytest.fixture
+def searched_project(tmp_path):
     photogrammetry_search_project(tmp_path)
     find_faces(tmp_path, cancelled=lambda: False, progress=lambda *_: None)
     run_survey(tmp_path)
-    before = face_acquisition_path(tmp_path, "placed").read_bytes()
-    photo = load_registration(tmp_path)["photogrammetry"]
-    fixed_adjustment(tmp_path, "second", name="s0001", translations={"first": (0, 0, 0), "second": (0, 0, .04)})
-    second = load_registration(tmp_path, "s0001")
-    second.update(reference={"kind": "photogrammetry"}, photogrammetry=photo)
-    store_payload(transforms_path(tmp_path, "s0001"), TRANSFORMS, second, root=tmp_path)
+    return tmp_path
 
-    use_in_measure(tmp_path, "s0001")
-    result = refit_after_switch(tmp_path, "second", "placed")
+
+def test_switch_reacquires_automatic_faces(searched_project):
+    """Switching reacquires automatic faces under the new adjustment."""
+    project = searched_project
+    before = face_acquisition_path(project, "placed").read_bytes()
+    photo = load_registration(project)["photogrammetry"]
+    fixed_adjustment(project, "second", name="s0001", translations={"first": (0, 0, 0), "second": (0, 0, .04)})
+    second = load_registration(project, "s0001")
+    second.update(reference={"kind": "photogrammetry"}, photogrammetry=photo)
+    store_payload(transforms_path(project, "s0001"), TRANSFORMS, second, root=project)
+
+    use_in_measure(project, "s0001")
+    result = refit_after_switch(project, "second", "placed")
 
     assert result.solution.identity == "second"
-    assert load_face_acquisition(tmp_path, "second").faces["top"].scans == ("first", "second")
-    assert face_acquisition_path(tmp_path, "placed").read_bytes() == before
+    assert load_face_acquisition(project, "second").faces["top"].scans == ("first", "second")
+    assert face_acquisition_path(project, "placed").read_bytes() == before
 
 
 def test_unreadable_scan_keeps_other_fit(opposing_project):
@@ -160,3 +164,17 @@ def test_unassigned_scan_does_not_expire_fit(opposing_project):
     write_ply_xyz(cloud, read_ply_xyz(cloud) + (5.0, 2.0, 1.0))
 
     assert load_active_survey(opposing_project).is_current
+
+
+def test_restored_cloud_expires_omitted_fit(searched_project):
+    cloud = searched_project / "first.ply"
+    original = cloud.read_bytes()
+    write_ply_xyz(cloud, read_ply_xyz(cloud) + (7000.0, 0.0, 0.0))
+    run_survey(searched_project)
+    assert load_active_survey(searched_project).is_current
+
+    cloud.write_bytes(original)
+
+    assert load_active_survey(searched_project).outdated_inputs == ("scan point files changed",)
+    recalculated = run_survey(searched_project)
+    assert len(recalculated.measurement.point_samples) == 2

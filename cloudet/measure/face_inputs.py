@@ -1,6 +1,6 @@
 """Combine an adjustment's found regions with the faces edited by the operator."""
 
-from dataclasses import replace
+from dataclasses import dataclass, field, replace
 
 import numpy as np
 
@@ -13,21 +13,30 @@ from cloudet.measure.face_scope import restricted_face
 from cloudet.measure.measurement_errors import InvalidMeasurement
 
 
-def measured_faces(root, solution, objects, *, only=None, snapshot=None, on_issue=None):
+@dataclass
+class FaceInputAudit:
+    """Inputs consulted during fitting, including a decision to omit prior Find sources."""
+
+    unavailable: dict = field(default_factory=dict)
+    acquisition_warnings: dict = field(default_factory=dict)
+    uses_find_evidence: bool = False
+
+
+def measured_faces(root, solution, objects, *, only=None, snapshot=None, audit=None):
     """Resolve each face's fit selections, reporting failures to the survey when requested."""
     pairs = []
-    for owner, face in owned_faces(root, solution, objects, only=only, snapshot=snapshot, on_issue=on_issue):
+    for owner, face in owned_faces(root, solution, objects, only=only, snapshot=snapshot, audit=audit):
         try:
             face = restricted_face(root, face)
         except (OSError, InvalidMeasurement) as error:
-            if on_issue is None:
+            if audit is None:
                 raise
-            on_issue(face.id, str(error), unavailable=True)
+            audit.unavailable[face.id] = str(error)
         pairs.append((owner, face))
     return pairs
 
 
-def owned_faces(root, solution, objects, *, only=None, snapshot=None, on_issue=None):
+def owned_faces(root, solution, objects, *, only=None, snapshot=None, audit=None):
     """Resolve acquired and assigned sources before any limits on fitting."""
     all_faces = objects.faces()
     pairs = all_faces if only is None else [(owner, face) for owner, face in all_faces if face.id == only]
@@ -51,9 +60,11 @@ def owned_faces(root, solution, objects, *, only=None, snapshot=None, on_issue=N
     resolved = []
     for owner, face in pairs:
         found = acquisition.faces.get(face.id)
-        if found is not None and found.stale and on_issue is not None:
-            reason = found.reason.rstrip(".")
-            on_issue(face.id, f"Find again to use the scan sources ({reason}).", unavailable=False)
+        if audit is not None and found is not None:
+            audit.uses_find_evidence |= found.stale or bool(found.sources)
+            if found.stale:
+                reason = found.reason.rstrip(".")
+                audit.acquisition_warnings[face.id] = f"Find again to use the scan sources ({reason})."
         resolved.append((owner, _with_found_sources(face, found, manual_marks, claims)))
     return resolved
 
