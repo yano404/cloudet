@@ -10,7 +10,7 @@ import pytest
 from cloudet.core.plyio import write_ply_xyz
 from cloudet.data import cloud_identity
 from cloudet.data.object_faces import Face
-from cloudet.data.object_storage import save_objects
+from cloudet.data.object_storage import load_objects, save_objects
 from cloudet.data.objects import Objects
 from cloudet.measure import pick_assignment
 from cloudet.measure.measurement_errors import InvalidMeasurement
@@ -30,8 +30,8 @@ def two_scans(tmp_path, monkeypatch):
         return tmp_path, placed_scan_project(tmp_path)
 
 
-def _pick(project, display):
-    return collect_pick(project, RaySurface("first", np.zeros(3)), tuple(display), display,
+def _pick(project, display, *, scan="first"):
+    return collect_pick(project, RaySurface(scan, np.zeros(3)), tuple(display), display,
                         np.array([0., 0., -1.]), np.array([0., 1., 0.]), cancelled=lambda: False)
 
 
@@ -41,6 +41,17 @@ def test_one_pick_keeps_both_scans(two_scans):
     assignment = save_pick(project, _pick(project, display))
 
     assert {source.scan for source in assignment.objects.face(assignment.face_id).sources} == {"first", "second"}
+
+
+def test_replacement_orders_primary_first(two_scans):
+    project, display = two_scans
+    face = Face("surface", "Surface")
+    save_objects(project, Objects(unassigned=[face]))
+    first = save_pick(project, _pick(project, display), destination=face.id)
+
+    save_pick(project, _pick(project, display, scan="second"), destination=face.id, replace_pick=first.edit)
+
+    assert [source.scan for source in load_objects(project).face(face.id).picks()] == ["second", "first"]
 
 
 def test_reuses_blocks_without_hashing(two_scans, monkeypatch):

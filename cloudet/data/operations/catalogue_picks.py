@@ -19,6 +19,10 @@ def _stored_pick_indices(source):
     return np.empty(0, dtype=np.int64) if source is None or source.region is None else source.region
 
 
+def _pick_source_order_key(source):
+    return source.kind, source.scan, source.plane_id
+
+
 def record_measured_pick(face, previous, counts, backend, *, created, replacing):
     """Describe the selected vertices that changed the face's existing regions."""
     before = {source.scan: source for source in previous if source.kind == "pick"}
@@ -40,6 +44,9 @@ def record_measured_pick(face, previous, counts, backend, *, created, replacing)
     creations = (f"face:{face.id}",) if created else ()
     if created:
         values["created_face"] = {"name": face.name, "made": face.made}
+    if replacing:
+        values["source_order"] = list(map(_pick_source_order_key, face.sources))
+        values["source_order_face"] = face.id
     kind = REPLACE_PICK_ACTION if replacing else PICK_ACTION
     return record_operation(kind, targets=targets, values=values, creates=creations), regions
 
@@ -54,6 +61,14 @@ def _erase_pick_vertices(face, removed, base, regions, retain_empty):
         face.sources[face.sources.index(prior)] = replace(source, region=vertices, attachment=None)
     else:
         face.sources.remove(prior)
+
+
+def _restore_pick_source_order(face, source_order):
+    order = {tuple(key): index for index, key in enumerate(source_order)}
+    ordered = sorted((source for source in face.sources if _pick_source_order_key(source) in order),
+                    key=lambda source: order[_pick_source_order_key(source)])
+    remaining = iter(ordered)
+    face.sources = [next(remaining) if _pick_source_order_key(source) in order else source for source in face.sources]
 
 
 def apply_measured_pick(objects, operation, face_id, base, regions):
@@ -72,5 +87,7 @@ def apply_measured_pick(objects, operation, face_id, base, regions):
     for entry in values["added_sources"]:
         source = source_from_record(entry, base, face.name, regions)
         append_recorded_scan_source(face, source, base, regions)
+    if values.get("source_order_face") == face.id:
+        _restore_pick_source_order(face, values["source_order"])
     if values.get("clear_approval"):
         face.decisions = replace(face.decisions, approved=None)
