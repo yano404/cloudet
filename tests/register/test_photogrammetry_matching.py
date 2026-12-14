@@ -9,6 +9,7 @@ from cloudet.data.files import content_digest
 from cloudet.data.input_versions import input_versions
 from cloudet.data.photogrammetry import PhotoSet, load_photogrammetry, save_photogrammetry
 from cloudet.data.photo_matches import load_matches, matches_path, save_matches
+from cloudet.data.records import format_backup_path
 from cloudet.data.solutions import check_solution, load_solution_entry, record_solution, save_solution
 from cloudet.register.photo_matching import PhotoMatchOptions, llp_sticker_points, match_auto, match_from_pairs
 from cloudet.core.se3 import so3_exp
@@ -300,6 +301,32 @@ def test_equivalent_pairs_use_solved_frame(old_correspondences):
     assert after.adjustment.converged
     for scan, pose in before.adjustment.transforms.items():
         np.testing.assert_allclose(pose, after.adjustment.transforms[scan], atol=1e-9)
+
+
+def test_solved_frame_without_archive(old_correspondences):
+    root, path, _ = old_correspondences
+    before = adjust_project(root, PHOTO_SETTINGS)
+    matching = load_matches(root)
+    moved_frame = replace(matching.similarity, rotation=so3_exp([np.pi, 0, 0]) @ matching.similarity.rotation)
+    save_matches(root, replace(matching, similarity=moved_frame))
+    format_backup_path(path, 1).unlink()
+
+    after = adjust_project(root, PHOTO_SETTINGS, save=False)
+
+    for scan, pose in before.adjustment.transforms.items():
+        np.testing.assert_allclose(after.adjustment.transforms[scan], pose, atol=1e-9)
+
+
+def test_pair_evidence_keeps_time(old_correspondences):
+    root, path, _ = old_correspondences
+    current = json.loads(path.read_bytes())
+    del current["body"]["original_pair_version"]
+    path.write_text(json.dumps(current))
+    timestamp = path.stat().st_mtime_ns
+
+    migrate_project(root)
+
+    assert path.stat().st_mtime_ns == timestamp
 
 
 def test_changed_pair_marks_solution_stale(old_correspondences):

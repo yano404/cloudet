@@ -8,7 +8,9 @@ from typing import Callable
 
 from cloudet.data.exports import export_record
 from cloudet.data.files import project_reader, project_writer, read_bytes
-from cloudet.data.formats import GEOMETRY, GROUP, MARKERS, MARK_PLANE, OBJECTS, RECIPE, SETTINGS, TRANSFORMS, encode_payload, validate_payload
+from cloudet.data.formats import (
+    GEOMETRY, GROUP, MARKERS, MARK_PLANE, MATCHES, OBJECTS, RECIPE, SETTINGS, TRANSFORMS, encode_payload, validate_payload,
+)
 from cloudet.data.mark_planes.availability import previous_mark_record_number, require_mark_planes
 from cloudet.data.mark_planes.paths import parse_name
 from cloudet.data.mark_planes.reader import read_plane_record
@@ -26,7 +28,7 @@ from cloudet.data.survey.result_format import MEASURE_RESULTS, validate_survey_r
 from cloudet.migrate.check_locations import migrate_check_locations, require_consistent_check_index
 from cloudet.migrate.conversion_notice import project_conversion_notice
 from cloudet.migrate.geometry_records import geometry_needs_migrate, migrate_geometry, migrate_saved_plane
-from cloudet.migrate.input_backups import convert_input_backups
+from cloudet.migrate.input_backups import convert_input_backups, migrate_matching
 from cloudet.migrate.marker_records import migrate_markers_doc
 from cloudet.migrate.overlap_generations import migrate_overlap_generation
 from cloudet.migrate.position_records import migrate_position_records
@@ -153,7 +155,7 @@ class _ProjectMigration:
                 return
             source, previous_version = decode_conversion_record(kind, contents, path)
             payload = validate_payload(path, kind, source["body"], units=source["units"], version=source["version"])
-            changed = _upgraded_payload(path, kind, payload)
+            changed = _upgraded_payload(path, kind, payload, source_version=previous_version)
             pending = None
             if previous_version is not None or changed is not None:
                 pending = conversion_backup_path(path, contents, previous_version)
@@ -208,13 +210,15 @@ def _record_attachments(path, kind, payload):
     return files
 
 
-def _upgraded_payload(path, kind, payload):
+def _upgraded_payload(path, kind, payload, *, source_version=None):
     if kind is SETTINGS:
         return migrate_settings(path.parent, payload)
     if kind is TRANSFORMS:
         return migrate_adjustment_settings(path.parent.parent, payload)
     if kind is MARKERS:
         return migrate_markers_doc(payload)
+    if kind is MATCHES:
+        return migrate_matching(path, payload, source_version=source_version)
     if kind is MARK_PLANE:
         return migrate_saved_plane(payload)
     if kind is GROUP and group_doc_needs_migrate(payload):

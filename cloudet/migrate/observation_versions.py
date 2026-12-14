@@ -1,8 +1,10 @@
 """Move verified observation versions into the records of saved adjustments."""
 
-from cloudet.data.calculation_values import VALUE_VERSION, calculation_input_version, registered_matching_frame
+from cloudet.data.calculation_values import (
+    VALUE_VERSION, calculation_input_version, matching_pair_values, matching_pair_version, solved_matching_frame,
+)
 from cloudet.data.files import content_digest, read_bytes
-from cloudet.data.formats import EDGES, MATCHES, PHOTOGRAMMETRY, TRANSFORMS
+from cloudet.data.formats import EDGES, MATCHES, PHOTOGRAMMETRY, TRANSFORMS, load_payload
 from cloudet.data.input_versions import INPUTS, is_observation_input, record_input_fingerprint
 from cloudet.data.overlap_files import OVERLAP_CONVERSION_SOURCE
 from cloudet.data.record_backups import archived_input_contents
@@ -75,9 +77,14 @@ def _converted_photo_matches(root, relative, current, version, expected):
     archived = archived_input_contents(backups, photo_kind, expected)
     if archived is None:
         return False
-    return (calculation_input_version(root, relative, archived) == version or
-            (photo_kind is MATCHES and registered_matching_frame(root, load_registration(root),
-                                                                  current=current, previous=archived)))
+    if calculation_input_version(root, relative, archived) == version:
+        return True
+    if photo_kind is not MATCHES:
+        return False
+    path = root / relative
+    pairs = matching_pair_values(load_payload(path, MATCHES, contents=current))
+    original = matching_pair_values(load_payload(path, MATCHES, contents=archived))
+    return solved_matching_frame(load_registration(root), pairs, matching_pair_version(original))
 
 
 def _same_overlap_index(path, current, expected):

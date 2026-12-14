@@ -8,8 +8,6 @@ from cloudet.data.formats import EDGES, MARKERS, MATCHES, OBJECTS, PHOTOGRAMMETR
 from cloudet.data.formats import load_payload
 from cloudet.data.object_face_records import measured_object_values
 from cloudet.data.photo_exclusions import photo_objects_from_document
-from cloudet.data.record_backups import backup_contents
-from cloudet.data.records import record_backup_paths
 
 VALUE_VERSION = "values-v1:"
 FITTED_PHOTO_INPUT_VERSION = "fitted_photo_input_version"
@@ -70,34 +68,20 @@ def matching_pair_values(document, *, measurement=False):
     return [_fields(row, fields) for row in sorted(pairs, key=lambda row: row["photo"])]
 
 
+def matching_pair_version(pairs):
+    """Identify the used photo and sticker correspondences by their coordinates."""
+    return _digest_values(pairs)
 
-def registered_matching_frame(root, registration, *, current=None, previous=None):
-    """Use the solved frame when a migrated matching still observes exactly its pairs."""
+
+def solved_matching_frame(registration, pairs, original_version):
+    """Check that the solved frame used the same correspondences as the original matching."""
     photo = (registration or {}).get("photogrammetry") or {}
-    if not photo.get("similarity") or registration.get("converged") is False:
+    if not original_version or not photo.get("similarity") or registration.get("converged") is False:
         return False
     observed = {(point["name"], point["marker"]) for point in photo.get("points", ())
                 if "name" in point and "marker" in point}
-    if not observed:
-        return False
-    path = Path(root) / "registration" / "photogrammetry_matches.json"
-    if previous is None:
-        _, *backups = record_backup_paths(path)
-        for backup in backups:
-            try:
-                previous = backup_contents(backup, MATCHES)
-                break
-            except FileNotFoundError:
-                pass
-    if previous is None:
-        return False
-    try:
-        current_pairs = matching_pair_values(load_payload(path, MATCHES, contents=current))
-        previous_pairs = matching_pair_values(load_payload(path, MATCHES, contents=previous))
-    except (OSError, ValueError):
-        return False
-    pairs = {(pair["photo"], pair["marker"]) for pair in current_pairs}
-    return current_pairs == previous_pairs and pairs == observed
+    return (bool(observed) and {(pair["photo"], pair["marker"]) for pair in pairs} == observed
+            and matching_pair_version(pairs) == original_version)
 
 
 def _matches(document, *, measurement):

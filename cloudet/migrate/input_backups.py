@@ -1,13 +1,29 @@
 """Prepare saved inputs for comparison without altering the restoration copies."""
 
+from cloudet.data.calculation_values import matching_pair_values, matching_pair_version
 from cloudet.data.files import read_bytes, write_json_atomic
 from cloudet.data.formats import MATCHES, OBJECTS, PHOTOGRAMMETRY, RECIPE, REFERENCES, SETTINGS, encode_payload, validate_payload
 from cloudet.data.record_backups import backup_input, converted_backup_path
 from cloudet.data.records import record_backup_paths, validate_record_document
-from cloudet.migrate.record_conversion import decode_conversion_record
+from cloudet.migrate.record_conversion import decode_conversion_record, load_conversion_payload
 from cloudet.data.schema import recipe_needs_conversion
 from cloudet.migrate.recipe_records import migrate_recipe
 from cloudet.migrate.settings_records import migrate_settings
+
+
+def migrate_matching(path, payload, *, source_version):
+    """Retain the original correspondences used to recognize the same solved frame."""
+    if payload.get("original_pair_version") is not None:
+        return None
+    originals = record_backup_paths(path)[1:]
+    if originals:
+        original = load_conversion_payload(originals[0], MATCHES)
+    elif source_version is not None:
+        original = payload
+    else:
+        return None
+    pairs = matching_pair_values(original)
+    return {**payload, "original_pair_version": matching_pair_version(pairs)} if pairs else None
 
 
 def convert_input_backups(path, kind, contents, pending, *, dry_run):

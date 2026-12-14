@@ -13,11 +13,11 @@ import numpy as np
 
 from cloudet.data.files import project_reader
 from cloudet.data.photo_exclusions import excluded_photo_points
-from cloudet.data.photo_matches import Similarity, checked_pairs, load_matches, matches_path
+from cloudet.data.photo_matches import Similarity, checked_pairs, load_matches, match_document, matches_path
 from cloudet.data.photogrammetry import load_photogrammetry
 from cloudet.data.registration_files import ACTIVE_SOLUTION
 from cloudet.core.se3 import rotate_vector, transform_point
-from cloudet.data.calculation_values import registered_matching_frame
+from cloudet.data.calculation_values import matching_pair_values, solved_matching_frame
 from cloudet.data.records import UnsupportedRecord
 from cloudet.data.settings import (
     PositionRegistrationParams,
@@ -194,29 +194,30 @@ def _resolve_reference(scans: ScanSet, reference: str) -> ScanSet:
     return replace(scans, scans=[replace(x, fixed=x.id == reference) for x in scans.scans])
 
 
-def _photo_initial(root: Path, scans: ScanSet, photo, anchor: str | None):
-    """``photo`` starting (or, in the photogrammetry frame, held) at the similarity photogrammetry →
-    the anchor scan's exported frame: the one the adjustment in use estimated, carried by the
-    inverse of the anchor's transform (the matching's when that adjustment has none)."""
-
+def _photo_initial(root: Path, matches, anchor: str):
+    """Choose the starting photogrammetry similarity in the anchor scan's exported frame."""
     try:
         doc = load_registration(root)
     except (OSError, ValueError):
         doc = None
-    S = photo.initial  # the matching's: photogrammetry → the frame of the adjustment it was matched in
+    similarity = matches.similarity
     sim = ((doc or {}).get("photogrammetry") or {}).get("similarity")
 
     try:  # matched since the adjustment in use (another CSV, other pairs): the matching's is the newer
         newer = matches_path(root).stat().st_mtime_ns > transforms_path(root).stat().st_mtime_ns
     except OSError:
         newer = False
-    if sim and (not newer or registered_matching_frame(root, doc)):
-        S = Similarity(np.asarray(sim["rotation"], float), np.asarray(sim["translation"], float), float(sim["scale"]))
+    same_matching = matches.original_pair_version and solved_matching_frame(
+        doc, matching_pair_values(match_document(matches)), matches.original_pair_version)
+    if sim and (not newer or same_matching):
+        similarity = Similarity(np.asarray(sim["rotation"], float), np.asarray(sim["translation"], float),
+                                float(sim["scale"]))
     T = ((doc or {}).get("transforms") or {}).get(anchor)
     if T is not None:
         K = np.linalg.inv(np.asarray(T, dtype=np.float64))
-        S = Similarity(rotate_vector(K, S.rotation), transform_point(K, S.translation), S.scale)
-    return replace(photo, initial=S)
+        similarity = Similarity(rotate_vector(K, similarity.rotation), transform_point(K, similarity.translation),
+                                similarity.scale)
+    return similarity
 
 
 @dataclass
@@ -298,14 +299,12 @@ def _read_adjustment_inputs(root, params, exclude, exclude_edges, require_overla
                   for p, (ok, why) in status.items()}
     photo = None
     if params.use_stickers:  # it is tied to the scans through the stickers only
-        photo = photogrammetry_observations(root, params, markers)  # its pairs checked against every sticker
-        if photo is not None:
-            photo = _photo_initial(root, scans, photo, anchor)
+        photo = photogrammetry_observations(root, params, markers, anchor=anchor)
     return AdjustmentInputs(scans, _markers_in_use(with_sticker_sigmas(markers, params), params), use,
                             edges.centers or None, photo, status, excluded, datum, exclusions)
 
 
-def photogrammetry_observations(root: str | Path, params, markers) -> PhotoObservations | None:
+def photogrammetry_observations(root: str | Path, params, markers, *, anchor=None) -> PhotoObservations | None:
     """Build observations and their covariance from the verified photo pairs."""
     if not params.use_photogrammetry:
         return None
@@ -324,7 +323,8 @@ def photogrammetry_observations(root: str | Path, params, markers) -> PhotoObser
     return PhotoObservations(
         names=tuple(n for _, _, n in rows), markers=tuple(m for _, m, _ in rows),
         xyz=np.array([pt.xyz for pt, _, _ in rows]), covariance=covariance,
-        initial=matches.similarity, fixed_scale=bool(params.photogrammetry_fixed_scale),
+        initial=matches.similarity if anchor is None else _photo_initial(Path(root), matches, anchor),
+        fixed_scale=bool(params.photogrammetry_fixed_scale),
     )
 
 

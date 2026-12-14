@@ -5,7 +5,7 @@ from datetime import datetime, timezone
 
 from cloudet.data.exports import EXPORT_CONVERSION_SOURCE, export_record_format
 from cloudet.data.files import copy_atomic, json_file_bytes, read_bytes, write_json_atomic
-from cloudet.data.formats import MARKERS, MARK_PLANE, TRANSFORMS, encode_payload, payload_versions, validate_payload
+from cloudet.data.formats import MARKERS, MARK_PLANE, MATCHES, TRANSFORMS, encode_payload, payload_versions, validate_payload
 from cloudet.data.mark_planes.paths import PLANE_CONVERSION_ORIGIN
 from cloudet.data.record_backups import backup_attachments
 from cloudet.data.records import (
@@ -54,7 +54,9 @@ def publish_conversion(path, kind, document, version, *, attachments=(), backup=
         backup_attachments(path, backup, lambda: attachments)
     if not backup.exists():
         copy_atomic(path, backup)
-    return write_json_atomic(path, converted, sync=True)
+    # The timestamps tell Register whether matching happened after the adjustment.
+    keep_time = kind in (MATCHES, TRANSFORMS)
+    return write_json_atomic(path, converted, sync=True, preserve_metadata=keep_time)
 
 
 @dataclass(frozen=True)
