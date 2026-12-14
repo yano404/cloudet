@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from dataclasses import replace
 from threading import Event
 
 import numpy as np
@@ -10,6 +11,7 @@ pytest.importorskip("open3d")
 from tests.support.window_actions import wait_for_result
 from PySide6.QtCore import Qt
 
+from cloudet.data.settings import load_settings, save_settings
 from cloudet.gui.common.jobs import JobName
 from cloudet.gui.common.scene_content import CameraFit
 from cloudet.register import overlap_review
@@ -462,3 +464,25 @@ def test_return_shows_completed_faces(qtbot, adjusted, qapp, monkeypatch):
 
     qtbot.waitUntil(lambda: positions.look_result is not None, timeout=120_000)
     assert panes.card_table.model().rowCount() > 0
+
+
+@pytest.mark.rendering
+@pytest.mark.parametrize("changes,count", [({"suspect_p": 0.02}, 0), ({"review_band_mm": 2.0}, 1)])
+def test_only_fit_settings_expire_result(reviewed_overlap, qtbot, monkeypatch, changes, count):
+    window, _ = reviewed_overlap
+    root = window.project_state.view.root
+    settings = load_settings(root)
+    called = []
+    calculate = overlap_review.face_review
+
+    def watched(*args, **kwargs):
+        called.append(True)
+        return calculate(*args, **kwargs)
+
+    monkeypatch.setattr(overlap_review, "face_review", watched)
+    save_settings(root, replace(settings, rules=replace(settings.rules, **changes)))
+    window.files.refresh_from_disk()
+    window.register_panes.scans_tab.review_face(0, "joint")
+    wait_for_result(qtbot, lambda: not window.job_queue.active, timeout=60_000)
+
+    assert len(called) == count

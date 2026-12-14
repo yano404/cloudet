@@ -8,11 +8,12 @@ from cloudet.gui.common.jobs import JobName, JobOptions
 from cloudet.core.array_backend import resolve_compute_backend
 from cloudet.data.files import FileVersion
 from cloudet.data.pose_files import read_pose_snapshot
-from cloudet.data.rules import RuleValues
+from cloudet.data.registration_files import covariance_path, transforms_path
+from cloudet.data.settings import load_settings
 from cloudet.data.scans import resolve_cloud_path
 from cloudet.register.overlap_faces import LABELS, named_faces
 from cloudet.register import overlap_review
-from cloudet.register.overlap_review import OverlapLook
+from cloudet.register.overlap_review import OverlapLook, ReviewRules, overlap_file_digest, review_result_key
 from cloudet.register.review_blocks import ReviewBlocks
 from cloudet.gui.common.errors import UserError
 
@@ -26,9 +27,9 @@ class ReviewRequest:
     index: int
     placement: str
     registration: dict | None
-    versions: tuple
+    versions: str
     solution: str
-    rules: RuleValues
+    rules: ReviewRules
     writable: bool
     compute_backend: str
 
@@ -104,8 +105,12 @@ class ReviewOperations:
         if missing:
             raise UserError(f"{', '.join(missing)} not registered: Adjust (and use the solution in Measure) first")
         compute = self._compute_backend(look, index)
-        return ReviewRequest(root, look, index, placement, view.registration, self._versions(look, index),
-                             window.files.active_solution_name(), view.settings.rules, not window.files.read_only, compute)
+        rules = ReviewRules.for_surface(view.settings.rules, face.kind)
+        if ReviewRules.for_surface(load_settings(root).rules, face.kind) != rules:
+            raise UserError("Review settings changed in another window. Reload them and choose the face again.")
+        key = self._versions(look, index, placement, rules)
+        return ReviewRequest(root, look, index, placement, view.registration, key,
+                             window.files.active_solution_name(), rules, not window.files.read_only, compute)
 
     def _start(self, request, show, is_current):
         window = self.window
@@ -116,7 +121,13 @@ class ReviewOperations:
         inputs = window.project_state.request(JobName.REVIEW, request.selection, request.versions)
 
         def versions():
-            return self._versions(request.look, request.index)
+            try:
+                current_rules = load_settings(request.root).rules
+            except (OSError, ValueError):
+                return None
+            kind = self._face(request.look, request.index).kind
+            values = ReviewRules.for_surface(current_rules, kind)
+            return self._versions(request.look, request.index, request.placement, values)
 
         def current():
             return is_current(request)
@@ -143,14 +154,14 @@ class ReviewOperations:
             return "numpy"
         return resolve_compute_backend(self.window.preferences.compute_backend, n_points=look.found.n_overlap)
 
-    def _versions(self, look, index):
+    def _versions(self, look, index, placement, rules):
         view = self.window.project_state.view
-        paths = [view.root / "settings.json"]
-        paths.extend(resolve_cloud_path(view.root, scan) for name in (look.source, look.target)
-                     if (scan := view.scans.get(name)) is not None)
-        return (view.adjustment_id, view.settings.rules, look.icp.tobytes(), look.found.version,
-                self._compute_backend(look, index),
-                tuple((path, _file_version(path)) for path in paths))
+        paths = [transforms_path(view.root), covariance_path(view.root)]
+        paths.extend(resolve_cloud_path(view.root, view.scans.get(name)) for name in (look.source, look.target))
+        files = ((path.resolve(), FileVersion.at_path(path)) for path in paths)
+        inputs = {"adjustment": view.adjustment_id, "read_files": overlap_file_digest(files),
+                  "surface": look.source_version}
+        return review_result_key(look, (index, placement), rules, self._compute_backend(look, index), inputs)
 
     def _present(self, request, result, transforms, look, current):
         view = self.window.register_panes.face_review
@@ -185,10 +196,3 @@ class ReviewOperations:
         self._present(request, result, transforms, self.positions.look_result if current else request.look, current)
         if foreground:
             window.status(f"Review updated with points within {request.rules.review_band_mm:g} mm of the face.{notice}", workspace="register")
-
-
-def _file_version(path):
-    try:
-        return FileVersion.from_stat(path.stat())
-    except FileNotFoundError:
-        return None

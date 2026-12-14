@@ -121,7 +121,8 @@ def test_reanalysis_recalculates_faces(qtbot, overlap_window):
     panes = window.register_panes
     positions = panes.scans_tab
     look = positions.look_result
-    updated = replace(look, found=replace(look.found))
+    shifted = [replace(face, centroid=(face.centroid[0] + 0.25, *face.centroid[1:])) for face in look.found.faces]
+    updated = replace(look, found=replace(look.found, faces=shifted))
 
     positions.overlap_card.show_look(updated)
     panes.card_table.clearSelection()

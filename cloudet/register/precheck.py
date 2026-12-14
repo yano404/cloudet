@@ -18,12 +18,12 @@ from pathlib import Path
 import numpy as np
 
 from cloudet.core.text import counted
-from cloudet.data.files import content_digest
 from cloudet.data.settings import RegistrationParams
 from cloudet.register.adjustment_types import UndeterminedScans
 from cloudet.register.adjustment_inputs import adjustment_inputs
 from cloudet.register.constants import OVERLAP_MIN_SHARE
 from cloudet.register.overlap_faces import directions
+from cloudet.register.overlap_review import shared_overlap_faces
 from cloudet.data.markers import STICKER_CLASS
 
 MIN_SHARE_TEXT = f"{100 * OVERLAP_MIN_SHARE:g} %"
@@ -238,43 +238,32 @@ def _cones_of(inp) -> dict:
     return out
 
 
-def _faces_for(root, inp, params, face_cache, clouds, cancelled=None):
-    """pair -> (FacesFound | None, why none) for each overlap used: its faces from the ICP's thinned clouds
-    (cached ones only). An explanation only: nothing here stops the Pre-check (a failure is said)."""
-    # Load fitted overlap geometry only when a Pre-check needs particular faces.
-    from cloudet.register.overlap_faces import OverlapFaceOptions, cached_thinned_cloud, overlap_faces
+def _faces_for(root, inp, params, face_cache, cancelled=None):
+    """Read the same faces as Positions, allowing the network check to finish without them."""
+    from cloudet.register.overlap_faces import cached_thinned_cloud
 
-    by_id = {s.id: s for s in inp.scans.scans}
+    clouds = {}
+
+    def read_cloud(scan, files):
+        if files not in clouds:
+            clouds[files] = cached_thinned_cloud(root, scan, params.voxel_mm, should_stop=cancelled)
+        return clouds[files]
+
     out = {}
-    for e in inp.edges:
-        key = (e.source, e.target, float(params.voxel_mm), float(params.overlap_mm),
-               content_digest(np.asarray(e.transform, float).tobytes()))
-        if face_cache is not None and key in face_cache:
-            out[(e.source, e.target)] = face_cache[key]
-            continue
+    for edge in inp.edges:
+        pair = (edge.source, edge.target)
         if cancelled is not None and cancelled():
-            out[(e.source, e.target)] = (None, "not looked for (closing)")
-            continue
-        for s in (e.source, e.target):
-            if s not in clouds:
-                clouds[s] = cached_thinned_cloud(root, by_id[s], params.voxel_mm, should_stop=cancelled)
-        why = clouds[e.source][1] or clouds[e.target][1]
-        if why:
-            out[(e.source, e.target)] = (None, why)
+            out[pair] = (None, "not looked for (closing)")
             continue
         try:
-            found = overlap_faces(
-                clouds[e.source][0], clouds[e.target][0], e.transform,
-                options=OverlapFaceOptions(overlap_mm=float(params.overlap_mm)),
-            )
-        except Exception as err:  # noqa: BLE001 - said on the overlap's row, never stops the Pre-check
-            out[(e.source, e.target)] = (None, f"faces could not be found ({type(err).__name__}: {err})")
-            continue
-        res = (found, "" if found.faces else "no planar patch in common: the overlap rests on curved or small "
-                                             "surfaces")
-        out[(e.source, e.target)] = res
-        if face_cache is not None:
-            face_cache[key] = res
+            result = shared_overlap_faces(root, params, inp.scans, edge, face_cache, cloud_read=read_cloud)
+        except Exception as error:  # Review geometry is informative and cannot stop the network check.
+            out[pair] = (None, f"faces could not be found ({type(error).__name__}: {error})")
+        else:
+            why = result.why
+            if result.has_thinned_clouds and not result.found.faces:
+                why = "no planar patch in common: the overlap rests on curved or small surfaces"
+            out[pair] = (result.found if result.has_thinned_clouds else None, why)
     return out
 
 
@@ -330,7 +319,7 @@ def precheck(root: str | Path, params: RegistrationParams, *, exclude_edges=None
                          t_dir=axis_text(d.translation_weak_direction), r_std_urad=d.rotation_std_max_rad * 1e6))
     rows.sort(key=lambda r: (r.t_std_um is None, -(r.t_std_um or 0.0)))  # largest 1σ first, the fixed scan last
     w = {k: c.weight_scale for k, c in a.classes.items()}
-    faces = _faces_for(root, inp, params, face_cache, {}, cancelled)
+    faces = _faces_for(root, inp, params, face_cache, cancelled)
     holds = _describe_overlap_holds(inp.edges, faces, w.get("edges", 1.0), a.transforms)
     return PreCheck(True, "", rows, holds, (), ref, w, tuple(b["position"] for b in a.cone_shifts.values()),
                     scan_centres=inp.centers or {}, transforms=a.transforms)

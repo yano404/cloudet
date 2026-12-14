@@ -5,8 +5,7 @@ Open the crop and surface readers only when an overlap or a face is requested fo
 
 from __future__ import annotations
 
-import hashlib
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from pathlib import Path
 
 import numpy as np
@@ -14,9 +13,15 @@ import numpy as np
 from cloudet.core.calculation_errors import CalculationRefused
 from cloudet.core.plane_geometry import plane_uv_basis
 from cloudet.core.se3 import rotate_vector, transform_point
+from cloudet.data.cache_paths import registration_points_paths
 from cloudet.data.constants import REVIEW_BAND_MM
+from cloudet.data.files import FileVersion, content_digest, json_digest
+from cloudet.data.operations.operation_results import operation_result_key
+from cloudet.data.operations.operation_updates import record_operation
+from cloudet.data.scans import resolve_cloud_path
 
 from cloudet.register.cylinder_surface import cylinder_review
+from cloudet.register.overlap_faces import LABELS, FacesFound, OverlapFaceOptions, cached_thinned_cloud, named_faces, overlap_faces
 
 @dataclass
 class OverlapLook:
@@ -26,33 +31,106 @@ class OverlapLook:
     found: object  # FacesFound (points in the target's exported frame)
     why: str = ""  # why no points / faces
     has_thinned_clouds: bool = True
+    source_version: str | None = None
 
 
-def face_key(rec, params) -> tuple:
-    """The key of an overlap's faces (the Pre-check's too): they depend on its ICP result and the clouds only."""
-    return (rec.source, rec.target, float(params.voxel_mm), float(params.overlap_mm),
-            hashlib.sha256(np.asarray(rec.result.transform, float).tobytes()).hexdigest())
+@dataclass(frozen=True)
+class OverlapGeometry:
+    """The estimated placement of two scan clouds in the target's frame."""
+
+    source: str
+    target: str
+    transform: np.ndarray
+
+    @classmethod
+    def from_overlap(cls, record):
+        """Use the same geometry from a saved overlap as from a fit edge."""
+        return cls(record.source, record.target, record.result.transform)
+
+
+def _cloud_records(root, scan, voxel_mm):
+    paths = (resolve_cloud_path(root, scan), *registration_points_paths(root, scan.id, voxel_mm))
+    return tuple((path.resolve(), FileVersion.at_path(path)) for path in paths)
+
+
+def face_key(root, scans, geometry, params):
+    """Identify the ICP transform, thinned clouds and the files from which they came."""
+    pair = (geometry.source, geometry.target)
+    files = tuple(_cloud_records(root, scans.get(scan), params.voxel_mm) for scan in pair)
+    return (pair, float(params.voxel_mm), float(params.overlap_mm),
+            content_digest(np.asarray(geometry.transform, float).tobytes()), files)
 
 
 def look_at_overlap(root: str | Path, params, scans, rec, cache: dict | None = None) -> OverlapLook:
-    """The ICP's points of the overlap ``rec`` (an EdgeRecord with its result) and their faces."""
-    from cloudet.register.overlap_faces import OverlapFaceOptions, FacesFound, cached_thinned_cloud, overlap_faces
+    """The ICP points and their faces, in the target scan's exported frame."""
+    return shared_overlap_faces(root, params, scans, OverlapGeometry.from_overlap(rec), cache)
 
-    T = np.asarray(rec.result.transform, float)
-    key = face_key(rec, params)
-    if cache is not None and key in cache and cache[key][0] is not None and len(cache[key][0].points):
-        return OverlapLook(rec.source, rec.target, T, cache[key][0], cache[key][1])
-    by_id = {s.id: s for s in scans.scans}
-    a, why_a = cached_thinned_cloud(root, by_id[rec.source], params.voxel_mm)
-    b, why_b = cached_thinned_cloud(root, by_id[rec.target], params.voxel_mm)
-    if a is None or b is None:
-        return OverlapLook(rec.source, rec.target, T, FacesFound([], 0), why_a or why_b, has_thinned_clouds=False)
-    found = overlap_faces(a, b, T, options=OverlapFaceOptions(overlap_mm=float(params.overlap_mm)))
+
+def shared_overlap_faces(root, params, scans, geometry, cache, *, cloud_read=None):
+    """Find the ICP faces for Positions or Pre-check, sharing only verified inputs."""
+    key = face_key(root, scans, geometry, params)
+    result = None if cache is None else cache.get(key)
+    if result is not None:
+        return result
+    cloud_read = cloud_read or (lambda scan, _files: cached_thinned_cloud(root, scan, params.voxel_mm))
+    source, target = geometry.source, geometry.target
+    transform = np.asarray(geometry.transform, float)
+    source_files, target_files = key[-1]
+    own, reason_source = cloud_read(scans.get(source), source_files)
+    other, reason_target = cloud_read(scans.get(target), target_files)
+    if own is None or other is None:
+        return OverlapLook(source, target, transform, FacesFound([], 0), reason_source or reason_target,
+                           has_thinned_clouds=False)
+    found = overlap_faces(own, other, transform, options=OverlapFaceOptions(overlap_mm=float(params.overlap_mm)))
     why = "" if found.faces else "no planar patch among the ICP's points"
+    if face_key(root, scans, geometry, params) != key:
+        raise CalculationRefused("The overlap point files changed. Choose the overlap again.")
+    version = overlap_file_digest((*source_files, *target_files))
+    result = OverlapLook(source, target, transform, found, why, source_version=version)
     if cache is not None:
-        cache[key] = (found, why)
-    return OverlapLook(rec.source, rec.target, T, found, why)
+        cache[key] = result
+    return result
 
+
+
+_REVIEW_CALCULATION_VERSION = 1
+
+
+@dataclass(frozen=True)
+class ReviewRules:
+    """Project values read by a plane or cylinder comparison."""
+
+    review_band_mm: float
+    same_plane_mm: float | None = None
+    same_plane_deg: float | None = None
+
+    @classmethod
+    def for_surface(cls, rules, surface):
+        """Keep only values that enter this surface's measurement."""
+        if surface == "cylinder":
+            return cls(rules.review_band_mm)
+        return cls(rules.review_band_mm, rules.same_plane_mm, rules.same_plane_deg)
+
+
+def overlap_file_digest(files):
+    """Encode the file states used by an in-memory overlap computation."""
+    return json_digest([(str(path), None if version is None else asdict(version)) for path, version in files])
+
+
+def review_result_key(look, selection, rules, backend, inputs):
+    """Reuse Review only for the same selected geometry and calculation values."""
+    index, placement = selection
+    face = named_faces(look.found)[index]
+    geometry = {
+        "selection": [index, placement],
+        "normal": list(map(float, face.normal)), "centroid": list(map(float, face.centroid)),
+        "surface": face.kind, "radius": None if face.radius_mm is None else float(face.radius_mm),
+        "axis": None if face.axis_point is None else list(map(float, face.axis_point)),
+        "limits": asdict(rules), "backend": backend,
+        "overlap": content_digest(np.asarray(look.icp, float).tobytes()),
+    }
+    operation = record_operation("register.review", targets=(look.source, look.target), values=geometry)
+    return operation_result_key(operation, inputs, calculation_version=_REVIEW_CALCULATION_VERSION)
 
 def _placements(look, placement, T_reg):
     Tt = np.asarray(T_reg[look.target], float)
@@ -65,8 +143,6 @@ def _placements(look, placement, T_reg):
 def review_start_message(root, look, face_index, placement, *, surface="plane"):
     """Tell the operator when Review will read the source files without blocks."""
     from cloudet.data.block_cache import has_source_blocks
-    from cloudet.register.overlap_faces import LABELS
-
     message = f"Reviewing face {LABELS[face_index]} ({placement}) …"
     missing = [scan for scan in (look.source, look.target)
                if not has_source_blocks(root, scan, exact=surface == "cylinder")]
@@ -85,7 +161,6 @@ def face_review(root: str | Path, look: OverlapLook, face_index: int, placement:
     from cloudet.surfaces.face_crops import CropCache
     from cloudet.surfaces.face_collection import FaceSeed, RegionOptions
     from cloudet.register.face_gap import FaceGapOptions, ReviewPlacement, face_gap_project
-    from cloudet.register.overlap_faces import named_faces
 
     f = named_faces(look.found)[face_index]
     Tt, transforms = _placements(look, placement, snapshot.pose.transforms)

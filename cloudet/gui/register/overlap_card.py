@@ -126,14 +126,19 @@ class OverlapCard:
             return
         queue = self.window.job_queue
         cache = panes.overlap_faces
-        key = overlap_review.face_key(record, params)
+        geometry = overlap_review.OverlapGeometry.from_overlap(record)
+        key = overlap_review.face_key(root, scans, geometry, params)
         request = self.window.project_state.request(JobName.OVERLAP_FACES, pair, key)
 
         def current():
+            view = self.window.project_state.view
+            if view.root != root:
+                return False
             edge = None if self.positions.edges is None else self.positions.edges.records.get(pair)
             return (self.positions.current_pair() == pair and self.window.register_panes.tabs.currentWidget() is self.positions.page
                     and edge is not None and edge.result is not None
-                    and overlap_review.face_key(edge, self.window.project_state.view.settings.registration) == key)
+                    and overlap_review.face_key(root, view.scans, overlap_review.OverlapGeometry.from_overlap(edge),
+                                                view.settings.registration) == key)
 
         self.window.status_now(f"Finding the points the ICP of {pair[0]} → {pair[1]} used …", workspace="register")
 

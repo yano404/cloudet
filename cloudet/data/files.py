@@ -41,6 +41,15 @@ class FileVersion:
         return cls(info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
 
 
+    @classmethod
+    def at_path(cls, path: Path) -> FileVersion | None:
+        """Read a file's current state without opening it."""
+        try:
+            return cls.from_stat(path.stat())
+        except OSError:
+            return None
+
+
 def file_digest(path: str | Path, *, algorithm: str = "sha256", chunk_bytes: int = 1024 * 1024,
                 should_stop: Callable[[], bool] | None = None) -> str:
     """Hash an input in chunks, with optional cancellation between reads."""

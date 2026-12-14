@@ -10,14 +10,17 @@ pytest.importorskip("open3d")
 
 from tests.support.project_records import write_project_record
 from cloudet.core.plyio import write_ply_xyz
+from cloudet.data.cache_paths import registration_points_paths
+from cloudet.data.cloud_identity import cloud_identity
 from cloudet.data.scans import Scan, ScanSet, save_scans
 from cloudet.core.se3 import apply
 from cloudet.register import overlaps as edges_mod
 from cloudet.register.results import adjust_project
 from cloudet.register.overlap_cache import edge_freshness
+from cloudet.register.overlap_review import OverlapGeometry, shared_overlap_faces
 from cloudet.register.overlaps import compute_edges, load_edges
 from cloudet.data.registration_files import load_transforms, transforms_path
-from cloudet.data.formats import EDGES, store_payload
+from cloudet.data.formats import EDGES, store_cache, store_payload
 from cloudet.data.records import read_record
 from tests.support.project_records import read_project_json
 from tests.support.overlap_testbed import OVERLAP_SETTINGS, TRUE_POSES, overlapping_walls, project
@@ -383,3 +386,28 @@ def test_recomputes_an_invalid_thinned_cloud(overlap_copy, points):
     overlaps = compute_edges(root, OVERLAP_SETTINGS, force=True)
     assert np.isfinite(overlaps.centers["a"]).all()
     assert len(np.load(cached, allow_pickle=False)) > 0
+
+
+def test_faces_follow_the_open_project(overlap_copy):
+    scans = ScanSet([Scan("a", "a.ply", fixed=True), Scan("b", "b.ply", fixed=True)])
+    x, y = np.meshgrid(np.arange(-35, 36) * 5.0, np.arange(-35, 36) * 5.0)
+    points = np.c_[x.ravel(), y.ravel(), np.zeros(x.size)]
+
+    def write_clouds(root, offset):
+        root.mkdir()
+        for scan in scans:
+            path = root / scan.cloud
+            shifted = points + (offset, 0, 0)
+            write_ply_xyz(path, shifted)
+            npy, meta = registration_points_paths(root, scan.id, OVERLAP_SETTINGS.voxel_mm)
+            npy.parent.mkdir(parents=True, exist_ok=True)
+            np.save(npy, shifted)
+            store_cache(meta, "register_points", 1, cloud_identity(path))
+        return root
+
+    geometry = OverlapGeometry("a", "b", np.eye(4))
+    cached = {}
+    first = shared_overlap_faces(write_clouds(overlap_copy / "west", 0.0), OVERLAP_SETTINGS, scans, geometry, cached)
+    second = shared_overlap_faces(write_clouds(overlap_copy / "east", 7000.0), OVERLAP_SETTINGS, scans, geometry, cached)
+
+    assert np.median(second.found.points[:, 0]) - np.median(first.found.points[:, 0]) == pytest.approx(7000.0)

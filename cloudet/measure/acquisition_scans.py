@@ -10,13 +10,6 @@ from cloudet.data.scans import resolve_cloud_path
 from cloudet.measure.measurement_errors import InvalidMeasurement
 
 
-def _point_file_stamp(path):
-    try:
-        return FileVersion.from_stat(path.stat())
-    except OSError:
-        return None
-
-
 def _point_file_scope(sources):
     return json_digest([(source.scan, str(source.path), asdict(source.version) if source.version else None)
                         for source in sources])
@@ -30,7 +23,7 @@ class _ScanSource:
     version: FileVersion | None
 
     def verify_file_version(self, action):
-        if self.selected.resolve() != self.path or _point_file_stamp(self.path) != self.version:
+        if self.selected.resolve() != self.path or FileVersion.at_path(self.path) != self.version:
             raise InvalidMeasurement(f"{self.scan}: scan points changed during {action}; its result was not saved.")
 
 
@@ -49,7 +42,7 @@ class AcquisitionScans:
             if scan.enabled and scan.id in placed:
                 selected = resolve_cloud_path(root, scan)
                 path = selected.resolve()
-                sources.append(_ScanSource(scan.id, selected, path, _point_file_stamp(path)))
+                sources.append(_ScanSource(scan.id, selected, path, FileVersion.at_path(path)))
         return cls(tuple(sources), _point_file_scope(sources))
 
     def only_fit_sources(self, scan_ids):
