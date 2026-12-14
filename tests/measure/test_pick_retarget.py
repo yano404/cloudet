@@ -6,6 +6,7 @@ import numpy as np
 import pytest
 
 from cloudet.data.object_faces import Face, Source
+from cloudet.data.object_source_edits import move_scan_sources
 from cloudet.data.object_storage import load_objects, objects_path, save_objects
 from cloudet.data.operations.operation_history import read_operation_history
 from cloudet.measure import timeline_changes
@@ -85,3 +86,34 @@ def test_creation_can_use_an_existing_face(fitted):
     revised = load_objects(root)
     assert all(face.id != "addition" for _, face in revised.faces())
     np.testing.assert_array_equal(revised.face("right").sources[0].region, np.union1d(original, points))
+
+
+def test_move_joins_an_occupied_scan(fitted):
+    root, _, _ = fitted
+    objects = load_objects(root)
+    moved = objects.face("left").sources[0].region
+    retained = objects.face("right").sources[0].region[:30]
+    objects.unassigned.append(Face("third", "Another face", sources=[Source("pick", "scan", region=retained)]))
+    save_objects(root, objects)
+    move_scan_sources(root, "left", "right")
+    history, rows = measure_timeline(root)
+
+    retarget_measure_action(root, history.history_version, rows[0].operation.identity, ("faces", "right"), "third")
+
+    source, = load_objects(root).face("third").sources
+    np.testing.assert_array_equal(source.region, np.union1d(moved, retained))
+
+
+def test_replacing_keeps_unrelated_points(recorded_addition):
+    request, location, original, earlier, selected = recorded_addition
+    root = request[0]
+    objects = load_objects(root)
+    replacement = selected + len(selected)
+    objects.face("left").sources = [Source("pick", "scan", region=np.r_[earlier, replacement])]
+    save_objects(root, objects, action="replace_pick")
+    history, rows = measure_timeline(root)
+
+    retarget_measure_action(root, history.history_version, rows[-1].operation.identity, location, "right")
+
+    right, = load_objects(root).face("right").sources
+    np.testing.assert_array_equal(right.region, np.union1d(original, replacement))

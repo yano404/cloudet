@@ -105,6 +105,8 @@ def _retarget_journal(values, target, current, document):
         if action in ("move photogrammetry point", "assign photogrammetry from Mark plane"):
             edit["before"] = target.rebound_id(edit["before"])
             edit["after"] = target.rebound_id(edit["after"])
+        elif action == "move scan sources" and edit["before"] == target.source:
+            edit["before"] = target.destination
         elif edit["target"] == target.source:
             edit["target"] = target.destination
             if action == "split face":

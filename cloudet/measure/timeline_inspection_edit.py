@@ -16,7 +16,7 @@ from cloudet.measure.face_scope import face_point_digest
 from cloudet.measure.face_source_points import source_vertex_numbers
 from cloudet.measure.measurement_errors import InvalidMeasurement
 from cloudet.measure.survey_solution import resolve_survey_solution
-from cloudet.measure.timeline import timeline_find_key
+from cloudet.measure.timeline import preview_measure_action, timeline_find_key
 from cloudet.measure.timeline_placements import timeline_adjustments, timeline_clouds_recorded
 
 
@@ -79,7 +79,8 @@ def _require_exclusions(action, source, face):
     changes = action.values["faces"]
     before = changes["before"][source]["face"].get("decisions", {})
     after = changes["after"][source]["face"].get("decisions", {})
-    scans = after.get("excluded_scans", {}).keys() - before.get("excluded_scans", {}).keys()
+    previous_scans = before.get("excluded_scans", {})
+    scans = {scan for scan, reason in after.get("excluded_scans", {}).items() if previous_scans.get(scan) != reason}
     if not scans <= {item.scan for item in face.sources}:
         raise InvalidMeasurement(f"{face.name} does not contain the scan being excluded.")
     marks = {tuple(mark) for mark in after.get("excluded_marks", ()) if mark not in before.get("excluded_marks", ())}
@@ -92,12 +93,18 @@ def _require_exclusions(action, source, face):
 def inspection_replacement(context, location, destination):
     """Keep recorded regions on their original vertices and rebind an approval."""
     kind = context.action.kind.removeprefix("catalogue.")
-    if kind not in _INSPECTION_KINDS or location[0] != "faces":
+    if location[0] != "faces":
+        return None
+    if kind in {"move_scan_sources", "move_measured_points", "assign_mark_plane", "remove_mark_plane"}:
+        require_timeline_point_versions(context)
+    if kind not in _INSPECTION_KINDS:
         return None
     adjustment, face = _inspection_face(context, destination)
     if kind == "approval":
-        if not face.sources and not face.photo:
-            raise InvalidMeasurement(f"{face.name} has no points to approve.")
+        state = preview_measure_action(context.root, context.history.history_version, context.action.identity)
+        fitted = None if state.record is None else state.record.face(destination)
+        if fitted is None or fitted.plane is None:
+            raise InvalidMeasurement(f"{face.name} has no fitted plane to approve.")
         return asdict(FaceApproval(adjustment, face_point_digest(context.root, face)))
     source = location[1]
     _require_exclusions(context.action, source, face)

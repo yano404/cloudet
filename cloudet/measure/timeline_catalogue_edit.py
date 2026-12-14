@@ -7,7 +7,8 @@ import numpy as np
 
 from cloudet.data.operations.catalogue_changes import apply_catalogue_changes, catalogue_changes, catalogue_face_rows
 from cloudet.data.operations.catalogue_retarget import CatalogueTarget, rebase_catalogue_target
-from cloudet.data.object_face_records import source_from_record
+from cloudet.data.object_faces import Source
+from cloudet.data.object_face_records import face_from_record, face_to_record, source_from_record
 from cloudet.data.object_source_edits import append_scan_source
 from cloudet.data.object_storage import object_catalogue_payload, objects_from_payload
 from cloudet.measure.measurement_errors import InvalidMeasurement
@@ -156,13 +157,19 @@ def catalogue_operand_edit(operation, document, location, destination, *, base, 
     selected = next((item for item in catalogue_operands(operation, objects) if item.location == location), None)
     if selected is None or (selected.text is None and all(choice.identity != destination for choice in selected.choices)):
         raise InvalidMeasurement("That target was not available at this point in the timeline.")
+    if location == ("faces", _receiving_face(operation)):
+        return _retarget_point_destination(operation, document, base, selected, destination)
     targets, values = _edit_targets(operation, selected, destination, document)
     if approval is not None:
         after = values["faces"]["after"][destination]["face"]
         after.setdefault("decisions", {})["approved"] = approval
+    return _finish_catalogue_replacement(document, targets, values, base, {})
+
+
+def _finish_catalogue_replacement(document, targets, values, base, regions):
     projected = apply_catalogue_changes(document, values)
-    objects_from_payload(projected, base, listing=True)
-    return {"targets": targets, "values": {**values, **catalogue_changes(document, projected)}}, {}
+    objects_from_payload(projected, base, listing=True, regions=regions)
+    return {"targets": targets, "values": {**values, **catalogue_changes(document, projected)}}, regions
 
 
 def _pick_destinations(faces, changed):
@@ -179,29 +186,44 @@ def _picked_by_scan(row):
             if source["kind"] == "pick"} if row is not None else {}
 
 
+def _recorded_vertices(record, base, name):
+    if record is None:
+        return np.empty(0, dtype=np.int64)
+    source = source_from_record(record, base, name)
+    if source.region is None:
+        raise InvalidMeasurement(f"{source.scan}: the recorded Pick has no original vertices.")
+    return source.region
+
+
+def _remove_replaced_vertices(face, scan, removed):
+    current = next(iter(face.picks(scan)), None)
+    if current is None or current.region is None or not len(removed):
+        return
+    kept = np.setdiff1d(current.region, removed, assume_unique=True)
+    if len(kept) or current.refs:
+        index = face.sources.index(current)
+        face.sources[index] = replace(current, region=kept, attachment=None)
+    else:
+        face.sources.remove(current)
+
+
 def _transfer_pick(face, before, after, base, *, replacing):
     counts = {}
     for scan in dict.fromkeys((*before, *after)):
         previous, revised = before.get(scan), after.get(scan)
         if previous == revised:
             continue
+        previous_points = _recorded_vertices(previous, base, face.name)
+        revised_points = _recorded_vertices(revised, base, face.name)
+        added = np.setdiff1d(revised_points, previous_points, assume_unique=True)
         if replacing:
-            face.sources = [source for source in face.sources if source.kind != "pick" or source.scan != scan]
-        if revised is None:
-            continue
-        recorded = source_from_record(revised, base, face.name)
-        points = recorded.region
-        if points is None:
-            raise InvalidMeasurement(f"{scan}: the Pick did not record its original vertices.")
-        if not replacing and previous is not None:
-            old = source_from_record(previous, base, face.name)
-            if old.region is not None:
-                points = np.setdiff1d(points, old.region, assume_unique=True)
-        original = next(iter(face.picks(scan)), None)
-        length = 0 if original is None or original.region is None else len(original.region)
-        append_scan_source(face, replace(recorded, region=points, attachment=None, refs=()))
-        combined = next(iter(face.picks(scan)))
-        counts[scan] = len(combined.region) - length
+            removed = np.setdiff1d(previous_points, revised_points, assume_unique=True)
+            _remove_replaced_vertices(face, scan, removed)
+        if len(added):
+            original = next(iter(face.picks(scan)), None)
+            length = 0 if original is None or original.region is None else len(original.region)
+            append_scan_source(face, Source("pick", scan, region=added))
+            counts[scan] = len(next(iter(face.picks(scan))).region) - length
     face.decisions = replace(face.decisions, approved=None)
     return counts
 
@@ -228,3 +250,50 @@ def picked_operand_edit(operation, original, document, base, selection):
     projected = object_catalogue_payload(objects, regions)
     delta = catalogue_changes(document, projected)
     return {"targets": [f"face:{destination}"], "values": {**operation.values, **delta}}, regions
+
+
+def _receiving_face(operation):
+    if operation.kind == "catalogue.move_scan_sources":
+        return next((edit["target"] for edit in operation.values["edits"].get("append", ())
+                     if edit["op"] == "move scan sources"), None)
+    if operation.kind == "catalogue.move_measured_points":
+        changes = operation.values["faces"]
+        for identity, revised in changes["after"].items():
+            if revised is None:
+                continue
+            before = changes["before"][identity]["face"]
+            after = revised["face"]
+            if any(source not in before["sources"] for source in after["sources"]):
+                return identity
+    return None
+
+
+def _moved_to_label(changes, source_name, destination_name):
+    old_reason = f"Moved to {source_name}"
+    for row in changes["after"].values():
+        if row is None:
+            continue
+        for entry in row["face"].get("decisions", {}).get("excluded_regions", ()):
+            if entry["reason"]["reason"] == old_reason:
+                entry["reason"]["reason"] = f"Moved to {destination_name}"
+
+
+def _retarget_point_destination(operation, document, base, selected, destination):
+    receiver = selected.location[1]
+    changes = operation.values["faces"]
+    before, after = changes["before"][receiver], changes["after"][receiver]
+    neutral = deepcopy(operation.values)
+    existing = catalogue_face_rows(document)[destination]["face"]["sources"]
+    for side in ("before", "after"):
+        neutral["faces"][side][receiver]["face"]["sources"] = existing
+    targets, values = _edit_targets(replace(operation, values=neutral), selected, destination, document)
+    revised = values["faces"]["after"][destination]
+    face = face_from_record(revised["face"], base)
+    _transfer_pick(face, _picked_by_scan(before), _picked_by_scan(after), base, replacing=False)
+    for source in after["face"]["sources"]:
+        if source["kind"] == "mark" and source not in before["face"]["sources"]:
+            append_scan_source(face, source_from_record(source, base, face.name))
+    regions = {}
+    revised["face"] = face_to_record(face, regions)
+    _moved_to_label(values["faces"], before["face"]["name"], face.name)
+    return _finish_catalogue_replacement(document, targets, values, base, regions)

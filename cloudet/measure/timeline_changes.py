@@ -63,6 +63,8 @@ def change_measure_action(root, version, identity, kind, values=None):
 
 def retarget_measure_action(root, version, identity, location, destination, *, cancelled=None):
     """Replay the action with a different operand and save the revised timeline."""
+    if not isinstance(location, tuple) or not location:
+        raise InvalidMeasurement("Choose an operand to edit.")
     root = Path(root).resolve(strict=True)
     should_stop = cancelled if cancelled is not None else lambda: False
     try:

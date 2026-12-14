@@ -12,6 +12,8 @@ from cloudet.data.operations.operation_replay import OperationStatus
 from cloudet.measure.editable_recipe import (
     add_operation, available_geometry, change_operation, operation_dependents, recipe_from_result,
 )
+from cloudet.measure.face_scope import face_point_digest
+from cloudet.measure.inspection_edits import accept_face
 from cloudet.measure.measure_records import load_active_survey
 from cloudet.measure.timeline import measure_timeline, preview_measure_action
 from cloudet.measure.timeline_changes import change_measure_action, retarget_measure_action, undo_measure_action
@@ -221,6 +223,18 @@ def test_creation_rejects_duplicate_name(fitted):
         retarget_measure_action(*request, operand.location, "hOUSING")
 
     assert read_operation_history(root).history_version == history.history_version
+
+
+def test_approval_uses_replacement_fit(fitted):
+    root, record, _choices = fitted
+    accept_face(root, "left", record, expected_version=load_objects(root).saved_version)
+    history, rows = measure_timeline(root)
+    request = root, history.history_version, rows[0].operation.identity
+
+    retarget_measure_action(*request, ("faces", "left"), "right")
+
+    face = load_objects(root).face("right")
+    assert face.decisions.approved.point_digest == face_point_digest(root, face)
 
 
 @pytest.fixture

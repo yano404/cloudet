@@ -82,8 +82,7 @@ class TimelineView(QWidget):
         selected = self.rows[current].operation.identity if 0 <= current < len(self.rows) else None
         try:
             view = self.window.project_state.view
-            history, rows = measure_timeline(root, objects=view.catalogue.objects, adjustment=view.adjustment_id,
-                                             record=self.page.faces.record)
+            history, rows = measure_timeline(root, objects=view.catalogue.objects, adjustment=view.adjustment_id)
         except (OSError, ValueError) as error:
             self.window.status(f"Could not read Timeline: {error}", workspace="measure")
             return

@@ -70,15 +70,14 @@ def is_find_action(operation):
     return operation.kind == _FIND_ACTION
 
 
-def measure_timeline(root, *, objects=None, adjustment=None, record=None):
+def measure_timeline(root, *, objects=None, adjustment=None):
     """Read the timeline and the outcomes of replaying its surviving actions."""
     with project_reader(root):
         history = read_operation_history(root) or OperationHistory()
         catalogue = replay_catalogue_operations(history)
         if objects is None:
             objects = _catalogue_at(root, catalogue.state, history)
-        if record is None:
-            record = load_active_survey(root)
+        record = load_active_survey(root)
         active = adjustment if adjustment is not None else active_adjustment_id(root, load_registration(root))
         return history, timeline_rows(history, objects, active, catalogue, record)
 
