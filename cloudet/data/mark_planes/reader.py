@@ -4,12 +4,13 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass, field
+from io import BytesIO
 from pathlib import Path
 
 import numpy as np
 
-from cloudet.core.plyio import check_ply
-from cloudet.data.files import FileVersion
+from cloudet.core.plyio import check_ply, vertex_row_indices
+from cloudet.data.files import FileVersion, read_bytes
 from cloudet.data.formats import MARK_PLANE, load_payload
 from cloudet.data.records import UnsupportedRecord
 from cloudet.data.schema import circle_from_json, plane_from_json
@@ -151,6 +152,11 @@ def _read_inliers(folder, plane_id, generation, entries):
             _npy_length(path)
             inliers[(role, index)] = path
     return inliers
+
+
+def read_vertex_attachment(path: Path) -> np.ndarray:
+    """Read an attachment with the project read set and validate its vertex numbers."""
+    return vertex_row_indices(np.load(BytesIO(read_bytes(path)), allow_pickle=False), label=path.name)
 
 
 def _npy_length(path: Path) -> int:

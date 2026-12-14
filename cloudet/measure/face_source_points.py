@@ -1,14 +1,13 @@
 """Read the immutable point rows attached to one measured face source."""
 
 from dataclasses import dataclass
-from io import BytesIO
 
 import numpy as np
 
-from cloudet.core.plyio import read_ply_xyz_rows, vertex_row_indices
-from cloudet.data.files import content_digest, read_bytes
+from cloudet.core.plyio import read_ply_xyz_rows
+from cloudet.data.files import content_digest
 from cloudet.data.formats import MARK_PLANE
-from cloudet.data.mark_planes.files import read_plane_record
+from cloudet.data.mark_planes.reader import read_plane_record, read_vertex_attachment
 from cloudet.data.mark_planes.paths import PLANE_CONVERSION_ORIGIN, planes_dir
 from cloudet.data.layout import scan_dir
 from cloudet.data.object_faces import Source, SourceIdentity
@@ -120,7 +119,10 @@ def source_vertex_numbers(root, source, records):
 
 def _mark_region(root, source, records):
     folder = planes_dir(scan_dir(root, source.scan))
-    plane = read_plane_record(folder, source.plane_id)
+    try:
+        plane = read_plane_record(folder, source.plane_id)
+    except (ValueError, EOFError) as error:
+        raise InvalidMeasurement(str(error)) from error
     contents = records[plane.source.resolve()]
     if source.fingerprint and source.fingerprint != content_digest(contents):
         original = original_record_digest(plane.source, MARK_PLANE, contents, PLANE_CONVERSION_ORIGIN)
@@ -130,8 +132,8 @@ def _mark_region(root, source, records):
     if plane.ply is None or plane.indices is None or inliers_path is None:
         raise InvalidMeasurement("Mark plane has no saved inlier points")
     try:
-        inliers = vertex_row_indices(np.load(BytesIO(read_bytes(inliers_path)), allow_pickle=False), label=inliers_path.name)
-        indices = vertex_row_indices(np.load(BytesIO(read_bytes(plane.indices)), allow_pickle=False), label=plane.indices.name)
+        inliers = read_vertex_attachment(inliers_path)
+        indices = read_vertex_attachment(plane.indices)
     except (ValueError, IndexError, EOFError) as error:
         raise InvalidMeasurement(str(error)) from error
     return plane, inliers, indices

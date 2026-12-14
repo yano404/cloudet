@@ -2,13 +2,13 @@
 
 from collections import defaultdict
 from dataclasses import asdict, dataclass
-from io import BytesIO
 
 import numpy as np
 
 from cloudet.data.face_acquisition import AcquisitionVersions
 from cloudet.data.markers import load_markers
-from cloudet.data.files import json_digest, read_bytes
+from cloudet.data.files import json_digest
+from cloudet.data.mark_planes.reader import read_vertex_attachment
 from cloudet.data.object_face_records import source_to_record
 from cloudet.measure.adjusted_photogrammetry import resolve_adjusted_photogrammetry
 from cloudet.data.photo_matches import current_matches, load_matches
@@ -47,6 +47,19 @@ def plane_pair_observations(objects, markers, matches):
             photo = photos[row.marker]
             by_plane[(row.scan, row.plane_id)].append((photo, owners.get(photo), row.circle_index, row.marker))
     return dict(by_plane)
+
+
+@dataclass(frozen=True)
+class MarkClaims:
+    """Vertex rows of the Mark assignments and sources that cannot be read."""
+
+    rows: dict
+    unreadable: dict
+
+    @property
+    def blocked_scans(self):
+        """Scans whose automatic regions cannot respect the Mark assignments."""
+        return {scan for scan, _ in self.unreadable}
 
 
 @dataclass(frozen=True)
@@ -93,16 +106,20 @@ class AcquisitionInputs:
         versions = {scan: json_digest(sorted(assigned)) for scan, assigned in claims.items()}
         return AcquisitionVersions(faces, self.ownership_version(objects), cloud_version, versions, self.scans.stat_token)
 
-    def mark_vertex_rows(self, keys=None):
-        """Read original vertex indices for the marked surfaces used in point ownership."""
-        selected = self.surfaces.keys() if keys is None else keys
-        rows = {}
-        for key in selected:
+    def mark_claims(self, keys):
+        """Read Mark vertices, retaining unreadable claims instead of treating them as free."""
+        rows, unreadable = {}, {}
+        for key in sorted(set(keys)):
             surface = self.surfaces.get(key)
             path = surface.files.inliers.get(("plane", None)) if surface is not None else None
-            if path is not None:
-                rows[key] = np.load(BytesIO(read_bytes(path)), allow_pickle=False)
-        return rows
+            if path is None:
+                unreadable[key] = "the linked plane has no readable vertex attachment"
+                continue
+            try:
+                rows[key] = read_vertex_attachment(path)
+            except (OSError, ValueError, IndexError, EOFError) as error:
+                unreadable[key] = str(error)
+        return MarkClaims(rows, unreadable)
 
     def for_face(self, face):
         """Collect the inputs to this face without depending on labels or manual regions."""

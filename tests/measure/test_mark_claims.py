@@ -1,0 +1,66 @@
+"""Keep fitted regions consistent with the saved Mark point assignments."""
+
+import numpy as np
+import pytest
+
+from cloudet.data.face_acquisition import face_acquisition_path
+from cloudet.data.layout import scan_dir
+from cloudet.data.object_faces import Source
+from cloudet.data.object_storage import load_objects, save_objects
+from cloudet.measure.find_faces import find_faces
+from cloudet.measure.measurement_errors import InvalidMeasurement
+from cloudet.measure.survey_workflow import run_survey
+from tests.measure.test_find_faces import find, manually_claimed_mark, search_project
+from tests.support.project_records import read_project_json
+
+
+def _inlier_attachment(root):
+    record = scan_dir(root, "first") / "planes" / "plane_007.json"
+    return record.parent / read_project_json(record)["fit"]["plane"]["inlier_indices_file"]
+
+
+def _damage_inliers(root):
+    attachment = _inlier_attachment(root)
+    np.save(attachment, np.load(attachment, allow_pickle=False) + 0.5)
+
+
+def test_unreadable_claim_preserves_result(manually_claimed_mark):
+    root, _ = manually_claimed_mark
+    result = find(root)
+    assert result.faces["top"].scans == ("second",)
+    path = face_acquisition_path(root, "placed")
+    before = path.read_bytes()
+    _damage_inliers(root)
+
+    with pytest.raises(InvalidMeasurement, match="scan first, Mark plane 7 holds unreadable points"):
+        find(root)
+
+    assert path.read_bytes() == before
+
+
+def test_unreadable_source_keeps_other_fit(manually_claimed_mark):
+    root, _ = manually_claimed_mark
+    found = find(root)
+    objects = load_objects(root)
+    region, = found.faces["top"].sources
+    objects.face("top").sources = [Source("pick", region.scan, region=region.region)]
+    save_objects(root, objects)
+    _damage_inliers(root)
+
+    result = run_survey(root)
+
+    measured = {face.face_id: face for face in result.measurement.faces}
+    assert any("not integers" in note for note in measured["other"].warnings)
+    assert any(sample["face"] == "top" for sample in result.measurement.point_samples)
+
+
+def test_reuse_checks_claim_vertices(manually_claimed_mark):
+    root, _ = manually_claimed_mark
+    find(root)
+    attachment = _inlier_attachment(root)
+    rows = np.load(attachment, allow_pickle=False)
+    rows[0] = -1
+    np.save(attachment, rows)
+
+    with pytest.raises(InvalidMeasurement, match="vertex rows outside nonnegative"):
+        find_faces(root, cancelled=lambda: False, progress=lambda *_: None, reuse=True)

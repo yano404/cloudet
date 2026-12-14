@@ -40,7 +40,6 @@ class _Inputs:
     settings: object
     acquisition: AcquisitionInputs
     scan_paths: dict[str, Path]
-    mark_indices: dict
 
 
 
@@ -57,7 +56,7 @@ def _read_inputs(root, records, *, objects=None, settings=None, suffix=""):
     acquisition = AcquisitionInputs.read(root, snapshot, objects, settings, scans=scans)
     transforms = snapshot.pose.transforms
     placed = acquisition.scans.cloud_paths
-    return _Inputs(objects, solution, transforms, settings, acquisition, placed, acquisition.mark_vertex_rows())
+    return _Inputs(objects, solution, transforms, settings, acquisition, placed)
 
 
 def _mark_source(mark):
@@ -167,12 +166,20 @@ class _SearchPlan:
     notices: tuple
     pairs: tuple
     intents: dict
+    mark_indices: dict
 
 
 def _plan_search(inputs, cloud_key, pairs):
     links, notices = mark_links(inputs.objects, (surface.mark for surface in inputs.acquisition.surfaces.values()))
+    mark_keys = {source.mark_key for _, face in inputs.objects.faces() for source in face.sources
+                 if source.mark_key is not None and source.region is None and source.scan in inputs.scan_paths}
+    mark_keys.update(mark.key for group in links.values() for mark in group)
+    claims = inputs.acquisition.mark_claims(mark_keys)
+    if claims.unreadable:
+        (scan, plane), reason = next(iter(claims.unreadable.items()))
+        raise InvalidMeasurement(f"Cannot Find while scan {scan}, Mark plane {plane} holds unreadable points: {reason}.")
     intents = {face.id: _face_search(inputs, face, links[face.id], cloud_key) for _, face in pairs}
-    return _SearchPlan(inputs, links, notices, tuple(pairs), intents)
+    return _SearchPlan(inputs, links, notices, tuple(pairs), intents, claims.rows)
 
 
 def _calculate_regions(root, plan, previous, cancelled, progress, found):
@@ -181,7 +188,7 @@ def _calculate_regions(root, plan, previous, cancelled, progress, found):
     claims = FacePointClaims()
     for _, face in inputs.objects.faces():
         sources = (*face.sources, *(_mark_source(link) for link in plan.links[face.id]))
-        claims.add_sources(face.id, sources, inputs.mark_indices)
+        claims.add_sources(face.id, sources, plan.mark_indices)
     crops = surface_crops(cancelled)
     results = {}
     progress(0, len(pairs))
@@ -200,7 +207,7 @@ def _calculate_regions(root, plan, previous, cancelled, progress, found):
                 return None
             raise
         results[face.id] = result
-        claims.add_sources(face.id, result.sources, inputs.mark_indices)
+        claims.add_sources(face.id, result.sources, plan.mark_indices)
         if found is not None and not cancelled():
             found(face.id, result, outlines)
         progress(index, len(pairs))
@@ -248,6 +255,7 @@ def find_faces(root, *, cancelled, progress, found=None, solution=None, reuse=Fa
                 return None
             raise
         recording = FindRecording.capture_discovery(inputs.solution, inputs.objects, inputs.acquisition, cloud_key, pairs=pairs)
+        plan = _plan_search(inputs, cloud_key, pairs)
         retained = None
         if reuse:
             existing = recording.reusable(root)
@@ -255,7 +263,6 @@ def find_faces(root, *, cancelled, progress, found=None, solution=None, reuse=Fa
                 scans.verify_cloud_versions()
                 return existing
             retained = recording.reusable(root, retained=True)
-        plan = _plan_search(inputs, cloud_key, pairs)
         previous = {}
         if reuse and retained is None:
             previous = load_face_candidates(root, inputs.solution, {identity: item.key for identity, item in plan.intents.items()})

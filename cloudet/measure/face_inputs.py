@@ -68,11 +68,13 @@ def owned_faces(root, solution, objects, *, only=None, snapshot=None, audit=None
     acquisition = load_face_acquisition(root, solution, only=only, versions=versions, result_key=result_key)
     if acquisition is None:
         return pairs
-    manual_marks = {source.mark_key for _, face in all_faces for source in face.sources if source.kind == "mark"}
-    mark_rows = inputs.mark_vertex_rows(manual_marks)
+    manual_marks = [source for _, face in all_faces for source in face.sources if source.kind == "mark"]
+    mark_keys = {source.mark_key for source in manual_marks}
+    mark_claims = inputs.mark_claims(source.mark_key for source in manual_marks if source.region is None)
+    blocked = mark_claims.blocked_scans
     claims = FacePointClaims()
     for _, face in all_faces:
-        claims.add_sources(face.id, face.sources, mark_rows)
+        claims.add_sources(face.id, face.sources, mark_claims.rows)
     resolved = []
     for owner, face in pairs:
         found = acquisition.faces.get(face.id)
@@ -81,7 +83,14 @@ def owned_faces(root, solution, objects, *, only=None, snapshot=None, audit=None
             if found.stale:
                 reason = found.reason.rstrip(".")
                 audit.acquisition_warnings[face.id] = f"Find again to use the scan sources ({reason})."
-        resolved.append((owner, _with_found_sources(face, found, manual_marks, claims)))
+        if found is not None:
+            safe_sources = tuple(source for source in found.sources if source.scan not in blocked)
+            if len(safe_sources) != len(found.sources):
+                if audit is not None:
+                    names = ", ".join(sorted({source.scan for source in found.sources if source.scan in blocked}))
+                    audit.acquisition_warnings[face.id] = f"Find sources omitted from {names}: unreadable Mark points."
+                found = replace(found, sources=safe_sources)
+        resolved.append((owner, _with_found_sources(face, found, mark_keys, claims)))
     return resolved
 
 
