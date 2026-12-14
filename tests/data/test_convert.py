@@ -172,6 +172,29 @@ def converted_pair(tmp_path, capsys):
     return first, output
 
 
+def test_overlapping_conversions_share_lock(converted_pair):
+    first, output = converted_pair
+    destination = output / "shared.ply"
+    original = output / "a.ply"
+
+    def concurrent_conversion(_count):
+        with pytest.raises(FileExistsError, match=r"\.shared\.ply\.cloudet-convert\.lock"):
+            text_xyz_to_ply(first, destination, overwrite=True, free_margin_bytes=0)
+
+    text_xyz_to_ply(first, destination, progress=concurrent_conversion, free_margin_bytes=0)
+    assert destination.read_bytes() == original.read_bytes()
+
+
+def test_abandoned_lock_refuses_conversion(converted_pair):
+    first, output = converted_pair
+    destination = output / "shared.ply"
+    lock = output / ".shared.ply.cloudet-convert.lock"
+    lock.touch()
+    with pytest.raises(FileExistsError, match=lock.name):
+        text_xyz_to_ply(first, destination, free_margin_bytes=0)
+    assert lock.exists() and not destination.exists()
+
+
 def test_writes_both_files_to_destination(converted_pair):
     """Cli writes both files to the requested directory."""
     _, output = converted_pair

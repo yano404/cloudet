@@ -15,7 +15,9 @@ from __future__ import annotations
 import itertools
 import shutil
 import warnings
+from contextlib import contextmanager
 from dataclasses import dataclass
+from os.path import lexists
 from pathlib import Path
 from typing import Callable
 
@@ -94,15 +96,8 @@ def text_xyz_to_ply(
         raise ValueError(f"delimiter must be one of {sorted(_DELIMITERS)}")
     if chunk_rows < 1:
         raise ValueError("chunk_rows must be >= 1")
-    if dst.exists() and not overwrite:
-        raise FileExistsError(str(dst))
     if src.resolve() == dst.resolve():
         raise ValueError("source and destination are the same file")
-
-    sniffed, bytes_per_line = _sniff(src)
-    delim = sniffed if _DELIMITERS[delimiter] == "auto" else _DELIMITERS[delimiter]
-
-    _check_conversion_space(src, dst.parent, bytes_per_line, free_margin_bytes)
 
     result: ConvertResult
 
@@ -113,13 +108,32 @@ def text_xyz_to_ply(
         result = ConvertResult(src, dst, count, tuple(float(value) for value in lower),
                                tuple(float(value) for value in upper))
 
-    write_atomic(dst, write, mkdir=False)
+    with _reserve_output(dst, overwrite):
+        sniffed, bytes_per_line = _sniff(src)
+        delim = sniffed if _DELIMITERS[delimiter] == "auto" else _DELIMITERS[delimiter]
+        _check_conversion_space(src, dst.parent, bytes_per_line, free_margin_bytes)
+        write_atomic(dst, write, mkdir=False)
     return result
+
+
+@contextmanager
+def _reserve_output(destination, overwrite):
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    lock = destination.with_name(f".{destination.name}.cloudet-convert.lock")
+    try:
+        lock.touch(mode=0o600, exist_ok=False)
+    except FileExistsError:
+        raise FileExistsError(f"Conversion lock already exists: {lock}") from None
+    try:
+        if not overwrite and lexists(destination):
+            raise FileExistsError(str(destination))
+        yield
+    finally:
+        lock.unlink()
 
 
 def _check_conversion_space(source, directory, bytes_per_line, free_margin):
     """Require space for the estimated point count before streaming the file."""
-    directory.mkdir(parents=True, exist_ok=True)
     estimated_points = int(source.stat().st_size / bytes_per_line) + 1
     needed = estimated_points * _BYTES_PER_POINT + free_margin
     free = shutil.disk_usage(directory).free
