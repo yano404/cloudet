@@ -10,7 +10,9 @@ from PySide6.QtCore import Qt
 
 from cloudet.core.calculation_errors import CalculationRefused
 from cloudet.gui.measure import face_details
+from cloudet.gui.measure.assembly_comparison import AssemblyComparisonTable
 from cloudet.gui.measure.stages import MeasureStage
+from cloudet.measure.assembly_history import AssemblyComparison, AssemblyDelta, SavedAssembly
 from cloudet.measure.centre_size_recipe import OppositeFaces, add_centre_sizes
 from cloudet.measure.editable_recipe import available_geometry, recipe_from_result
 from cloudet.measure.measure_records import load_active_survey
@@ -97,6 +99,22 @@ def test_build_compares_with_the_kept_result(measured, qtbot):
 
     assert comparison.table.model().index(1, 3).data() == "+1000.0 µm"
     assert "covariance" in comparison.notice.text()
+
+
+def test_current_value_without_delta(qtbot):
+    table = AssemblyComparisonTable()
+    qtbot.addWidget(table)
+    reason = "The recipes define different measurements."
+    delta = AssemblyDelta("Width", (950.0,), (1271.25,), "mm", (), "µm", unavailable=reason)
+    table.present(AssemblyComparison(
+        SavedAssembly("earlier", "Reference"), SavedAssembly("current", "Revised"), (delta,), reason,
+    ))
+    model = table.table.model()
+
+    assert model.headerData(1, Qt.Horizontal) == "Current value"
+    assert model.index(0, 1).data() == "1,271.250 mm"
+    assert model.index(0, 3).data() == "—"
+    assert model.index(0, 3).data(Qt.ToolTipRole) == reason + "\nEarlier value: 950.000 mm"
 
 
 def test_entry_uses_new_solution(tmp_path, qtbot):

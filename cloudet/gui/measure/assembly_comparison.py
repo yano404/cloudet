@@ -7,6 +7,11 @@ from PySide6.QtWidgets import QComboBox, QHeaderView, QHBoxLayout, QLabel, QVBox
 from cloudet.gui.common.record_items import RecordCell, RecordRow, report_table
 
 
+def measurement_values(values):
+    """Format Construction values consistently in its table and comparisons."""
+    return " / ".join(f"{value:,.3f}".replace("-", "−") for value in values)
+
+
 class AssemblyComparisonPicker(QWidget):
     """Choose a result preserved under a different adjustment."""
 
@@ -42,7 +47,7 @@ class AssemblyComparisonTable(QWidget):
         super().__init__()
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
-        self.table = report_table(("name", "value", "1σ", "Δ"), stretch_last=True)
+        self.table = report_table(("name", "Current value", "1σ", "Δ"), stretch_last=True)
         self.table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeToContents)
         layout.addWidget(self.table, 1)
         self.notice = QLabel()
@@ -58,18 +63,20 @@ class AssemblyComparisonTable(QWidget):
 
     def present(self, result):
         """Fill the comparison, omitting covariance that was not measured jointly."""
+        self.table.records.describe_column(1, "Current value", tooltip=f"Measured in {result.after.label}.")
         self.table.records.describe_column(3, f"Δ from {result.before.label}", tooltip="Current value minus the earlier saved value.")
         records = []
         for index, row in enumerate(result.rows):
             uncertainty = " / ".join(
                 f"{value:.1f} {unit}" for value, unit in zip(row.current_uncertainty, row.uncertainty_units)
             )
-            texts = (row.name, _format(row.after, row.unit), uncertainty or "—",
-                     _format(row.difference, row.difference_unit, signed=True))
-            previous = _format(row.before, row.unit)
+            current = f"{measurement_values(row.after)} {row.unit}" if row.after else "—"
+            texts = (row.name, current, uncertainty or "—", _difference_text(row))
+            earlier = f"Earlier value: {measurement_values(row.before)} {row.unit}" if row.before else ""
+            difference_hint = "\n".join(filter(None, (row.unavailable, earlier)))
             cells = tuple(RecordCell(
                 text,
-                (row.unavailable or f"Earlier value: {previous}") if column == 3 else text,
+                difference_hint if column == 3 else text,
                 alignment=Qt.AlignRight | Qt.AlignVCenter if column else None,
             ) for column, text in enumerate(texts))
             records.append(RecordRow(index, cells, row))
@@ -78,8 +85,8 @@ class AssemblyComparisonTable(QWidget):
         self.notice.setText(result.notice)
 
 
-def _format(values, unit, *, signed=False):
-    if not values:
+def _difference_text(row):
+    if not row.difference:
         return "—"
-    digits = "+.1f" if signed else ".3f"
-    return " / ".join(format(value, digits).replace("-", "−") for value in values) + f" {unit}"
+    differences = " / ".join(f"{value:+.1f}".replace("-", "−") for value in row.difference)
+    return f"{differences} {row.difference_unit}"

@@ -7,14 +7,10 @@ from PySide6.QtWidgets import (
 )
 
 from cloudet.gui.common.record_items import RecordCell, RecordRow, RecordTable, RecordTableModel
-from cloudet.gui.measure.assembly_comparison import AssemblyComparisonPicker, AssemblyComparisonTable
+from cloudet.gui.measure.assembly_comparison import AssemblyComparisonPicker, AssemblyComparisonTable, measurement_values
 
 
 COLUMNS = ("export", "name", "value", "1σ")
-
-
-def _values(values):
-    return " / ".join(f"{value:,.3f}".replace("-", "−") for value in values)
 
 
 def _standard_error(values, units):
@@ -62,7 +58,7 @@ class AssemblyTable(RecordTable):
                         if assumed_visible else "")
 
     def _assembly_record(self, row, marked, requirement, retained):
-        value = f"{_values(row.values)} {row.unit}" if row.values else row.warning or "Cannot compute"
+        value = f"{measurement_values(row.values)} {row.unit}" if row.values else row.warning or "Cannot compute"
         if row.nominal:
             value += " · nominal"
         error = _standard_error(row.uncertainty.get("combined"), row.sigma_units)
