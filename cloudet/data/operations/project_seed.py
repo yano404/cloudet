@@ -36,16 +36,18 @@ def initialize_project_history(root, *, dry_run=False):
     access = project_reader if dry_run else project_writer
     with access(root):
         require_committed_update(root)
-        if read_operation_history(root) is not None:
+        previous = read_operation_history(root)
+        if previous is not None and previous.operations:
             return None
         if dry_run:
             return operation_history_path(root)
-        return save_operation_history(root, OperationHistory(starting_operations(root, None)), expected_version=None)
+        version = previous.history_version if previous is not None else None
+        return save_operation_history(root, OperationHistory(starting_operations(root, previous)), expected_version=version)
 
 
 def starting_operations(root, history, *, measured_recipe=None):
     """Prepare the initial state for publication with a project's first operation."""
-    return (_project_seed(Path(root), measured_recipe),) if history is None else ()
+    return (_project_seed(Path(root), measured_recipe),) if history is None or not history.operations else ()
 
 
 @contextmanager

@@ -12,6 +12,7 @@ from cloudet.data.mark_planes.availability import (
 from cloudet.data.registration_files import ADJUSTMENT_FILES, CHECK_FILENAME, COMPLETE_FILENAME, previous_dir
 from cloudet.data.records import UnsupportedRecord
 from cloudet.data.schema import recipe_needs_conversion
+from cloudet.migrate.history_records import history_conversion_path
 from cloudet.migrate.record_conversion import load_conversion_payload
 from cloudet.migrate.record_locations import project_records, scan_record_directories
 from cloudet.migrate.solution_locations import unmoved_solution_records
@@ -57,6 +58,12 @@ def mark_conversion_notice(root):
 def _ordinary_conversions(root, directories):
     files = [path for directory in directories for path, kind in project_records(directory)
              if path.resolve().is_relative_to(root) and _needs_conversion(path, kind)]
+    try:
+        history = history_conversion_path(root)
+    except (OSError, ValueError):
+        history = None
+    if history is not None and history.resolve().is_relative_to(root):
+        files.append(history)
     previous = previous_dir(root)
     for name, kind in ((ADJUSTMENT_FILES[0], TRANSFORMS), (CHECK_FILENAME, CHECK), (COMPLETE_FILENAME, COMPLETE)):
         path = previous / name

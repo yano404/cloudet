@@ -1,0 +1,84 @@
+"""Keep recorded inputs at the point they first affected the catalogue."""
+
+import pytest
+
+from cloudet.data.files import read_bytes
+from cloudet.data.formats import OBJECTS, store_payload
+from cloudet.data.object_storage import load_objects, undo_catalogue_action
+from cloudet.data.operations.catalogue_changes import catalogue_changes
+from cloudet.data.operations.catalogue_operations import record_catalogue_command, replay_catalogue_operations
+from cloudet.data.operations.catalogue_records import object_catalogue_payload, objects_from_payload, objects_path
+from cloudet.data.operations.operation_history import (
+    CATALOGUE_START_RECORD, CATALOGUE_UPDATE_RECORD, PROJECT_INPUT, PROJECT_SEED,
+    OperationHistory, read_operation_history, save_operation_history,
+)
+from cloudet.data.operations.operation_updates import record_operation
+from cloudet.data.records import conversion_backup_path, record_input
+from cloudet.measure.measurement_errors import InvalidMeasurement
+from cloudet.measure.timeline import measure_timeline
+from cloudet.measure.timeline_retarget import require_timeline_action
+from cloudet.migrate.conversion_notice import project_conversion_notice
+from cloudet.migrate.project_formats import migrate_project
+from tests.support.survey_testbed import opposing_faces_project
+
+
+@pytest.fixture
+def recorded_project(project_root):
+    opposing_faces_project(project_root)
+    objects = load_objects(project_root)
+    baseline = record_operation(CATALOGUE_START_RECORD, values={"document": object_catalogue_payload(objects)})
+    rename = record_catalogue_command(objects, "rename face", "left", "Edited left", workspace="measure")
+    before = object_catalogue_payload(objects)
+    objects.rename_face("right", "Imported right")
+    imported = record_operation(CATALOGUE_UPDATE_RECORD, targets=("face:right",),
+                                values=catalogue_changes(before, object_catalogue_payload(objects)))
+    history = OperationHistory((baseline, rename, imported))
+    path = save_operation_history(project_root, history, expected_version=None)
+    receipt = {**record_input("operations", path.name, read_bytes(path)), "operation": imported.identity,
+               "history_version": history.history_version}
+    store_payload(objects_path(project_root), OBJECTS, object_catalogue_payload(objects),
+                  root=project_root, inputs=(receipt,))
+    return project_root, path, history
+
+
+def test_input_applies_at_its_recorded_step(recorded_project):
+    root, _, original = recorded_project
+    assert "operations.json" in project_conversion_notice(root)
+    planned = migrate_project(root, dry_run=True)
+    assert migrate_project(root) == planned
+    assert project_conversion_notice(root) is None
+    assert migrate_project(root) == []
+    history = read_operation_history(root)
+    assert [item.identity for item in history.operations] == [item.identity for item in original.operations]
+    assert [item.kind for item in history.operations] == [PROJECT_SEED, "catalogue.rename_face", PROJECT_INPUT]
+
+    base = objects_path(root).parent
+    before = replay_catalogue_operations(history.through(original.operations[1].identity), base=base).state
+    assert objects_from_payload(before, base).face("right").name == "Right"
+    assert load_objects(root).face("right").name == "Imported right"
+
+
+def test_undo_keeps_an_imported_value(recorded_project):
+    root, _, original = recorded_project
+    migrate_project(root)
+    undo_catalogue_action(root, original.operations[1].identity)
+
+    assert load_objects(root).face("right").name == "Imported right"
+
+
+def test_import_row_is_read_only(recorded_project):
+    root, _, original = recorded_project
+    migrate_project(root)
+    history, rows = measure_timeline(root)
+    assert rows[-1].label == "Input imported"
+
+    with pytest.raises(InvalidMeasurement, match="no longer on the timeline"):
+        require_timeline_action(root, history.history_version, original.operations[-1].identity)
+
+
+def test_keeps_the_original_bytes(recorded_project):
+    root, path, _ = recorded_project
+    original = path.read_bytes()
+    migrate_project(root)
+
+    assert conversion_backup_path(path, original).read_bytes() == original

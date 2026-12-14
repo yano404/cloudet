@@ -2,7 +2,7 @@
 
 from copy import deepcopy
 
-from cloudet.data.operations.operation_history import PROJECT_SEED, OperationHistory
+from cloudet.data.operations.operation_history import PROJECT_INPUT, PROJECT_SEED, OperationHistory, is_project_input
 from cloudet.data.operations.operation_controls import effective_actions
 from cloudet.data.operations.operation_replay import OperationOutcome, OperationStatus, OperationUnavailable, replay_operations
 from cloudet.data.operations.operation_updates import record_operation
@@ -14,8 +14,6 @@ from cloudet.measure.ops import RECIPE_OPERAND_KEYS
 from cloudet.measure.recipe_checks import frame_ref_ids
 
 
-_SEED = "measure.recipe.seed"
-_RECIPE_BASES = frozenset((PROJECT_SEED, _SEED))
 _EDIT = "measure.recipe.edit"
 _LOAD = "measure.recipe.load"
 _IMPORTED = "measure.recipe.input"
@@ -172,17 +170,21 @@ def recipe_edit_face_targets(recipe, delta):
 
 def replay_recipe(history, available_faces):
     """Rebuild the recipe in this catalogue and report any skipped Build edit."""
-    kinds = (*_RECIPE_BASES, _EDIT, _LOAD, _IMPORTED)
-    recipe_history = history.for_replay(lambda operation: operation.kind in kinds)
+    kinds = (PROJECT_SEED, _EDIT, _LOAD, _IMPORTED)
+    recipe_history = history.for_replay(lambda operation: operation.kind in kinds or _is_recipe_input(operation))
 
     def apply_edit(recipe, operation):
-        if operation.kind in _RECIPE_BASES:
+        if operation.kind == PROJECT_SEED or _is_recipe_input(operation):
             return _seed_recipe(operation, available_faces)
         updated = deepcopy(operation.values["recipe"]) if is_recipe_load(operation) else apply_recipe_edit(recipe, operation)
         _require_usable_recipe(updated, available_faces)
         return updated
 
-    return replay_operations({}, recipe_history, dict.fromkeys(kinds, apply_edit))
+    return replay_operations({}, recipe_history, dict.fromkeys((*kinds, PROJECT_INPUT), apply_edit))
+
+
+def _is_recipe_input(operation):
+    return is_project_input(operation) and "recipe" in operation.values
 
 
 def is_build_edit(operation):
@@ -221,9 +223,8 @@ def unavailable_recipe_edits(history, replayed):
             edits = operation.values.get("sections", {}).get(section, {})
             names.update(_revised_ids(edits))
             names.update(edits.get("remove", ()))
-        label = ", ".join(sorted(names)) or (
-            "Saved recipe" if operation.kind in (*_RECIPE_BASES, _IMPORTED) else build_action_label(operation)
-        )
+        is_input = operation.kind in (PROJECT_SEED, _IMPORTED) or _is_recipe_input(operation)
+        label = ", ".join(sorted(names)) or ("Saved recipe" if is_input else build_action_label(operation))
         yield f"{label}: not applied ({refused[operation.identity]})"
 
 
@@ -263,13 +264,11 @@ def _record_recipe_load(previous, recipe, name):
 def prepare_recipe_edit(previous, proposed, history, available_faces, *, source_name=None, loaded_from=None):
     """Capture the changed Build steps, then compute what the edit will project."""
     measured_recipe = recipe_from_result(previous)
-    before = measured_recipe
     prefix = history.operations
     operations = ()
-    if not any(op.kind in _RECIPE_BASES for op in prefix):
-        operations = (record_operation(_SEED, values={"recipe": before}),)
-    else:
-        before = replay_recipe(history, available_faces).state
+    if not prefix or prefix[0].kind != PROJECT_SEED:
+        raise InvalidMeasurement("The Build history needs a starting state. Run cloudet migrate.")
+    before = replay_recipe(history, available_faces).state
     if source_name is not None and measured_recipe != before:
         operations = (*operations, _record_recipe_change(previous, before, measured_recipe, source_name))
         before = measured_recipe

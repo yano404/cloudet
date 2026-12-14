@@ -11,6 +11,7 @@ from PySide6.QtWidgets import QAbstractItemView, QHBoxLayout, QHeaderView, QLabe
 from cloudet.data.solution_catalogue import solution_label, solution_names
 
 from cloudet.data.operations.operation_controls import DELETE_OPERATION, SUPPRESS_OPERATION
+from cloudet.data.operations.operation_history import is_project_input
 from cloudet.data.operations.operation_replay import OperationStatus
 from cloudet.gui.common.jobs import JobAccess, RequestOptions
 from cloudet.gui.common.object_dialogs import Destination, ask_text, choose_destination, choose_destinations
@@ -176,7 +177,7 @@ class TimelineView(QWidget):
         if not index.isValid():
             return
         row = self.rows[index.row()]
-        editable = not self.window.files.read_only
+        editable = not self.window.files.read_only and not is_project_input(row.operation)
         suppressed = row.status is OperationStatus.SUPPRESSED
 
         def command(kind, values=None):

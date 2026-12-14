@@ -1,7 +1,7 @@
 """Record the original and selected faces of photogrammetry assignments."""
 
 from cloudet.data.operations.operation_controls import effective_actions
-from cloudet.data.operations.operation_history import PROJECT_SEED
+from cloudet.data.operations.operation_history import PROJECT_SEED, is_project_input
 from cloudet.data.operations.operation_replay import OperationStatus
 from cloudet.data.operations.operation_updates import record_operation
 
@@ -63,11 +63,9 @@ def photo_assignment_methods(history, outcomes):
 
 
 def _recorded_photo_edits(operation):
-    if operation.kind == PROJECT_SEED:
+    if operation.kind == PROJECT_SEED or is_project_input(operation) and "catalogue" in operation.values:
         return operation.values["catalogue"]["edits"]
-    if operation.kind == "catalogue.seed":
-        return operation.values["document"]["edits"]
-    values = operation.values.get("edits", {})
+    values = operation.values.get("catalogue_changes", operation.values).get("edits", {})
     return values.get("append", values.get("after", ()))
 
 

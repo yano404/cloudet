@@ -10,11 +10,21 @@ from cloudet.data.files import json_digest, project_reader, project_writer
 from cloudet.data.operations.operation_controls import (
     UNDO_OPERATION, is_operation_control, is_timeline_change, validate_operation_control,
 )
-from cloudet.data.records import InvalidRecord, RecordFormat, read_record, write_record
+from cloudet.data.records import InvalidRecord, RecordFormat, UnsupportedRecord, read_record, write_record
 
 
 OPERATION_HISTORY = RecordFormat("cloudet.operations", 1)
 PROJECT_SEED = "project.seed"
+PROJECT_INPUT = "project.input"
+CATALOGUE_START_RECORD = "catalogue.seed"
+CATALOGUE_UPDATE_RECORD = "catalogue.input"
+RECIPE_START_RECORD = "measure.recipe.seed"
+_INPUT_KINDS_REQUIRING_CONVERSION = (CATALOGUE_START_RECORD, CATALOGUE_UPDATE_RECORD, RECIPE_START_RECORD)
+
+
+def is_project_input(operation):
+    """Tell whether the recorded event imported an input instead of editing it."""
+    return operation.kind == PROJECT_INPUT
 
 
 def _required_operation_identity(value, field_name):
@@ -144,9 +154,10 @@ class OperationHistory:
     @property
     def history_version(self):
         """Identify the ordered history independently of the JSON file formatting."""
-        return json_digest(self._history_body())
+        return json_digest(self.record_values())
 
-    def _history_body(self):
+    def record_values(self):
+        """Encode the stored order and all permanent operation identities."""
         return {"operations": [operation._operation_record() for operation in self.operations]}
 
 
@@ -177,6 +188,20 @@ def operation_history_path(root):
     return Path(root) / "operations.json"
 
 
+def history_from_values(body):
+    """Decode the ordered operations in a validated record envelope."""
+    if set(body) != {"operations"} or not isinstance(body["operations"], list):
+        raise InvalidRecord("Operation history must contain an ordered list of operations.")
+    return OperationHistory(tuple(_read_operation(row) for row in body["operations"]))
+
+
+def history_needs_conversion(body):
+    """Recognise earlier kinds without building the replay model on every open."""
+    rows = body.get("operations")
+    return isinstance(rows, list) and any(isinstance(row, dict) and row.get("kind") in _INPUT_KINDS_REQUIRING_CONVERSION
+                                          for row in rows)
+
+
 def read_operation_history(root) -> OperationHistory | None:
     """Read and validate the saved history. An unconverted project has none."""
     with project_reader(root):
@@ -184,9 +209,10 @@ def read_operation_history(root) -> OperationHistory | None:
             body = read_record(operation_history_path(root), OPERATION_HISTORY)["body"]
         except FileNotFoundError:
             return None
-    if set(body) != {"operations"} or not isinstance(body["operations"], list):
-        raise InvalidRecord("Operation history must contain an ordered list of operations.")
-    return OperationHistory(tuple(_read_operation(row) for row in body["operations"]))
+    history = history_from_values(body)
+    if history_needs_conversion(body):
+        raise UnsupportedRecord("The operation history needs conversion. Run cloudet migrate.")
+    return history
 
 
 def save_operation_history(root, history: OperationHistory, *, expected_version: str | None) -> Path:
@@ -197,4 +223,4 @@ def save_operation_history(root, history: OperationHistory, *, expected_version:
         actual_version = previous.history_version if previous is not None else None
         if actual_version != expected_version:
             raise OperationHistoryChanged("The operation history changed. Read it before saving again.")
-        return write_record(path, OPERATION_HISTORY, history._history_body(), root=root)
+        return write_record(path, OPERATION_HISTORY, history.record_values(), root=root)

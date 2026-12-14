@@ -15,6 +15,7 @@ from cloudet.data.mark_planes.availability import previous_mark_record_number, r
 from cloudet.data.mark_planes.paths import parse_name
 from cloudet.data.mark_planes.reader import read_plane_record
 from cloudet.data.operations.catalogue_records import object_region_attachments
+from cloudet.data.operations.operation_history import operation_history_path
 from cloudet.data.osfiles import glob_files
 from cloudet.data.operations.project_seed import initialize_project_history
 from cloudet.data.project_updates import require_committed_update
@@ -28,6 +29,7 @@ from cloudet.data.survey.result_format import MEASURE_RESULTS, validate_survey_r
 from cloudet.migrate.check_locations import migrate_check_locations, require_consistent_check_index
 from cloudet.migrate.conversion_notice import mark_conversion_notice
 from cloudet.migrate.geometry_records import geometry_needs_migrate, migrate_geometry, migrate_saved_plane
+from cloudet.migrate.history_records import migrate_operation_history
 from cloudet.migrate.input_backups import convert_input_backups, migrate_matching
 from cloudet.migrate.marker_records import migrate_markers_doc
 from cloudet.migrate.overlap_generations import migrate_overlap_generation
@@ -87,10 +89,9 @@ def migrate_project(
         require_consistent_check_index(root)
         migration.convert_directory(root, explicit)
         migration.convert_related_records()
-        needs_history = operation_history or scans_path(root).is_file()
+        needs_history = operation_history or scans_path(root).is_file() or operation_history_path(root).is_file()
         if needs_history and not migration.errors and mark_conversion_notice(root) is None:
-            if (history := initialize_project_history(root, dry_run=dry_run)) is not None:
-                migration.changed.append(str(history))
+            migration.convert_history()
     if migration.errors:
         raise MigrationError(migration.changed, migration.errors)
     return migration.changed
@@ -105,6 +106,17 @@ class _ProjectMigration:
     errors: list[str] = field(default_factory=list)
     seen: set[Path] = field(default_factory=set)
     preview: dict[Path, ConversionPreview] = field(default_factory=dict)
+
+    def convert_history(self):
+        """Convert stored operations, or seed an already converted project."""
+        try:
+            paths = migrate_operation_history(self.root, dry_run=self.dry_run, preview=self.preview)
+            if not paths and (seed := initialize_project_history(self.root, dry_run=self.dry_run)) is not None:
+                paths = (seed,)
+        except (OSError, ValueError, KeyError, TypeError) as error:
+            self.errors.append(f"operations.json: {error}")
+        else:
+            self.changed.extend(str(path) for path in paths if str(path) not in self.changed)
 
     def convert_related_records(self):
         """Convert record sets after the individual records have been validated."""

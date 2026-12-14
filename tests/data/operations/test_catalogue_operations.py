@@ -77,18 +77,19 @@ def test_write_error_restores_history(saved_catalogue, monkeypatch):
     assert read_operation_history(project) == history
 
 
-def test_carries_interleaved_edits(saved_catalogue):
+def test_refuses_unrecorded_rename(saved_catalogue):
     project, identity = saved_catalogue
     objects = object_storage.load_objects(project)
     objects.rename_face(identity, "Boundary")
-    object_storage.save_objects(project, objects)
-    objects.face(identity).assumed_error_mm = 0.2
-    object_storage.save_objects(project, objects, action="assume_face_error")
+    path = object_storage.save_objects(project, objects)
+    original = path.read_bytes()
+    history = read_operation_history(project)
 
-    replayed = replay_catalogue_operations(read_operation_history(project))
-    face, = replayed.state["unassigned"]
+    with pytest.raises(ValueError, match="changes outside the saved actions"):
+        edit_objects(project, "assume face error", identity, 0.2)
 
-    assert face["name"] == "Boundary"
+    assert path.read_bytes() == original
+    assert read_operation_history(project) == history
 
 
 def test_loads_without_the_projection(saved_catalogue):

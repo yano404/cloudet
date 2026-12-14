@@ -22,15 +22,13 @@ from cloudet.data.object_face_records import face_source_records, split_face_rec
 from cloudet.data.object_faces import Face
 from cloudet.data.objects import Objects, assumed_face_error
 from cloudet.data.operations.catalogue_records import object_catalogue_payload, objects_from_payload
-from cloudet.data.operations.operation_history import PROJECT_SEED, Operation, OperationHistory
+from cloudet.data.operations.operation_history import PROJECT_SEED, Operation, OperationHistory, is_project_input
 from cloudet.data.operations.operation_replay import OperationUnavailable, replay_operations
 from cloudet.data.operations.operation_updates import record_operation
 from cloudet.data.records import edit_timestamp
 
 
 _CATALOGUE_ACTION = "catalogue."
-_CATALOGUE_SEED = "catalogue.seed"
-_CATALOGUE_INPUT = "catalogue.input"
 _COMMANDS = {
     "catalogue.rename_face": ("face", ("name",), Objects.rename_face),
     "catalogue.rename_object": ("object", ("name",), Objects.rename_object),
@@ -192,8 +190,8 @@ def replay_catalogue_command(document, operation, base, *, regions=None, split_r
 def _apply_catalogue_operation(document, operation, *, base, regions, inspection_evidence, split_receipts):
     if operation.kind == PROJECT_SEED:
         return operation.values["catalogue"]
-    if operation.kind == _CATALOGUE_SEED:
-        return operation.values["document"]
+    if is_catalogue_input(operation) and "catalogue" in operation.values:
+        return operation.values["catalogue"]
     try:
         evidence = inspection_evidence.get(operation.identity)
         if evidence is not None:
@@ -202,14 +200,24 @@ def _apply_catalogue_operation(document, operation, *, base, regions, inspection
             updated = replay_catalogue_command(document, operation, base, regions=regions, split_receipts=split_receipts)
             track_replayed_split(split_receipts, operation, document, updated)
             return updated
-        return apply_catalogue_changes(document, operation.values)
+        return apply_catalogue_changes(document, _catalogue_delta(operation))
     except (KeyError, ValueError) as error:
         raise OperationUnavailable(str(error)) from error
 
 
 def catalogue_operation_history(history):
     """Keep the actions and timeline changes that can affect the catalogue."""
-    return history.for_replay(lambda operation: operation.kind == PROJECT_SEED or operation.kind.startswith(_CATALOGUE_ACTION))
+    return history.for_replay(lambda operation: operation.kind == PROJECT_SEED or is_catalogue_input(operation)
+                             or operation.kind.startswith(_CATALOGUE_ACTION))
+
+
+def is_catalogue_input(operation):
+    """Recognise an imported catalogue snapshot or change at its recorded position."""
+    return is_project_input(operation) and bool({"catalogue", "catalogue_changes"} & operation.values.keys())
+
+
+def _catalogue_delta(operation):
+    return operation.values["catalogue_changes"] if is_project_input(operation) else operation.values
 
 
 def replay_catalogue_operations(history, *, base=None, regions=None, acquisitions=None, split_receipts=None):
@@ -225,8 +233,7 @@ def replay_catalogue_operations(history, *, base=None, regions=None, acquisition
 
 def is_catalogue_edit(operation):
     """Recognize a catalogue action that belongs in the operator's Undo list."""
-    return (operation.kind.startswith(_CATALOGUE_ACTION)
-            and operation.kind not in (_CATALOGUE_SEED, _CATALOGUE_INPUT, "catalogue.undo"))
+    return operation.kind.startswith(_CATALOGUE_ACTION) and operation.kind != "catalogue.undo"
 
 
 def catalogue_action_label(operation):
@@ -246,8 +253,6 @@ def catalogue_seed_document(history):
     for operation in history.operations:
         if operation.kind == PROJECT_SEED:
             return operation.values["catalogue"]
-        if operation.kind == _CATALOGUE_SEED:
-            return operation.values["document"]
     return None
 
 
@@ -264,7 +269,7 @@ def _catalogue_operation(kind, before, after, context=None):
                 targets.append(qualified)
             elif rows["after"][identity] is not None:
                 names.append(qualified)
-    if kind in (_CATALOGUE_INPUT, "catalogue.undo"):
+    if kind == "catalogue.undo":
         targets.extend(names)
         names = []
     return record_operation(kind, targets=targets, values=changes, creates=names)
@@ -272,35 +277,27 @@ def _catalogue_operation(kind, before, after, context=None):
 
 def prepare_catalogue_operation(history, before, after, action, *, inputs):
     """Capture the operator's change and derive its saveable catalogue."""
-    previous = () if history is None else history.operations
     regions = dict(inputs.regions)
-    carried = replay_catalogue_operations(OperationHistory(previous), base=inputs.base, regions=regions)
-    operations = ()
-    if not carried.outcomes:
-        operations = (record_operation(_CATALOGUE_SEED, values={"document": before}),)
-    elif json_digest(carried.state) != json_digest(before):
-        # Edits from a workspace that has not joined the log are an updated input.
-        operations = (_catalogue_operation(_CATALOGUE_INPUT, carried.state, before),)
+    carried = replay_catalogue_operations(history, base=inputs.base, regions=regions)
+    if json_digest(carried.state) != json_digest(before):
+        raise ValueError("The catalogue has changes outside the saved actions.")
     context = dict(inputs.versions)
     if isinstance(action, Operation):
         operation = replace(action, values={**context, **action.values})
     else:
         operation = _catalogue_operation(f"{_CATALOGUE_ACTION}{action}", before, after, context)
-    operations = (*operations, operation)
-    replayed = replay_catalogue_operations(OperationHistory((*previous, *operations)),
+    replayed = replay_catalogue_operations(OperationHistory((*history.operations, operation)),
                                             base=inputs.base, regions=regions)
     if json_digest(replayed.state) != json_digest(after):
         raise ValueError("The recorded edit does not reproduce the proposed catalogue.")
-    return replayed.state, operations
+    return replayed.state, (operation,)
 
 
 def _historical_faces(operation):
-    if operation.kind == PROJECT_SEED:
+    if operation.kind == PROJECT_SEED or is_catalogue_input(operation) and "catalogue" in operation.values:
         yield from stored_object_faces(operation.values["catalogue"])
-    elif operation.kind == _CATALOGUE_SEED:
-        yield from stored_object_faces(operation.values["document"])
-    elif operation.kind.startswith(_CATALOGUE_ACTION) and not is_catalogue_command(operation):
-        changes = operation.values
+    elif is_catalogue_input(operation) or operation.kind.startswith(_CATALOGUE_ACTION) and not is_catalogue_command(operation):
+        changes = _catalogue_delta(operation)
         for side in ("before", "after"):
             yield from (entry["face"] for entry in changes["faces"][side].values() if entry is not None)
         for edits in changes["edits"].values():

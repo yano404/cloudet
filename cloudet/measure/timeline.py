@@ -9,7 +9,7 @@ from cloudet.data.operations.catalogue_operations import (
     catalogue_action_label, catalogue_seed_document, is_measure_catalogue_action, replay_catalogue_operations,
 )
 from cloudet.data.operations.operation_controls import deleted_actions, effective_actions
-from cloudet.data.operations.operation_history import Operation, OperationHistory, read_operation_history
+from cloudet.data.operations.operation_history import Operation, OperationHistory, is_project_input, read_operation_history
 from cloudet.data.operations.operation_replay import OperationStatus
 from cloudet.data.pose_files import active_adjustment_id, read_project_pose_snapshot
 from cloudet.data.registration_files import load_registration
@@ -83,7 +83,8 @@ def timeline_rows(history, objects, adjustment, catalogue, record):
             if placements[identity] == adjustment and (recorded is None or recorded.status is OperationStatus.APPLIED):
                 outcomes[identity] = outcome
                 unavailable.add(identity)
-    actions = [operation for operation in effective_actions(history).values() if is_measure_action(operation)]
+    actions = [operation for operation in effective_actions(history).values()
+               if is_measure_action(operation) or is_project_input(operation)]
     return tuple(_timeline_row(operation, number, placements[operation.identity], objects,
                                outcomes.get(operation.identity), operation.identity in unavailable)
                  for number, operation in enumerate(actions, 1) if operation.identity not in deleted)
@@ -140,6 +141,8 @@ def _timeline_row(operation, number, adjustment, objects, outcome, geometry_unav
 
 
 def _row_words(operation, objects):
+    if is_project_input(operation):
+        return "Input imported", "Build recipe" if "recipe" in operation.values else "Objects and faces", ""
     if is_find_action(operation):
         count = len(operation.targets)
         found = operation.values.get("outcome", {}).get("found")
