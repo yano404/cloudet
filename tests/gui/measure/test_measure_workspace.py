@@ -191,8 +191,9 @@ def test_visibility_is_shared_with_register(qtbot, project):
     with open_window(qtbot, project) as window:
         register = window.register_panes
         register.tabs.setCurrentWidget(register.scans_tab.page)
-        side = register.scans_tab.index.nodes["position", "side"]
-        side.setCheckState(1, Qt.Unchecked)
+        model = register.scans_tab.tree.model()
+        side = model.index_for_branch(("position", "side")).siblingAtColumn(1)
+        assert model.setData(side, Qt.Unchecked, Qt.CheckStateRole)
 
         window.set_workspace("measure")
 

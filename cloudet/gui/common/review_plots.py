@@ -4,12 +4,13 @@ import numpy as np
 import pyqtgraph as pg
 from PySide6.QtCore import QRectF, Qt
 from PySide6.QtGui import QColor, QFont, QIcon, QPixmap
-from PySide6.QtWidgets import QFrame, QListWidget, QListWidgetItem, QMenu
+from PySide6.QtWidgets import QFrame, QListWidget, QListWidgetItem
 
 from cloudet.gui.common.appearance import CAUTION_COLOUR
 from cloudet.core.constants import MICROMETRES_PER_MILLIMETRE
 from cloudet.core.surface_sections import bin_spread, height_range, thin
 
+from .action_menu import action_menu
 from .review_splitter import ReviewSplitter
 
 SECTION_DRAWN = 20_000  # Maximum scatter points per scan in a section.
@@ -129,12 +130,7 @@ class ReviewPlots:
         item = self.legend_list.itemAt(position)
         target = None if item is None else item.data(Qt.UserRole)
         choices = () if target is None else actions(target)
-        if choices:
-            menu = QMenu(self.legend_list)
-            for title, action in choices:
-                menu.addAction(title, action)
-            menu.aboutToHide.connect(menu.deleteLater)
-            menu.popup(self.legend_list.viewport().mapToGlobal(position))
+        action_menu(self.legend_list, self.legend_list.viewport().mapToGlobal(position), choices)
 
     def _map_click(self, event, click) -> None:
         if self.data.face is None:

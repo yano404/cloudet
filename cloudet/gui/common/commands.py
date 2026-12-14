@@ -25,20 +25,17 @@ def shortcut_text(sequence):
 class CommandButton(QPushButton):
     """Keep a regular push button in sync with its action."""
 
-    def __init__(self, action):
+    def __init__(self, action, *, caption=None):
         super().__init__()
-        self.bind_action(action)
-
-    def bind_action(self, action):
-        """Bind the action once its owning menu or workspace has been built."""
         self._action = action
+        self._caption = caption
         self.clicked.connect(action.trigger)
         action.changed.connect(self._reflect_action)
         self._reflect_action()
 
     def _reflect_action(self):
         action = self._action
-        self.setText(action.text())
+        self.setText(action.text() if self._caption is None else self._caption)
         self.setToolTip(action.toolTip())
         self.setEnabled(action.isEnabled())
 

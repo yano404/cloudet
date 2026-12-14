@@ -22,6 +22,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from cloudet.gui.common.action_row import ActionRow
 from cloudet.gui.common.appearance import CAUTION_COLOUR, muted_text
 from cloudet.gui.register.cone_shifts import ConeShiftCard
 from cloudet.gui.register.overlap_connections import OverlapConnections
@@ -122,11 +123,11 @@ class SummaryPanel:
         self.widget.setWidget(body)
         lay = QVBoxLayout(body)
         lay.setContentsMargins(4, 0, 4, 0)
-        row = QHBoxLayout()
         self.commands = self._registration_commands()
-        self.buttons = {text: CommandButton(action) for text, action in self.commands.items()}
-        for text in ("Pre-check", "Adjust", "Check"):
-            row.addWidget(self.buttons[text])
+        names = ("Pre-check", "Adjust", "Check")
+        row = ActionRow(self.commands[name] for name in names)
+        self.buttons = dict(zip(names, row.buttons))
+        self.buttons["Save solution…"] = CommandButton(self.commands["Save solution…"])
         lay.addLayout(row)
         lay.addWidget(self.buttons["Save solution…"])
         lay.addWidget(self._build_settings())

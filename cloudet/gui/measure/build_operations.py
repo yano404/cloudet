@@ -6,8 +6,9 @@ from functools import partial
 import numpy as np
 
 from PySide6.QtCore import QPoint, Qt
-from PySide6.QtWidgets import QDialog, QMenu, QMessageBox
+from PySide6.QtWidgets import QDialog, QMessageBox
 
+from cloudet.gui.common.action_menu import action_menu
 from cloudet.gui.common.errors import UserError
 from cloudet.gui.common.object_dialogs import ask_text, face_options
 from cloudet.gui.measure.assembly_panes import BuildPane
@@ -306,21 +307,27 @@ class BuildOperations:
         row = self.build.table.record_at(self.build.table.indexAt(point))
         if row is None:
             return
-        menu = QMenu(self.build.table)
-        rename = menu.addAction("Rename…")
-        delete = menu.addAction("Delete")
-        visibility = menu.addAction("Show" if row.identity in self.hidden else "Hide")
-        editable = not self.window.files.read_only and self.record is not None and self.record.is_current
-        rename.setEnabled(editable)
-        delete.setEnabled(editable)
-        selected = menu.exec(self.build.table.viewport().mapToGlobal(point))
-        if selected is rename:
-            self._guard(partial(self._rename, row))
-        elif selected is delete:
-            self._guard(partial(self._delete, row))
-        elif selected is visibility:
-            self.hidden.symmetric_difference_update((row.identity,))
-            self.page.refresh_face_guides()
+        record = self.record
+        editable = not self.window.files.read_only and record is not None and record.is_current
+
+        def edit(run):
+            return partial(self._guard, partial(self._edit_quantity, record, row, run)) if editable else None
+
+        choices = (
+            ("Rename…", edit(self._rename)),
+            ("Delete", edit(self._delete)),
+            ("Show" if row.identity in self.hidden else "Hide", partial(self._toggle_quantity, row.identity)),
+        )
+        action_menu(self.build.table, self.build.table.viewport().mapToGlobal(point), choices)
+
+    def _edit_quantity(self, record, row, run):
+        if self.record is not record or not record.is_current:
+            raise UserError("The measured geometry changed. Select its row again.")
+        run(row)
+
+    def _toggle_quantity(self, identity):
+        self.hidden.symmetric_difference_update((identity,))
+        self.page.refresh_face_guides()
 
     def _rename(self, row):
         name = ask_text(self.window, "Rename geometry", row.name, row.name)

@@ -2,16 +2,19 @@
 
 from collections import defaultdict
 from datetime import datetime
+from functools import partial
 from pathlib import Path
 
 from PySide6.QtCore import QRect, QSize, Qt
 from PySide6.QtGui import QColor, QFont, QFontMetrics, QIcon, QPalette
 from PySide6.QtWidgets import (
-    QFrame, QHBoxLayout, QLabel, QMenu, QPushButton, QStyle, QStyledItemDelegate, QStyleOptionButton,
+    QFrame, QHBoxLayout, QLabel, QStyle, QStyledItemDelegate, QStyleOptionButton,
     QStyleOptionViewItem, QStylePainter, QTreeView, QVBoxLayout, QWidget,
 )
 
 import cloudet
+from cloudet.gui.common.action_menu import action_menu
+from cloudet.gui.common.commands import CommandButton
 from cloudet.gui.common.icons import app_icon, project_folder_icon
 from cloudet.gui.common.appearance import muted_text
 from cloudet.gui.common.widgets import muted_label
@@ -54,10 +57,9 @@ class WelcomePanel(QWidget):
         left.addSpacing(10)
         colour = self.palette().color(QPalette.ButtonText)
         for label, action, create in zip(("New project…", "Open project…"), actions, (True, False)):
-            button = _ProjectButton(label, self)
+            button = _ProjectButton(action, caption=label)
             button.setIcon(project_folder_icon(colour, create=create))
             button.setIconSize(QSize(_COMMAND_ICON_PX, _COMMAND_ICON_PX))
-            button.clicked.connect(action.trigger)
             left.addWidget(button)
         left.addSpacing(8)
         left.addWidget(muted_label("A project is a folder. New project makes an empty one; add scans in Mark."))
@@ -131,11 +133,13 @@ class WelcomePanel(QWidget):
     def _context_menu(self, point):
         index = self.tree.indexAt(point)
         if index.isValid():
-            menu = QMenu(self)
-            remove = menu.addAction("Remove from recent projects")
-            if menu.exec(self.tree.viewport().mapToGlobal(point)) is remove:
-                self.recent.remove(Path(index.data(Qt.UserRole)))
-                self.refresh()
+            folder = Path(index.data(Qt.UserRole))
+            action_menu(self.tree, self.tree.viewport().mapToGlobal(point),
+                        (("Remove from recent projects", partial(self._forget_project, folder)),))
+
+    def _forget_project(self, folder):
+        self.recent.remove(folder)
+        self.refresh()
 
 
 def _recent_location(parent, alternatives):
@@ -151,7 +155,7 @@ def _recent_location(parent, alternatives):
     return str(Path(*head, "…", remainder[-1]))
 
 
-class _ProjectButton(QPushButton):
+class _ProjectButton(CommandButton):
     """Use the platform button exterior with a left-aligned icon and caption."""
 
     def paintEvent(self, _event):  # noqa: N802 (Qt)

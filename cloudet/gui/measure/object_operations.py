@@ -6,6 +6,7 @@ from PySide6.QtCore import Qt
 
 from cloudet.data.object_face_records import source_to_record
 from cloudet.gui.common.action_menu import action_menu
+from cloudet.gui.common.commands import command
 from cloudet.gui.common.errors import UserError
 from cloudet.gui.common.mark_assignment import mark_assignment_commands
 from cloudet.gui.common.object_dialogs import ask_text, choose_face_destination, confirm_delete_face
@@ -33,9 +34,8 @@ class ObjectOperations:
         editor.name.returnPressed.connect(lambda: self._guard(editor.save))
         tree.setContextMenuPolicy(Qt.CustomContextMenu)
         tree.customContextMenuRequested.connect(self._face_menu)
-        self.window.keys.add_view_keys("measure", self.window.view3d.plotter, {
-            "v": lambda: self._guard(lambda: self.show_only(self.page.selected_face)),
-        })
+        self.show_face = command(self.window, "Show only this face", self._toggle_visible_faces, tip="Shortcut: V")
+        self.window.keys.add_view_keys("measure", self.window.view3d.plotter, {"v": self.show_face.trigger})
         for button, action in ((page.browser.new_object, self.new_object), (page.next_pick.new_face, self.new_face),
                                (page.add_mark_plane, self.add_mark_plane)):
             button.clicked.connect(lambda _checked=False, command=action: self.window.guard(command, workspace="measure"))
@@ -46,6 +46,7 @@ class ObjectOperations:
         self.page.browser.new_object.setEnabled(editable)
         self.page.next_pick.new_face.setEnabled(editable)
         self.page.add_mark_plane.setEnabled(editable and self.page.mark_guide is not None)
+        self._face_visibility_action()
 
     def new_object(self):
         """Ask for an object name and save the empty object."""
@@ -110,11 +111,20 @@ class ObjectOperations:
         self.page.run_edit("Moving the points …", self._save_steps(
             root, edit, f"Points moved to {name}.", selected=target, refit=True))
 
+    def _face_visibility_action(self):
+        identity = self.page.selected_face
+        self.show_face.setEnabled(identity is not None)
+        self.show_face.setText("Show all faces" if identity is not None and self.only_face == identity else "Show only this face")
+
+    def _toggle_visible_faces(self):
+        self._guard(partial(self.show_only, self.page.selected_face))
+
     def show_only(self, identity):
         """Toggle the visibility of all other object face marks."""
         if identity is not None:
             self.only_face = None if self.only_face == identity else identity
             self.page.refresh_face_guides()
+            self._face_visibility_action()
             self.window.status("Showing all faces." if self.only_face is None else f"Showing only {self.page.face_name(identity)}.",
                                workspace="measure")
 
@@ -127,6 +137,7 @@ class ObjectOperations:
         identity = key.identity if isinstance(key, FaceKey) else key.face
         tree.setCurrentIndex(row)
         editable = not self.window.files.read_only
+        self._face_visibility_action()
         move = ("Move points to…", (lambda: self._guard(self.move_to_face)) if editable else None)
         commands = (move,)
         if isinstance(key, FaceKey):
@@ -134,8 +145,7 @@ class ObjectOperations:
                 ("Rename face…", (lambda: self._guard(partial(self._rename_face, identity))) if editable else None),
                 ("Delete face", (lambda: self._guard(partial(self._delete_face, identity))) if editable else None),
                 move,
-                ("Show all faces" if self.only_face == identity else "Show only this face",
-                 partial(self.show_only, identity), "Shortcut: V"),
+                self.show_face,
             )
         action_menu(tree, tree.viewport().mapToGlobal(point), commands)
 
