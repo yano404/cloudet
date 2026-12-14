@@ -181,6 +181,21 @@ def test_rejects_unavailable_photo_target(fitted):
     assert read_operation_history(root).history_version == history.history_version
 
 
+def test_retargets_a_photo_exclusion(fitted):
+    root, _, _ = fitted
+    objects = load_objects(root)
+    objects.face("left").photo = ("Photo-01", "Photo-02")
+    object_storage.save_objects(root, objects)
+    edit_objects(root, "use photo point in face", "left", ("Photo-01", False), authored="measure")
+    history, rows = measure_timeline(root)
+    request = root, history.history_version, rows[-1].operation.identity
+    operand, = timeline_replacements(*request)
+
+    updated = retarget_measure_action(*request, operand.location, "Photo-02")
+
+    assert updated.objects.face("left").excluded_photo == ("Photo-02",)
+
+
 def test_renames_a_different_construction(dependent_build):
     root, _, _ = dependent_build
     record = load_active_survey(root)

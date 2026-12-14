@@ -196,12 +196,13 @@ class Objects:
             self.edits.append(edit_entry("rename face", fid, f.name, name, at))
         f.name = name
 
-    def delete_face(self, fid: str, *, at: str | None = None) -> None:
+    def delete_face(self, fid: str, *, at: str | None = None, record_edit=True) -> None:
         """Remove the selected face and its assignments from the catalogue."""
         face, owner = self.face(fid), self.owner(fid)
         (owner.faces if owner is not None else self.unassigned).remove(face)
         self.proposals = [proposal for proposal in self.proposals if proposal.get("face") != fid]
-        self.edits.append(edit_entry("delete face", fid, face.name, None, at))
+        if record_edit:
+            self.edits.append(edit_entry("delete face", fid, face.name, None, at))
 
     def move_face(self, fid: str, oid: str | None, *, at: str | None = None) -> None:
         """Face ``fid`` to object ``oid`` (None: unassigned)."""
@@ -214,15 +215,16 @@ class Objects:
         (dst.faces if dst is not None else self.unassigned).append(f)
         self.edits.append(edit_entry("move face", fid, None if src is None else src.id, oid, at))
 
-    def assume_face_error(self, face_id: str, sigma_mm: float | None, *, at: str | None = None):
+    def assume_face_error(self, face_id: str, sigma_mm: float | None, *, at: str | None = None, record_edit=True):
         """Record a manually assumed uncertainty or remove the assumption."""
         sigma_mm = assumed_face_error(sigma_mm)
         face = self.face(face_id)
         if face.assumed_error_mm != sigma_mm:
-            self.edits.append(edit_entry("assume face error", face_id, face.assumed_error_mm, sigma_mm, at))
+            if record_edit:
+                self.edits.append(edit_entry("assume face error", face_id, face.assumed_error_mm, sigma_mm, at))
             face.assumed_error_mm = sigma_mm
 
-    def set_face_photo_use(self, face_id: str, name: str, use: bool, *, at: str | None = None):
+    def set_face_photo_use(self, face_id: str, name: str, use: bool, *, at: str | None = None, record_edit=True):
         """Retain the point assignment while changing its use in this face's fit."""
         face = self.face(face_id)
         if name not in face.photo:
@@ -236,7 +238,8 @@ class Objects:
         else:
             excluded.add(name)
         face.excluded_photo = tuple(point for point in face.photo if point in excluded)
-        self.edits.append(edit_entry("use photo point in face", face_id, {"point": name, "use": before}, {"point": name, "use": use}, at))
+        if record_edit:
+            self.edits.append(edit_entry("use photo point in face", face_id, {"point": name, "use": before}, {"point": name, "use": use}, at))
 
     @staticmethod
     def allocate_object_id():

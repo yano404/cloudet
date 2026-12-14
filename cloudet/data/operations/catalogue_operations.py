@@ -7,6 +7,7 @@ from pathlib import PurePosixPath
 from cloudet.data.operations.catalogue_changes import apply_catalogue_changes, catalogue_changes
 from cloudet.data.files import json_digest
 from cloudet.data.object_face_records import face_source_records, split_face_records, stored_object_faces
+from cloudet.data.objects import Objects, assumed_face_error
 from cloudet.data.operations.catalogue_records import object_catalogue_payload, objects_from_payload
 from cloudet.data.operations.operation_history import PROJECT_SEED, Operation, OperationHistory
 from cloudet.data.operations.operation_replay import OperationUnavailable, replay_operations
@@ -16,7 +17,13 @@ from cloudet.data.operations.operation_updates import record_operation
 _CATALOGUE_ACTION = "catalogue."
 _CATALOGUE_SEED = "catalogue.seed"
 _CATALOGUE_INPUT = "catalogue.input"
-_RENAMES = {"catalogue.rename_face": "face", "catalogue.rename_object": "object"}
+_COMMANDS = {
+    "catalogue.rename_face": ("face", ("name",), Objects.rename_face),
+    "catalogue.rename_object": ("object", ("name",), Objects.rename_object),
+    "catalogue.delete_face": ("face", (), Objects.delete_face),
+    "catalogue.assume_face_error": ("face", ("sigma_mm",), Objects.assume_face_error),
+    "catalogue.use_photo_point_in_face": ("face", ("point", "use"), Objects.set_face_photo_use),
+}
 
 
 @dataclass(frozen=True)
@@ -28,37 +35,55 @@ class CatalogueAction:
     workspace: str | None = None
 
 
-def is_catalogue_rename(operation):
-    """Recognize a rename saved with its entity ID and the requested name."""
-    return operation.kind in _RENAMES and "name" in operation.values
+def _command_kind(name):
+    return f"{_CATALOGUE_ACTION}{name.replace(' ', '_')}"
 
 
-def record_catalogue_rename(objects, entity, identity, name, *, workspace=None):
-    """Apply and record a rename by stable identity without appending a second edit."""
-    values = {"name": str(name).strip()}
+def has_catalogue_command(name):
+    """Tell whether a catalogue edit is recorded by its intended action."""
+    return _command_kind(name) in _COMMANDS
+
+
+def is_catalogue_command(operation):
+    """Recognize an action that is applied by the catalogue model."""
+    return operation.kind in _COMMANDS and "faces" not in operation.values
+
+
+def record_catalogue_command(objects, name, identity, value, *, workspace=None):
+    """Apply and record a catalogue command without appending a second edit."""
+    kind = _command_kind(name)
+    entity, fields, _ = _COMMANDS[kind]
+    arguments = () if not fields else (value,) if len(fields) == 1 else value
+    values = dict(zip(fields, arguments, strict=True))
+    if "name" in values:
+        values["name"] = str(values["name"]).strip()
+    if "sigma_mm" in values:
+        values["sigma_mm"] = assumed_face_error(values["sigma_mm"])
     if workspace is not None:
         values["workspace"] = workspace
-    operation = record_operation(f"catalogue.rename_{entity}", targets=(f"{entity}:{identity}",), values=values)
-    _apply_rename(objects, operation)
+    targets = (f"{entity}:{identity}",)
+    if "point" in values:
+        targets += (f"photo:{values['point']}",)
+    operation = record_operation(kind, targets=targets, values=values)
+    _apply_catalogue_command(objects, operation)
     return operation
 
 
-def _apply_rename(objects, operation):
-    target, = operation.targets
-    entity, _, identity = target.partition(":")
-    if entity != _RENAMES[operation.kind] or not identity:
-        raise ValueError("The rename needs its original object or face identity.")
-    rename = objects.rename_face if entity == "face" else objects.rename_object
-    rename(identity, operation.values["name"], record_edit=False)
+def _apply_catalogue_command(objects, operation):
+    expected, fields, apply = _COMMANDS[operation.kind]
+    entity, _, identity = next(iter(operation.targets), "").partition(":")
+    if entity != expected or not identity:
+        raise ValueError("The edit needs its original object or face identity.")
+    apply(objects, identity, *(operation.values[field] for field in fields), record_edit=False)
 
 
-def replay_catalogue_rename(document, operation, base, *, regions=None):
-    """Apply a recorded rename while retaining the saved Pick attachments."""
+def replay_catalogue_command(document, operation, base, *, regions=None):
+    """Apply a recorded command while retaining the saved Pick attachments."""
     objects = objects_from_payload(document, base, listing=True, regions=regions)
-    _apply_rename(objects, operation)
-    renamed = object_catalogue_payload(objects, preserve_attachments=True)
-    renamed["edits"] = document["edits"]
-    return renamed
+    _apply_catalogue_command(objects, operation)
+    projected = object_catalogue_payload(objects, preserve_attachments=True)
+    projected["edits"] = document["edits"]
+    return projected
 
 
 def _apply_catalogue_operation(document, operation, *, base, regions):
@@ -67,8 +92,8 @@ def _apply_catalogue_operation(document, operation, *, base, regions):
     if operation.kind == _CATALOGUE_SEED:
         return operation.values["document"]
     try:
-        if is_catalogue_rename(operation):
-            return replay_catalogue_rename(document, operation, base, regions=regions)
+        if is_catalogue_command(operation):
+            return replay_catalogue_command(document, operation, base, regions=regions)
         return apply_catalogue_changes(document, operation.values)
     except (KeyError, ValueError) as error:
         raise OperationUnavailable(str(error)) from error
@@ -152,7 +177,7 @@ def _historical_faces(operation):
         yield from stored_object_faces(operation.values["catalogue"])
     elif operation.kind == _CATALOGUE_SEED:
         yield from stored_object_faces(operation.values["document"])
-    elif operation.kind.startswith(_CATALOGUE_ACTION) and not is_catalogue_rename(operation):
+    elif operation.kind.startswith(_CATALOGUE_ACTION) and not is_catalogue_command(operation):
         changes = operation.values
         for side in ("before", "after"):
             yield from (entry["face"] for entry in changes["faces"][side].values() if entry is not None)

@@ -6,7 +6,7 @@ from dataclasses import replace
 import numpy as np
 
 from cloudet.data.operations.catalogue_changes import apply_catalogue_changes, catalogue_changes, catalogue_face_rows
-from cloudet.data.operations.catalogue_operations import is_catalogue_rename, replay_catalogue_rename
+from cloudet.data.operations.catalogue_operations import is_catalogue_command, replay_catalogue_command
 from cloudet.data.operations.catalogue_retarget import CatalogueTarget, rebase_catalogue_target
 from cloudet.data.object_faces import Source
 from cloudet.data.object_face_records import face_from_record, face_to_record, source_from_record
@@ -63,33 +63,38 @@ def _object_roles(operation, objects):
 
 
 def _photo_use_operand(operation, objects):
-    edit = next(item for item in operation.values["edits"]["append"] if item["op"] == "use photo point in face")
-    face = objects.face(edit["target"])
-    use = edit["after"]["use"]
-    available = tuple(TargetChoice(name, name) for name in face.photo if name != edit["after"]["point"]
+    if is_catalogue_command(operation):
+        identity = operation.targets[0].removeprefix("face:")
+        point, use = operation.values["point"], operation.values["use"]
+    else:
+        edit = next(item for item in operation.values["edits"]["append"] if item["op"] == "use photo point in face")
+        identity = edit["target"]
+        point, use = edit["after"]["point"], edit["after"]["use"]
+    face = objects.face(identity)
+    available = tuple(TargetChoice(name, name) for name in face.photo if name != point
                       and (name in face.excluded_photo) == use)
     return (TimelineOperand(("photo_use", face.id), "Photogrammetry point", available),) if available else ()
 
 
-def _rename_operand(operation, objects):
-    target, = operation.targets
+def _command_operand(operation, objects):
+    target = operation.targets[0]
     entity, _, identity = target.partition(":")
     choices = (_face_choices(objects) if entity == "face" else
                tuple(TargetChoice(owner.id, owner.name) for owner in objects.objects))
-    label = next((choice.label for choice in choices if choice.identity == identity), f"{entity.capitalize()} to rename")
+    label = next((choice.label for choice in choices if choice.identity == identity), f"{entity.capitalize()} to edit")
     available = _available_choices(choices, (identity,))
     return (TimelineOperand((f"{entity}s", identity), label, available),) if available else ()
 
 
 def catalogue_operands(operation, objects):
     """Show replacements for the actual entities changed by this catalogue edit."""
-    if is_catalogue_rename(operation):
-        return _rename_operand(operation, objects)
     if operation.kind == _PHOTO_USE:
         try:
             return _photo_use_operand(operation, objects)
         except KeyError:
             return ()
+    if is_catalogue_command(operation):
+        return _command_operand(operation, objects)
     faces = _face_choices(objects)
     if operation.kind in _PICK_EDITS:
         changed = operation.values["faces"]["after"]
@@ -170,10 +175,14 @@ def catalogue_operand_edit(operation, document, location, destination, *, base, 
     selected = next((item for item in catalogue_operands(operation, objects) if item.location == location), None)
     if selected is None or (selected.text is None and all(choice.identity != destination for choice in selected.choices)):
         raise InvalidMeasurement("That target was not available at this point in the timeline.")
-    if is_catalogue_rename(operation):
-        entity = operation.targets[0].partition(":")[0]
-        revised = replace(operation, targets=(f"{entity}:{destination}",))
-        replay_catalogue_rename(document, revised, base)
+    if is_catalogue_command(operation):
+        if location[0] == "photo_use":
+            revised = replace(operation, targets=(operation.targets[0], f"photo:{destination}"),
+                              values={**operation.values, "point": destination})
+        else:
+            entity = operation.targets[0].partition(":")[0]
+            revised = replace(operation, targets=(f"{entity}:{destination}", *operation.targets[1:]))
+        replay_catalogue_command(document, revised, base)
         return {"targets": list(revised.targets), "values": revised.values}, {}
     if location == ("faces", _receiving_face(operation)):
         return _retarget_point_destination(operation, document, base, selected, destination)

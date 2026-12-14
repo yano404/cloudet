@@ -10,7 +10,7 @@ from cloudet.data.files import project_writer
 from cloudet.data.object_edits import add_catalogue_face, move_photo_points, photo_owners
 from cloudet.data.objects import Objects
 from cloudet.data.object_storage import ANY_OBJECTS_VERSION, load_objects, require_saved_object_version, save_objects
-from cloudet.data.operations.catalogue_operations import CatalogueAction, record_catalogue_rename
+from cloudet.data.operations.catalogue_operations import CatalogueAction, has_catalogue_command, record_catalogue_command
 from cloudet.data.photogrammetry import load_photogrammetry
 
 
@@ -26,8 +26,8 @@ def edit_objects(root: str | Path, op: str, target: str, value=None, *, at: str 
             require_saved_object_version(root, snapshot.saved_version)
             objects = deepcopy(snapshot)
         workspace = authored if isinstance(authored, str) else None
-        if authored and op in ("rename object", "rename face"):
-            action = record_catalogue_rename(objects, op.removeprefix("rename "), target, value, workspace=workspace)
+        if authored and has_catalogue_command(op):
+            action = record_catalogue_command(objects, op, target, value, workspace=workspace)
             save_objects(root, objects, action=action)
             return objects
         if authored and op == "new object" and target is None:
