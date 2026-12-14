@@ -12,7 +12,7 @@ from PySide6.QtWidgets import QDialog
 from cloudet.data import files, photo_edits, photogrammetry
 from cloudet.data.cone_sources import is_polyworks_cones
 from cloudet.data.photo_tables import describe_photogrammetry
-from cloudet.data.operations.operation_updates import publish_authored_operation, record_operation
+from cloudet.data.operations.operation_updates import record_operation
 from cloudet.data.records import record_inputs
 from cloudet.data.reference_tables import import_table
 from cloudet.data.references import RefPoint, References
@@ -62,7 +62,7 @@ class Inputs:
         pts, edits = photo_edits.apply_photo_rows(base, rows, points)
         try:
             with files.project_writer(self.root):
-                path = photo_edits.save_point_table(self.root, pts, edits, based_on=based_on, authored=True)
+                path = photo_edits.save_point_table(self.root, pts, edits, based_on=based_on)
                 digest = photo_edits.photogrammetry_digest(self.root)
         except (OSError, ValueError) as e:
             raise UserError(f"photogrammetry not saved: {e}") from e
@@ -190,16 +190,15 @@ class Inputs:
                                            ok="Save")) != QDialog.Accepted:
             self.window.status(f"Read {len(points)} photogrammetry points · import cancelled", workspace="register")
             return
-        with files.project_writer(self.root):
-            if photo_edits.photogrammetry_digest(self.root) != based_on:
-                raise UserError("registration/photogrammetry.json changed during confirmation. Read file… again.")
-            photos = photogrammetry.PhotoSet(points)
-            inputs = record_inputs(self.root, records)
-            action = record_operation("register.photo.import", values={"file": path.name, "inputs": inputs,
-                                                                      "points": photogrammetry.photogrammetry_payload(photos)})
-            with publish_authored_operation(self.root, action, photogrammetry.photogrammetry_update_paths(self.root)) as provenance:
-                out = photogrammetry.save_photogrammetry(self.root, photos, inputs=(*inputs, provenance))
-            digest = photo_edits.photogrammetry_digest(self.root)
+        photos = photogrammetry.PhotoSet(points)
+        try:
+            with files.project_writer(self.root):
+                out, _ = photo_edits.save_imported_points(
+                    self.root, photos, path, inputs=record_inputs(self.root, records), based_on=based_on,
+                )
+                digest = photo_edits.photogrammetry_digest(self.root)
+        except photo_edits.TableChangedMeanwhile as error:
+            raise UserError(str(error)) from error
         self.window.project_state.revise_catalogue(photo=photos, photo_digest=digest)
         self.window.status(f"read {len(points)} photogrammetry points into {out.parent.name}/{out.name}"
                         + self._match_note(), workspace="register")

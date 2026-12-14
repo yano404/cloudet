@@ -11,13 +11,17 @@ import numpy as np
 from cloudet.data.files import FileVersion, file_digest as digest_file
 from cloudet.data.files import project_writer
 from cloudet.data.records import edit_timestamp
-from cloudet.data.operations.operation_updates import publish_authored_operation, record_operation
+from cloudet.data.operations.operation_updates import record_operation
+from cloudet.data.operations.project_seed import publish_project_actions
 from cloudet.data.formats import PHOTOGRAMMETRY, load_payload
 from cloudet.data.photo_tables import nearby_photo_points, parse_photogrammetry_text, photo_point_from_cells, photo_use
-from cloudet.data.photogrammetry import PhotoPoint, PhotoSet, load_photogrammetry, photogrammetry_path, photogrammetry_update_paths, save_photogrammetry
+from cloudet.data.photogrammetry import (
+    PhotoPoint, PhotoSet, load_photogrammetry, photogrammetry_path, photogrammetry_payload,
+    photogrammetry_update_paths, save_photogrammetry,
+)
 
 __all__ = ["COLUMNS", "PointCheck", "TableChangedMeanwhile", "apply_photo_rows", "validate_photo_rows", "photogrammetry_digest",
-           "load_point_edits", "point_rows", "read_points_text", "save_point_table", "set_point_use"]
+           "load_point_edits", "point_rows", "read_points_text", "save_imported_points", "save_point_table", "set_point_use"]
 
 COLUMNS = ("name", "x", "y", "z", "sx", "sy", "sz", "use", "note")
 
@@ -165,7 +169,21 @@ def apply_photo_rows(base: PhotoSet | None, rows: list[dict], points: list[Photo
     return PhotoSet(list(points), sigma_mm=None if base is None else base.sigma_mm), edits
 
 
-def save_point_table(root: str | Path, points: PhotoSet, edits: list[dict], *, based_on: str, authored=False) -> Path:
+def save_imported_points(root, points, source, *, inputs=(), based_on=None):
+    """Replace the photo points with a confirmed import and record its source."""
+    with project_writer(root):
+        if based_on is not None and photogrammetry_digest(root) != based_on:
+            raise TableChangedMeanwhile("registration/photogrammetry.json changed during confirmation. Read file… again.")
+        previous = load_photogrammetry(root)
+        action = record_operation("register.photo.import", values={
+            "file": Path(source).name, "inputs": inputs, "points": photogrammetry_payload(points),
+        })
+        with publish_project_actions(root, (action,), photogrammetry_update_paths(root)) as provenance:
+            path = save_photogrammetry(root, points, inputs=(*inputs, provenance))
+        return path, previous
+
+
+def save_point_table(root: str | Path, points: PhotoSet, edits: list[dict], *, based_on: str) -> Path:
     """Write photogrammetry.json with the edits added to those it keeps, only over the file the table was read
     from (``based_on``: :func:`photogrammetry_digest` then): another writer's file is not overwritten
     (:class:`TableChangedMeanwhile`, nothing written)."""
@@ -174,11 +192,11 @@ def save_point_table(root: str | Path, points: PhotoSet, edits: list[dict], *, b
             raise TableChangedMeanwhile("registration/photogrammetry.json changed since the table was read (saved from "
                                         "another window or the CLI?): nothing was written; read it again")
         recorded = load_point_edits(root) + list(edits)
-        if not authored or not edits:
-            return save_photogrammetry(root, points, edits=recorded)
+        if not edits and load_photogrammetry(root) == points:
+            return photogrammetry_path(root)
         action = record_operation("register.photo.edit", targets=tuple(f"photo:{edit['target']}" for edit in edits),
                                   values={"changes": edits})
-        with publish_authored_operation(root, action, photogrammetry_update_paths(root)) as provenance:
+        with publish_project_actions(root, (action,), photogrammetry_update_paths(root)) as provenance:
             return save_photogrammetry(root, points, edits=recorded, inputs=(provenance,))
 
 

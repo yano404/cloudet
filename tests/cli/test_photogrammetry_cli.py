@@ -5,7 +5,7 @@ import pytest
 
 from cloudet.cli import main
 from cloudet.core.se3 import make_transform, so3_exp
-from cloudet.data.formats import MATCHES
+from cloudet.data.formats import MATCHES, PHOTOGRAMMETRY
 from cloudet.data.markers import MarkerSet, Observation
 from cloudet.data.operations.operation_history import read_operation_history
 from cloudet.data.records import read_record
@@ -37,6 +37,15 @@ def test_cli_import_converts_metres(photo_import):
     root, _, points, message = photo_import
     assert "30 points (m), all with their own sigma" in message
     assert load_photogrammetry(root).points[0].xyz[0] == pytest.approx(points[0].xyz[0])
+
+
+def test_photo_import_cites_its_operation(photo_import):
+    root, _, _, _ = photo_import
+    action = read_operation_history(root).operations[-1]
+    assert action.kind == "register.photo.import"
+    assert action.values["file"] == "photo.csv"
+    document = read_record(photogrammetry_path(root), PHOTOGRAMMETRY)
+    assert any(entry.get("operation") == action.identity for entry in document["inputs"])
 
 
 @pytest.fixture

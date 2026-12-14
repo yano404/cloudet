@@ -11,7 +11,11 @@ from contextlib import nullcontext
 from pathlib import Path
 from cloudet.data.exports import write_export
 from cloudet.data.files import capture_reads
+from cloudet.data.photo_edits import save_imported_points
+from cloudet.data.photo_tables import describe_photogrammetry, read_photogrammetry_csv
+from cloudet.data.photogrammetry import PhotoSet, photogrammetry_path
 from cloudet.data.records import record_inputs
+from cloudet.data.settings import load_settings
 
 
 def build_photogrammetry_parser() -> argparse.ArgumentParser:
@@ -40,14 +44,6 @@ def build_photogrammetry_parser() -> argparse.ArgumentParser:
 
 def run_photogrammetry(args) -> int:
     project = Path(args.project_dir)
-    from cloudet.data.settings import load_settings
-    from cloudet.data.photogrammetry import (
-        PhotoSet,
-        load_photogrammetry,
-        photogrammetry_path,
-        save_photogrammetry,
-    )
-    from cloudet.data.photo_tables import describe_photogrammetry, read_photogrammetry_csv
     from cloudet.register.photo_matching import match_project
 
     params = load_settings(project).registration
@@ -56,8 +52,7 @@ def run_photogrammetry(args) -> int:
             units = args.units or params.photogrammetry_units
             with capture_reads() as records:
                 points = read_photogrammetry_csv(args.file, units=units)
-            old = load_photogrammetry(project)
-            path = save_photogrammetry(project, PhotoSet(points), inputs=record_inputs(project, records))
+            path, old = save_imported_points(project, PhotoSet(points), args.file, inputs=record_inputs(project, records))
             lines = describe_photogrammetry(points, units=units, default_sigma_mm=params.photogrammetry_sigma_mm)
             print(f"read {lines[0]} into {path}" + (f" (replaced {len(old.points)})" if old is not None else ""))
             for line in lines[1:]:
