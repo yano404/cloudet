@@ -27,6 +27,7 @@ _FACE_ACTIONS = {
     "pick": "Pick points", "replace_pick": "Replace picked points", "approval": "Looks right",
     "fit_scope": "Fit in region", "scan_exclusion": "Exclude scan", "mark_exclusion": "Exclude Mark plane",
     "region_exclusion": "Exclude region", "split": "Split face", "move_measured_points": "Move points to",
+    "move_scan_sources": "Move scan sources",
 }
 _GEOMETRY_FIELDS = ("construct", "measures")
 

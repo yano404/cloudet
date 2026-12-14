@@ -1,7 +1,6 @@
 """Choose replacements for the geometry used by a saved Build operation."""
 
 from copy import deepcopy
-from dataclasses import dataclass
 
 from cloudet.data.operations.operation_replay import OperationUnavailable
 from cloudet.measure.centre_size_recipe import OppositeFaces, add_centre_sizes
@@ -14,23 +13,16 @@ from cloudet.measure.recipe_operations import (
     apply_recipe_edit, recipe_edit_face_targets, recipe_edit_values, replay_recipe,
 )
 
+from cloudet.measure.timeline_operands import TimelineOperand
+
 _FRAME_OPERANDS = {"axis": ("line", "Axis"), "origin": ("point", "Origin"),
                    "yaw_line": ("line", "Yaw line"), "yaw_plane": ("plane", "Yaw plane")}
 _MEASURE_DEFINITIONS = {definition.op: definition for definition in MEASURE_OPS}
 
 
-@dataclass(frozen=True)
-class BuildOperand:
-    """A saved operand and the compatible choices that precede it."""
-
-    location: tuple
-    label: str
-    choices: tuple[GeometryChoice, ...]
-
-
-def _face_choices(objects):
+def _face_choices(objects, measured):
     return {face.id: GeometryChoice(face.id, f"{owner.name} › {face.name}" if owner else face.name, "plane", face.id)
-            for owner, face in objects.faces()}
+            for owner, face in objects.faces() if face.id in measured}
 
 
 def _build_recipes(history, operation, faces):
@@ -65,7 +57,7 @@ def _centre_operands(changes, recipe, faces):
                 choices = _different_choices(faces.values(), "plane", reserved)
                 if choices:
                     label = f"{axis['axis'].upper()} · face {index + 1}"
-                    operands.append(BuildOperand(("centre_sizes", owner, axis["axis"], index), label, choices))
+                    operands.append(TimelineOperand(("centre_sizes", owner, axis["axis"], index), label, choices))
     return operands, generated
 
 
@@ -81,12 +73,14 @@ def _step_operands(step, section, geometry, aliases):
             reserved.update(aliases.get(step[item.step_key], step[item.step_key]) for item in operands)
         choices = _different_choices(geometry, operand.kind, reserved)
         if choices:
-            yield BuildOperand((section, step["id"], field), f"{step['id']} · {operand.label}", choices)
+            yield TimelineOperand((section, step["id"], field), f"{step['id']} · {operand.label}", choices)
 
 
-def _geometry_operands(before, after, changes, faces, generated):
+def _geometry_operands(before, after, changes, faces, generated, measured):
     geometry = list(faces.values())
-    aligned = [GeometryChoice(key, ALIGNED_LABELS[key], kind) for key, kind in ALIGNED_KIND.items()]
+    assembly = measured["assembly"]
+    aligned = [GeometryChoice(key, ALIGNED_LABELS[key], kind) for key, kind in ALIGNED_KIND.items()
+               if assembly.get("frame") is not None]
     aliases = {alias: spec["face_id"] for alias, spec in after.get("faces", {}).items()}
     frame = after.get("frame")
     frame_refs = frame_ref_ids(frame)
@@ -95,26 +89,31 @@ def _geometry_operands(before, after, changes, faces, generated):
         if identity in _changed_rows(changes, "construct") and identity not in generated:
             candidates = geometry + (aligned if frame and identity not in frame_refs else [])
             yield from _step_operands(step, "construct", candidates, aliases)
-        geometry.append(GeometryChoice(identity, identity, CONSTRUCTION_BY_OP[step["op"]].result_kind))
+        kind = CONSTRUCTION_BY_OP[step["op"]].result_kind
+        if identity in assembly[kind + "s"]:
+            geometry.append(GeometryChoice(identity, identity, kind))
     if frame and before.get("frame") != frame:
         for field, (kind, label) in _FRAME_OPERANDS.items():
             if field not in frame:
                 continue
             choices = _different_choices(geometry, kind, {aliases.get(frame[field], frame[field])})
             if choices:
-                yield BuildOperand(("frame", field), label, choices)
+                yield TimelineOperand(("frame", field), label, choices)
     for step in after.get("measures", ()):
         if step["id"] in _changed_rows(changes, "measures") and step["id"] not in generated:
             yield from _step_operands(step, "measures", geometry + (aligned if frame else []), aliases)
 
 
-def build_operands(history, operation, objects):
+def build_operands(history, operation, objects, measured):
     """List operand slots and typed choices at the point the Build was recorded."""
-    faces = _face_choices(objects)
-    before, after = _build_recipes(history, operation, faces)
+    if measured is None:
+        return ()
+    fitted = {identity for identity, row in measured["faces"].items() if row.get("plane") is not None}
+    faces = _face_choices(objects, fitted)
+    before, after = _build_recipes(history, operation, {face.id for _, face in objects.faces()})
     changes = operation.values["sections"]
     operands, generated = _centre_operands(changes, after, faces)
-    return (*operands, *_geometry_operands(before, after, changes, faces, generated))
+    return (*operands, *_geometry_operands(before, after, changes, faces, generated, measured))
 
 
 def _replace_centre_operand(recipe, location, choice, faces):
@@ -137,14 +136,14 @@ def _remove_unused_bindings(before, recipe):
         del recipe["faces"][alias]
 
 
-def build_operand_edit(history, operation, objects, location, destination):
+def build_operand_edit(history, operation, objects, measured, location, destination):
     """Change one operand without changing the IDs of its results."""
-    operands = build_operands(history, operation, objects)
+    operands = build_operands(history, operation, objects, measured)
     selected = next((item for item in operands if item.location == location), None)
     choice = None if selected is None else next((item for item in selected.choices if item.identity == destination), None)
     if choice is None:
         raise InvalidMeasurement("That geometry is not available for this operand.")
-    faces = _face_choices(objects)
+    faces = _face_choices(objects, {face.id for _, face in objects.faces()})
     before, original = _build_recipes(history, operation, faces)
     revised = deepcopy(original)
     section, *keys = location

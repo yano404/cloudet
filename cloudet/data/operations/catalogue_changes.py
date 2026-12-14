@@ -3,12 +3,14 @@
 from cloudet.data.files import json_digest
 
 
-def _owners(document):
+def catalogue_object_rows(document):
+    """Read object metadata indexed by stable object ID."""
     return {row["id"]: {key: value for key, value in row.items() if key != "faces"}
             for row in document["objects"]}
 
 
-def _faces(document):
+def catalogue_face_rows(document):
+    """Read face records indexed by stable face ID, including their owners."""
     groups = [(row["id"], row["faces"]) for row in document["objects"]]
     groups.append((None, document["unassigned"]))
     return {face["id"]: {"owner": owner, "face": face}
@@ -63,8 +65,8 @@ def catalogue_changes(before, after):
         edits = {"append": after["edits"][prefix:]}
     else:
         edits = {"before": before["edits"], "after": after["edits"]}
-    return {"objects": _record_changes(_owners(before), _owners(after)),
-            "faces": _record_changes(_faces(before), _faces(after)),
+    return {"objects": _record_changes(catalogue_object_rows(before), catalogue_object_rows(after)),
+            "faces": _record_changes(catalogue_face_rows(before), catalogue_face_rows(after)),
             "fields": _record_changes(previous, updated), "edits": edits}
 
 
@@ -103,8 +105,8 @@ def _apply_edit_history(current, change):
 
 def apply_catalogue_changes(current, change, *, undoing=False):
     """Apply a guarded catalogue change and keep records outside its scope."""
-    owners = _apply_catalogue_rows(_owners(current), change["objects"], "Object", strict=undoing)
-    faces = _apply_catalogue_rows(_faces(current), change["faces"], "Face", strict=undoing)
+    owners = _apply_catalogue_rows(catalogue_object_rows(current), change["objects"], "Object", strict=undoing)
+    faces = _apply_catalogue_rows(catalogue_face_rows(current), change["faces"], "Face", strict=undoing)
     assembled = {identity: {**record, "faces": []} for identity, record in owners.items()}
     unassigned = []
     for entry in faces.values():

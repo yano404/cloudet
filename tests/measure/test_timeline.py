@@ -4,6 +4,7 @@ import pytest
 
 from cloudet.core.plyio import read_ply_xyz, write_ply_xyz
 from cloudet.data import object_storage
+from cloudet.data.object_faces import Face
 from cloudet.data.object_storage import load_objects
 from cloudet.data.operations.operation_controls import DELETE_OPERATION, SUPPRESS_OPERATION
 from cloudet.data.operations.operation_history import read_operation_history
@@ -113,6 +114,67 @@ def test_later_geometry_is_not_offered(dependent_build):
     operand, = timeline_replacements(root, history.history_version, rows[0].operation.identity)
 
     assert {choice.identity for choice in operand.choices} == {"right"}
+
+
+def test_unfitted_face_is_not_offered(fitted):
+    root, record, faces = fitted
+    objects = load_objects(root)
+    objects.unassigned.append(Face("empty", "No points"))
+    object_storage.save_objects(root, objects)
+    run_survey(root)
+    _save_offset(root, load_active_survey(root), faces["left"], "Clearance")
+    history, rows = measure_timeline(root)
+    request = root, history.history_version, rows[-1].operation.identity
+
+    operand, = timeline_replacements(*request)
+
+    assert [choice.identity for choice in operand.choices] == ["right"]
+
+
+def test_renaming_keeps_sources(fitted):
+    root, _, _ = fitted
+    right = load_objects(root).face("right")
+    edit_objects(root, "rename face", "left", "Working face", authored="measure")
+    history, rows = measure_timeline(root)
+    request = root, history.history_version, rows[-1].operation.identity
+    operand, = timeline_replacements(*request)
+
+    retarget_measure_action(*request, operand.location, "right")
+
+    revised = load_objects(root).face("right")
+    assert (revised.name, revised.sources) == ("Working face", right.sources)
+
+
+def test_moved_creation_keeps_face_id(fitted):
+    root, _, _ = fitted
+    prior = load_objects(root)
+    owner = prior.objects[0].id
+    created = edit_objects(root, "new face", owner, "Extra", authored="measure")
+    identity = next(face.id for _, face in created.faces() if face.name == "Extra")
+    history, rows = measure_timeline(root)
+    request = root, history.history_version, rows[-1].operation.identity
+    location = next(item.location for item in timeline_replacements(*request) if item.label == "Destination object")
+
+    retarget_measure_action(*request, location, None)
+
+    assert [face.id for face in load_objects(root).unassigned] == [identity]
+
+
+def test_rejects_unavailable_photo_target(fitted):
+    root, _, _ = fitted
+    objects = load_objects(root)
+    original = objects.face("left")
+    if not original.photo:
+        original.photo = ("Photo-01",)
+        object_storage.save_objects(root, objects)
+    edit_objects(root, "use photo point in face", "left", (original.photo[0], False), authored="measure")
+    history, rows = measure_timeline(root)
+    request = root, history.history_version, rows[-1].operation.identity
+
+    with pytest.raises(ValueError, match="not available"):
+        retarget_measure_action(*request, ("faces", "left"), "right")
+
+    assert read_operation_history(root).history_version == history.history_version
 
 
 @pytest.fixture
