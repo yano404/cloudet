@@ -30,7 +30,7 @@ from cloudet.data.solution_catalogue import solution_doc, solution_for_registrat
 from cloudet.register.tables import with_exact
 from cloudet.data.presence import ProjectPresence
 from cloudet.gui.common.errors import UserError
-from cloudet.gui.common.settings_draft import SettingsPatch, SettingsRefresh
+from cloudet.gui.common.settings_form import SettingsPatch, SettingsRefresh
 from cloudet.gui.project_catalogue import catalogue_records_written, read_open_catalogue, read_project_catalogue
 from cloudet.gui.project_state import ReadProblem
 from cloudet.gui.registration_read import read_registration_covariance, read_registration_view

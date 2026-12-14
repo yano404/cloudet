@@ -1,7 +1,7 @@
 """Controls common to the Mark Settings forms."""
 
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QDoubleSpinBox, QFormLayout, QFrame, QLabel, QSpinBox, QVBoxLayout
+from PySide6.QtWidgets import QFormLayout, QFrame, QLabel, QVBoxLayout
 
 from cloudet.gui.common.cards import make_collapsible_card
 
@@ -32,25 +32,6 @@ def setting_tip(
         f"<p style='color: #777;'>Internal name: <code>{key}</code></p>"
         "</div>"
     )
-
-def decimal_spin_box(value, lo=0.0, hi=1e6, step=0.1, dec=3, tip_text=""):
-    """Build a numeric setting editor with the specified precision and range."""
-    w = QDoubleSpinBox()
-    w.setRange(lo, hi)
-    w.setDecimals(dec)
-    w.setSingleStep(step)
-    w.setValue(value)
-    if tip_text:
-        w.setToolTip(tip_text)
-    return w
-
-def integer_spin_box(value, lo=0, hi=100_000_000, tip_text=""):
-    w = QSpinBox()
-    w.setRange(lo, hi)
-    w.setValue(int(value))
-    if tip_text:
-        w.setToolTip(tip_text)
-    return w
 
 def settings_card(title: str, blurb: str = "") -> tuple[QFrame, QVBoxLayout, QFormLayout]:
     frame, vbox = make_collapsible_card(title)

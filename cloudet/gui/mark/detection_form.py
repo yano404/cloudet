@@ -6,7 +6,8 @@ from dataclasses import replace
 from PySide6.QtWidgets import QCheckBox, QComboBox, QLabel
 
 from cloudet.core.picking import PickParams
-from cloudet.gui.mark.settings_widgets import decimal_spin_box, integer_spin_box, setting_tip, settings_card, settings_label
+from cloudet.gui.common.settings_form import decimal_spin_box, integer_spin_box
+from cloudet.gui.mark.settings_widgets import setting_tip, settings_card, settings_label
 
 
 class DetectionForm:
@@ -29,7 +30,7 @@ class DetectionForm:
         """DETECTION, stage 1: the controls of the initial plane near the click (PickParams)."""
         self.search_radius = decimal_spin_box(
             detection.local_radius_mm,
-            tip_text=setting_tip(
+            tooltip=setting_tip(
                 "Initial plane search radius",
                 "Sets the radius around the clicked point used to collect points "
                 "for the initial plane estimate.",
@@ -42,7 +43,7 @@ class DetectionForm:
         self.search_radius.setSuffix(" mm")
         self.local_distance = decimal_spin_box(
             detection.local_distance_threshold_mm,
-            tip_text=setting_tip(
+            tooltip=setting_tip(
                 "Local RANSAC inlier distance",
                 "During the initial RANSAC fit, a point is an inlier only when "
                 "its distance from a trial plane is within this value.",
@@ -55,7 +56,7 @@ class DetectionForm:
         self.local_distance.setSuffix(" mm")
         self.ransac_trials = integer_spin_box(
             detection.local_ransac_iterations,
-            tip_text=setting_tip(
+            tooltip=setting_tip(
                 "RANSAC trials",
                 "Number of random plane hypotheses tested during the initial fit.",
                 "Initial RANSAC near the click",
@@ -66,7 +67,7 @@ class DetectionForm:
         )
         self.minimum_neighbors = integer_spin_box(
             detection.min_neighbor_points,
-            tip_text=setting_tip(
+            tooltip=setting_tip(
                 "Minimum nearby point count",
                 "Rejects the pick when the initial search radius contains fewer "
                 "points than this count.",
@@ -78,7 +79,7 @@ class DetectionForm:
         )
         self.minimum_inliers = integer_spin_box(
             detection.min_local_inliers,
-            tip_text=setting_tip(
+            tooltip=setting_tip(
                 "Minimum initial-plane inlier count",
                 "Rejects the pick when initial RANSAC finds fewer plane inlier "
                 "points than this count.",
@@ -93,7 +94,7 @@ class DetectionForm:
         """DETECTION, stage 2: the controls of the full connected face."""
         self.face_distance = decimal_spin_box(
             detection.accumulate_threshold_mm,
-            tip_text=setting_tip(
+            tooltip=setting_tip(
                 "Face inclusion distance",
                 "A point may join the selected face when its distance from the "
                 "current fitted plane is within this value.",
@@ -117,7 +118,7 @@ class DetectionForm:
         )
         self.connectivity_cell = decimal_spin_box(
             detection.cell_size_mm,
-            tip_text=setting_tip(
+            tooltip=setting_tip(
                 "Connectivity cell size",
                 "Cell size of the in-plane grid used to determine whether face "
                 "points are spatially connected.",
@@ -130,7 +131,7 @@ class DetectionForm:
         self.connectivity_cell.setSuffix(" mm")
         self.radius_step = decimal_spin_box(
             detection.expand_step_mm,
-            tip_text=setting_tip(
+            tooltip=setting_tip(
                 "Refinement radius step",
                 "Amount added to the in-plane search radius before each plane "
                 "refit. This lets a tilted initial plane correct gradually.",
@@ -143,7 +144,7 @@ class DetectionForm:
         self.radius_step.setSuffix(" mm")
         self.maximum_steps = integer_spin_box(
             detection.max_expand_rounds,
-            tip_text=setting_tip(
+            tooltip=setting_tip(
                 "Maximum refinement rounds",
                 "Maximum number of expand-and-refit cycles allowed for one pick.",
                 "Progressive full-face refinement",
@@ -155,7 +156,7 @@ class DetectionForm:
         max_in = detection.max_inplane_radius_mm
         self.maximum_face_radius = decimal_spin_box(
             float(max_in) if max_in is not None else 0.0,
-            tip_text=setting_tip(
+            tooltip=setting_tip(
                 "Maximum face radius from click",
                 "Optional hard limit on the in-plane distance from the clicked "
                 "point to included face points. 0 means no radius limit.",

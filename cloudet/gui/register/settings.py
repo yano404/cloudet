@@ -17,7 +17,7 @@ from cloudet.gui.common.jobs import JobName
 from cloudet.gui.common.action_row import ActionRow
 from cloudet.gui.common.cards import InformationCard
 from cloudet.gui.common.notices import Notice
-from cloudet.gui.common.settings_draft import SettingsForm, SettingsRefresh
+from cloudet.gui.common.settings_form import SettingsForm, SettingsRefresh, decimal_spin_box
 from cloudet.gui.register import observation_rows, overlap_rows
 from cloudet.register import overlaps as registration_overlaps, photo_matching
 from cloudet.surfaces import level_proposals, mark_surfaces
@@ -123,15 +123,17 @@ class RegisterSettings:
         section, key = token.split(".")
         default = getattr(self.defaults[section], key)
         probability = key.endswith("_p")
-        editor = _ProbabilityEditor() if probability else QDoubleSpinBox()
-        editor.setDecimals(6 if probability else 1 if unit == "mm" else 0)
-        editor.setRange(0.1 if key == "review_band_mm" else 0, 1 if probability else 180 if unit == "°" else 10**8)
-        editor.setSingleStep(0.001 if probability else 0.1 if unit == "mm" else 1)
+        minimum = 0.1 if key == "review_band_mm" else 0
+        maximum = 1 if probability else 180 if unit == "°" else 10**8
+        tip = f"Default: {default:g}" + (f" {unit}" if unit else "")
+        editor = decimal_spin_box(
+            bounds=(minimum, maximum), decimals=6 if probability else 1 if unit == "mm" else 0,
+            step=0.001 if probability else 0.1 if unit == "mm" else 1, tooltip=tip,
+            editor_type=_ProbabilityEditor if probability else QDoubleSpinBox,
+        )
         editor.setGroupSeparatorShown(False)
         editor.setAlignment(Qt.AlignRight)
         editor.setFixedWidth(84)
-        tip = f"Default: {default:g}" + (f" {unit}" if unit else "")
-        editor.setToolTip(tip)
         editor.setAccessibleName(label)
         editor.valueChanged.connect(self.changed)
         self.editors[section, key] = editor

@@ -15,9 +15,9 @@ from cloudet.data.settings import CloudetSettings
 from cloudet.gui.common.action_row import ActionRow
 from cloudet.gui.common.appearance import muted_text
 from cloudet.gui.common.cards import InformationCard
-from cloudet.gui.common.settings_draft import SettingsForm
+from cloudet.gui.common.settings_form import SettingsForm, decimal_spin_box
 from cloudet.gui.mark.detection_form import DetectionForm
-from cloudet.gui.mark.settings_widgets import decimal_spin_box, settings_label
+from cloudet.gui.mark.settings_widgets import settings_label
 
 
 _SETTINGS_HELP = """
@@ -73,7 +73,7 @@ class MarkSettings:
     def _add_marker_settings(self):
         height_tip = f"Default: {CloudetSettings().features.height_mm:g} mm"
         self.feature_height = decimal_spin_box(
-            self.page.state.settings.features.height_mm, lo=-50.0, hi=50.0, step=0.05, tip_text=height_tip,
+            self.page.state.settings.features.height_mm, bounds=(-50.0, 50.0), step=0.05, tooltip=height_tip,
         )
         self.feature_height.setSuffix(" mm")
         label = settings_label("Default step height for Detect on face", height_tip)
@@ -81,7 +81,7 @@ class MarkSettings:
         self.detection.layout.addRow(label, self.feature_height)
         tip = f"Default: {CloudetSettings().markers.centre_warning_mm:g} mm"
         value = self.page.state.settings.markers.centre_warning_mm
-        self.sticker_centre_warning = decimal_spin_box(value, dec=2, tip_text=tip)
+        self.sticker_centre_warning = decimal_spin_box(value, decimals=2, tooltip=tip)
         self.sticker_centre_warning.setSuffix(" mm")
         label = settings_label("Warn when the two sticker centres differ by more than", tip)
         label.setWordWrap(True)
@@ -105,7 +105,7 @@ class MarkSettings:
         default = CloudetSettings().rules.mark_merge_opening_mm
         tip = (f"Default: {default:g} mm\n"
                "The uncertainty covers the fit from sampled points, without a surface roughness term.")
-        self.merge_opening = decimal_spin_box(value, dec=3, tip_text=tip)
+        self.merge_opening = decimal_spin_box(value, tooltip=tip)
         self.merge_opening.setSuffix(" mm")
         label = settings_label("Confirm Merge if opening − 2σ exceeds", tip)
         label.setWordWrap(True)

@@ -3,7 +3,7 @@
 from dataclasses import replace
 
 from cloudet.data.settings import CloudetSettings
-from cloudet.gui.common.settings_draft import SettingsDraft
+from cloudet.gui.common.settings_form import SettingsDraft
 
 
 def test_rounding_does_not_mark_form_dirty():

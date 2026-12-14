@@ -1,7 +1,9 @@
-"""Describe edited setting fields separately from their saved project values."""
+"""Build project settings editors and keep their changes separate from the saved values."""
 
 from dataclasses import dataclass, replace
 from enum import Enum, auto
+
+from PySide6.QtWidgets import QDoubleSpinBox, QSpinBox
 
 from cloudet.data.settings import CloudetSettings, with_registration_changes
 
@@ -110,3 +112,26 @@ class SettingsForm:
         before = self.draft.saved if baseline is None else baseline
         saved = files.save_settings_patch(before, patch, validate=validate, warn=warn)
         return AppliedSettings(patch, before, saved)
+
+
+def decimal_spin_box(value=0.0, *, bounds=(0.0, 1e6), step=0.1, decimals=3,
+                     tooltip="", editor_type=QDoubleSpinBox):
+    """Build a decimal editor with the given precision, bounds and increment."""
+    editor = editor_type()
+    editor.setDecimals(decimals)
+    editor.setRange(*bounds)
+    editor.setSingleStep(step)
+    editor.setValue(value)
+    if tooltip:
+        editor.setToolTip(tooltip)
+    return editor
+
+
+def integer_spin_box(value=0, *, bounds=(0, 100_000_000), tooltip=""):
+    """Build an integer editor for a bounded count."""
+    editor = QSpinBox()
+    editor.setRange(*bounds)
+    editor.setValue(int(value))
+    if tooltip:
+        editor.setToolTip(tooltip)
+    return editor

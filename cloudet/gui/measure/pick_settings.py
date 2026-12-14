@@ -1,10 +1,10 @@
 """Edit the rules for finding faces and deciding when they need inspection."""
 
-from PySide6.QtWidgets import QDoubleSpinBox, QFormLayout, QHBoxLayout, QLabel, QPushButton, QSpinBox, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QFormLayout, QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget
 
 from cloudet.data.rules import RuleValues
 from cloudet.data.settings import CloudetSettings
-from cloudet.gui.common.settings_draft import SettingsForm
+from cloudet.gui.common.settings_form import SettingsForm, decimal_spin_box, integer_spin_box
 
 
 class PickSettings(QWidget):
@@ -28,18 +28,14 @@ class PickSettings(QWidget):
             ("inspect_patch_height_mm", "and its height exceeds", " mm", 999.),
             ("inspect_opening_mm", "Split if opening − 2σ exceeds", " mm", 999.),
         ):
-            if isinstance(upper, int):
-                value = QSpinBox()
-                value.setMinimum(1)
-            else:
-                value = QDoubleSpinBox()
-                value.setDecimals(3)
-            value.setMaximum(upper)
-            value.setSuffix(suffix)
             tip = f"Default {getattr(RuleValues(), name):g}{suffix}"
             if name == "inspect_opening_mm":
                 tip += "\nThe uncertainty covers the fit from sampled points, without a surface roughness term."
-            value.setToolTip(tip)
+            if isinstance(upper, int):
+                value = integer_spin_box(bounds=(1, upper), tooltip=tip)
+            else:
+                value = decimal_spin_box(bounds=(0, upper), step=1.0, tooltip=tip)
+            value.setSuffix(suffix)
             value.valueChanged.connect(self._changed)
             self.fields[name] = value
             caption = QLabel(label)
