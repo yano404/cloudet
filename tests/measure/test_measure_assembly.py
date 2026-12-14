@@ -8,6 +8,7 @@ import pytest
 from cloudet.data.formats import RECIPE, store_payload
 from cloudet.surfaces.catalogue_edits import edit_objects
 from cloudet.data.object_undo import reversible_object_edit
+from cloudet.data.object_storage import undo_catalogue_action
 from cloudet.data.operations.operation_history import OperationHistory, read_operation_history
 from cloudet.data.operations.operation_replay import OperationStatus
 
@@ -138,6 +139,24 @@ def test_undo_refuses_outside_changes(fitted):
         undo_build_action(root, history.operations[-1].identity)
 
     assert load_recipe(path) == edited
+
+
+def test_undo_after_restoring_a_face(fitted):
+    root, record, choices = fitted
+    _save_offset(root, record, choices["left"], "Clearance")
+    first = read_operation_history(root).operations[-1].identity
+    edit_objects(root, "delete face", "left", authored=True)
+    deletion = read_operation_history(root).operations[-1].identity
+    run_survey(root)
+    _save_offset(root, load_active_survey(root), choices["right"], "Allowance")
+    second = read_operation_history(root).operations[-1].identity
+    undo_build_action(root, second)
+    undo_catalogue_action(root, deletion)
+    run_survey(root)
+
+    restored = undo_build_action(root, first)
+
+    assert "Clearance" not in restored.body["assembly"]["planes"]
 
 
 def test_skips_edit_with_missing_operand(fitted):

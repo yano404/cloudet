@@ -7,7 +7,6 @@ from pathlib import Path
 from cloudet.data.survey.paths import SURVEY_RECIPE
 from cloudet.data.registration_files import ACTIVE_SOLUTION
 from cloudet.data.files import capture_reads, project_writer, read_bytes
-from cloudet.data.formats import RECIPE, encode_payload, store_payload
 from cloudet.data.object_storage import load_objects
 from cloudet.data.operations.operation_history import OperationHistory, read_operation_history
 from cloudet.data.operations.operation_replay import OperationStatus
@@ -15,7 +14,7 @@ from cloudet.data.operations.operation_updates import publish_operations, record
 from cloudet.data.pose_files import active_adjustment_id
 from cloudet.data.records import previous_record_path
 from cloudet.data.registration_files import load_registration
-from cloudet.measure.recipe_files import load_recipe, scoped_face_recipe
+from cloudet.measure.recipe_files import load_recipe, require_recipe_projection, scoped_face_recipe, store_recipe_projection
 from cloudet.measure.measure_records import has_recorded_survey, load_active_survey, read_recorded_survey, save_measure_results
 from cloudet.measure.find_faces import find_faces
 from cloudet.measure.measure_survey import SurveyMeasurement, measure_survey
@@ -193,12 +192,7 @@ def _publish_recipe(root, publication, history, operations):
     if not destination.is_relative_to(root):
         raise InvalidMeasurement("The project recipe points outside the project.")
     if publication.expected is not None:
-        try:
-            saved = load_recipe(destination)
-        except FileNotFoundError as error:
-            raise InvalidMeasurement("The saved recipe is missing. Undo would replace outside changes.") from error
-        if encode_payload(RECIPE, saved) != encode_payload(RECIPE, publication.expected):
-            raise InvalidMeasurement("The recipe changed outside these actions. Undo would replace those changes.")
+        require_recipe_projection(destination, publication.expected, history)
     recipe = publication.recipe
     with capture_reads(include_missing=True) as records:
         measured = measure_survey(root)
@@ -212,7 +206,7 @@ def _publish_recipe(root, publication, history, operations):
     location.require_current()
     targets = (destination, previous_record_path(destination), result)
     with publish_operations(root, history, operations, targets) as provenance:
-        store_payload(destination, RECIPE, recipe, root=root, inputs=(provenance,), backup_previous=True)
+        store_recipe_projection(root, destination, recipe, provenance)
         reads = SurveyReadSet(root, {**records, destination: read_bytes(destination)}, location, measured.reads.cloud_files)
         save_measure_results(root, measured, comparisons, assembly, reads)
     return destination

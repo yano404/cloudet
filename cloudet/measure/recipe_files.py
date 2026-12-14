@@ -4,15 +4,19 @@ from copy import deepcopy
 from pathlib import Path
 
 from cloudet.data.exports import read_export_or_record, write_export
-from cloudet.data.formats import RECIPE
-from cloudet.data.records import UnsupportedRecord
+from cloudet.data.files import json_digest
+from cloudet.data.formats import RECIPE, encode_payload, store_payload, validate_payload
+from cloudet.data.records import UnsupportedRecord, read_record
 from cloudet.data.schema import MULTISCAN_RECIPE_VERSION, RECIPE_VERSION, recipe_needs_conversion
 from cloudet.data.survey.paths import FACE_RECIPE_EXPORT
 from cloudet.measure.measurement_errors import InvalidMeasurement
 
 
 def load_recipe(path: str | Path) -> dict:
-    doc = read_export_or_record(path, FACE_RECIPE_EXPORT, RECIPE)
+    return _checked_recipe_document(read_export_or_record(path, FACE_RECIPE_EXPORT, RECIPE))
+
+
+def _checked_recipe_document(doc):
     if int(doc.get("version", 1)) > MULTISCAN_RECIPE_VERSION:
         raise ValueError(f"unsupported recipe version {doc.get('version')}")
     if doc.get("units", "mm") != "mm":
@@ -20,6 +24,34 @@ def load_recipe(path: str | Path) -> dict:
     if recipe_needs_conversion(doc):
         raise UnsupportedRecord("This recipe needs conversion. Run cloudet migrate with --recipe FILE.")
     return doc
+
+
+def require_recipe_projection(path, expected, history):
+    """Reject overwriting a recipe that no longer represents the recorded actions."""
+    try:
+        envelope = read_record(path, RECIPE)
+        saved = _checked_recipe_document(validate_payload(path, RECIPE, envelope["body"], units=envelope["units"],
+                                                         version=envelope["version"]))
+    except FileNotFoundError as error:
+        raise InvalidMeasurement("The saved recipe is missing. The operation would replace outside changes.") from error
+    if encode_payload(RECIPE, saved) == encode_payload(RECIPE, expected):
+        return
+    for entry in envelope["inputs"]:
+        if (entry["role"] == "operations" and entry.get("body_digest") == json_digest(envelope["body"])
+                and entry.get("operation") is not None):
+            try:
+                prefix = history.through(entry["operation"])
+            except ValueError:
+                continue
+            if prefix.history_version == entry.get("history_version"):
+                return
+    raise InvalidMeasurement("The recipe changed outside these actions. The operation would replace those changes.")
+
+
+def store_recipe_projection(root, path, recipe, provenance):
+    """Bind the saved recipe values to their published history prefix."""
+    receipt = {**provenance, "body_digest": json_digest(encode_payload(RECIPE, recipe))}
+    return store_payload(path, RECIPE, recipe, root=root, inputs=(receipt,), backup_previous=True)
 
 
 def scoped_face_recipe(recipe, objects):
