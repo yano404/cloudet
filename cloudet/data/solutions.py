@@ -6,8 +6,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from cloudet.data.files import project_writer
-from cloudet.data.calculation_values import VALUE_VERSION
-from cloudet.data.input_versions import INPUTS, input_versions, observation_version_changes, same_converted_solution_settings
+from cloudet.data.input_versions import INPUTS, input_versions, observation_version_changes
 from cloudet.data.records import UnsupportedRecord, edit_timestamp
 from cloudet.data.osfiles import glob_files
 from cloudet.data.formats import SOLUTION, load_payload, store_payload
@@ -112,25 +111,19 @@ class InputCheck:
     now: dict
 
 
+def solution_owned_inputs(metadata):
+    """List inputs kept in the solution independently of the project's next Adjust."""
+    return {name for name, key in (("settings", "settings"), ("edge_exclusions", "excluded_edges"))
+            if key in metadata}
+
+
 def check_solution(root: str | Path, run: SavedSolution) -> tuple[bool, list[InputCheck]]:
     """Whether a solution is stale (any input not the same as it used, or not readable now), and each input's
     check."""
     observations = run.extra.get("observation_versions")
-    if observations and any(isinstance(value, str) and value.startswith(VALUE_VERSION) for value in observations.values()):
-        return _check_calculation_inputs(root, run, observations)
-    cur = input_versions(root, index_only=observations is not None, photo_objects="photo_objects" in run.inputs)
     if observations is not None:
-        changes = observation_version_changes(root, observations)
-        for kind, path in INPUTS.items():
-            used_paths = [observed for observed in observations if observed == path or observed.startswith(path + "/")]
-            if used_paths:
-                failures = [changes[observed] for observed in used_paths if observed in changes]
-                if not failures:
-                    cur[kind] = run.inputs.get(kind, {"path": None})
-                elif "unreadable" in failures:
-                    cur[kind] = {"path": path, "error": "observation record unreadable"}
-                elif cur[kind].get("path") is not None:
-                    cur[kind] = {"path": path, "sha256": None}
+        return _check_calculation_inputs(root, run, observations)
+    cur = input_versions(root, photo_objects="photo_objects" in run.inputs)
     out = []
     for kind in sorted(set(cur) | set(run.inputs)):
         a, b = run.inputs.get(kind, {"path": None}), cur.get(kind, {"path": None})
@@ -143,20 +136,10 @@ def check_solution(root: str | Path, run: SavedSolution) -> tuple[bool, list[Inp
         elif b.get("path") is None:
             st = "gone"
         else:
-            st = "same" if _same_input(root, kind, a, b) else "changed"
+            st = "same" if a.get("sha256") == b.get("sha256") else "changed"
         out.append(InputCheck(kind, st, a, b))
     return any(c.status != "same" for c in out), out
 
-
-
-def _same_input(root, kind, before, after):
-    expected = before.get("sha256")
-    if expected == after.get("sha256"):
-        return True
-    if kind == "settings" and expected is not None:
-        return same_converted_solution_settings(root, expected, after.get("sha256"))
-    return (kind in ("scans", "markers", "references", "photogrammetry", "photogrammetry_matches") and expected is not None
-            and not observation_version_changes(root, {INPUTS[kind]: expected}))
 
 
 def _check_calculation_inputs(root, run, observations):

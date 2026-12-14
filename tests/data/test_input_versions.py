@@ -3,7 +3,6 @@
 import numpy as np
 import pytest
 
-from cloudet.data.files import content_digest
 from cloudet.data.input_versions import InputSnapshot
 from cloudet.data.pose_files import read_pose_snapshot
 from cloudet.data.registration_files import covariance_path, transforms_path
@@ -46,12 +45,12 @@ def test_rejects_mixed_pose_adjustments(tmp_path):
 
 def test_changed_observations_block_replay(tmp_path):
     """Changed observations prevent reproduction."""
-    relative = "registration/markers.json"
-    path = tmp_path / relative
-    provenance = [{"path": relative, "digest": content_digest(b"before")}]
-    snapshot = InputSnapshot(tmp_path, {path: b"after"})
-    with pytest.raises(ValueError, match="changed since"):
-        snapshot.require(provenance)
+    project = tmp_path
+    path = project / "registration/edges/a__b.npz"
+    recorded = InputSnapshot(project, {path: b"before"}).observation_versions()
+    snapshot = InputSnapshot(project, {path: b"after"})
+    with pytest.raises(ValueError, match="saved overlaps"):
+        snapshot.require_observations(recorded)
 
 
 def test_missing_observations_are_recorded(tmp_path):
@@ -73,7 +72,7 @@ def test_added_observations_block_replay(tmp_path):
     path = save_markers(tmp_path, MarkerSet([Observation("scan", "marker", (1, 2, 3))]))
     snapshot = InputSnapshot(tmp_path, {path: path.read_bytes()})
     with pytest.raises(ValueError, match="markers.json changed since"):
-        snapshot.require([], observations={relative: None})
+        snapshot.require_observations({relative: None})
 
 
 def test_added_observations_block_publish(tmp_path):

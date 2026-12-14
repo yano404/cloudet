@@ -1,15 +1,49 @@
 """Keep each earlier input version with the equivalent position-ID record."""
 
-from cloudet.data.calculation_values import calculation_payload_version
-from cloudet.data.device_positions import POSITION_VERSIONS_ROLE, position_record_format, position_record_paths
+from cloudet.data.calculation_values import VALUE_VERSION, calculation_input_version, calculation_payload_version
+from cloudet.data.device_positions import position_record_format, position_record_paths
 from cloudet.data.files import content_digest, read_bytes, write_json_atomic
 from cloudet.data.formats import MARKERS, SCANS, encode_payload, validate_payload
 from cloudet.data.input_versions import record_input_fingerprint
 from cloudet.data.markers import markers_doc, markers_from_payload
 from cloudet.data.record_backups import backup_contents, backup_input, converted_backup_path, position_backup_path
-from cloudet.data.records import read_record, record_backup_paths, record_document, record_input
+from cloudet.data.records import read_record, record_backup_paths, record_document, record_input, validate_record_document
 from cloudet.data.references import reference_points_payload, references_from_payload
 from cloudet.migrate.record_conversion import decode_conversion_record
+
+
+_POSITION_VERSIONS_ROLE = "position_input_versions"
+
+
+def same_converted_position_input(root, relative, data, expected, *, measurement=False, acquisition=False):
+    """Confirm a prior position input from its archived values before adopting its new version."""
+    if data is None or not isinstance(expected, str):
+        return False
+    path = root / relative
+    kind = position_record_format(root, path)
+    if kind is None:
+        return False
+    backup = position_backup_path(path)
+    try:
+        original = read_bytes(backup)
+    except FileNotFoundError:
+        return False
+    archived = backup_contents(backup, kind, original=original)
+    if archived == original:
+        return False
+    document = validate_record_document(kind, archived, backup)
+    entry = next((row for row in document["inputs"] if row["role"] == _POSITION_VERSIONS_ROLE), None)
+    if entry is None or not _recorded_version(entry, expected, acquisition=acquisition):
+        return False
+    return (calculation_input_version(root, relative, data, measurement=measurement, acquisition=acquisition)
+            == calculation_input_version(root, relative, archived, measurement=measurement, acquisition=acquisition))
+
+
+def _recorded_version(entry, expected, *, acquisition):
+    if expected.startswith(VALUE_VERSION):
+        key = "acquisition_version" if acquisition else "observation_version"
+        return entry.get(key) == expected
+    return expected in entry.get("file_versions", ())
 
 
 def archive_position_input(root, path, *, document=None):
@@ -20,7 +54,7 @@ def archive_position_input(root, path, *, document=None):
     raw = read_bytes(backup)
     before = _position_payload(backup, kind, raw)
     versions = _prior_file_versions(path, kind, before, raw)
-    entry = {**record_input(POSITION_VERSIONS_ROLE, backup.name, raw),
+    entry = {**record_input(_POSITION_VERSIONS_ROLE, backup.name, raw),
              "file_versions": sorted(versions), "observation_version": calculation_payload_version(relative, before)}
     if kind is MARKERS:
         entry["acquisition_version"] = calculation_payload_version(relative, before, measurement=True, acquisition=True)

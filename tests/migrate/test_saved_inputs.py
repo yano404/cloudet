@@ -14,7 +14,7 @@ from cloudet.data.records import UnsupportedRecord, format_backup_path, validate
 from cloudet.data.references import load_references, references_path
 from cloudet.data.registration_files import load_registration, registration_identity, transforms_path
 from cloudet.data.scans import legacy_position_id, load_scans, scans_path
-from cloudet.data.solutions import check_solution, record_solution
+from cloudet.data.solutions import check_solution, load_solution_entry, record_solution, save_solution
 from cloudet.migrate.project_formats import migrate_project
 from tests.support.project_records import write_project_record
 
@@ -26,10 +26,11 @@ def converted_photo(project_root):
     path.parent.mkdir()
     original = {"points": [{"name": "P1", "xyz": [3, 2, 1]}]}
     path.write_text(json.dumps(original), encoding="utf-8")
-    versions = {relative: file_digest(path)}
     solution = record_solution("s0001", input_versions(project_root))
+    save_solution(project_root, solution)
     migrate_project(project_root)
-    return path, versions, solution
+    converted = load_solution_entry(project_root, solution.id)
+    return path, {relative: converted.extra["observation_versions"][relative]}, converted
 
 
 def test_wrapped_photo_has_same_version(project_root, converted_photo):

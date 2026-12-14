@@ -9,7 +9,7 @@ from cloudet.data.files import content_digest
 from cloudet.data.input_versions import input_versions
 from cloudet.data.photogrammetry import PhotoSet, load_photogrammetry, save_photogrammetry
 from cloudet.data.photo_matches import load_matches, matches_path, save_matches
-from cloudet.data.solutions import check_solution, record_solution
+from cloudet.data.solutions import check_solution, load_solution_entry, record_solution, save_solution
 from cloudet.register.photo_matching import PhotoMatchOptions, llp_sticker_points, match_auto, match_from_pairs
 from cloudet.core.se3 import so3_exp
 from cloudet.data.markers import MarkerSet
@@ -263,10 +263,12 @@ def test_same_pairs_keep_older_solution(old_correspondences, has_observation_ver
     extra = {"observation_versions": {str(path.relative_to(root)): matched_digest}} if (
         has_observation_versions) else {}
     solution = record_solution("original", recorded, **extra)
+    save_solution(root, solution)
 
     match_project(root, PHOTO_SETTINGS)
+    migrate_project(root)
 
-    assert not check_solution(root, solution)[0]
+    assert not check_solution(root, load_solution_entry(root, solution.id))[0]
 
 
 def test_unsolved_frame_change_marks_stale(old_correspondences):
@@ -286,13 +288,15 @@ def test_equivalent_pairs_use_solved_frame(old_correspondences):
     root, _, recorded = old_correspondences
     before = adjust_project(root, PHOTO_SETTINGS)
     solution = record_solution("original", recorded)
+    save_solution(root, solution)
     matched = load_matches(root)
     moved_frame = replace(matched.similarity, rotation=so3_exp([np.pi, 0, 0]) @ matched.similarity.rotation)
     save_matches(root, replace(matched, similarity=moved_frame))
 
     after = adjust_project(root, PHOTO_SETTINGS, save=False)
+    migrate_project(root)
 
-    assert not check_solution(root, solution)[0]
+    assert not check_solution(root, load_solution_entry(root, solution.id))[0]
     assert after.adjustment.converged
     for scan, pose in before.adjustment.transforms.items():
         np.testing.assert_allclose(pose, after.adjustment.transforms[scan], atol=1e-9)

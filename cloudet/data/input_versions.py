@@ -5,19 +5,14 @@ from __future__ import annotations
 import hashlib
 import json
 from dataclasses import dataclass
-from functools import partial
 from os.path import abspath
 from pathlib import Path
 
 from cloudet.core.calculation_errors import CalculationRefused
-from cloudet.data.calculation_values import VALUE_VERSION, calculation_input_version, registered_matching_frame
+from cloudet.data.calculation_values import calculation_input_version, registration_settings_values
 from cloudet.data.files import content_digest, json_bytes, read_bytes
-from cloudet.data.formats import MATCHES, PHOTOGRAMMETRY, SETTINGS
 from cloudet.data.osfiles import glob_files
-from cloudet.data.device_positions import same_converted_position_input
-from cloudet.data.record_backups import archived_input_contents, converted_input_pairs
-from cloudet.data.records import record_backup_paths, record_inputs
-from cloudet.data.registration_files import load_registration
+from cloudet.data.records import record_inputs
 
 
 # input -> the file (or folder) it is read from
@@ -32,7 +27,6 @@ INPUTS = {
     "photo_objects": "objects/objects.json",
     "edge_exclusions": "registration/excluded_edges.json",
 }
-SETTINGS_LEFT_OUT = ("view", "name_rules", "rules")
 
 
 def _semantic_payload(doc):
@@ -74,8 +68,7 @@ def record_input_fingerprint(data: bytes, kind: str) -> str:
         data = json_bytes(sorted((obj.id, sorted(obj.points)) for obj in objects), separators=(",", ":"),
                           ensure_ascii=False)
     if kind == "settings":
-        doc = _semantic_payload(json.loads(data.decode("utf-8")))
-        doc = {k: v for k, v in doc.items() if k not in SETTINGS_LEFT_OUT}
+        doc = registration_settings_values(_semantic_payload(json.loads(data.decode("utf-8"))))
         data = json_bytes(doc, separators=(",", ":"), ensure_ascii=False)
     return content_digest(data)
 
@@ -129,59 +122,6 @@ def is_observation_input(relative: str) -> bool:
 
 
 
-def _same_saved_input(root, relative, data, expected, kind):
-    backups = record_backup_paths(Path(root) / relative)
-    previous = archived_input_contents(backups, kind, expected)
-    return previous is not None and (calculation_input_version(root, relative, data)
-                                     == calculation_input_version(root, relative, previous))
-
-
-def same_converted_solution_settings(root, expected, current):
-    """Compare an earlier settings fingerprint against its converted values."""
-    path = Path(root) / INPUTS["settings"]
-    try:
-        return any(record_input_fingerprint(original, "settings") == expected
-                   and record_input_fingerprint(converted, "settings") == current
-                   for original, converted in converted_input_pairs(path, SETTINGS))
-    except (OSError, ValueError, KeyError):
-        return False
-
-
-def _matches_legacy_version(root, relative, data, expected):
-    path = Path(root) / relative
-    _, *backups = record_backup_paths(path)
-    previous = archived_input_contents(backups, MATCHES, expected)
-    if previous is None:
-        return False
-    if calculation_input_version(root, relative, data) == calculation_input_version(root, relative, previous):
-        return True
-    return registered_matching_frame(root, load_registration(root), current=data, previous=previous)
-
-
-def _observation_digest(root, relative: str, data: bytes | None, expected=None) -> str | None:
-    if data is None:
-        return None
-    if expected is None:
-        return calculation_input_version(root, relative, data)
-    use_values = isinstance(expected, str) and expected.startswith(VALUE_VERSION)
-    if use_values:
-        digest = calculation_input_version(root, relative, data)
-    else:
-        kind = next((name for name in ("scans", "photo_objects") if INPUTS[name] == relative), "")
-        digest = record_input_fingerprint(data, kind)
-    if digest != expected and same_converted_position_input(root, relative, data, expected):
-        return expected
-    if use_values:
-        return digest
-    if digest != expected and relative == INPUTS["photogrammetry"]:
-        if _same_saved_input(root, relative, data, expected, PHOTOGRAMMETRY):
-            return expected
-    if (digest != expected and relative == INPUTS["photogrammetry_matches"]
-            and _matches_legacy_version(root, relative, data, expected)):
-        return expected
-    return digest
-
-
 def _version_changes(root, versions, digest):
     changed = {}
     for relative, expected in versions.items():
@@ -190,7 +130,7 @@ def _version_changes(root, versions, digest):
                 data = read_bytes(Path(root) / relative)
             except FileNotFoundError:
                 data = None
-            current = digest(relative, data, expected)
+            current = digest(relative, data)
         except (OSError, ValueError):
             changed[relative] = "unreadable"
             continue
@@ -200,8 +140,8 @@ def _version_changes(root, versions, digest):
 
 
 def observation_version_changes(root: str | Path, versions: dict[str, str | None]) -> dict[str, str]:
-    """Compare the recorded observation versions, including those saved by older versions."""
-    return _version_changes(root, versions, partial(_observation_digest, root))
+    """Compare the recorded observation values with those in the project."""
+    return _version_changes(root, versions, lambda relative, data: calculation_input_version(root, relative, data))
 
 
 def measurement_provenance(root, records):
@@ -232,7 +172,7 @@ def measurement_version_changes(root, provenance):
     versions = {path: entry.get("values", entry["digest"] if entry.get("present", True) else None)
                 for path, entry in entries.items()}
 
-    return _version_changes(root, versions, lambda relative, data, _expected:
+    return _version_changes(root, versions, lambda relative, data:
                             measurement_input_version(root, entries[relative], data))
 
 
@@ -259,22 +199,15 @@ class InputSnapshot:
 
     def observation_versions(self) -> dict[str, str | None]:
         """Return the versions of precisely the observation records this calculation read."""
-        return {relative: _observation_digest(self.root, relative, data)
+        return {relative: calculation_input_version(self.root, relative, data)
                 for relative, data in self._observations().items()}
 
-    def require(self, provenance: list[dict], *, observations: dict | None = None) -> None:
+    def require_observations(self, expected: dict | None) -> None:
         """Verify the observation versions needed to reproduce an adjustment."""
-        if observations is None:
-            expected = {entry["path"]: entry["digest"] if entry.get("present", True) else None
-                        for entry in provenance if is_observation_input(entry["path"])}
-            actual = {relative: None if data is None else content_digest(data)
-                      for relative, data in self._observations().items()}
-        else:
-            expected = observations
-            actual = {relative: _observation_digest(self.root, relative, data, expected.get(relative))
-                      for relative, data in self._observations().items()}
         if not expected:
-            raise AdjustmentInputsUnavailable("the solution has no verifiable inputs; Adjust again")
+            raise AdjustmentInputsUnavailable("The solution's observation versions are unavailable. "
+                                              "Run cloudet migrate or Adjust again.")
+        actual = self.observation_versions()
         for relative in sorted(expected.keys() | actual.keys()):
             if actual.get(relative) != expected.get(relative):
                 if relative.startswith(INPUTS["overlaps"] + "/"):

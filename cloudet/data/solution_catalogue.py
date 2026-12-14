@@ -23,6 +23,7 @@ from cloudet.data.solutions import (
     load_solutions,
     record_solution,
     save_solution,
+    solution_owned_inputs,
     solutions_dir,
 )
 from cloudet.data.osfiles import glob_files
@@ -71,7 +72,7 @@ def solution_stale(root: str | Path, sol: SavedSolution) -> tuple[bool, list[str
     kept from before solutions were recorded does not know its inputs: never stale (said where it is shown)."""
     if sol.extra.get("inputs_unknown"):
         return False, []
-    own = {k for k, key in (("settings", "settings"), ("edge_exclusions", "excluded_edges")) if key in sol.extra}
+    own = solution_owned_inputs(sol.extra)
     _stale, checks = check_solution(root, sol)
     changed = [c.input for c in checks if c.status != "same" and c.input not in own]
     return bool(changed), changed

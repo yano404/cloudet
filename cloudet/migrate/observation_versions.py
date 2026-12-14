@@ -1,12 +1,14 @@
 """Move verified observation versions into the records of saved adjustments."""
 
-from cloudet.data.calculation_values import VALUE_VERSION, calculation_input_version
+from cloudet.data.calculation_values import VALUE_VERSION, calculation_input_version, registered_matching_frame
 from cloudet.data.files import content_digest, read_bytes
-from cloudet.data.formats import EDGES, TRANSFORMS
-from cloudet.data.input_versions import is_observation_input, observation_version_changes
+from cloudet.data.formats import EDGES, MATCHES, PHOTOGRAMMETRY, TRANSFORMS
+from cloudet.data.input_versions import INPUTS, is_observation_input, record_input_fingerprint
 from cloudet.data.overlap_files import OVERLAP_CONVERSION_SOURCE
+from cloudet.data.record_backups import archived_input_contents
 from cloudet.data.records import original_record_digest, record_backup_paths
-from cloudet.data.registration_files import edges_dir
+from cloudet.data.registration_files import edges_dir, load_registration
+from cloudet.migrate.position_input_archives import same_converted_position_input
 from cloudet.migrate.record_conversion import load_conversion_payload
 
 
@@ -24,30 +26,55 @@ def migrate_observation_document(root, document, kind):
     for relative, expected in versions.items():
         if expected is None:
             continue
-        matched = _verified_value_version(root, relative, expected)
-        if matched is not None:
-            updated[relative] = matched
-        elif not expected.startswith(VALUE_VERSION) and "observation_versions" not in body:
-            return None
+        matched = verified_observation_version(root, relative, expected)
+        updated[relative] = matched if matched is not None else unverified_observation_version(expected)
     if updated == body.get("observation_versions"):
         return None
     return {**document, "body": {**body, "observation_versions": updated}}
 
 
-def _verified_value_version(root, relative, expected):
+def unverified_observation_version(expected):
+    """Keep a recorded fingerprint without claiming to have verified its current file."""
+    if isinstance(expected, str) and expected.startswith(VALUE_VERSION):
+        return expected
+    return VALUE_VERSION + expected if isinstance(expected, str) else "unverified"
+
+
+def verified_observation_version(root, relative, expected):
+    """Return a current value version only if it represents the recorded observation."""
     path = root / relative
     try:
         current = read_bytes(path)
         version = calculation_input_version(root, relative, current)
         if expected in (version, content_digest(current)):
             return version
+        kind = next((key for key in ("scans", "photo_objects", "settings") if INPUTS[key] == relative), "")
+        if kind and expected == record_input_fingerprint(current, kind):
+            return version
         if path == edges_dir(root) / "index.json" and _same_overlap_index(path, current, expected):
             return version
-        if not observation_version_changes(root, {relative: expected}):
+        if same_converted_position_input(root, relative, current, expected):
+            return version
+        if _converted_photo_matches(root, relative, current, version, expected):
             return version
     except (OSError, ValueError, KeyError, TypeError):
         return None
     return None
+
+
+def _converted_photo_matches(root, relative, current, version, expected):
+    photo_kind = {INPUTS["photogrammetry"]: PHOTOGRAMMETRY, INPUTS["photogrammetry_matches"]: MATCHES}.get(relative)
+    if photo_kind is None:
+        return False
+    backups = record_backup_paths(root / relative)
+    if photo_kind is MATCHES:
+        backups = backups[1:]
+    archived = archived_input_contents(backups, photo_kind, expected)
+    if archived is None:
+        return False
+    return (calculation_input_version(root, relative, archived) == version or
+            (photo_kind is MATCHES and registered_matching_frame(root, load_registration(root),
+                                                                  current=current, previous=archived)))
 
 
 def _same_overlap_index(path, current, expected):
@@ -66,3 +93,14 @@ def _same_overlap_index(path, current, expected):
             prior_values = load_conversion_payload(backup, EDGES, contents=original)
             return {**prior_values, "generation": current_values["generation"]} == current_values
     return False
+
+
+def converted_overlap_sources(path, current):
+    """Yield original index bytes still proven to describe the converted pairs."""
+    for backup in record_backup_paths(path):
+        try:
+            original = read_bytes(backup)
+        except FileNotFoundError:
+            continue
+        if _same_overlap_index(path, current, content_digest(original)):
+            yield original

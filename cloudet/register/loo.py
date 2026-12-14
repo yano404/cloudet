@@ -17,7 +17,7 @@ from cloudet.data.records import record_inputs
 from cloudet.register.adjustment_types import AdjustmentCancelled
 
 from cloudet.data.checks import check_for_adjustment, leave_one_out_path
-from cloudet.data.registration_files import load_registration, registration_dir, registration_provenance
+from cloudet.data.registration_files import load_registration, registration_dir
 from cloudet.register.adjustment_inputs import inputs_in_use
 from cloudet.register.registration_serialization import saved_test
 from cloudet.register.check_refits import (
@@ -95,7 +95,6 @@ def leave_one_out(
         doc = load_registration(root, name)
         if doc is None:
             raise ValueError("no registration to check (Adjust first)")
-        provenance = registration_provenance(root, name)
         used, inp = inputs_in_use(root, params, name)
         rules = load_settings(root).rules
     adjustment_id = doc.get("adjustment_id")
@@ -103,7 +102,7 @@ def leave_one_out(
     snapshot = InputSnapshot(root, records)
     if not inp.scans.matches_position_bindings(doc.get("device_positions")):
         raise ValueError("device positions changed since this solution was made (Adjust again)")
-    snapshot.require(provenance, observations=doc.get("observation_versions"))
+    snapshot.require_observations(doc.get("observation_versions"))
     previous = check_for_adjustment(root, adjustment_id) if options.mode is CheckMode.SCREEN else None
     try:
         out = _test_observations(inp, used, doc, options, rules, previous,

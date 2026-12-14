@@ -11,9 +11,9 @@ import numpy as np
 
 from cloudet.data.files import capture_reads
 from cloudet.data.input_versions import InputSnapshot
-from cloudet.data.registration_files import registration_provenance
 from cloudet.data.solutions import SavedSolution, load_solutions
 from cloudet.register.observation_prediction import ObservationPrediction
+from cloudet.register.adjustment_inputs import inputs_in_use
 from cloudet.register.solution_align import aligned_moves
 from cloudet.data.solution_catalogue import solution_doc
 
@@ -152,12 +152,9 @@ def _omitted_observations(dk, dl):
 
 def _prediction_inputs(root, params, name, document):
     """Reload the inputs that a compared adjustment actually used."""
-    from cloudet.register.adjustment_inputs import inputs_in_use
-
     with capture_reads(include_missing=True) as reads:
         used, inputs = inputs_in_use(root, params, name)
-        provenance = registration_provenance(root, name)
-    InputSnapshot(Path(root), reads).require(provenance, observations=document.get("observation_versions"))
+    InputSnapshot(Path(root), reads).require_observations(document.get("observation_versions"))
     return used, inputs
 
 

@@ -11,7 +11,7 @@ from cloudet.data.input_versions import input_versions, measurement_version_chan
 from cloudet.data.records import UnsupportedRecord, read_record
 from cloudet.data.registration_files import load_registration, registration_identity, transforms_path
 from cloudet.data.settings import load_settings, save_settings_changes
-from cloudet.data.solutions import SavedSolution, check_solution
+from cloudet.data.solutions import SavedSolution, check_solution, load_solution_entry, save_solution
 from cloudet.data.survey.result_format import MEASURE_RESULTS
 from cloudet.migrate.project_formats import migrate_project
 from cloudet.register.adjustment_inputs import in_use
@@ -49,12 +49,13 @@ def former_inputs(project_root, measurement_record):
     inputs = input_versions(project_root)
     assert inputs["settings"]["sha256"] == record_input_fingerprint(source, "settings")
     run = SavedSolution("s0001", "2026-01-01", inputs)
+    save_solution(project_root, run)
     measured = measurement_record([{
         "path": "settings.json", "digest": content_digest(source), "face_acquisition": True,
         "values": calculation_payload_version("settings.json", payload, measurement=True, acquisition=True),
     }])
     migrate_project(project_root)
-    return run, read_record(measured, MEASURE_RESULTS)["inputs"]
+    return load_solution_entry(project_root, run.id), read_record(measured, MEASURE_RESULTS)["inputs"]
 
 
 def test_solution_compares_converted_values(project_root, former_inputs):

@@ -1,7 +1,6 @@
 """Carry verified inputs forward when converting a saved measurement."""
 
 from cloudet.data.calculation_values import VALUE_VERSION
-from cloudet.data.device_positions import same_converted_position_input
 from cloudet.data.exports import EXPORT_CONVERSION_SOURCE, export_record, export_record_format
 from cloudet.data.files import content_digest, read_bytes
 from cloudet.data.formats import MARK_PLANE, OBJECTS, RECIPE, SETTINGS, load_payload
@@ -10,6 +9,7 @@ from cloudet.data.mark_planes.paths import PLANE_CONVERSION_ORIGIN, is_saved_pla
 from cloudet.data.record_backups import archived_input_contents, converted_input_pairs
 from cloudet.data.records import UnsupportedRecord, original_record_digest, record_backup_paths
 from cloudet.data.survey.paths import FACE_RECIPE_EXPORT
+from cloudet.migrate.position_input_archives import same_converted_position_input
 
 
 def migrate_measurement_document(root, document):

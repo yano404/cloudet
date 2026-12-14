@@ -7,7 +7,7 @@ from cloudet.data.formats import EDGES, TRANSFORMS, load_payload, store_payload
 from cloudet.data.input_versions import InputSnapshot
 from cloudet.data.overlap_files import IcpResult, overlap_generation_ready, write_overlap_result
 from cloudet.data.records import conversion_backup_path, record_inputs
-from cloudet.data.registration_files import edges_dir, load_registration, registration_provenance, transforms_path
+from cloudet.data.registration_files import edges_dir, load_registration, transforms_path
 from cloudet.data.scans import Scan, ScanSet, save_scans
 from cloudet.migrate.project_formats import migrate_project
 from cloudet.register.overlaps import compute_edges, edge_freshness, edge_key
@@ -109,7 +109,7 @@ def test_preserves_saved_observations(saved_observations):
     migrate_project(root)
 
     current = InputSnapshot(root, {path: path.read_bytes() for path in originals})
-    current.require(registration_provenance(root), observations=load_registration(root)["observation_versions"])
+    current.require_observations(load_registration(root)["observation_versions"])
 
 
 def test_keeps_a_changed_input_unverified(saved_observations):
@@ -120,4 +120,6 @@ def test_keeps_a_changed_input_unverified(saved_observations):
 
     migrate_project(root)
 
-    assert "observation_versions" not in load_registration(root)
+    current = InputSnapshot(root, {path: path.read_bytes() for path in originals})
+    with pytest.raises(ValueError, match="saved overlaps"):
+        current.require_observations(load_registration(root)["observation_versions"])

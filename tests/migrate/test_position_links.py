@@ -14,7 +14,7 @@ from cloudet.data.record_backups import converted_backup_path, position_backup_p
 from cloudet.data.references import load_references
 from cloudet.data.scans import load_scans, save_scans
 from cloudet.data.solution_catalogue import solution_stale
-from cloudet.data.solutions import record_solution
+from cloudet.data.solutions import load_solution_entry, record_solution, save_solution
 from cloudet.migrate.project_formats import migrate_project
 from cloudet.migrate.record_conversion import load_conversion_payload
 from tests.support.project_records import write_project_record
@@ -64,10 +64,16 @@ def test_retains_all_original_records(project_root, named_position):
         assert path.with_name(path.name + ".before-positions").read_bytes() == original
 
 
-def test_saved_versions_still_match(project_root, named_position):
+@pytest.fixture
+def converted_solution(project_root, named_position):
     solution = record_solution("s0001", input_versions(project_root))
+    save_solution(project_root, solution)
     migrate_project(project_root)
-    assert solution_stale(project_root, solution) == (False, [])
+    return load_solution_entry(project_root, solution.id)
+
+
+def test_saved_versions_still_match(project_root, converted_solution):
+    assert solution_stale(project_root, converted_solution) == (False, [])
 
 
 def test_observation_versions_still_match(project_root, named_position):
@@ -75,25 +81,24 @@ def test_observation_versions_still_match(project_root, named_position):
     values = {path.relative_to(project_root).as_posix(): load_conversion_payload(path, formats[path.name])
               for path in named_position}
     recorded = {relative: calculation_payload_version(relative, payload) for relative, payload in values.items()}
+    solution = record_solution("s0001", input_versions(project_root), observation_versions=recorded)
+    save_solution(project_root, solution)
     migrate_project(project_root)
-    assert observation_version_changes(project_root, recorded) == {}
+    converted = load_solution_entry(project_root, solution.id)
+    assert observation_version_changes(project_root, converted.extra["observation_versions"]) == {}
 
 
-def test_reassigning_changes_version(project_root, named_position):
-    solution = record_solution("s0001", input_versions(project_root))
-    migrate_project(project_root)
+def test_reassigning_changes_version(project_root, converted_solution):
     scans = load_scans(project_root)
     moved = [replace(scan, position_id="") if scan.id == "a" else scan for scan in scans]
     save_scans(project_root, replace(scans, scans=moved))
-    assert solution_stale(project_root, solution) == (True, ["scans"])
+    assert solution_stale(project_root, converted_solution) == (True, ["scans"])
 
 
-def test_rebuilds_missing_archives(project_root, named_position):
-    solution = record_solution("s0001", input_versions(project_root))
-    migrate_project(project_root)
+def test_rebuilds_missing_archives(project_root, named_position, converted_solution):
     archives = {converted_backup_path(position_backup_path(path)) for path in named_position}
     for archive in archives:
         archive.unlink()
 
     assert set(migrate_project(project_root)) == set(map(str, archives))
-    assert solution_stale(project_root, solution) == (False, [])
+    assert solution_stale(project_root, converted_solution) == (False, [])

@@ -10,19 +10,27 @@ from cloudet.migrate.measurement_versions import migrate_measurement_document
 from cloudet.migrate.observation_versions import migrate_observation_document
 from cloudet.migrate.record_conversion import decode_conversion_record, publish_conversion
 from cloudet.migrate.record_locations import project_records
+from cloudet.migrate.solution_versions import migrate_solution_document
+
+
+_CONVERT_RESULT = {
+    TRANSFORMS: lambda root, document: migrate_observation_document(root, document, TRANSFORMS),
+    SOLUTION: migrate_solution_document,
+    MEASURE_RESULTS: migrate_measurement_document,
+}
 
 
 def migrate_result_versions(root: Path, *, dry_run: bool) -> tuple[Path, ...]:
     """Preserve the proofs of input identity for all recognized saved results."""
     changes = []
     for path, kind in project_records(root):
-        if kind not in (TRANSFORMS, SOLUTION, MEASURE_RESULTS):
+        convert = _CONVERT_RESULT.get(kind)
+        if convert is None:
             continue
         if path.resolve() != path:
             raise ValueError(f"{path.name}: the saved result points outside its record location")
         document, version = decode_conversion_record(kind, read_bytes(path), path)
-        updated = (migrate_measurement_document(root, document) if kind is MEASURE_RESULTS
-                   else migrate_observation_document(root, document, kind))
+        updated = convert(root, document)
         if updated is not None:
             changes.append((path, kind, updated, version))
     targets = tuple(path for path, _, _, _ in changes)

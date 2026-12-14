@@ -131,6 +131,11 @@ def _settings(document, *, acquisition=False):
     return values
 
 
+def registration_settings_values(document):
+    """Keep the settings that a saved Register solution used to track."""
+    return {key: value for key, value in document.items() if key not in ("view", "name_rules", "rules")}
+
+
 def _is_pose(relative):
     return relative.startswith("registration/transforms") and relative.endswith(".json")
 
@@ -158,6 +163,8 @@ def _calculation_record(relative, measurement, acquisition):
         return MARKERS, lambda document: _markers(document, measurement=True)
     if measurement and relative == "settings.json":
         return SETTINGS, lambda document: _settings(document, acquisition=acquisition)
+    if relative == "settings.json":
+        return SETTINGS, registration_settings_values
     if measurement and _is_pose(relative):
         return TRANSFORMS, _pose
     return _PROJECTED.get(relative)
