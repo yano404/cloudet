@@ -15,7 +15,7 @@ from cloudet.gui.measure.stages import MeasureStage
 from cloudet.measure.assembly_history import AssemblyComparison, AssemblyDelta, SavedAssembly
 from cloudet.measure.centre_size_recipe import OppositeFaces, add_centre_sizes
 from cloudet.measure.editable_recipe import available_geometry, recipe_from_result
-from cloudet.measure.measure_records import load_active_survey
+from cloudet.measure.measure_records import incompatible_assemblies, load_active_survey
 from cloudet.measure.survey_workflow import run_survey, save_survey_recipe
 from cloudet.data.solution_catalogue import rename_solution
 from cloudet.register.solution_commands import use_in_measure
@@ -104,7 +104,9 @@ def test_build_compares_with_the_kept_result(measured, qtbot):
 def test_current_value_without_delta(qtbot):
     table = AssemblyComparisonTable()
     qtbot.addWidget(table)
-    reason = "The recipes define different measurements."
+    earlier = {"assembly": {"recipe": {"faces": {"before": {}}}}}
+    current = {"assembly": {"recipe": {"faces": {"after": {}}}}}
+    reason = incompatible_assemblies(earlier, current)
     delta = AssemblyDelta("Width", (950.0,), (1271.25,), "mm", (), "µm", unavailable=reason)
     table.present(AssemblyComparison(
         SavedAssembly("earlier", "Reference"), SavedAssembly("current", "Revised"), (delta,), reason,
@@ -114,7 +116,9 @@ def test_current_value_without_delta(qtbot):
     assert model.headerData(1, Qt.Horizontal) == "Current value"
     assert model.index(0, 1).data() == "1,271.250 mm"
     assert model.index(0, 3).data() == "—"
-    assert model.index(0, 3).data(Qt.ToolTipRole) == reason + "\nEarlier value: 950.000 mm"
+    assert model.index(0, 3).data(Qt.ToolTipRole) == (
+        "The recipes define different measurements.\nEarlier value: 950.000 mm"
+    )
 
 
 def test_entry_uses_new_solution(tmp_path, qtbot):

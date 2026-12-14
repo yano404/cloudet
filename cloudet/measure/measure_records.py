@@ -279,10 +279,10 @@ def incompatible_assemblies(before, after):
     """Explain when two saved recipes do not define comparable quantities."""
     first, second = (body["assembly"]["recipe"] for body in (before, after))
     if first != second:
-        return "The assembly recipes differ. Assembly measurements are not compared."
+        return "The recipes define different measurements."
     frames_differ = before["frame"] != after["frame"]
     if before["frame"] == after["frame"] == "photogrammetry":
         frames_differ = not same_photogrammetry_frame(before, after)
     if frames_differ and any(step.get("through") is not None for step in first.get("construct", ())):
-        return "The recipe uses survey coordinates and the frames differ. Assembly measurements are not compared."
+        return "These measurements use survey coordinates in different frames."
     return ""
