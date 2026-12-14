@@ -270,10 +270,6 @@ class MeasurePage(QWidget):
         """Use aligned coordinates when the displayed assembly has a frame."""
         self.viewport.show_display_axes(enabled)
 
-    def survey_ray(self):
-        """Return the pointer ray in the saved survey frame."""
-        return self.viewport.survey_ray()
-
     def run_edit(self, status, steps):
         """Start a saved Measure edit with the shared input guard."""
         self.window.files.require_editable()

@@ -72,7 +72,7 @@ class PickOperations:
         self.window.files.require_editable()
         if self.page.stage is not MeasureStage.FACES:
             raise UserError("Open Faces to add scan points with P.")
-        ray = self.view.ray if replace_depth else self.page.survey_ray()
+        ray = self.view.ray if replace_depth else self.page.viewport.survey_ray()
         placed = self.page.placed
         revision = self.window.project_state.view
         shown_points = placed.points

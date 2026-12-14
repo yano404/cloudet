@@ -122,7 +122,7 @@ def test_display_pick_uses_survey_ray(assembly, qtbot, monkeypatch):
     displayed = PointerRay(frame.apply_points(origin), frame.apply_direction(direction), frame.apply_direction(up))
     monkeypatch.setattr(window.view3d, "pointer_ray", lambda: displayed)
 
-    ray = page.survey_ray()
+    ray = page.viewport.survey_ray()
 
     np.testing.assert_allclose(np.stack((ray.origin, ray.direction, ray.up)), np.stack((origin, direction, up)), atol=1e-12)
 
