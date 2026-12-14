@@ -237,7 +237,7 @@ def test_failed_name_keeps_saved_result(qtbot, adjusted, qapp, monkeypatch):
 
     def broken(*a, **k):
         raise OSError("disk full")
-    monkeypatch.setattr(solution_catalogue, "rename_solution", broken)
+    monkeypatch.setattr(solution_catalogue, "initialize_solution_name", broken)
     from PySide6.QtWidgets import QDialog, QInputDialog
 
     w.dialogs.run = lambda dlg: (dlg.setTextValue("base") if isinstance(dlg, QInputDialog) else None) or QDialog.Accepted
