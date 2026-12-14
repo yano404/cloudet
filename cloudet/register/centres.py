@@ -40,6 +40,7 @@ from cloudet.data.photo_matches import checked_pairs, load_matches
 from cloudet.data.photogrammetry import load_photogrammetry
 from cloudet.data.scans import load_scans
 from cloudet.data.settings import load_settings
+from cloudet.core.plane_geometry import split_normal_component
 from cloudet.core.se3 import rotate_vector, transform_point
 
 __all__ = ["METHODS", "CentreComparison", "compare_centres", "format_comparison"]
@@ -62,9 +63,9 @@ class CentreComparison:
                 "common_scans": self.common_scans, "left_out": self.left_out, "rows": self.rows}
 
 
-def _split(r: np.ndarray, n: np.ndarray) -> tuple[float, float]:
-    rn = float(r @ n)
-    return rn, float(np.linalg.norm(r - rn * n))
+def _residual_magnitudes(displacement: np.ndarray, normal: np.ndarray) -> tuple[float, float]:
+    signed, tangent = split_normal_component(displacement, normal)
+    return float(signed), float(np.linalg.norm(tangent))
 
 
 def _rms(v) -> float | None:
@@ -161,7 +162,7 @@ def _compare_per_scan(report, observations, photo_of, fit_similarity):
             continue
         summary = {"n": len(measured), "loo": True}
         for method in METHODS:
-            components = [_split(delta, np.asarray(row.normal)) for delta, row in zip(residuals[method], measured)]
+            components = [_residual_magnitudes(delta, np.asarray(row.normal)) for delta, row in zip(residuals[method], measured)]
             summary[method] = {
                 "normal_rms_um": _rms([normal for normal, _ in components]),
                 "face_rms_um": _rms([face for _, face in components]),
@@ -183,7 +184,7 @@ def _common_frame(out, oo, T, pose_sigma, photo_of, pts, params) -> None:
             X = np.array([transform_point(T[o.scan], x) for o, x in zip(oo, pts(oo, m))])
             S = fit_similarity(P, X, fixed_scale=bool(params.photogrammetry_fixed_scale))
             r = X - S.apply(P)
-            sp = [_split(r[k], nrm[k]) for k in range(len(oo))]
+            sp = [_residual_magnitudes(r[k], nrm[k]) for k in range(len(oo))]
             out.common[m] = {"n": len(oo), "scale": S.scale, "normal_rms_um": _rms([a for a, _ in sp]),
                              "face_rms_um": _rms([b for _, b in sp])}
             for k, o in enumerate(oo):

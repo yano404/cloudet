@@ -62,6 +62,11 @@ def edit_timestamp() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
+def edit_entry(operation, target, before, after, at=None):
+    """Describe an edit with the original and replacement values."""
+    return {"at": at or edit_timestamp(), "op": operation, "target": target, "before": before, "after": after}
+
+
 def record_timestamp(value: str | None) -> str:
     """Return a record time normalized to UTC."""
     stamp = datetime.now(timezone.utc) if value is None else datetime.fromisoformat(value.replace("Z", "+00:00"))

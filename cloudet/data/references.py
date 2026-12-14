@@ -17,7 +17,7 @@ import numpy as np
 
 from cloudet.data.files import project_writer, read_bytes, write_atomic
 from cloudet.data.record_backups import backup_contents
-from cloudet.data.records import edit_timestamp, record_backup_paths
+from cloudet.data.records import edit_entry, record_backup_paths
 from cloudet.data.record_validation import validate_position_links
 from cloudet.data.formats import REFERENCES, load_payload, store_payload
 
@@ -97,15 +97,12 @@ class References:
             raise KeyError(f"no reference point {name!r}")
         return hit
 
-    def _edit(self, op, target, before, after, at) -> None:
-        self.edits.append({"at": at or edit_timestamp(), "op": op, "target": target, "before": before, "after": after})
-
     def set_world(self, name: str, xyz, *, covariance=None, use: str = "none", at: str | None = None) -> None:
         """Type or correct a point's world position (kept: when, and the value before)."""
         p = self.point(name)
         before = None if p.world is None else _world_json(p.world)
         p.world = World(xyz, covariance, use)
-        self._edit("set world", name, before, _world_json(p.world), at)
+        self.edits.append(edit_entry("set world", name, before, _world_json(p.world), at))
 
     def set_observation(self, name: str, scan: str, xyz, *, covariance=None, use: bool = True, note: str = "",
                         kind: str = "cone", source: str = "typed", position: str = "", position_id: str = "", at: str | None = None) -> None:
@@ -122,7 +119,7 @@ class References:
             p.observations.append(new)
         else:
             p.observations[p.observations.index(old)] = new
-        self._edit("set observation", f"{name}@{scan}", None if old is None else _obs_json(old), _obs_json(new), at)
+        self.edits.append(edit_entry("set observation", f"{name}@{scan}", None if old is None else _obs_json(old), _obs_json(new), at))
 
     def remove_observation(self, name: str, scan: str, *, at: str | None = None) -> None:
         """Remove one scan's observation of a point (kept: when, and the value before); a point left with neither
@@ -134,7 +131,7 @@ class References:
         p.observations.remove(old)
         if not p.observations and p.world is None:
             self.points.remove(p)
-        self._edit("remove observation", f"{name}@{scan}", _obs_json(old), None, at)
+        self.edits.append(edit_entry("remove observation", f"{name}@{scan}", _obs_json(old), None, at))
 
 
 def _world_json(w: World) -> dict:

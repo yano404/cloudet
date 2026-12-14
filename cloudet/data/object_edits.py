@@ -7,7 +7,7 @@ from cloudet.data.object_faces import Face
 from cloudet.data.object_storage import require_saved_object_version, save_objects
 from cloudet.data.photo_edits import photogrammetry_digest
 from cloudet.data.photogrammetry import load_photogrammetry
-from cloudet.data.records import edit_timestamp
+from cloudet.data.records import edit_entry, edit_timestamp
 
 
 def apply_marker_rows(root, rows, objects, point_names, *, expected_photo_digest, at=None):
@@ -53,8 +53,7 @@ def _assign_named_points(objects, rows, known, *, at=None):
             by_face[obj.id, target.face_name] = face
         face.photo = tuple(sorted((*face.photo, row.name), key=lambda name: (len(name), name)))
         filled.add(row.name)
-        objects.edits.append({"at": at or edit_timestamp(), "op": "assign photogrammetry by name rule",
-                              "target": row.name, "before": None, "after": face.id})
+        objects.edits.append(edit_entry("assign photogrammetry by name rule", row.name, None, face.id, at))
         proposal = objects.proposal(face.id)
         if proposal is not None:
             proposal["status"] = "stale (a point moved)"
@@ -76,8 +75,7 @@ def add_catalogue_face(objects, owner, name, at):
     """Add a hand-named face to the catalogue and record the edit."""
     name = name.strip()
     face = objects.add_face(Face(objects.allocate_face_id(), name, made={"by": "hand", "at": at or edit_timestamp()}), owner)
-    objects.edits.append({"at": at or edit_timestamp(), "op": "add face", "target": face.id,
-                          "before": None, "after": {"name": face.name, "object": owner}})
+    objects.edits.append(edit_entry("add face", face.id, None, {"name": face.name, "object": owner}, at))
     return face
 
 

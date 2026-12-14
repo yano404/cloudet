@@ -14,7 +14,7 @@ from cloudet.data.face_decisions import FaceDecisions
 from cloudet.data.files import FileVersion
 from cloudet.data.object_face_records import face_from_record, face_to_record, source_to_record
 from cloudet.data.object_faces import Face, Obj, unique_photo_names
-from cloudet.data.records import edit_timestamp
+from cloudet.data.records import edit_entry
 
 
 def _object_name(value):
@@ -170,23 +170,20 @@ class Objects:
 
     # ------------------------------------------------------------------ hand-made changes (kept in edits)
 
-    def _edit(self, op: str, target: str, before, after, at: str | None) -> None:
-        self.edits.append({"at": at or edit_timestamp(), "op": op, "target": target, "before": before, "after": after})
-
     def record_pick_device(self, face_id: str, scan_counts: dict[str, int], backend: str) -> None:
         """Record which device supplied new point indices for one saved Pick."""
-        self._edit("pick region", face_id, None, {"scans": scan_counts, "compute_backend": backend}, None)
+        self.edits.append(edit_entry("pick region", face_id, None, {"scans": scan_counts, "compute_backend": backend}, None))
 
     def rename_object(self, oid: str, name: str, *, at: str | None = None) -> None:
         o = self.object(oid)
         name = _object_name(name)
-        self._edit("rename object", oid, o.name, name, at)
+        self.edits.append(edit_entry("rename object", oid, o.name, name, at))
         o.name = name
 
     def rename_face(self, fid: str, name: str, *, at: str | None = None) -> None:
         f = self.face(fid)
         name = self._name_free(name, self.owner(fid), but=(fid,))
-        self._edit("rename face", fid, f.name, name, at)
+        self.edits.append(edit_entry("rename face", fid, f.name, name, at))
         f.name = name
 
     def delete_face(self, fid: str, *, at: str | None = None) -> None:
@@ -194,7 +191,7 @@ class Objects:
         face, owner = self.face(fid), self.owner(fid)
         (owner.faces if owner is not None else self.unassigned).remove(face)
         self.proposals = [proposal for proposal in self.proposals if proposal.get("face") != fid]
-        self._edit("delete face", fid, face.name, None, at)
+        self.edits.append(edit_entry("delete face", fid, face.name, None, at))
 
     def move_face(self, fid: str, oid: str | None, *, at: str | None = None) -> None:
         """Face ``fid`` to object ``oid`` (None: unassigned)."""
@@ -205,14 +202,14 @@ class Objects:
         self._name_free(f.name, dst)
         (src.faces if src is not None else self.unassigned).remove(f)
         (dst.faces if dst is not None else self.unassigned).append(f)
-        self._edit("move face", fid, None if src is None else src.id, oid, at)
+        self.edits.append(edit_entry("move face", fid, None if src is None else src.id, oid, at))
 
     def assume_face_error(self, face_id: str, sigma_mm: float | None, *, at: str | None = None):
         """Record a manually assumed uncertainty or remove the assumption."""
         sigma_mm = assumed_face_error(sigma_mm)
         face = self.face(face_id)
         if face.assumed_error_mm != sigma_mm:
-            self._edit("assume face error", face_id, face.assumed_error_mm, sigma_mm, at)
+            self.edits.append(edit_entry("assume face error", face_id, face.assumed_error_mm, sigma_mm, at))
             face.assumed_error_mm = sigma_mm
 
     def set_face_photo_use(self, face_id: str, name: str, use: bool, *, at: str | None = None):
@@ -229,7 +226,7 @@ class Objects:
         else:
             excluded.add(name)
         face.excluded_photo = tuple(point for point in face.photo if point in excluded)
-        self._edit("use photo point in face", face_id, {"point": name, "use": before}, {"point": name, "use": use}, at)
+        self.edits.append(edit_entry("use photo point in face", face_id, {"point": name, "use": before}, {"point": name, "use": use}, at))
 
     def add_object(self, name: str, *, oid: str | None = None, at: str | None = None,
                    symbol: str | None = None) -> Obj:
@@ -240,7 +237,7 @@ class Objects:
             raise ValueError(f"an object {oid!r} exists (ids are compared ignoring case)")
         o = Obj(oid, name, symbol)
         self.objects.append(o)
-        self._edit("add object", oid, None, name, at)
+        self.edits.append(edit_entry("add object", oid, None, name, at))
         return o
 
     def add_face(self, face: Face, oid: str | None = None) -> Face:
@@ -305,8 +302,8 @@ class Objects:
         for name, region in regions.items():
             if name not in self.split_regions:
                 self.split_regions[name] = region.copy()
-        self._edit("split face", fid, {"photo": list(face.photo), "name": face.name, "original": original},
-                   result, at)
+        previous = {"photo": list(face.photo), "name": face.name, "original": original}
+        self.edits.append(edit_entry("split face", fid, previous, result, at))
 
     def move_photo(self, name: str, fid: str, *, at: str | None = None, allow_unassigned: bool = False,
                    from_mark: tuple[str, int] | None = None) -> None:
@@ -323,10 +320,10 @@ class Objects:
                 dst.excluded_photo = (*dst.excluded_photo, name)
         dst.photo = tuple(sorted((*dst.photo, name), key=lambda x: (len(x), x)))
         if from_mark is None:
-            self._edit("move photogrammetry point", name, src.id if src else None, dst.id, at)
+            self.edits.append(edit_entry("move photogrammetry point", name, src.id if src else None, dst.id, at))
         else:
-            self.edits.append({"at": at or edit_timestamp(), "op": "assign photogrammetry from Mark plane",
-                               "target": name, "before": None, "after": dst.id, "mark": list(from_mark)})
+            entry = edit_entry("assign photogrammetry from Mark plane", name, None, dst.id, at)
+            self.edits.append({**entry, "mark": list(from_mark)})
         for pr in self.proposals:  # a split proposed for the points as they were no longer shares these out
             if pr.get("face") in (src.id if src else None, dst.id) and pr.get("status") == "proposed":
                 pr["status"] = "stale (a point moved)"
@@ -349,7 +346,7 @@ class Objects:
         if pr is None:
             raise ValueError(f"{fid}: no split is proposed")
         pr["status"] = "rejected"
-        self._edit("reject split", fid, "proposed", "rejected", at)
+        self.edits.append(edit_entry("reject split", fid, "proposed", "rejected", at))
 
     def undo_split(self, fid: str, *, expected_part=None, at: str | None = None) -> Face:
         """The split of face ``fid`` taken back: its parts (still holding exactly the split's points, in one object)
@@ -391,9 +388,9 @@ class Objects:
         for pr in self.proposals:
             if pr.get("face") == fid and pr.get("status") == "applied":
                 pr["status"] = "proposed"
-        self._edit("undo split", fid, {"faces": [{"id": f.id, "name": f.name, "photo": list(f.photo),
-                                                   "made": dict(f.made or {})} for f in parts]},
-                   {"face": fid, "name": whole.name}, at)
+        previous = [{"id": part.id, "name": part.name, "photo": list(part.photo), "made": dict(part.made or {})}
+                    for part in parts]
+        self.edits.append(edit_entry("undo split", fid, {"faces": previous}, {"face": fid, "name": whole.name}, at))
         return whole
 
     def _split_origin(self, edit, parts, source_owner, source_home):

@@ -16,7 +16,7 @@ from cloudet.data.registration_files import (
     transforms_path,
 )
 from cloudet.data.files import project_writer, reserve_number
-from cloudet.data.records import UnsupportedRecord, edit_timestamp
+from cloudet.data.records import UnsupportedRecord, edit_entry
 from cloudet.data.solutions import (
     NAMES_FILE,
     SavedSolution,
@@ -84,8 +84,7 @@ def rename_solution(root: str | Path, sid: str, name: str, *, at: str | None = N
         p = _names_path(root)
         doc = _load_names(root)
         names = doc.setdefault("names", {})
-        doc.setdefault("edits", []).append({"at": at or edit_timestamp(), "op": "rename solution", "target": sid,
-                                            "before": names.get(sid), "after": name})
+        doc.setdefault("edits", []).append(edit_entry("rename solution", sid, names.get(sid), name, at))
         names[sid] = name
         store_payload(p, SOLUTION_NAMES, doc, root=root)
 
