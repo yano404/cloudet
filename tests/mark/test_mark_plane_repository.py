@@ -322,6 +322,20 @@ def project_with_a_flat_fit(tmp_path):
     return model, record, before
 
 
+def test_saves_changed_inlier_rows(project_with_a_flat_fit):
+    model, record, _ = project_with_a_flat_fit
+    fit = fit_record()
+    fit["plane"]["inlier_local"] = np.array([0, 1, 2])
+    model.update_plane(1, fit=fit)
+    assert model.save()
+    fit["plane"]["inlier_local"] = np.array([3, 4, 5])
+    model.update_plane(1, fit=fit)
+    assert model.save()
+    saved = record.with_name("plane_001.json")
+    entry = read_project_json(saved)["fit"]["plane"]
+    np.testing.assert_array_equal(np.load(saved.parent / entry["inlier_indices_file"], allow_pickle=False), [13, 14, 15])
+
+
 def test_a_flat_fit_cannot_be_edited(project_with_a_flat_fit):
     model, _, _ = project_with_a_flat_fit
     assert model.doc().ids == (1,) and "one plane" in model.doc().unreadable[0]

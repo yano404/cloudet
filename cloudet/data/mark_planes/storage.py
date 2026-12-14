@@ -9,7 +9,7 @@ import numpy as np
 import cloudet
 from cloudet.core.picking import PickParams
 from cloudet.core.plyio import write_ply_xyz
-from cloudet.data.mark_planes.fit_records import fit_summary_record
+from cloudet.data.mark_planes.fit_records import fit_entries, fit_summary_record, source_inlier_rows
 from cloudet.data.mark_planes.files import PlaneFiles, PlaneWriter, scan_plane_files
 
 
@@ -85,42 +85,15 @@ def load_plane_indices(project_dir: str | Path, plane_id: int, files: PlaneFiles
     return np.load(files.indices)  # plain int64 npy, no pickle
 
 
-def _source_inliers_from_entry(
-    src: dict,
-    plane_indices: np.ndarray | None,
-    *,
-    label: str,
-) -> np.ndarray | None:
-    """Resolve source-cloud inlier indices from ``inlier_source`` / ``inlier_local``."""
-    source = src.get("inlier_source")
-    local = src.get("inlier_local")
-    if source is not None:
-        return np.asarray(source, dtype=np.int64)
-    if local is not None and plane_indices is not None:
-        gidx = np.asarray(plane_indices, dtype=np.int64)
-        loc = np.asarray(local, dtype=np.int64)
-        if loc.size and (loc.min() < 0 or loc.max() >= len(gidx)):
-            raise ValueError(f"{label}: inlier_local out of range for plane indices")
-        return gidx[loc]
-    return None
-
-
 def _write_fit_inlier_files(writer, plane_indices, fits):
     summary = fit_summary_record(fits)
-    if not summary:
-        return summary
-    if summary.get("plane") is not None:
-        _write_inliers(writer, plane_indices, summary["plane"], fits["plane"], "plane")
-    original_circles = {int(row.get("circle_index", index)): row
-                        for index, row in enumerate(fits.get("circles") or ())}
-    for fallback, circle in enumerate(summary.get("circles") or ()):
-        index = int(circle.get("circle_index", fallback))
-        _write_inliers(writer, plane_indices, circle, original_circles[index], "cir", index)
+    for entry, original, role, index in fit_entries(summary, fits):
+        _write_inliers(writer, plane_indices, entry, original, role, index)
     return summary
 
 
 def _write_inliers(writer, plane_indices, entry, original, role, index=None):
-    inliers = _source_inliers_from_entry(original, plane_indices, label=f"plane {writer.plane_id} {role}")
+    inliers = source_inlier_rows(original, plane_indices, label=f"plane {writer.plane_id} {role}")
     entry.pop("inlier_n", None)
     entry["inlier_indices_file"] = None
     if inliers is not None:

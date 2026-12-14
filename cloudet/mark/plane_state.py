@@ -10,7 +10,7 @@ from functools import cached_property
 from typing import Any
 import numpy as np
 from cloudet.data.files import json_bytes
-from cloudet.data.mark_planes.fit_records import fit_summary_record
+from cloudet.data.mark_planes.fit_records import fit_content
 
 
 log = logging.getLogger(__name__)
@@ -180,7 +180,7 @@ class PlaneRegion:
         h.update(self.indices.tobytes())
         for a in (self.clicked, self.coarse_plane):
             h.update(b"-" if a is None else a.tobytes())
-        fit = None if self.fit is None else fit_summary_record(thaw(self.fit))
+        fit = None if self.fit is None else fit_content(thaw(self.fit), self.indices)
         h.update(json_bytes(fit, default=_json_default))
         return h.hexdigest()
 

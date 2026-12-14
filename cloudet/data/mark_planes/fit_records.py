@@ -1,5 +1,8 @@
 """Select the fitted geometry and diagnostics written with a Mark plane."""
 
+import numpy as np
+
+from cloudet.data.files import content_digest
 from cloudet.data.schema import (
     circle_from_json,
     circle_to_json,
@@ -87,3 +90,43 @@ def fit_summary_record(summary: dict | None) -> dict | None:
                 output["circles"].append(entry)
 
     return output
+
+
+def fit_entries(summary, original):
+    """Pair each normalized entity with the original carrying its selected rows."""
+    if not summary:
+        return
+    if summary.get("plane") is not None:
+        yield summary["plane"], original["plane"], "plane", None
+    original_circles = {int(row.get("circle_index", index)): row
+                        for index, row in enumerate(original.get("circles") or ())}
+    for fallback, circle in enumerate(summary.get("circles") or ()):
+        index = int(circle.get("circle_index", fallback))
+        yield circle, original_circles[index], "cir", index
+
+
+def source_inlier_rows(entry, plane_indices, *, label):
+    """Resolve the indices of a fitted entity into the source cloud."""
+    source = entry.get("inlier_source")
+    local = entry.get("inlier_local")
+    if source is not None:
+        return np.asarray(source, dtype=np.int64)
+    if local is None or plane_indices is None:
+        return None
+    local = np.asarray(local, dtype=np.int64)
+    if local.size and (local.min() < 0 or local.max() >= len(plane_indices)):
+        raise ValueError(f"{label}: inlier_local out of range for plane indices")
+    return np.asarray(plane_indices, dtype=np.int64)[local]
+
+
+def fit_content(fits, plane_indices):
+    """Compare saved geometry and its actual point rows without generation filenames."""
+    summary = fit_summary_record(fits)
+    for entry, original, role, index in fit_entries(summary, fits):
+        entry.pop("inlier_indices_file", None)
+        entry.pop("inlier_n", None)
+        rows = source_inlier_rows(original, plane_indices, label=f"{role} {index}")
+        if rows is not None:
+            entry.setdefault("n_points", len(rows))
+            entry["inlier_rows_sha256"] = content_digest(rows.astype("<i8", copy=False).tobytes())
+    return summary
