@@ -85,3 +85,29 @@ def test_loads_without_the_projection(saved_catalogue):
     loaded = object_storage.load_objects(project)
 
     assert loaded.face(identity).sources[0].point_count == 20
+
+
+def test_undo_keeps_published_prefix(saved_catalogue):
+    project, _ = saved_catalogue
+    before = read_operation_history(project)
+    picked = before.operations[-1].identity
+
+    object_storage.undo_catalogue_action(project, picked)
+
+    assert not object_storage.load_objects(project).faces()
+    history = read_operation_history(project)
+    assert history.through(picked).history_version == before.history_version
+    assert replay_catalogue_operations(history).outcomes[-2].status is OperationStatus.UNDONE
+
+
+def test_undo_restores_removed_region(saved_catalogue):
+    project, identity = saved_catalogue
+    objects = object_storage.load_objects(project)
+    objects.delete_face(identity)
+    object_storage.save_objects(project, objects, action="delete_face")
+    deleted = read_operation_history(project).operations[-1].identity
+
+    object_storage.undo_catalogue_action(project, deleted)
+
+    restored = object_storage.load_objects(project).face(identity)
+    np.testing.assert_array_equal(restored.sources[0].region, np.arange(20))

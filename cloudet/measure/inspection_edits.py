@@ -11,7 +11,8 @@ from cloudet.data.face_decisions import FaceApproval, FaceDecisions, FaceExclusi
 from cloudet.data.files import capture_reads, project_writer
 from cloudet.data.object_faces import Face
 from cloudet.data.object_face_records import source_to_record
-from cloudet.data.object_storage import ANY_OBJECTS_VERSION, load_objects, save_objects
+from cloudet.data.object_storage import ANY_OBJECTS_VERSION, load_objects, save_objects, undo_catalogue_action
+from cloudet.data.object_undo import latest_catalogue_undo
 from cloudet.measure.face_inputs import measured_faces, owned_faces
 from cloudet.measure.face_point_rows import select_point_rows
 from cloudet.measure.face_scope import face_point_digest, restricted_face
@@ -89,6 +90,7 @@ class InspectionEdit:
     kind: InspectionChange | None
     undo: Callable | None = None
     face_to_select: str | None = None
+    operation_id: str | None = None
 
     @property
     def requires_fit(self):
@@ -102,10 +104,16 @@ def change_inspection(root, identity, change, *, expected_version, kind=None):
         objects = load_objects(root, expected_version=expected_version)
         face = objects.face(identity)
         previous = face.decisions
+        revised = change(previous)
+        if revised == previous:
+            return InspectionEdit(objects, previous, kind)
         action = None if kind is None else kind.name.lower()
-        _save_face_decision(root, objects, face, change(previous), action)
-        undo = None if kind is None else partial(_restore_choice, identity, kind, previous, face.decisions)
-        return InspectionEdit(objects, previous, kind, undo)
+        _save_face_decision(root, objects, face, revised, action)
+        if kind is None:
+            return InspectionEdit(objects, previous, kind)
+        saved = latest_catalogue_undo(root)
+        undo = partial(_restore_choice, saved.operation_id, identity, kind, (previous, face.decisions))
+        return InspectionEdit(objects, previous, kind, undo, operation_id=saved.operation_id)
 
 
 def _save_face_decision(root, objects, face, decisions, action):
@@ -113,23 +121,23 @@ def _save_face_decision(root, objects, face, decisions, action):
     save_objects(root, objects, action=action)
 
 
-def _restore_choice(identity, kind, previous, applied, root, *, expected_version=ANY_OBJECTS_VERSION):
+def _restore_choice(operation, identity, kind, decisions, root, *, expected_version=ANY_OBJECTS_VERSION):
     with project_writer(root):
         objects = load_objects(root, expected_version=expected_version)
         face = objects.face(identity)
         current = face.decisions
-        restored = restore_inspection_choice(current, kind, previous, applied)
-        _save_face_decision(root, objects, face, restored, "undo")
-        return InspectionEdit(objects, current, kind)
+        restore_inspection_choice(current, kind, *decisions)
+        restored = undo_catalogue_action(root, operation)
+        return InspectionEdit(restored, current, kind)
 
 
-def _restore_split(original, part, root, *, expected_version=ANY_OBJECTS_VERSION):
+def _restore_split(operation, original, part, root, *, expected_version=ANY_OBJECTS_VERSION):
     with project_writer(root):
         objects = load_objects(root, expected_version=expected_version)
         previous = objects.face(original).decisions
         objects.undo_split(original, expected_part=part)
-        save_objects(root, objects, action="undo")
-        return InspectionEdit(objects, previous, InspectionChange.SPLIT, face_to_select=original)
+        restored = undo_catalogue_action(root, operation)
+        return InspectionEdit(restored, previous, InspectionChange.SPLIT, face_to_select=original)
 
 
 def exclude_scan(root, identity, scan, reason, *, expected_version):
@@ -235,8 +243,10 @@ def separate_face(root, identity, record, contains, *, expected_version):
         retained = _retained_part(current, kept, selected.photogrammetry)
         objects.replace_with_split(identity, [retained, sibling])
         save_objects(root, objects, action="split")
+        undo = latest_catalogue_undo(root)
         return InspectionEdit(objects, current.decisions, InspectionChange.SPLIT,
-                              partial(_restore_split, identity, sibling.id), face_to_select=sibling.id)
+                              partial(_restore_split, undo.operation_id, identity, sibling.id),
+                              face_to_select=sibling.id, operation_id=undo.operation_id)
 
 
 def _retained_part(face, sources, moved_photo):

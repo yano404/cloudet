@@ -14,6 +14,7 @@ from PySide6.QtWidgets import QApplication, QMainWindow
 
 from cloudet.gui.project_selection import ScanKey
 from cloudet.gui.project_state import ProjectState
+from cloudet.gui.project_undo import catalogue_fit_after_undo, project_undo_actions
 from cloudet.gui.project_workspaces import PROJECT_LAYOUTS, ProjectWorkspaces
 from cloudet.gui.common.docks import DockSet
 from cloudet.gui.common.catalogue_edits import CatalogueEdits
@@ -91,7 +92,7 @@ class ProjectWindow(QMainWindow):
         self.dialogs = WindowDialogs(self, self._project_root) if dialogs is None else dialogs
         self.files = ProjectFiles(self)
         self.lifetime.files.callback(self.files.presence.close)
-        self.catalogue_edits = CatalogueEdits(self)
+        self.catalogue_edits = CatalogueEdits(self, catalogue_fit_after_undo)
         self.name_rules = NameRulesEditor(self)
         self.lifetime.detach.callback(self.name_rules.close)
         self.registration = RegistrationCommands(self)
@@ -188,7 +189,7 @@ class ProjectWindow(QMainWindow):
         self.project_actions = add_project_actions(self.project_menu, self.projects)
         self.workspaces.install_file_commands(self.project_menu)
         self.project_menu.setToolTipsVisible(True)
-        self.edit_history = EditHistory(self)
+        self.edit_history = EditHistory(self, project_undo_actions(self))
         self.view_controls = ViewMenu(self, self.dockset, lambda: self.guard(self.reset_layout))
         add_window_menu(self)
         self._update_workspace_menu(self.workspace)

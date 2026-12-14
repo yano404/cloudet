@@ -16,7 +16,7 @@ from cloudet.measure.editable_recipe import add_operation, available_geometry, r
 from cloudet.measure.measure_records import load_active_survey
 from cloudet.measure.recipe_operations import replay_recipe
 from cloudet.data.survey.paths import SURVEY_RECIPE
-from cloudet.measure.survey_workflow import run_survey, save_survey_recipe
+from cloudet.measure.survey_workflow import run_survey, save_survey_recipe, undo_build_action
 from tests.support.survey_testbed import opposing_faces_project
 
 
@@ -106,6 +106,20 @@ def test_rebuilds_without_recipe_projection(fitted):
     rebuilt = run_survey(root)
 
     assert "Clearance" in rebuilt.assembly.planes
+
+
+def test_undo_rebuilds_the_recorded_recipe(fitted):
+    root, record, choices = fitted
+    _save_offset(root, record, choices["left"], "Clearance")
+    first = read_operation_history(root).operations[-1].identity
+    _save_offset(root, load_active_survey(root), choices["right"], "Allowance")
+    second = read_operation_history(root).operations[-1].identity
+
+    assert undo_build_action(root, second).is_current
+
+    rebuilt = run_survey(root)
+    assert "Clearance" in rebuilt.assembly.planes and "Allowance" not in rebuilt.assembly.planes
+    assert first not in read_operation_history(root).undone_ids
 
 
 def test_skips_edit_with_missing_operand(fitted):

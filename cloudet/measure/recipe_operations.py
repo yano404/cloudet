@@ -149,7 +149,7 @@ def _edit_face_targets(recipe, delta):
 def replay_recipe(history, available_faces):
     """Rebuild the recipe in this catalogue and report any skipped Build edit."""
     kinds = (_SEED, _EDIT)
-    recipe_history = OperationHistory(tuple(op for op in history.operations if op.kind in kinds))
+    recipe_history = history.for_replay(lambda operation: operation.kind in kinds)
 
     def apply_edit(recipe, operation):
         if operation.kind == _SEED:
@@ -159,6 +159,11 @@ def replay_recipe(history, available_faces):
         return updated
 
     return replay_operations({}, recipe_history, dict.fromkeys(kinds, apply_edit))
+
+
+def is_build_edit(operation):
+    """Tell whether the action changes a Build recipe."""
+    return operation.kind == _EDIT
 
 
 

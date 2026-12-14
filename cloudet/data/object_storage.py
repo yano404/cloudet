@@ -18,10 +18,12 @@ from cloudet.data.object_face_records import (
 from cloudet.data.object_faces import Obj
 from cloudet.data.objects import Objects
 from cloudet.data.operations.catalogue_operations import (
-    CatalogueAction, prepare_catalogue_operation, replay_catalogue_operations, retained_catalogue_regions,
+    CatalogueAction, is_catalogue_edit, prepare_catalogue_operation, replay_catalogue_operations,
+    retained_catalogue_regions,
 )
-from cloudet.data.operations.operation_history import read_operation_history
-from cloudet.data.operations.operation_updates import publish_operations
+from cloudet.data.operations.operation_history import OperationHistory, read_operation_history
+from cloudet.data.operations.operation_replay import OperationStatus
+from cloudet.data.operations.operation_updates import publish_operations, record_operation_undo
 from cloudet.data.osfiles import glob_files
 from cloudet.data.record_backups import backup_contents
 from cloudet.data.records import previous_record_path, read_record
@@ -96,13 +98,37 @@ def save_objects(root: str | Path, objs: Objects, *, action: str | CatalogueActi
 
 def _record_objects(root, path, document, regions, action, history):
     previous = _catalogue_payload(root, path) or object_catalogue_payload(Objects())
+    if json_digest(previous) == json_digest(document) and path.is_file():
+        return ()
     projected, operations = prepare_catalogue_operation(history, previous, document, action)
+    _publish_catalogue(root, path, projected, regions, history, operations)
+    return operations
+
+
+def _publish_catalogue(root, path, document, regions, history, operations):
     picks = path.parent / "picks"
     attachments = tuple(picks / name for name in regions if not (picks / name).is_file())
     targets = (path, previous_record_path(path), *attachments)
     with publish_operations(root, history, operations, targets) as provenance:
-        _store_objects(root, path, projected, regions, inputs=(provenance,))
-    return operations
+        _store_objects(root, path, document, regions, inputs=(provenance,))
+
+
+def undo_catalogue_action(root, identity):
+    """Replay the catalogue without a saved action and publish the two records together."""
+    path = objects_path(root)
+    with project_writer(root):
+        history = read_operation_history(root) or OperationHistory()
+        operation = record_operation_undo(history, identity, is_catalogue_edit)
+        before = replay_catalogue_operations(history)
+        if not any(result.identity == identity and result.status is OperationStatus.APPLIED for result in before.outcomes):
+            raise ValueError("The catalogue action is not applied.")
+        if json_digest(_catalogue_payload(root, path)) != json_digest(before.state):
+            raise ValueError("The catalogue has changes outside the saved actions. Undo would replace them.")
+        after = replay_catalogue_operations(OperationHistory((*history.operations, operation)))
+        objects = objects_from_payload(after.state, path.parent)
+        _publish_catalogue(root, path, after.state, {}, history, (operation,))
+        objects.saved_version = objects_version(root)
+        return objects
 
 
 def _store_objects(root, path, document, regions, *, inputs=()):

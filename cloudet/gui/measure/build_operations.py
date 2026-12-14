@@ -360,4 +360,6 @@ class BuildOperations:
         if show_frame is not None:
             self.wants_display_axes = show_frame
         self.page.faces.show_record(record)
+        if recipe is not None:
+            self.window.edit_history.refresh_undo()
         self.window.status("Assembly measured and saved.", workspace="measure")

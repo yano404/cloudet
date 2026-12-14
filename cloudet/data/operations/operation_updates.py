@@ -5,7 +5,7 @@ from uuid import uuid4
 
 from cloudet.data.files import capture_reads, project_writer, read_bytes
 from cloudet.data.operations.operation_history import (
-    Operation, OperationHistory, OperationHistoryChanged, operation_history_path, read_operation_history,
+    UNDO_OPERATION, Operation, OperationHistory, OperationHistoryChanged, operation_history_path, read_operation_history,
     save_operation_history,
 )
 from cloudet.data.project_updates import project_update
@@ -15,6 +15,14 @@ from cloudet.data.records import edit_timestamp, record_input
 def record_operation(kind, *, targets=(), values=None, creates=()):
     """Assign one occurrence its permanent identity and recording time."""
     return Operation(uuid4().hex, kind, edit_timestamp(), targets, {} if values is None else values, creates)
+
+
+def record_operation_undo(history, identity, eligible):
+    """Record removal of a previously applied action while preserving its identity."""
+    original = next((operation for operation in history.operations if operation.identity == identity), None)
+    if original is None or not eligible(original) or original.suppressed or identity in history.undone_ids:
+        raise OperationHistoryChanged("This action is no longer available to undo.")
+    return record_operation(UNDO_OPERATION, targets=(identity,))
 
 
 @contextmanager

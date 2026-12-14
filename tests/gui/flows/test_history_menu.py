@@ -1,0 +1,41 @@
+"""Undo edits through the menu after the project window is reopened."""
+
+import pytest
+
+from cloudet.data.object_storage import load_objects
+from cloudet.measure.editable_recipe import add_operation, recipe_from_result
+from cloudet.measure.measure_records import load_active_survey
+from cloudet.measure.survey_workflow import save_survey_recipe
+from tests.measure.test_measure_assembly import fitted
+from tests.support.register_testbed import open_window
+from tests.support.window_actions import wait_for_result
+
+
+@pytest.mark.rendering
+def test_catalogue_edit_survives_reopen(qtbot, fitted):
+    root, _, _ = fitted
+    with open_window(qtbot, root) as window:
+        window.register_panes.objects_tab.actions.edit("rename face", "right", "Toward probe")
+    with open_window(qtbot, root) as window:
+        assert window.edit_history.action.isEnabled()
+        window.edit_history.action.trigger()
+        wait_for_result(qtbot, lambda: not window.job_queue.sequence.busy)
+
+    assert load_objects(root).face("right").name == "Right"
+
+
+@pytest.mark.rendering
+def test_build_edit_survives_reopen(qtbot, fitted):
+    root, before, faces = fitted
+    recipe = add_operation(recipe_from_result(before), action="offset", name="Allowance",
+                           choices={"plane": faces["right"]}, values={"distance_mm": 4.5})
+    save_survey_recipe(root, before, recipe)
+
+    with open_window(qtbot, root) as window:
+        assert window.edit_history.action.isEnabled()
+        window.edit_history.action.trigger()
+        wait_for_result(qtbot, lambda: not window.job_queue.sequence.busy)
+
+    current = load_active_survey(root)
+    assert current.is_current
+    assert "Allowance" not in current.body["assembly"]["planes"]

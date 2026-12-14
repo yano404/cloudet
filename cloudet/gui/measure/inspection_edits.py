@@ -130,7 +130,8 @@ class InspectionEdits:
         if result.undo is not None:
             face = result.face_to_select or identity
             restore = partial(_restore_choice, result.undo)
-            self.window.catalogue_edits.remember_choice(label, root, restore, face=face, kind=result.kind)
+            self.window.catalogue_edits.remember_choice(label, root, restore, face=face, kind=result.kind,
+                                                       operation_id=result.operation_id)
 
     def _edit_steps(self, edit: _InspectionSave):
         try:

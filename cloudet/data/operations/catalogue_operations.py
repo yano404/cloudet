@@ -35,9 +35,15 @@ def _apply_catalogue_operation(document, operation):
 
 def replay_catalogue_operations(history):
     """Rebuild the catalogue at the history's current or selected version."""
-    operations = tuple(op for op in history.operations if op.kind.startswith(_CATALOGUE_ACTION))
-    actions = {op.kind: _apply_catalogue_operation for op in operations}
-    return replay_operations({}, OperationHistory(operations), actions)
+    catalogue = history.for_replay(lambda operation: operation.kind.startswith(_CATALOGUE_ACTION))
+    actions = {operation.kind: _apply_catalogue_operation for operation in catalogue.operations}
+    return replay_operations({}, catalogue, actions)
+
+
+def is_catalogue_edit(operation):
+    """Recognize a catalogue action that belongs in the operator's Undo list."""
+    return (operation.kind.startswith(_CATALOGUE_ACTION)
+            and operation.kind not in (_CATALOGUE_SEED, _CATALOGUE_INPUT, "catalogue.undo"))
 
 
 def _catalogue_operation(kind, before, after, *, settings=None):

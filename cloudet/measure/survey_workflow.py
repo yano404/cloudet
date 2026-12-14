@@ -9,8 +9,9 @@ from cloudet.data.registration_files import ACTIVE_SOLUTION
 from cloudet.data.files import capture_reads, project_writer, read_bytes
 from cloudet.data.formats import RECIPE, store_payload
 from cloudet.data.object_storage import load_objects
-from cloudet.data.operations.operation_history import read_operation_history
-from cloudet.data.operations.operation_updates import publish_operations
+from cloudet.data.operations.operation_history import OperationHistory, read_operation_history
+from cloudet.data.operations.operation_replay import OperationStatus
+from cloudet.data.operations.operation_updates import publish_operations, record_operation_undo
 from cloudet.data.pose_files import active_adjustment_id
 from cloudet.data.records import previous_record_path
 from cloudet.data.registration_files import load_registration
@@ -20,7 +21,7 @@ from cloudet.measure.find_faces import find_faces
 from cloudet.measure.measure_survey import SurveyMeasurement, measure_survey
 from cloudet.measure.measurement_errors import InvalidMeasurement
 from cloudet.measure.recipe_checks import check_recipe
-from cloudet.measure.recipe_operations import prepare_recipe_edit, replay_recipe, unavailable_recipe_edits
+from cloudet.measure.recipe_operations import is_build_edit, prepare_recipe_edit, replay_recipe, unavailable_recipe_edits
 from cloudet.measure.source_comparison import compare_survey
 from cloudet.measure.survey_assembly import SurveyAssembly, build_survey
 from cloudet.measure.survey_reads import RecipeLocation, SurveyReadSet
@@ -150,10 +151,6 @@ def _refit(project, record):
 def save_survey_recipe(project, previous, recipe):
     """Build with the proposed recipe and commit the two records together."""
     root = Path(project).resolve(strict=True)
-    location = RecipeLocation.capture(root / SURVEY_RECIPE)
-    destination = location.target
-    if not destination.is_relative_to(root):
-        raise InvalidMeasurement("The project recipe points outside the project.")
     recipe = deepcopy(recipe)
     checked = check_recipe(recipe)
     with project_writer(root):
@@ -162,19 +159,45 @@ def save_survey_recipe(project, previous, recipe):
             raise InvalidMeasurement("The measured inputs changed. Open Build again before saving the recipe.")
         history = read_operation_history(root)
         recipe, operations = prepare_recipe_edit(previous, recipe, history, _catalogue_face_ids(root))
-        with capture_reads(include_missing=True) as records:
-            measured = measure_survey(root)
-            assembly = build_survey(measured, recipe)
-            comparisons = compare_survey(measured)
+        return _publish_recipe(root, recipe, history, operations, checked=checked)
+
+
+def undo_build_action(project, identity):
+    """Rebuild from the saved recipe with one action removed from replay."""
+    root = Path(project).resolve(strict=True)
+    with project_writer(root):
+        history = read_operation_history(root) or OperationHistory()
+        operation = record_operation_undo(history, identity, is_build_edit)
+        available_faces = _catalogue_face_ids(root)
+        before = replay_recipe(history, available_faces)
+        if not any(result.identity == identity and result.status is OperationStatus.APPLIED for result in before.outcomes):
+            raise InvalidMeasurement("The Build action is not applied.")
+        revised = OperationHistory((*history.operations, operation))
+        after = replay_recipe(revised, available_faces)
+        _publish_recipe(root, after.state, history, (operation,), notices=tuple(unavailable_recipe_edits(revised, after)))
+        return load_active_survey(root)
+
+
+def _publish_recipe(root, recipe, history, operations, *, checked=None, notices=()):
+    location = RecipeLocation.capture(root / SURVEY_RECIPE)
+    destination = location.target
+    if not destination.is_relative_to(root):
+        raise InvalidMeasurement("The project recipe points outside the project.")
+    with capture_reads(include_missing=True) as records:
+        measured = measure_survey(root)
+        assembly = build_survey(measured, recipe if recipe.get("faces") else None)
+        comparisons = compare_survey(measured)
+    if checked is not None:
         _require_built_quantities(checked, assembly)
-        result = result_path(root, measured.solution.identity)
-        location.require_current()
-        targets = (destination, previous_record_path(destination), result)
-        with publish_operations(root, history, operations, targets) as provenance:
-            store_payload(destination, RECIPE, recipe, root=root, inputs=(provenance,), backup_previous=True)
-            reads = SurveyReadSet(root, {**records, location.target: read_bytes(location.target)},
-                                  location, measured.reads.cloud_files)
-            save_measure_results(root, measured, comparisons, assembly, reads)
+    if notices:
+        assembly = replace(assembly, warnings=(*assembly.warnings, *notices))
+    result = result_path(root, measured.solution.identity)
+    location.require_current()
+    targets = (destination, previous_record_path(destination), result)
+    with publish_operations(root, history, operations, targets) as provenance:
+        store_payload(destination, RECIPE, recipe, root=root, inputs=(provenance,), backup_previous=True)
+        reads = SurveyReadSet(root, {**records, destination: read_bytes(destination)}, location, measured.reads.cloud_files)
+        save_measure_results(root, measured, comparisons, assembly, reads)
     return destination
 
 

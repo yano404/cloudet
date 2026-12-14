@@ -11,6 +11,7 @@ from cloudet.data.records import InvalidRecord, RecordFormat, read_record, write
 
 
 OPERATION_HISTORY = RecordFormat("cloudet.operations", 1)
+UNDO_OPERATION = "history.undo"
 
 
 def _required_operation_identity(value, field_name):
@@ -66,6 +67,8 @@ class Operation:
         object.__setattr__(self, "targets", _operation_identity_list(self.targets, "Operation targets"))
         object.__setattr__(self, "creates", _operation_identity_list(self.creates, "Created identities"))
         object.__setattr__(self, "values", _json_value(self.values))
+        if self.kind == UNDO_OPERATION and (len(self.targets) != 1 or self.creates or self.values or self.suppressed):
+            raise InvalidRecord("An undo must refer to exactly one earlier action.")
 
     def calculation_values(self):
         """Return the action's semantic fields without time or suppression."""
@@ -90,6 +93,7 @@ class OperationHistory:
     """An ordered version of the complete set of project operations."""
 
     operations: tuple[Operation, ...] = ()
+    undone_ids: frozenset[str] = field(init=False, repr=False, compare=False)
 
     def __post_init__(self):
         operations = tuple(self.operations)
@@ -102,6 +106,7 @@ class OperationHistory:
         if len(set(created)) != len(created):
             raise InvalidRecord("Created identities must be distinct.")
         object.__setattr__(self, "operations", operations)
+        object.__setattr__(self, "undone_ids", frozenset(_undone_operations(operations)))
 
     def through(self, identity=None):
         """Return the history up to and including the chosen operation."""
@@ -112,6 +117,17 @@ class OperationHistory:
                 return OperationHistory(self.operations[:index + 1])
         raise ValueError(f"No operation has ID {identity!r}.")
 
+    def for_replay(self, predicate):
+        """Keep a calculation's actions and their associated undo entries."""
+        selected = {operation.identity for operation in self.operations if predicate(operation)}
+        return OperationHistory(tuple(operation for operation in self.operations if operation.identity in selected
+                                      or (operation.kind == UNDO_OPERATION and operation.targets[0] in selected)))
+
+    def latest_action(self, predicate):
+        """Find the most recent applicable action matching the user's selection."""
+        return next((operation for operation in reversed(self.operations)
+                     if not operation.suppressed and operation.identity not in self.undone_ids and predicate(operation)), None)
+
     @property
     def history_version(self):
         """Identify the ordered history independently of the JSON file formatting."""
@@ -119,6 +135,20 @@ class OperationHistory:
 
     def _history_body(self):
         return {"operations": [operation._operation_record() for operation in self.operations]}
+
+
+def _undone_operations(operations):
+    previous = set()
+    undone = set()
+    for operation in operations:
+        if operation.kind != UNDO_OPERATION:
+            previous.add(operation.identity)
+            continue
+        target = operation.targets[0]
+        if target not in previous or target in undone:
+            raise InvalidRecord("An undo refers to an action that is no longer available.")
+        undone.add(target)
+    return undone
 
 
 class OperationHistoryChanged(CalculationRefused):
