@@ -2,6 +2,8 @@
 
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QKeySequence, QShortcut
+
+from cloudet.gui.common.commands import REGION_GESTURE
 from PySide6.QtWidgets import (
     QDoubleSpinBox, QFormLayout, QHBoxLayout, QLabel, QPushButton,
     QSizePolicy, QVBoxLayout, QWidget,
@@ -116,7 +118,7 @@ class PlaneControls:
                       "counting points …" if count is None else f"{count:,} points")
             self.region_hint.setText(f"region: {abs(u1-u0):.1f} × {abs(v1-v0):.1f} mm · {detail}")
         else:
-            self.region_hint.setText("region: none · Cmd/Ctrl+drag on the map")
+            self.region_hint.setText(f"region: none · {REGION_GESTURE} on the map")
         self.region_hint.setToolTip(error or "")
 
 
@@ -152,7 +154,7 @@ class MapDisplay:
         form = QFormLayout()
         form.addRow("Bin size", self.bin_mm)
         form.addRow("Range ±", self.range_um)
-        plot.setToolTip("Wheel: zoom. Drag: pan. Cmd/Ctrl+drag: select a region.")
+        plot.setToolTip(f"Wheel: zoom. Drag: pan. {REGION_GESTURE}: select a region.")
         self.gear = PlotSettings(plot, "Map display", form)
         self.gear.popup.dismissed.connect(self.commit_bin)
         self.range_um.valueChanged.connect(lambda _value: range_changed(self.settings()))

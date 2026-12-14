@@ -121,7 +121,7 @@ class MarkPage(QWidget):
         self._build_point_sizes(plot_header)
         self.browser.plane_tree.refresh_tree()
         self._bind_widget_input()
-        self._bind_keys(window.keys)
+        self.browser.bind_keys(window.keys, window.view3d.plotter)
         window.view_sessions.attach_controls(window.mark_view.presentation, self, self.browser.plane_actions.pick_point)
         self._mount_pane_prompt()
         self.state.set_view_listener(prepare=self._prepare_view_inputs, sync=self.publish_view)
@@ -193,20 +193,6 @@ class MarkPage(QWidget):
         if self.window().workspace == "mark" and "registration" in fields:
             self.stickers.fill_rows()
 
-
-    def _bind_keys(self, keys):
-        keys.add("mark", {
-            "Ctrl+S": lambda: self.window().guard(self.browser.plane_actions.save_all_planes, workspace="mark"),
-            "F": lambda: self.window().guard(self.browser.plane_actions.fit_active_plane, workspace="mark"),
-            "Backspace": lambda: self.window().guard(self.browser.plane_tree.edits.delete_active_selection, workspace="mark"),
-            "M": self.browser.append_cb.toggle,
-            "V": self.browser.solo_cb.toggle,
-        })
-        # The VTK interactor handles depth keys even while its canvas has focus.
-        keys.add_view_keys("mark", self.window().view3d.plotter, {
-            key: lambda delta=delta: self.window().guard(lambda: self.browser.plane_actions.cycle_pick_depth(delta), workspace="mark")
-            for key, delta in (("greater", 1), (">", 1), ("less", -1), ("<", -1))
-        })
 
     def _bind_widget_input(self):
         plot = self.face.plot_widget

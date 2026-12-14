@@ -30,7 +30,7 @@ def add_project_actions(menu, projects):
     recent.aboutToShow.connect(lambda: populate_recent_menu(recent, projects.recent, projects.open_recent))
     menu.addSeparator()
     close = menu.addAction("Close")
-    close.setShortcut(QKeySequence.Close)
+    close.setShortcuts(QKeySequence.Close)
     close.triggered.connect(lambda: projects.current.close())
     return create, open_existing
 
@@ -40,7 +40,7 @@ def add_application_menu(window, projects):
     menu = window.menuBar().addMenu("Cloudet")
     action = menu.addAction("Settings…")
     action.setMenuRole(QAction.PreferencesRole)
-    action.setShortcut(QKeySequence("Ctrl+,"))
+    action.setShortcuts(QKeySequence.Preferences)
     action.triggered.connect(projects.show_settings)
     return action
 

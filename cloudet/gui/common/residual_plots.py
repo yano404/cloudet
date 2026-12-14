@@ -6,11 +6,12 @@ import numpy as np
 import pyqtgraph as pg
 from PySide6.QtCore import QRectF, QSignalBlocker, Qt
 
+from .commands import REGION_GESTURE
 from .uv_plot import UVSelectViewBox, rdbu_r_colormap
 
 
 FIT_REGION_TEXT = "Fit plane in region"
-REGION_TIP = "Cmd/Ctrl+drag on the map"
+REGION_TIP = f"{REGION_GESTURE} on the map"
 STACKED_PLOT_HEIGHT_PX = 220  # Room for the two separately labelled plots.
 SIDE_BY_SIDE_HEIGHT_PX = 144  # Room for the plot axes in a short dock.
 COMPACT_COUNT_AXIS_PX = 34  # Leave room for the histogram bars alongside the map.

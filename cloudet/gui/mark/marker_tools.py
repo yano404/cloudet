@@ -314,7 +314,7 @@ class MarkerTools:
         replace_btn = box.addButton("Replace", QMessageBox.AcceptRole)
         box.addButton(QMessageBox.Cancel)
         box.setDefaultButton(QMessageBox.Cancel)
-        box.exec()
+        self.page.window().dialogs.run(box)
         return box.clickedButton() is replace_btn
 
     def store_marker_circles(self, g: dict, entries: list[dict]) -> list[dict] | None:

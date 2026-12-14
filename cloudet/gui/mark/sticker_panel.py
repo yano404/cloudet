@@ -219,7 +219,7 @@ class StickerPanel:
                 "Save all before export? The export reads the saved planes."
             )
             box.setStandardButtons(QMessageBox.Save | QMessageBox.Cancel)
-            if box.exec() != QMessageBox.Save:
+            if self.page.window().dialogs.run(box) != QMessageBox.Save:
                 return
             self._show_saved_planes(self._save_planes())
         self.refresh_marker_rows(reload_disk=True)

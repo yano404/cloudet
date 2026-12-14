@@ -142,14 +142,18 @@ def test_add_scans_refuses_a_truncated_cloud(mark_window, tmp_path, monkeypatch,
     assert catalog.read_bytes() == before
 
 
-def test_save_shortcut_follows_workspace(mark_window, qtbot, monkeypatch):
+def test_save_shortcut_follows_workspace(mark_window, qtbot):
     """Save shortcut follows mark workspace."""
     from PySide6.QtCore import Qt
 
     window = mark_window
     host = window.mark_page
     calls = []
-    monkeypatch.setattr(host.browser.plane_actions, "save_all_planes", lambda: calls.append("save"))
+    action = host.browser.save_planes
+    action.setEnabled(True)
+    action.triggered.disconnect()
+
+    action.triggered.connect(lambda: calls.append("save"))
     window.activateWindow()
     for count, widget in enumerate((host.window().view3d.plotter, host.browser.tree), 1):
         widget.setFocus()

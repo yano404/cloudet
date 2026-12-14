@@ -133,7 +133,7 @@ class ScanImport:
         box.rejected.connect(dlg.reject)
         lay.addWidget(box)
         dlg.resize(720, min(160 + 30 * len(proposed), 640))
-        while dlg.exec() == QDialog.Accepted:
+        while self.page.window().dialogs.run(dlg) == QDialog.Accepted:
             try:
                 edited = [replace(scan, id=table.index_for_row(index).data().strip()) for index, scan in enumerate(proposed)]
                 ScanSet(list(self.page.window().project_state.view.scans.scans) + edited)

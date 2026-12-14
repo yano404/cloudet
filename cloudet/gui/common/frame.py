@@ -8,7 +8,7 @@ from functools import partial
 from typing import Callable
 
 from PySide6.QtCore import QObject, Qt, Slot
-from PySide6.QtGui import QActionGroup, QKeySequence, QShortcut
+from PySide6.QtGui import QActionGroup, QKeySequence
 from PySide6.QtWidgets import (
     QFrame, QHBoxLayout, QLabel, QMenu, QPushButton, QStackedWidget, QToolBar, QWidget,
 )
@@ -147,14 +147,14 @@ class WorkspaceKeys:
 
     def __init__(self, window):
         self.window = window
-        self.shortcuts = {}
+        self.commands = {}
         self.active = None
 
-    def add(self, workspace, bindings):
-        """Bind Qt keys to the active project window."""
-        self.shortcuts[workspace] = [QShortcut(QKeySequence(key), self.window, action)
-                                     for key, action in bindings.items()]
-        self.select(self.active)
+    def add(self, workspace, actions):
+        """Register native actions whose shortcuts belong to one workspace."""
+        self.commands[workspace] = tuple(actions)
+        if self.active == workspace:
+            self.window.addActions(self.commands[workspace])
 
     def add_view_keys(self, workspace, view, bindings):
         """Bind keys handled by the focused 3D view."""
@@ -169,11 +169,13 @@ class WorkspaceKeys:
             action()
 
     def select(self, workspace):
-        """Enable only the shortcuts for the visible workspace."""
+        """Associate only the active workspace's actions with the window."""
+        if self.active == workspace:
+            return
+        for action in self.commands.get(self.active, ()):
+            self.window.removeAction(action)
         self.active = workspace
-        for owner, shortcuts in self.shortcuts.items():
-            for shortcut in shortcuts:
-                shortcut.setEnabled(owner == workspace)
+        self.window.addActions(self.commands.get(workspace, ()))
 
 
 @dataclass

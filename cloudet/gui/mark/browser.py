@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+from functools import partial
+
 from PySide6.QtCore import QEvent, Qt
-from PySide6.QtGui import QHelpEvent
+from PySide6.QtGui import QHelpEvent, QKeySequence
 from PySide6.QtWidgets import (
     QAbstractItemView, QButtonGroup, QCheckBox, QGridLayout, QHeaderView, QHBoxLayout,
     QLabel, QLineEdit, QMenu, QPushButton, QTabWidget, QToolTip,
@@ -11,6 +13,7 @@ from PySide6.QtWidgets import (
 )
 
 from cloudet.gui.common.cards import make_collapsible_card
+from cloudet.gui.common.commands import CommandButton, command, shortcut_text
 from cloudet.gui.mark.cloud_access import CloudAccess
 from cloudet.gui.mark.constants import DEPTH_TIP
 from cloudet.gui.mark.plane_tree import PlaneTree
@@ -25,8 +28,48 @@ class Browser:
         self.tree = QTreeView()
         self.plane_tree = PlaneTree(page, self.tree, self.sync_action_states)
         self.plane_actions = PlaneActions(page, self, self.cloud, save_pending_export)
+        self._build_plane_commands()
         self.dock = self._build_dock(settings_widget)
         page.window().job_queue.sequence.finished.connect(self.sync_action_states)
+
+    def _build_plane_commands(self):
+        window = self.page.window()
+
+        def edit(title, run, **presentation):
+            return command(window, title, partial(window.guard, run, workspace="mark"), **presentation)
+
+        self.fit_plane = edit("Fit", self.plane_actions.fit_active_plane, shortcuts=[QKeySequence("F")],
+                              tip="Fit a plane to the active plane (key F). Needed when Auto-fit after pick is off, "
+                                  "or to re-fit after changing settings.")
+        self.fit_planes = edit("Fit All", self.plane_actions.fit_all,
+                               tip="Fit every plane (e.g. after changing fit settings).")
+        self.merge_planes = edit("Merge", self.plane_tree.edits.merge_selected)
+        self.delete_selection = edit("Delete", self.plane_tree.edits.delete_active_selection,
+                                     shortcuts=QKeySequence.Delete)
+        backspace = QKeySequence(Qt.Key_Backspace)
+        delete_keys = self.delete_selection.shortcuts()
+        if backspace not in delete_keys:
+            self.delete_selection.setShortcuts([*delete_keys, backspace])
+        self.save_planes = edit("Save All", self.plane_actions.save_all_planes, shortcuts=QKeySequence.Save)
+        save_key = shortcut_text(self.save_planes.shortcut())
+        self.save_planes.setToolTip(
+            f"Save planes for every scan with unsaved changes ({save_key}). "
+            "In a multi-scan project, visited scans kept in the session are "
+            "written too — not only the open one."
+        )
+
+    def bind_keys(self, keys, plotter):
+        """Use the same plane commands from the Browser and its shortcuts."""
+        window = self.page.window()
+        keys.add("mark", (
+            self.fit_plane, self.delete_selection, self.save_planes,
+            command(window, "Add to selected plane", self.append_cb.toggle, shortcuts=[QKeySequence("M")]),
+            command(window, "Show only active plane", self.solo_cb.toggle, shortcuts=[QKeySequence("V")]),
+        ))
+        keys.add_view_keys("mark", plotter, {
+            "greater": self.depth_next.trigger, ">": self.depth_next.trigger,
+            "less": self.depth_prev.trigger, "<": self.depth_prev.trigger,
+        })
 
     def reset_scan_view(self):
         """Forget per-scan drawing state before another scan (or project) is shown.
@@ -56,18 +99,17 @@ class Browser:
         has_cloud = len(self.page.state.full_points) > 0
         active = self.page.edits.active_plane() is not None
         selected = len(self.plane_tree.selected_plane_ids())
-        self.fit_btn.setEnabled(active and has_cloud)
-        self.fit_all_btn.setEnabled(bool(plane_count) and has_cloud)
+        self.fit_plane.setEnabled(active and has_cloud)
+        self.fit_planes.setEnabled(bool(plane_count) and has_cloud)
         self.page.merge_preview.refresh(self.plane_tree.selected_plane_ids())
-        self.merge_btn.setEnabled(selected >= 2 and has_cloud and self.page.merge_preview.result is not None
+        self.merge_planes.setEnabled(selected >= 2 and has_cloud and self.page.merge_preview.result is not None
                                   and not self.page.window().job_queue.sequence.busy)
-        self.delete_btn.setEnabled(active)
-        self.delete_btn.setToolTip(
-            "Delete the selected marker (Backspace)."
-            if self.page.edits.selected_circle is not None else "Delete the selected planes (Backspace)."
-        )
+        self.delete_selection.setEnabled(active)
+        target = "marker" if self.page.edits.selected_circle is not None else "planes"
+        keys = " / ".join(shortcut_text(key) for key in self.delete_selection.shortcuts())
+        self.delete_selection.setToolTip(f"Delete the selected {target} ({keys}).")
         can_save = self.page.scans.has_dirty_planes() or self.page.sticker_recording.export_pending
-        self.save_all_btn.setEnabled(can_save and not self.page.window().files.read_only)
+        self.save_planes.setEnabled(can_save and not self.page.window().files.read_only)
 
     def _build_planes_tab(self) -> QWidget:
         """The Planes tab: PICK and DEPTH cards, the plane tree and its buttons."""
@@ -209,24 +251,21 @@ class Browser:
         depth_box.setSpacing(2)
 
         depth_row = QHBoxLayout()
-        self.depth_prev_btn = QPushButton("<")
+        window = self.page.window()
+        self.depth_prev = command(window, "<", partial(window.guard, partial(self.plane_actions.cycle_pick_depth, -1),
+                                  workspace="mark"), tip="Nearer surface on the view ray (key <)")
+        self.depth_prev_btn = CommandButton(self.depth_prev)
         self.depth_prev_btn.setObjectName("depthArrow")
-        self.depth_prev_btn.setToolTip("Nearer surface on the view ray (key <)")
-        self.depth_prev_btn.clicked.connect(
-            lambda: self.page.window().guard(lambda: self.plane_actions.cycle_pick_depth(-1), workspace="mark")
-        )
         depth_row.addWidget(self.depth_prev_btn)
         self.depth_label = QLabel("— / —")
         self.depth_label.setObjectName("depthCount")
         self.depth_label.setAlignment(Qt.AlignCenter)
         self.depth_label.setToolTip(DEPTH_TIP)
         depth_row.addWidget(self.depth_label, stretch=1)
-        self.depth_next_btn = QPushButton(">")
+        self.depth_next = command(window, ">", partial(window.guard, partial(self.plane_actions.cycle_pick_depth, 1),
+                                  workspace="mark"), tip="Farther surface on the view ray (key >)")
+        self.depth_next_btn = CommandButton(self.depth_next)
         self.depth_next_btn.setObjectName("depthArrow")
-        self.depth_next_btn.setToolTip("Farther surface on the view ray (key >)")
-        self.depth_next_btn.clicked.connect(
-            lambda: self.page.window().guard(lambda: self.plane_actions.cycle_pick_depth(+1), workspace="mark")
-        )
         depth_row.addWidget(self.depth_next_btn)
         depth_box.addLayout(depth_row)
         self.depth_dots = QLabel("○")
@@ -276,39 +315,22 @@ class Browser:
 
         toolbar = QGridLayout()
         toolbar.setHorizontalSpacing(6)
-        self.fit_btn = QPushButton("Fit")
-        self.fit_btn.setToolTip(
-            "Fit a plane to the active plane (key F). Needed when Auto-fit after pick is off, "
-            "or to re-fit after changing settings."
-        )
-        self.fit_btn.clicked.connect(lambda: self.page.window().guard(self.plane_actions.fit_active_plane, workspace="mark"))
-        toolbar.addWidget(self.fit_btn, 0, 0)
-        self.fit_all_btn = QPushButton("Fit All")
-        self.fit_all_btn.setToolTip("Fit every plane (e.g. after changing fit settings).")
-        self.fit_all_btn.clicked.connect(lambda: self.page.window().guard(self.plane_actions.fit_all, workspace="mark"))
-        toolbar.addWidget(self.fit_all_btn, 0, 1)
-        self.merge_btn = QPushButton("Merge")
-        self.merge_btn.clicked.connect(lambda: self.page.window().guard(self.plane_tree.edits.merge_selected, workspace="mark"))
-        toolbar.addWidget(self.merge_btn, 0, 2)
-        self.delete_btn = QPushButton("Delete")
-        self.delete_btn.clicked.connect(lambda: self.page.window().guard(self.plane_tree.edits.delete_active_selection, workspace="mark"))
-        toolbar.addWidget(self.delete_btn, 0, 3)
+        self.fit_btn = CommandButton(self.fit_plane)
+        self.fit_all_btn = CommandButton(self.fit_planes)
+        self.merge_btn = CommandButton(self.merge_planes)
+        self.delete_btn = CommandButton(self.delete_selection)
+        for column, button in enumerate((self.fit_btn, self.fit_all_btn, self.merge_btn, self.delete_btn)):
+            toolbar.addWidget(button, 0, column)
         layout.addLayout(toolbar)
         layout.addWidget(self.page.merge_preview.label)
-        self.save_all_btn = QPushButton("Save All")
-        self.save_all_btn.setToolTip(
-            "Save planes for every scan with unsaved changes (Ctrl+S). "
-            "In a multi-scan project, visited scans kept in the session are "
-            "written too — not only the open one."
-        )
-        self.save_all_btn.clicked.connect(lambda: self.page.window().guard(self.plane_actions.save_all_planes, workspace="mark"))
+        self.save_all_btn = CommandButton(self.save_planes)
         layout.addWidget(self.save_all_btn)
 
     def show_depth(self, layers, selected_index):
         """Update the depth controls from the operation's current candidates."""
         count = len(layers)
-        self.depth_prev_btn.setEnabled(count > 1 and selected_index > 0)
-        self.depth_next_btn.setEnabled(count > 1 and selected_index < count - 1)
+        self.depth_prev.setEnabled(count > 1 and selected_index > 0)
+        self.depth_next.setEnabled(count > 1 and selected_index < count - 1)
         if count == 0:
             self.depth_label.setText("— / —")
             self.depth_dots.setText("○")
