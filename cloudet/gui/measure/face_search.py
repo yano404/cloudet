@@ -115,6 +115,8 @@ class FaceSearch(QObject):
             self.refresh()
             if self.window.workspace == "measure":
                 self.page.faces.reload(after_find=True)
+                self.page.timeline.refresh_timeline()
+                self.window.edit_history.refresh_undo()
         self.page.update_face_stage()
 
     def _preview(self, request, identity, result, outlines):

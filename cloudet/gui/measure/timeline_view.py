@@ -1,0 +1,208 @@
+"""Display Measure's saved steps and adopt only the requested historical view."""
+
+from dataclasses import dataclass
+from functools import partial
+from pathlib import Path
+
+from PySide6.QtCore import Qt, QSignalBlocker
+from PySide6.QtGui import QBrush, QStandardItem, QStandardItemModel
+from PySide6.QtWidgets import QAbstractItemView, QHeaderView, QLabel, QTableView, QVBoxLayout, QWidget
+
+from cloudet.data.operations.operation_controls import DELETE_OPERATION, EDIT_OPERATION, SUPPRESS_OPERATION
+from cloudet.data.operations.operation_replay import OperationStatus
+from cloudet.gui.common.jobs import JobAccess, RequestOptions
+from cloudet.gui.common.object_dialogs import choose_face_destination
+from cloudet.gui.common.action_menu import action_menu
+from cloudet.gui.common.status_marks import test_colour
+from cloudet.measure.timeline import measure_timeline, preview_measure_action
+from cloudet.measure.timeline_changes import change_measure_action
+from cloudet.measure.timeline_retarget import build_face_edit, can_retarget_build
+
+
+@dataclass(frozen=True)
+class _TimelineRequest:
+    root: Path
+    version: str
+    operation: str
+    number: int
+
+
+class TimelineView(QWidget):
+    """Present timeline rows and keep historical display separate from active edits."""
+
+    def __init__(self, page):
+        super().__init__()
+        self.page = page
+        self.window = page.window
+        self.history = None
+        self.rows = ()
+        self.preview = None
+        self.model = QStandardItemModel()
+        self.table = QTableView()
+        self.table.setModel(self.model)
+        self.table.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
+        self.table.setSelectionMode(QAbstractItemView.SingleSelection)
+        self.table.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.table.verticalHeader().hide()
+        self.table.horizontalHeader().setStretchLastSection(True)
+        self.table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeToContents)
+        self.table.selectionModel().currentRowChanged.connect(self._choose_row)
+        self.table.customContextMenuRequested.connect(self._open_row_menu)
+        grid = QVBoxLayout(self)
+        grid.addWidget(QLabel("Operations in order · select one to see the state after it"))
+        grid.addWidget(self.table)
+        self.reads = self.window.job_queue.latest(
+            "Measure history", _preview_work, self._present_preview,
+            options=RequestOptions(access=JobAccess.PROJECT_RECORDS, current=self._accept_preview,
+                                   label=lambda _request: "Reading the state after this operation"),
+        )
+
+    @property
+    def historical(self):
+        """Whether the workspace is selecting or showing a past state."""
+        return self.preview is not None or self.reads.wanted is not None
+
+    def refresh_timeline(self):
+        """Show the saved rows of the active project, preserving the chosen row by ID."""
+        root = self.window.project_state.view.root
+        if root is None:
+            return
+        current = self.table.currentIndex().row()
+        selected = self.rows[current].operation.identity if 0 <= current < len(self.rows) else None
+        try:
+            history, rows = measure_timeline(root, objects=self.page.objects)
+        except (OSError, ValueError) as error:
+            self.window.status(f"Could not read Timeline: {error}", workspace="measure")
+            return
+        if self.history is not None and history.history_version == self.history.history_version:
+            return
+        self.history, self.rows = history, rows
+        with QSignalBlocker(self.table.selectionModel()):
+            self.model.clear()
+            self.model.setHorizontalHeaderLabels(("#", "operation", "target", "result"))
+            for row in rows:
+                self.model.appendRow(_row_items(row))
+            current = next((number for number, row in enumerate(rows) if row.operation.identity == selected), len(rows) - 1)
+            if current >= 0:
+                self.table.selectRow(current)
+        self.page.show_stage_panes()
+
+    def show_current_state(self, *, reload=True):
+        """Leave the historical view and return to the live catalogue."""
+        self.reads.cancel(stop_running=True)
+        if self.preview is not None:
+            self.preview = None
+            self.page.browser.model.show_catalogue_projection(None)
+            self.page.catalogue.show_timeline_projection(None)
+            if reload:
+                self.page.catalogue.refresh()
+                self.page.show_stage_panes(force=True)
+
+    def _choose_row(self, index, _previous):
+        if index.isValid():
+            self.window.guard(partial(self._read_row, index.row()), workspace="measure")
+
+    def _read_row(self, number):
+        if number == len(self.rows) - 1:
+            self.show_current_state()
+            return
+        row = self.rows[number]
+        root = self.window.project_state.view.root
+        request = _TimelineRequest(root, self.history.history_version, row.operation.identity, row.number)
+        self.window.status_now(f"Reading state after operation {row.number} …", workspace="measure")
+        self.reads.request(request)
+
+    def _accept_preview(self, request):
+        return (self.window.workspace == "measure" and self.window.project_state.view.root == request.root
+                and self.history is not None and self.history.history_version == request.version)
+
+    def _present_preview(self, request, result):
+        if result.error is not None:
+            self.window.status(f"Could not show the saved state: {result.error}", workspace="measure")
+            return
+        if result.result is None:
+            return
+        self.preview = result.result
+        self.page.faces.cancel_pending_reads()
+        self.page.browser.model.show_catalogue_projection(self.preview.objects)
+        self.page.catalogue.show_timeline_projection(self.preview.objects)
+        self.page.faces.show_record(self.preview.record)
+        self.page.show_stage_panes(force=True)
+        self.page.viewport.refresh_scene()
+        self.window.status(f"State after {request.number} of {self.rows[-1].number}", workspace="measure")
+
+    def _open_row_menu(self, point):
+        index = self.table.indexAt(point)
+        if not index.isValid():
+            return
+        row = self.rows[index.row()]
+        editable = not self.window.files.read_only
+        suppressed = row.status is OperationStatus.SUPPRESSED
+
+        def command(kind, values=None):
+            return partial(self.window.guard, partial(self._apply_change, row, kind, values), workspace="measure")
+
+        entries = (
+            ("Show the state after this", partial(self.window.guard, partial(self._read_row, index.row()), workspace="measure"), ""),
+            ("Edit…", partial(self.window.guard, partial(self._offer_edit, row), workspace="measure")
+             if editable and can_retarget_build(row.operation) else None,
+             "Choose a replacement face for a Build operand."),
+            ("Unsuppress" if suppressed else "Suppress",
+             command(SUPPRESS_OPERATION, {"suppressed": not suppressed}) if editable else None, ""),
+            ("Delete", command(DELETE_OPERATION) if editable else None, ""),
+        )
+        action_menu(self.table, self.table.viewport().mapToGlobal(point), entries)
+
+    def _offer_edit(self, row):
+        catalogue = self.window.project_state.view.catalogue.objects
+        selected = choose_face_destination(self.window, catalogue.faces() if catalogue is not None else (),
+                                           title="Edit Build operation", prompt="Replacement face")
+        if selected is not None:
+            values = build_face_edit(row.operation, selected)
+            self.window.guard(partial(self._apply_change, row, EDIT_OPERATION, values), workspace="measure")
+
+    def _apply_change(self, row, kind, values):
+        root = self.window.project_state.view.root
+        version = self.history.history_version
+        self.show_current_state(reload=False)
+        self.page.run_edit("Updating the Measure timeline …", self._change_steps(root, version, row, kind, values))
+
+    def _change_steps(self, root, version, row, kind, values):
+        updated = yield partial(change_measure_action, root, version, row.operation.identity, kind, values)
+        self.present_timeline_change(updated)
+
+    def present_timeline_change(self, updated):
+        """Replace the active catalogue and result after the saved update."""
+        self.show_current_state(reload=False)
+        self.window.project_state.publish_objects(updated.objects)
+        self.page.faces.show_record(updated.record)
+        self.page.face_search.refresh()
+        self.refresh_timeline()
+        if self.rows:
+            self.table.selectRow(len(self.rows) - 1)
+        message = (f"Timeline updated · {updated.skipped} not applied" if updated.skipped else "Timeline updated.")
+        self.window.status(message, workspace="measure")
+
+
+def _preview_work(request):
+    def read(job):
+        return preview_measure_action(request.root, request.version, request.operation, cancelled=job.cancelled)
+    return read
+
+
+def _row_items(row):
+    skipped = row.status is OperationStatus.UNAVAILABLE
+    result = "⚠ target no longer exists · not applied" if skipped else row.result
+    if row.status is OperationStatus.SUPPRESSED:
+        result = "Suppressed"
+    items = [QStandardItem(text) for text in (str(row.number), row.label, row.target, result)]
+    for item in items:
+        if row.reason:
+            item.setToolTip(row.reason)
+        if skipped:
+            font = item.font()
+            font.setStrikeOut(True)
+            item.setFont(font)
+            item.setForeground(QBrush(test_colour("suspect")))
+    return items

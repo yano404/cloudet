@@ -66,6 +66,8 @@ class EditHistory:
         if entry.root != window.project_state.view.root:
             self._remove(entry)
             return
+        if window.workspace == "measure" and window.measure_page is not None:
+            window.measure_page.timeline.show_current_state(reload=False)
         window.files.require_editable()
         workspace = window.workspace
         problem = entry.problem()

@@ -3,10 +3,13 @@
 from functools import partial
 
 from cloudet.data.operations.catalogue_operations import is_catalogue_edit
+from cloudet.data.operations.operation_controls import is_timeline_change
 from cloudet.gui.common.edit_history import UndoRecord
 from cloudet.measure.measure_records import load_active_survey
 from cloudet.measure.recipe_operations import is_build_edit
 from cloudet.measure.survey_workflow import refit_after_edit, undo_build_action
+from cloudet.measure.timeline import is_find_action
+from cloudet.measure.timeline_changes import undo_measure_action
 from cloudet.register.match_history import MatchingUndo, is_matching_edit
 from cloudet.register.photo_inclusion import PhotoExclusionUndo, is_photo_exclusion
 
@@ -16,7 +19,9 @@ def project_undo_actions(window):
     return ((is_catalogue_edit, window.catalogue_edits.reopen_undo),
             (is_build_edit, partial(_build_edit, window)),
             (is_matching_edit, partial(_matching_edit, window)),
-            (is_photo_exclusion, partial(_photo_exclusion, window)))
+            (is_photo_exclusion, partial(_photo_exclusion, window)),
+            (is_find_action, partial(_timeline_entry, window, "Find")),
+            (is_timeline_change, partial(_timeline_entry, window, "Timeline change")))
 
 
 def catalogue_fit_after_undo(root, action):
@@ -56,3 +61,17 @@ def _photo_exclusion(window, root, operation):
         )
 
     return UndoRecord("Photogrammetry exclusion", root, undo, adopt_restored_points, operation_id=operation.identity)
+
+
+def _timeline_entry(window, label, root, operation):
+    def restore(project):
+        return undo_measure_action(project, operation.identity)
+
+    def adopt(restored, workspace):
+        if window.measure_page is not None and workspace == "measure":
+            window.measure_page.timeline.present_timeline_change(restored)
+        else:
+            window.project_state.publish_objects(restored.objects)
+            window.status(f"{label} undone.", workspace=workspace)
+
+    return UndoRecord(label, root, restore, adopt, background=True, operation_id=operation.identity)

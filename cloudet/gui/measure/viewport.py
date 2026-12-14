@@ -77,15 +77,16 @@ class MeasureViewport:
         self.placed.show_focus(self._compose_scene(self.scan_scene, self._review_marks()))
 
     def _compose_scene(self, base, review):
+        historical = self.page.timeline.preview is not None
         catalogue = face_marks(self.page.objects, self.page.faces.record, self.page.face_search, base.scans, self.page.selected_face,
-                               self.coordinates.points, only=self.page.edits.only_face,
-                               selected_photos=self.photos if self.page.stage is not MeasureStage.BUILD else None)
+                               self.coordinates.points, only=self.page.edits.only_face, historical=historical,
+                               selected_photos=self.photos if self.page.stage is not MeasureStage.BUILD and not historical else None)
         inspection = self.page.inspection.scene(self.coordinates.points, base.scans)
         assembly = self.page.assembly.scene(self.coordinates.points)
         draft = self.page.assembly.draft
         can_pick_faces = draft is None or "plane" in draft.possible_kinds()
         return compose_scene(base, catalogue, review, inspection, assembly, can_pick_faces=can_pick_faces,
-                             on_pick=self.choose_scene_item, on_context=self.page.edits.scene_menu,
+                             on_pick=self.choose_scene_item, on_context=None if historical else self.page.edits.scene_menu,
                              on_region=self.choose_photo_region if self.page.stage is not MeasureStage.BUILD else None,
                              on_escape=self.escape)
 

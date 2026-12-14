@@ -7,11 +7,13 @@ from pathlib import Path
 
 from cloudet.core.calculation_errors import CalculationRefused
 from cloudet.data.files import json_digest, project_reader, project_writer
+from cloudet.data.operations.operation_controls import (
+    UNDO_OPERATION, is_operation_control, is_timeline_change, validate_operation_control,
+)
 from cloudet.data.records import InvalidRecord, RecordFormat, read_record, write_record
 
 
 OPERATION_HISTORY = RecordFormat("cloudet.operations", 1)
-UNDO_OPERATION = "history.undo"
 
 
 def _required_operation_identity(value, field_name):
@@ -67,8 +69,7 @@ class Operation:
         object.__setattr__(self, "targets", _operation_identity_list(self.targets, "Operation targets"))
         object.__setattr__(self, "creates", _operation_identity_list(self.creates, "Created identities"))
         object.__setattr__(self, "values", _json_value(self.values))
-        if self.kind == UNDO_OPERATION and (len(self.targets) != 1 or self.creates or self.values or self.suppressed):
-            raise InvalidRecord("An undo must refer to exactly one earlier action.")
+        validate_operation_control(self)
 
     def calculation_values(self):
         """Return the action's semantic fields without time or suppression."""
@@ -119,9 +120,19 @@ class OperationHistory:
 
     def for_replay(self, predicate):
         """Keep a calculation's actions and their associated undo entries."""
-        selected = {operation.identity for operation in self.operations if predicate(operation)}
-        return OperationHistory(tuple(operation for operation in self.operations if operation.identity in selected
-                                      or (operation.kind == UNDO_OPERATION and operation.targets[0] in selected)))
+        selected = set()
+        actions = []
+        for operation in self.operations:
+            keep = operation.targets[0] in selected if is_operation_control(operation) else predicate(operation)
+            if keep:
+                selected.add(operation.identity)
+                actions.append(operation)
+        return OperationHistory(tuple(actions))
+
+    def timeline_prefix(self, identity):
+        """Show a point on today's timeline with current changes applied to its past."""
+        prefix = {operation.identity for operation in self.through(identity).operations}
+        return self.for_replay(lambda operation: operation.identity in prefix)
 
     def latest_action(self, predicate):
         """Find the most recent applicable action matching the user's selection."""
@@ -138,11 +149,15 @@ class OperationHistory:
 
 
 def _undone_operations(operations):
-    previous = set()
+    previous = {}
     undone = set()
     for operation in operations:
         if operation.kind != UNDO_OPERATION:
-            previous.add(operation.identity)
+            if is_timeline_change(operation):
+                target = previous.get(operation.targets[0])
+                if target is None or is_operation_control(target):
+                    raise InvalidRecord("A replay change refers to an unknown action.")
+            previous[operation.identity] = operation
             continue
         target = operation.targets[0]
         if target not in previous or target in undone:

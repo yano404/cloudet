@@ -362,4 +362,5 @@ class BuildOperations:
         self.page.faces.show_record(record)
         if recipe is not None:
             self.window.edit_history.refresh_undo()
+            self.page.timeline.refresh_timeline()
         self.window.status("Assembly measured and saved.", workspace="measure")

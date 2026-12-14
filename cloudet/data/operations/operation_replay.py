@@ -7,7 +7,8 @@ from enum import Enum
 from typing import Generic, TypeVar
 
 from cloudet.core.calculation_errors import CalculationRefused
-from cloudet.data.operations.operation_history import UNDO_OPERATION, Operation, OperationHistory
+from cloudet.data.operations.operation_controls import effective_actions, is_operation_control
+from cloudet.data.operations.operation_history import Operation, OperationHistory
 from cloudet.data.records import UnsupportedRecord
 
 
@@ -54,21 +55,22 @@ def replay_operations(
 ) -> ReplayResult[State]:
     """Apply a recorded prefix using functions that return a state without side effects."""
     prefix = history.through(through)
+    effective = effective_actions(prefix)
     for operation in prefix.operations:
-        if operation.kind != UNDO_OPERATION and operation.kind not in applicators:
+        if not is_operation_control(operation) and operation.kind not in applicators:
             raise UnsupportedRecord(f"Operation {operation.identity!r} has unknown kind {operation.kind!r}.")
 
     state, outcomes = initial_state, []
     for operation in prefix.operations:
-        if operation.kind == UNDO_OPERATION:
-            outcome = OperationOutcome(operation.identity, OperationStatus.APPLIED)
-        elif operation.identity in prefix.undone_ids:
+        if operation.identity in prefix.undone_ids:
             outcome = OperationOutcome(operation.identity, OperationStatus.UNDONE)
-        elif operation.suppressed:
+        elif is_operation_control(operation):
+            outcome = OperationOutcome(operation.identity, OperationStatus.APPLIED)
+        elif effective[operation.identity].suppressed:
             outcome = OperationOutcome(operation.identity, OperationStatus.SUPPRESSED)
         else:
             try:
-                state = applicators[operation.kind](state, deepcopy(operation))
+                state = applicators[operation.kind](state, deepcopy(effective[operation.identity]))
             except OperationUnavailable as error:
                 outcome = OperationOutcome(operation.identity, OperationStatus.UNAVAILABLE, str(error))
             else:

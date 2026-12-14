@@ -11,6 +11,7 @@ from cloudet.core.plyio import read_ply_xyz_rows
 from cloudet.core.se3 import transform_rows
 from cloudet.data.files import capture_reads, content_digest, project_writer
 from cloudet.data.object_storage import load_objects, save_objects
+from cloudet.data.operations.catalogue_operations import CatalogueAction
 from cloudet.data.records import edit_timestamp
 from cloudet.surfaces.face_links import FaceLinks
 from cloudet.data.mark_planes.catalogue import SavedMarkPlane, register_planes
@@ -137,7 +138,10 @@ class MarkGuideChange:
                 FaceLinks.read(root).attach(objects, self.guide.key, self.face, [] if notices is None else notices)
             else:
                 _remove_guide(objects, self.face, self.guide.key)
-            action = ("assign_mark_plane" if self.assign else "remove_mark_plane") if authored else None
+            action = None
+            if authored:
+                workspace = authored if isinstance(authored, str) else None
+                action = CatalogueAction("assign_mark_plane" if self.assign else "remove_mark_plane", workspace=workspace)
             save_objects(root, objects, action=action)
             return objects
 

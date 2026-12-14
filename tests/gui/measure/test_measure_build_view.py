@@ -180,5 +180,5 @@ def test_built_has_one_results_table(assembly, qtbot):
     assert [table.model().headerData(index, Qt.Horizontal) for index in range(table.model().columnCount())] == [
         "export", "name", "value", "1σ",
     ]
-    assert page.stage_panes() == ("measure_browser", "measure_build")
+    assert page.stage_panes() == ("measure_browser", "measure_build", "measure_timeline")
     assert page.browser.isAncestorOf(page.assembly.actions.export)

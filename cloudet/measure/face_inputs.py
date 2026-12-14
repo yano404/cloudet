@@ -4,8 +4,9 @@ from dataclasses import dataclass, field, replace
 
 import numpy as np
 
-from cloudet.data.face_acquisition import face_acquisition_path, load_face_acquisition
+from cloudet.data.face_acquisition import cached_face_acquisition_path, face_acquisition_path, load_face_acquisition
 from cloudet.data.object_faces import Source
+from cloudet.data.objects import Objects
 from cloudet.data.pose_files import read_project_pose_snapshot
 from cloudet.measure.acquisition_inputs import AcquisitionInputs
 from cloudet.measure.face_point_claims import FacePointClaims
@@ -20,6 +21,14 @@ class FaceInputAudit:
     unavailable: dict = field(default_factory=dict)
     acquisition_warnings: dict = field(default_factory=dict)
     uses_find_evidence: bool = False
+
+
+@dataclass(frozen=True)
+class FitCatalogue:
+    """Read faces with a chosen historical Find result, if one existed."""
+
+    objects: Objects
+    result_key: str | None
 
 
 def measured_faces(root, solution, objects, *, only=None, snapshot=None, audit=None):
@@ -38,18 +47,25 @@ def measured_faces(root, solution, objects, *, only=None, snapshot=None, audit=N
 
 def owned_faces(root, solution, objects, *, only=None, snapshot=None, audit=None):
     """Resolve acquired and assigned sources before any limits on fitting."""
+    captured = objects if isinstance(objects, FitCatalogue) else None
+    if captured is not None:
+        objects = captured.objects
     all_faces = objects.faces()
     pairs = all_faces if only is None else [(owner, face) for owner, face in all_faces if face.id == only]
-    if not face_acquisition_path(root, solution).is_file():
+    if captured is not None and captured.result_key is None:
+        return pairs
+    result_key = None if captured is None else captured.result_key
+    path = (face_acquisition_path(root, solution) if result_key is None else
+            cached_face_acquisition_path(root, solution, result_key))
+    if not path.is_file():
         # Capture absence too, so a later acquisition makes this result stale.
-        load_face_acquisition(root, solution)
-        acquisition = None
-    else:
-        pose = snapshot if snapshot is not None else read_project_pose_snapshot(root)
-        inputs = AcquisitionInputs.read(root, pose, objects)
-        cloud_version = inputs.scans.cloud_content_version(root)
-        versions = inputs.acquisition_versions(objects, cloud_version, pairs=pairs)
-        acquisition = load_face_acquisition(root, solution, only=only, versions=versions)
+        load_face_acquisition(root, solution, result_key=result_key)
+        return pairs
+    pose = snapshot if snapshot is not None else read_project_pose_snapshot(root)
+    inputs = AcquisitionInputs.read(root, pose, objects)
+    cloud_version = inputs.scans.cloud_content_version(root)
+    versions = inputs.acquisition_versions(objects, cloud_version, pairs=pairs)
+    acquisition = load_face_acquisition(root, solution, only=only, versions=versions, result_key=result_key)
     if acquisition is None:
         return pairs
     manual_marks = {source.mark_key for _, face in all_faces for source in face.sources if source.kind == "mark"}

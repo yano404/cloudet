@@ -17,6 +17,7 @@ from cloudet.gui.measure.pick_operations import PickOperations
 from cloudet.gui.measure.pick_settings import PickSettings
 from cloudet.gui.measure.selection_view import MeasureSelectionView
 from cloudet.gui.measure.stages import MeasureStage, MeasureStages
+from cloudet.gui.measure.timeline_view import TimelineView
 from cloudet.gui.measure.viewport import MeasureViewport
 
 
@@ -57,6 +58,7 @@ class MeasurePage(QWidget):
         self.inspection = InspectionView(self)
         self.browser.mount_inspection(self.inspection.panel)
         self.catalogue = MeasureCatalogue(window, self._show_objects, self.browser.show_notice, self.faces.reload)
+        self.timeline = TimelineView(self)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.addWidget(self.browser)
@@ -75,6 +77,8 @@ class MeasurePage(QWidget):
     def _shared_choice_changed(self, parts):
         self.face_search.update_face_guides(parts)
         self.catalogue.adopt_catalogue_changes(parts)
+        if "catalogue_objects" in parts and self.window.workspace == "measure":
+            self.timeline.refresh_timeline()
         if "selection" in parts and self.window.workspace == "measure":
             self.selection_view.present_mark_guide()
         if parts & {"project", "measure_solution_notice"}:
@@ -104,6 +108,7 @@ class MeasurePage(QWidget):
             "measure_residuals": self.faces.residuals,
             "measure_review": self.faces.review,
             "measure_build": self.assembly.build,
+            "measure_timeline": self.timeline,
         }
         for key, widget in panes.items():
             docks.add(key, widget)
@@ -120,10 +125,12 @@ class MeasurePage(QWidget):
         self.settings.load(view.settings)
         self.viewport.show_scans(view)
         self.face_search.refresh()
+        self.timeline.refresh_timeline()
         self.choose_stage(self.stage)
 
     def leave(self):
         """Stop adopting read results when another workspace takes over."""
+        self.timeline.show_current_state(reload=False)
         self.viewport.placed.pause_loading()
         self.faces.cancel_pending_reads()
         self.assembly.history.cancel()
@@ -151,14 +158,17 @@ class MeasurePage(QWidget):
 
     def stage_panes(self):
         """Return the panes available in the current stage."""
+        timeline = ("measure_timeline",) if self.timeline.rows else ()
+        if self.timeline.preview is not None:
+            return ("measure_browser", *timeline)
         stage = self.stage
         if stage is MeasureStage.BUILD:
-            return "measure_browser", "measure_build"
+            return "measure_browser", "measure_build", *timeline
         if stage is MeasureStage.FACES and self.previous_solution_name and self.assembly.build.comparing:
-            return "measure_browser", "measure_build"
+            return "measure_browser", "measure_build", *timeline
         if self.selected_face is not None and self.faces.record is not None:
-            return "measure_browser", "measure_residuals", "measure_review"
-        return ("measure_browser",)
+            return "measure_browser", "measure_residuals", "measure_review", *timeline
+        return "measure_browser", *timeline
 
     def show_stage_panes(self, *, force=False):
         """Apply stage visibility only when the available panes change."""
@@ -200,6 +210,10 @@ class MeasurePage(QWidget):
         return frozenset(face.id for _, face in self.objects.faces() if self._face_has_scan(face))
 
     def _face_has_scan(self, face):
+        if self.timeline.preview is not None:
+            record = self.timeline.preview.record
+            value = record.body["faces"].get(face.id, {}) if record is not None else {}
+            return any(source.get("scan") is not None for source in value.get("sources", ()))
         acquired = self.face_search.result(face.id)
         return bool(face.sources or (acquired is not None and acquired.sources))
 
@@ -222,7 +236,8 @@ class MeasurePage(QWidget):
         elif not found:
             notice = ("No faces measured yet\nFind faces from photogrammetry locates faces in all registered scans. "
                       "Inspect shows the measured faces and where their sources disagree.")
-        can_find = bool(has_photo and self.viewport.survey_poses() and not self.window.files.read_only)
+        can_find = bool(has_photo and self.viewport.survey_poses() and not self.window.files.read_only
+                        and not self.timeline.historical)
         if self.window.workspace != "measure":
             return
         self.stages.show_context(self.stage, notice, destination, can_find, self.face_search.running)
@@ -232,9 +247,10 @@ class MeasurePage(QWidget):
         """Update the catalog and its 3D scene as face results arrive."""
         if self.window.workspace != "measure":
             return
-        self.browser.show_acquisition(self.objects, self.face_search.result, bool(self.face_search.guides.photos),
-                                      issues=self.inspection.issues if self.inspection.ready else (),
-                                      approved=self.inspection.approved if self.inspection.ready else ())
+        if self.timeline.preview is None:
+            self.browser.show_acquisition(self.objects, self.face_search.result, bool(self.face_search.guides.photos),
+                                          issues=self.inspection.issues if self.inspection.ready else (),
+                                          approved=self.inspection.approved if self.inspection.ready else ())
         self.selection_view.present_mark_guide()
         self.update_face_stage()
         self.viewport.refresh_scene()

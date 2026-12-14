@@ -142,6 +142,7 @@ class ObjectsModel(QAbstractItemModel):
     def __init__(self, state, scan_colour, parent=None):
         super().__init__(parent)
         self._state = state
+        self._catalogue_projection = None
         self._scan_colour = scan_colour
         self._root = _Row()
         self._rows = {}
@@ -161,6 +162,7 @@ class ObjectsModel(QAbstractItemModel):
 
     def _records_changed(self, fields):
         if "project" in fields:
+            self._catalogue_projection = None
             self._registered = ()
             self._register_by_id.clear()
             self._register_key.clear()
@@ -174,12 +176,17 @@ class ObjectsModel(QAbstractItemModel):
 
     def _refresh_rows(self):
         view = self._state.view
-        objects = self.saved_objects
+        objects = self.saved_objects if self._catalogue_projection is None else self._catalogue_projection
         self._scan_order = {scan.id: rank for rank, scan in enumerate(view.scans.scans)}
         identities = tuple(owner.id for owner in objects.objects)
         entries = tuple(self._scope_entry(scope, identities) for scope in objects.scopes(include_empty=True))
         entries = self._with_presentation(entries, self._registered, self._register_by_id, "registration")
         self._publish_rows(self._with_presentation(entries, self._rule_rows, self._rules_by_id, "rule"))
+
+    def show_catalogue_projection(self, objects):
+        """Display a historical catalogue without changing the project's saved records."""
+        self._catalogue_projection = objects
+        self._refresh_rows()
 
     def show_registration(self, rows):
         """Add registration evidence to the shared object and face rows."""

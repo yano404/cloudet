@@ -65,9 +65,9 @@ def face_options(faces):
     return _distinct_destinations(choices)
 
 
-def choose_face_destination(window, faces):
+def choose_face_destination(window, faces, *, title="Move points to", prompt="Destination face"):
     """Ask which face should receive the chosen points."""
-    choice = _choose_destination(window, "Move points to", "Destination face", face_options(faces), {})
+    choice = _choose_destination(window, title, prompt, face_options(faces), {})
     return choice.identity if choice is not None else None
 
 

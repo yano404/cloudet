@@ -131,7 +131,7 @@ def _face_measurement(face, inputs, point_samples, owner, initial_warnings=()):
     return combine_face(face, chart, sources, warnings, inputs.shared)
 
 
-def measure_survey(project, *, solution=ACTIVE_SOLUTION, cancelled=None, progress=None):
+def measure_survey(project, *, solution=ACTIVE_SOLUTION, cancelled=None, progress=None, catalogue=None):
     """Load one project generation and estimate every face, with its input versions."""
     root = Path(project).resolve(strict=True)
     with project_reader(root):
@@ -140,12 +140,12 @@ def measure_survey(project, *, solution=ACTIVE_SOLUTION, cancelled=None, progres
         suffix = solution.suffix if solution else ACTIVE_SOLUTION
         if suffix is None:
             raise InvalidMeasurement(f"no saved adjustment for {solution.identity!r}")
-        return _measure_saved_survey(root, suffix, cancelled, progress)
+        return _measure_saved_survey(root, suffix, cancelled, progress, catalogue)
 
 
-def _measure_saved_survey(root, suffix, cancelled, progress):
+def _measure_saved_survey(root, suffix, cancelled, progress, catalogue):
     with capture_reads() as records:
-        objects = load_objects(root)
+        objects = load_objects(root) if catalogue is None else catalogue
         scans = load_scans(root)
         if objects is None or scans is None:
             raise InvalidMeasurement("Measure needs saved objects and scans")

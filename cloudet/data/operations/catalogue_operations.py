@@ -21,7 +21,8 @@ class CatalogueAction:
     """Name a catalogue change and retain the settings used to make it."""
 
     name: str
-    settings: dict
+    settings: dict | None = None
+    workspace: str | None = None
 
 
 def _apply_catalogue_operation(document, operation):
@@ -46,10 +47,17 @@ def is_catalogue_edit(operation):
             and operation.kind not in (_CATALOGUE_SEED, _CATALOGUE_INPUT, "catalogue.undo"))
 
 
-def _catalogue_operation(kind, before, after, *, settings=None):
+def catalogue_seed_document(history):
+    """Find the imported catalogue that existed before the first saved edit."""
+    return next((operation.values["document"] for operation in history.operations if operation.kind == _CATALOGUE_SEED), None)
+
+
+def _catalogue_operation(kind, before, after, *, settings=None, workspace=None):
     changes = catalogue_changes(before, after)
     if settings is not None:
         changes["settings"] = settings
+    if workspace is not None:
+        changes["workspace"] = workspace
     targets, names = [], []
     for section, singular in (("objects", "object"), ("faces", "face")):
         rows = changes[section]
@@ -77,7 +85,8 @@ def prepare_catalogue_operation(history, before, after, action):
         operations = (_catalogue_operation(_CATALOGUE_INPUT, carried.state, before),)
     label = action.name if isinstance(action, CatalogueAction) else action
     settings = action.settings if isinstance(action, CatalogueAction) else None
-    operation = _catalogue_operation(f"{_CATALOGUE_ACTION}{label}", before, after, settings=settings)
+    workspace = action.workspace if isinstance(action, CatalogueAction) else None
+    operation = _catalogue_operation(f"{_CATALOGUE_ACTION}{label}", before, after, settings=settings, workspace=workspace)
     operations = (*operations, operation)
     replayed = replay_catalogue_operations(OperationHistory((*previous, *operations)))
     if json_digest(replayed.state) != json_digest(after):

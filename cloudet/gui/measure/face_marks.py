@@ -25,7 +25,7 @@ class FaceScene:
     targets: tuple = ()
 
 
-def face_marks(objects, record, search, shown_scans, selected, to_display, *, only=None, selected_photos=None):
+def face_marks(objects, record, search, shown_scans, selected, to_display, *, only=None, selected_photos=None, historical=False):
     """Show fitted footprints in object colours and photo guides on unfitted faces."""
     outlines, points, meshes, targets = [], [], [], []
     shown = set(shown_scans)
@@ -45,7 +45,7 @@ def face_marks(objects, record, search, shown_scans, selected, to_display, *, on
         polygons = [source["outline_xyz_mm"] for source in sources if "outline_xyz_mm" in source]
         chart = value.get("chart") if sources else None
         photo = {name: photos[name] for name in face.photo if name in photos and name not in face.excluded_photo}
-        if preview := search.outlines(identity, shown):
+        if not historical and (preview := search.outlines(identity, shown)):
             polygons = preview
         fitted = bool(polygons)
         if not polygons and len(photo) > 1:
@@ -61,7 +61,7 @@ def face_marks(objects, record, search, shown_scans, selected, to_display, *, on
         if not polygons and chart is not None:
             target = SceneItem(SceneItemKind.FACE, identity)
             targets.append(PickTarget(target, to_display(np.asarray(chart["origin_xyz_mm"]))[None], tooltip=title))
-    if selected is not None:
+    if selected is not None and not historical:
         for guide in search.guides.marks:
             if guide.scan not in shown:
                 continue

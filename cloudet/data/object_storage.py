@@ -143,6 +143,13 @@ def _store_objects(root, path, document, regions, *, inputs=()):
     store_payload(path, OBJECTS, document, root=root, inputs=inputs)
 
 
+def store_catalogue_projection(root, document, *, inputs):
+    """Publish replayed assignments whose immutable Pick regions are already saved."""
+    path = objects_path(root)
+    objects_from_payload(document, path.parent)
+    _store_objects(root, path, document, {}, inputs=inputs)
+
+
 def _discard_unused_regions(picks, retained):
     for path in list(glob_files(picks, "*.npy")):
         if _PICK_FILE.match(path.name) and path.name not in retained:

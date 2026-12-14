@@ -112,6 +112,15 @@ def _face_record(face, owner, shared):
 
 def save_measure_results(project, measured, comparisons, assembly, reads: SurveyReadSet):
     """Publish all outputs for one solution in a single record with the input bytes' digests."""
+    body = survey_record_values(measured, comparisons, assembly)
+    path = result_path(project, measured.solution.identity)
+    validate_survey_record(body, measured.solution.identity)
+    with track_publications(lambda _staged, _destination: reads.require_current()):
+        return write_record(path, MEASURE_RESULTS, body, root=project, inputs=reads.measurement_inputs())
+
+
+def survey_record_values(measured, comparisons, assembly):
+    """Format the measured geometry for either a saved result or a read-only view."""
     body = {
         "solution_id": measured.solution_id,
         "frame": measured.frame,
@@ -124,10 +133,7 @@ def save_measure_results(project, measured, comparisons, assembly, reads: Survey
     }
     if measured.photo_frame_version is not None:
         body["photo_frame_version"] = measured.photo_frame_version
-    path = result_path(project, measured.solution.identity)
-    validate_survey_record(body, measured.solution.identity)
-    with track_publications(lambda _staged, _destination: reads.require_current()):
-        return write_record(path, MEASURE_RESULTS, body, root=project, inputs=reads.measurement_inputs())
+    return body
 
 
 def select_recorded_solution(project, selection):

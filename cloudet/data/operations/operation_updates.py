@@ -4,8 +4,9 @@ from contextlib import contextmanager
 from uuid import uuid4
 
 from cloudet.data.files import capture_reads, project_writer, read_bytes
+from cloudet.data.operations.operation_controls import UNDO_OPERATION
 from cloudet.data.operations.operation_history import (
-    UNDO_OPERATION, Operation, OperationHistory, OperationHistoryChanged, operation_history_path, read_operation_history,
+    Operation, OperationHistory, OperationHistoryChanged, operation_history_path, read_operation_history,
     save_operation_history,
 )
 from cloudet.data.project_updates import project_update
