@@ -10,9 +10,11 @@ from cloudet.data.layout import scan_dir
 from cloudet.data.object_storage import load_objects
 from cloudet.data.pose_files import read_project_pose_snapshot
 from cloudet.measure.acquisition_inputs import AcquisitionInputs
-from cloudet.measure.find_faces import find_faces
+from cloudet.measure.find_faces import find_faces, revise_find
+from cloudet.measure.find_recording import find_result_key
 from cloudet.measure.measurement_errors import InvalidMeasurement
 from cloudet.measure.survey_workflow import run_survey
+from cloudet.measure.timeline import measure_timeline
 from tests.measure.test_find_faces import find, manually_claimed_mark, search_project
 from tests.support.project_records import read_project_json
 
@@ -93,3 +95,22 @@ def test_refit_keeps_earlier_assignments(manually_claimed_mark):
     after = run_survey(root)
 
     assert after.measurement.point_samples == before.measurement.point_samples
+
+
+def test_earlier_edit_refuses_unproven_rows(manually_claimed_mark):
+    root, _ = manually_claimed_mark
+    result = find(root)
+    objects = load_objects(root)
+    inputs = AcquisitionInputs.read(root, read_project_pose_snapshot(root), objects)
+    versions = inputs.acquisition_versions(objects, result.scan_input_version)
+    _, history_rows = measure_timeline(root)
+    action = history_rows[-1].operation
+    prior = replace(action, values={**action.values, "assignments": versions.recorded_ownership})
+    key = find_result_key(prior)
+    save_face_acquisition(root, replace(result, result_key=key, ownership_version=versions.recorded_ownership,
+                                       mark_claims=versions.recorded_mark_claims))
+    attachment = _inlier_attachment(root)
+    np.save(attachment, np.load(attachment, allow_pickle=False)[:400])
+
+    with pytest.raises(InvalidMeasurement, match="Run Find again to use changed points"):
+        revise_find(root, prior, objects, ("top",), evidence_key=key, cancelled=lambda: False)
