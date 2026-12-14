@@ -1,6 +1,5 @@
 """Send registration calculations to the project's worker queue."""
 
-from cloudet.data.checks import leave_one_out_path
 from cloudet.data.registration_files import ACTIVE_SOLUTION
 from cloudet.gui.common.errors import UserError
 from cloudet.gui.common.jobs import JobName, JobOptions
@@ -80,21 +79,21 @@ class RegistrationCommands:
 
         def done(res):
             if res is None:
-                self.window.status("check cancelled: nothing saved", workspace="register")
+                self.window.status("Check cancelled.", workspace="register")
                 return
             threshold = res["thresholds"]["suspect_p"]
             tests = [test for section in ("photogrammetry", "observations", "edges") for test in res[section].values()]
             exact = sum(test.get("exact") is True for test in tests)
             screened = sum("p" in test and test.get("exact") is False for test in tests)
-            flagged = sum(test.get("exact") is True and test.get("level") in {"strong", "suspect"} for test in tests)
-            path = leave_one_out_path(root, res["adjustment_id"])
-            detail = (f"{exact} observations checked by refitting. {screened} screened with fixed weights.\n"
-                      f"{len(tests) - exact - screened} could not be tested by refitting.\nSaved in {path.name}.")
+            flagged = sum("p" in test and test["p"] < threshold for test in tests)
+            tested = exact + screened
+            unchecked = len(tests) - tested
+            detail = (f"{exact} checked by refitting. {screened} screened with fixed weights.\n"
+                      f"{unchecked} could not be tested.")
+            message = (f"Check: {flagged} of {tested} below p {threshold:g}." if tested else
+                       "Check returned no test values.")
             self.window.files.reload_registration()
-            self.window.status(
-                f"Checked {exact + screened} observations · {flagged} look wrong (p < {threshold:g})",
-                workspace="register", details=detail,
-            )
+            self.window.status(message, workspace="register", details=detail)
 
         def calculate(job):
             return loo.leave_one_out(
@@ -107,7 +106,7 @@ class RegistrationCommands:
             options=JobOptions(
                 inputs=self.window.project_state.request(JobName.CHECK, (name,), key),
                 reject_if_running=True,
-                progress_labels=ProgressLabels("fixed weights", "exact"),
+                progress_labels=ProgressLabels("fixed weights", "refits"),
             ),
         )
 

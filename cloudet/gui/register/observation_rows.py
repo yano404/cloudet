@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
+import re
 
 import numpy as np
 
@@ -19,7 +20,20 @@ from cloudet.register.adjustment_inputs import edge_acceptance
 from cloudet.register.check_refits import RefitState
 from cloudet.data.photo_exclusions import excluded_photo_points, excluded_points_by_object, photo_objects_from_assignments
 
-__all__ = ["ObservationViewRow", "load_observation_rows", "overlap_observation_label", "short_scan", "TEST_NOTE"]
+__all__ = ["ObservationViewRow", "load_observation_rows", "overlap_observation_label", "overlap_rule_text", "short_scan", "TEST_NOTE"]
+
+_OVERLAP_REQUIREMENT = re.compile(r"([0-9]+) (blocks|inliers) < ([0-9]+)")
+_OVERLAP_QUANTITIES = {"blocks": "overlap blocks", "inliers": "matching overlap points"}
+
+
+def overlap_rule_text(reason):
+    """Show the actual and required counts from a recorded overlap decision."""
+    match = _OVERLAP_REQUIREMENT.fullmatch(reason)
+    if match is None:
+        return reason
+    actual, quantity, required = match.groups()
+    return f"too few {_OVERLAP_QUANTITIES[quantity]} ({int(actual):,} / {int(required):,} required)"
+
 
 TEST_NOTE = "σ obs = prior σ of the observation; the test uses σ obs / √(weight scale)"
 
@@ -258,12 +272,12 @@ def _overlap_rows(root, params, doc, scans, positions, position_ids, exclusions)
         else:
             ok, why = edge_acceptance(rec, params, (), positions=positions)
             if not ok:  # the acceptance rule (blocks, inliers) or ICP's result: not a decision to switch
-                status, by_rule = (why or str(rec.status)), True
+                status, by_rule = overlap_rule_text(why or str(rec.status)), True
             else:
                 status = "use" if params.use_edges else "not used (setting)"
         next_use = x is None and not by_rule and params.use_edges
         chi = f"χ²/dof {d['chi2'] / d['dof']:.2f}" if d.get("dof") else ""
-        rows.append(ObservationViewRow("ICP overlap", overlap_observation_label(a, b), "6 dof (overlap)", "—", status, ("overlap", a, b),
+        rows.append(ObservationViewRow("ICP overlap", overlap_observation_label(a, b), "6 degrees of freedom", "—", status, ("overlap", a, b),
                            chi, test, p, use=x is None and not by_rule, switchable=not by_rule,
                            note=x.reason if x is not None else "", note_editable=x is not None,
                            differs=bool(doc) and bool(d.get("used")) != next_use, position_ids=position_ids(a, b),

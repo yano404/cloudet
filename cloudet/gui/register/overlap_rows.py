@@ -6,7 +6,7 @@ from dataclasses import dataclass
 
 from cloudet.register.adjustment_inputs import edge_acceptance
 
-from .observation_rows import short_scan
+from .observation_rows import overlap_rule_text, short_scan
 
 __all__ = ["OverlapRow", "overlap_rows"]
 
@@ -85,8 +85,8 @@ def overlap_rows(edges, params, exclusions, doc: dict | None, *, positions=None)
         out.append(OverlapRow(
             a, b, rec.status, None if r is None else int(r.n_blocks), None if r is None else int(r.n_inliers),
             None if r is None else float(r.rmse_mm) * 1e3, bool(ok and params.use_edges),
-            "not used (setting)" if setting_off else (why or rec.message),
-            is_excluded, (bool(d["used"]) if d else None), str(d.get("reason", "")),
+            "not used (setting)" if setting_off else overlap_rule_text(why or rec.message),
+            is_excluded, (bool(d["used"]) if d else None), overlap_rule_text(str(d.get("reason", ""))),
             (d["chi2"] / d["dof"]) if d.get("dof") else None,
             None if not test else float(test["chi2"]), None if not test else int(test["dof"]),
             None if not test else float(test["p"]),

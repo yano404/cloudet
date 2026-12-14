@@ -122,8 +122,8 @@ def test_completion_summarizes_observations(checked_saved_run):
     window, *_ = checked_saved_run
     bar = window.statusBar()
 
-    assert "look wrong (p < " in bar.currentMessage()
-    assert "leave_one_out" in bar.toolTip()
+    assert bar.currentMessage().startswith("Check: ") and " below p " in bar.currentMessage()
+    assert "checked by refitting" in bar.toolTip()
     assert "leave_one_out" not in bar.currentMessage()
 
 
@@ -193,7 +193,7 @@ def test_check_keeps_exact_cli_probabilities(qtbot, adjusted, project):
     try:
         wait_for_result(qtbot, lambda: window.register_panes.summary.buttons["Check"].isEnabled())
         window.register_panes.summary.buttons["Check"].click()
-        wait_for_result(qtbot, lambda: "observations ·" in window.statusBar().currentMessage(), timeout=120_000)
+        wait_for_result(qtbot, lambda: not window.job_queue.active, timeout=60_000)
         after = check_for_adjustment(project, identity)
         assert {section: after[section] for section in sections} == {section: before[section] for section in sections}
     finally:

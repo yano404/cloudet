@@ -17,7 +17,7 @@ def overlap_row_examples():
     from cloudet.data.overlap_exclusions import EdgeExclusion
 
     overlaps = sample_edges({("scan_8", "scan_11"): (40, 9000), ("scan_13", "scan_12"): (30, 8000),
-                             ("scan_5", "scan_13"): (2, 1300)})
+                             ("scan_5", "scan_13"): (2, 1300), ("scan_4", "scan_3"): (20, 1300)})
     document = {"edges": [{"source": "scan_8", "target": "scan_11", "used": True, "chi2": 23.0, "dof": 6,
                            "test": {"chi2": 25.3, "dof": 6, "p": 3e-4}},
                           {"source": "scan_13", "target": "scan_12", "used": True, "chi2": 6.0, "dof": 6}]}
@@ -43,11 +43,15 @@ def test_exclusion_shows_next_adjustment(overlap_row_examples):
     assert row.why == "excluded 2026-11-28: target cell"
 
 
-def test_card_explains_acceptance_rule(overlap_row_examples):
+@pytest.mark.parametrize(("pair", "reason"), [
+    (("scan_5", "scan_13"), "too few overlap blocks (2 / 10 required)"),
+    (("scan_4", "scan_3"), "too few matching overlap points (1,300 / 3,000 required)"),
+])
+def test_card_explains_acceptance_rule(overlap_row_examples, pair, reason):
     """Overlap below the acceptance threshold explains the rule."""
-    row = overlap_row_examples["scan_5", "scan_13"]
-    assert not row.used_next and not row.excluded and row.flag() == "rule: " + row.why
-    assert "blocks" in row.why
+    row = overlap_row_examples[pair]
+    assert not row.used_next and not row.excluded
+    assert row.flag() == "rule: " + reason
 
 
 @pytest.mark.rendering

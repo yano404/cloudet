@@ -2,7 +2,6 @@
 
 from dataclasses import replace
 from pathlib import Path
-from time import monotonic
 
 import numpy as np
 from PySide6.QtGui import QColor
@@ -10,6 +9,7 @@ from PySide6.QtGui import QColor
 from cloudet.gui.project_selection import OverlapKey
 from cloudet.gui.common.jobs import JobName, JobOptions
 from cloudet.core.se3 import transform_point, transform_rows
+from cloudet.core.text import counted
 from cloudet.gui.common.scene_content import CameraFit, CloudMark, LabelledPoint, PickTarget, SceneContent
 from cloudet.register.overlap_faces import LABELS, face_hint, named_faces
 from cloudet.register import overlap_residuals, overlap_review
@@ -76,7 +76,7 @@ class OverlapCard:
         test = (f"χ²/dof {chi:.2f}, p {row.test_p:.2g}" if chi is not None else
                 f"p {row.test_p:.2g}" if row.test_p is not None else "")
         parts = [f"<b>OVERLAP {row.label()}</b> · {state}",
-                 (f"ICP: {row.inliers:,} inliers · RMS {row.rms_um:.0f} µm"
+                 (f"ICP: {row.inliers:,} matching points · RMS {row.rms_um:.0f} µm"
                   if row.inliers is not None and row.rms_um is not None else f"ICP: {row.status} {row.why}"),
                  f"test: {mark}" + (f" · {test}" if test else "")]
         return parts, self._diagnostics_tip(row, solution)
@@ -184,8 +184,8 @@ class OverlapCard:
                 # A new analysis can assign the same row number to a different face.
                 state.select_overlap_face(selection.pair, None, selection.placement)
                 self.window.register_panes.card_table.clearSelection()
-        self.window.status(f"overlap {look.source} → {look.target}: {found.n_overlap:,} ICP points, {len(faces)} faces shown", workspace="register")
-        self._started = monotonic()
+        self.window.status(f"Overlap {look.source} ↔ {look.target}: {counted(len(faces), 'face')} shown.",
+                           workspace="register")
         self._next_difference(look, 0)
 
     def _scene(self, look, faces):
@@ -237,8 +237,8 @@ class OverlapCard:
         if index >= len(named_faces(look.found)):
             self._open_requested_face(look)
             if index:
-                seconds = monotonic() - self._started
-                self.window.status(f"the faces' d from the ICP's 2 mm points: {index} faces in {seconds:.1f} s", workspace="register")
+                self.window.status(f"Overlap {look.source} ↔ {look.target}: {counted(index, 'face')}.",
+                                   workspace="register")
             return
         state = self.window.project_state
         view = state.view

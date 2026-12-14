@@ -5,6 +5,7 @@ from collections import Counter
 from PySide6.QtCore import QModelIndex, Qt
 from PySide6.QtGui import QColor
 
+from cloudet.core.text import counted
 from cloudet.gui.common.appearance import CAUTION_COLOUR
 from cloudet.gui.common.record_items import RecordCell, RecordTreeModel, TreeRecord
 from cloudet.gui.common.scan_row import scan_dot
@@ -120,8 +121,9 @@ class PositionTree:
         read_only, visible = permissions
         members = position_members(scans, position)
         count = sum(len(rows) for (key, _), rows in membership.files.items() if key == position)
-        flag = f"{len(members)} scans · {count} cones" if members or not position else f"no scan · {count} cones"
-        flag += f" · {len(membership.stickers.get(position, {}))} stickers"
+        member_text = counted(len(members), "scan") if members or not position else "no scan"
+        stickers = counted(len(membership.stickers.get(position, {})), "sticker")
+        flag = f"{member_text} · {counted(count, 'cone')} · {stickers}"
         return TreeRecord(
             ("position", position),
             (RecordCell(name, colour=ORANGE if position and not members else None,
