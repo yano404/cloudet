@@ -92,18 +92,29 @@ def test_changed_inputs_are_flagged(qtbot, adjusted, qapp):
 
 
 @pytest.mark.rendering
-def test_incomplete_solution_cannot_be_used(qtbot, adjusted, qapp):
-    """Use in measure is refused for a solution that is not whole."""
+@pytest.mark.parametrize("damage", ["missing", "incomplete", "wrong adjustment"])
+def test_incomplete_solution_cannot_be_used(qtbot, adjusted, qapp, damage):
+    """Refusing a damaged solution leaves the catalogue and current pose intact."""
     from cloudet.register.solution_commands import use_in_measure
-    from cloudet.data.registration_files import covariance_path, transforms_path
+    from cloudet.data.registration_files import covariance_path, registration_dir
 
-    w = adjusted
-    before = transforms_path(w.project_state.view.root).read_bytes()
-    rid = adjust_and_save(w, qtbot, "base")
-    covariance_path(w.project_state.view.root, rid).unlink()
+    root = adjusted.project_state.view.root
+    identity = adjust_and_save(adjusted, qtbot, "base")
+    covariance = covariance_path(root, identity)
+    if damage == "missing":
+        covariance.unlink()
+    else:
+        with np.load(covariance) as archive:
+            adjustment_id = archive["adjustment_id"]
+        np.savez(covariance, adjustment_id=adjustment_id if damage == "incomplete" else "different")
+
+    def saved_files():
+        return {path: path.read_bytes() for path in registration_dir(root).rglob("*") if path.is_file()}
+
+    before = saved_files()
     with pytest.raises((OSError, ValueError)):
-        use_in_measure(w.project_state.view.root, rid)
-    assert transforms_path(w.project_state.view.root).read_bytes() == before
+        use_in_measure(root, identity)
+    assert saved_files() == before
 
 
 @pytest.mark.rendering

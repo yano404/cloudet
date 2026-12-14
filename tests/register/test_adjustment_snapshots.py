@@ -322,7 +322,8 @@ def test_switch_keeps_earlier_checks(tmp_path):
     for name, identity in (("", "earlier"), ("kept", "later")):
         store_payload(transforms_path(tmp_path, name), TRANSFORMS,
                       {"adjustment_id": identity, "transforms": {}}, root=tmp_path)
-        np.savez(covariance_path(tmp_path, name), adjustment_id=identity)
+        np.savez(covariance_path(tmp_path, name), adjustment_id=identity, covariance=np.zeros((0, 0)),
+                 origin=np.zeros(3), scan_ids=np.array([], dtype=str), scan_columns=np.array([], dtype=int))
         suffix = f"_{name}" if name else ""
         path = tmp_path / "registration" / f"leave_one_out{suffix}.json"
         store_payload(path, CHECK,

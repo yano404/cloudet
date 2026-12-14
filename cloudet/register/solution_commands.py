@@ -7,7 +7,7 @@ from cloudet.data.files import project_writer
 from cloudet.data.overlap_exclusions import exclusions_doc
 from cloudet.data.registration_files import ACTIVE_SOLUTION, load_registration, require_converged_solution, transforms_path
 from cloudet.data import solution_catalogue
-from cloudet.data.solution_catalogue import check_solution_name, keep_in_use, next_solution_id, solution_doc
+from cloudet.data.solution_catalogue import check_solution_name, next_solution_id, solution_doc
 from cloudet.data.solutions import SavedSolution, record_solution, save_solution
 
 
@@ -52,5 +52,4 @@ def use_in_measure(root: str | Path, sid: str) -> dict:
         if sid == ACTIVE_SOLUTION:
             raise ValueError("the solution in use is in use already")
         require_converged_solution(solution_doc(root, sid))
-        keep_in_use(root)  # the one in use without a record is kept as a solution before it leaves Measure
-        return use_kept(root, sid)
+        return use_kept(root, sid, retain_in_use=True)

@@ -9,12 +9,12 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
-import numpy as np
-
 from cloudet.data.project_updates import InterruptedProjectUpdate, recover_project_update, require_committed_update
 from cloudet.data.checks import CHECK_FILENAME, retain_check
 from cloudet.data.settings import RegistrationParams, load_settings
 from cloudet.data.input_versions import InputSnapshot
+from cloudet.data.pose_files import read_pose_snapshot
+from cloudet.data.solution_catalogue import keep_in_use
 from cloudet.data.files import (
     capture_reads,
     file_digest,
@@ -202,29 +202,25 @@ def registration_writer(root: str | Path):
         yield
 
 
-def use_kept(root: str | Path, name: str) -> dict:
-    """See :func:`_use_kept`; done holding the registration's writer lock."""
-    with registration_writer(root):
-        return _use_kept(root, name)
+def use_kept(root: str | Path, name: str, *, retain_in_use: bool = False) -> dict:
+    """Install a validated kept adjustment and preserve the one it replaces.
 
-
-def _use_kept(root: str | Path, name: str) -> dict:
-    """Make the kept adjustment ``name`` (``transforms_<name>.json`` and its covariance files, saved by
-    :func:`save_registration` with ``name``) the one in use: the files Measure and every
-    reader of ``transforms.json`` read. The one in use before is kept whole in ``previous/`` (Restore swaps
-    back), as Adjust keeps it; the steps and their recovery are Adjust's. Returns the new document."""
-
+    With retain_in_use, record an uncatalogued active adjustment in Solutions.
+    """
     root = Path(root)
+    if not name:
+        raise ValueError(f"no kept adjustment {name!r}")
+    with registration_writer(root):
+        doc = read_pose_snapshot(root, name).registration
+        if retain_in_use:
+            keep_in_use(root)
+        return _install_kept(root, name, doc)
+
+
+def _install_kept(root: Path, name: str, doc: dict) -> dict:
     reg = registration_dir(root)
     src = {"transforms.json": transforms_path(root, name), "covariance.npz": covariance_path(root, name),
            "covariance_perfect_photogrammetry.npz": perfect_photogrammetry_path(root, name)}
-    if not name or not src["transforms.json"].is_file():
-        raise ValueError(f"no kept adjustment {name!r}")
-    doc = load_payload(src["transforms.json"], TRANSFORMS)
-    require_converged_solution(doc)
-    with np.load(src["covariance.npz"]) as z:
-        if str(z["adjustment_id"]) != doc.get("adjustment_id"):
-            raise ValueError(f"the kept adjustment {name!r}: its covariance is another adjustment's; nothing changed")
     recover_previous(root)
     try:
         staged = _stage_current(root)
