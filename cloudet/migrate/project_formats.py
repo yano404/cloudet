@@ -1,20 +1,23 @@
-"""Upgrade the recorded formats explicitly, preserving each original file."""
+"""Upgrade recorded formats explicitly, preserving each original file."""
 
+from dataclasses import dataclass, field
 from pathlib import Path
 
-from cloudet.data.files import read_json
-from cloudet.data.formats import GEOMETRY, GROUP, MARKERS, RECIPE, load_payload, store_payload
+from cloudet.data.files import project_reader, project_writer, read_bytes
+from cloudet.data.formats import GEOMETRY, GROUP, MARKERS, OBJECTS, RECIPE, encode_payload, validate_payload
 from cloudet.data.mark_planes.availability import previous_mark_record_number
-from cloudet.data.markers import markers_path, migrate_markers_doc
+from cloudet.data.markers import migrate_markers_doc
+from cloudet.data.object_storage import object_region_attachments
 from cloudet.data.osfiles import glob_files, list_dir
+from cloudet.data.records import decode_record, write_record
 from cloudet.data.schema import migrate_recipe, recipe_needs_migrate
 from cloudet.migrate.geometry_records import geometry_needs_migrate, migrate_geometry
 from cloudet.migrate.previous_mark_records import group_doc_needs_migrate, migrate_group_doc, previous_mark_attachments
+from cloudet.migrate.record_locations import project_records
 
 
 class MigrationError(ValueError):
-    """Some files could not be migrated (``errors``: "path: reason"); ``changed`` were (or, in a
-    dry run, would be) migrated anyway: one unreadable file does not stop the others."""
+    """Report refused records together with the paths successfully processed."""
 
     def __init__(self, changed: list[str], errors: list[str]):
         self.changed, self.errors = list(changed), list(errors)
@@ -28,95 +31,88 @@ def migrate_project(
     geometry_path: str | Path | None = None,
     dry_run: bool = False,
 ) -> list[str]:
-    """Migrate group docs and optional recipe/geometry files. Returns changed paths.
-
-    A multi-scan project (``scans.json``) also migrates every scan folder
-    (``scans/<id>/``) and ``registration/markers.json``
-    (older versions: :func:`cloudet.data.markers.migrate_markers_doc`).
-
-    Each file is migrated on its own: a file that cannot be read or migrated is
-    left as it is and the others are migrated; then :class:`MigrationError`
-    names every such file (and carries the changed ones).
-    """
-    for explicit in (recipe_path, geometry_path):
-        if explicit is not None and not Path(explicit).is_file():
-            raise FileNotFoundError(f"Migration input is missing or is not a file: {explicit}")
-    changed: list[str] = []
-    errors: list[str] = []
-    _migrate_into(Path(project_dir), recipe_path, geometry_path, dry_run, changed, errors)
-    if errors:
-        raise MigrationError(changed, errors)
-    return changed
+    """Convert known project records, returning the files changed or planned."""
+    root = Path(project_dir).resolve()
+    explicit = {RECIPE.name: recipe_path, GEOMETRY.name: geometry_path}
+    for path in explicit.values():
+        if path is not None and not Path(path).is_file():
+            raise FileNotFoundError(f"Migration input is missing or is not a file: {path}")
+    migration = _ProjectMigration(root, dry_run)
+    access = project_reader if dry_run else project_writer
+    with access(root):
+        migration.convert_directory(root, explicit)
+    if migration.errors:
+        raise MigrationError(migration.changed, migration.errors)
+    return migration.changed
 
 
-def _migrate_file(path: Path, kind, migrate, dry_run: bool, changed: list[str], errors: list[str]) -> None:
-    """``migrate(doc)`` -> the new document or None (current); written atomically unless ``dry_run``."""
-    try:
-        if kind is None:
-            raw = read_json(path)
-            kind = RECIPE if ("faces" in raw or "construct" in raw or raw.get("format") == RECIPE.name) else GEOMETRY
-        new = migrate(load_payload(path, kind))
-        if new is None:
-            return
-        if not dry_run:
-            if kind is GROUP:
-                store_payload(path, kind, new, attachments=lambda: previous_mark_attachments(path))
+@dataclass
+class _ProjectMigration:
+    root: Path
+    dry_run: bool
+    changed: list[str] = field(default_factory=list)
+    errors: list[str] = field(default_factory=list)
+    seen: set[Path] = field(default_factory=set)
+
+    def convert_directory(self, root: Path, explicit):
+        for path, kind in project_records(root):
+            self.convert_file(path, kind)
+        if (root / "scans.json").is_file() and (folder := root / "scans").is_dir():
+            for scan in list_dir(folder):
+                if scan.is_dir() and scan.resolve().is_relative_to(self.root):
+                    self.convert_directory(scan, {})
+        groups = root / "groups"
+        for path in sorted(glob_files(groups, "group_*.json")):
+            if previous_mark_record_number(path) is not None and path.is_file():
+                self.convert_file(path, GROUP)
+        for kind, defaults in ((RECIPE, ("geometry_recipe.json", "recipe.json")), (GEOMETRY, ("geometry.json",))):
+            supplied = explicit.get(kind.name)
+            if supplied is not None:
+                self.convert_file(Path(supplied), kind, external=True)
             else:
-                store_payload(path, kind, new)
-        changed.append(str(path))
-    except Exception as e:  # one file never stops the others
-        errors.append(f"{path}: {type(e).__name__}: {e}")
+                for name in defaults:
+                    if (path := root / name).is_file():
+                        self.convert_file(path, kind)
 
-
-def _group_doc_migrated(doc):
-    return migrate_group_doc(doc) if group_doc_needs_migrate(doc) else None
-
-
-def _recipe_or_geometry_migrated(doc):
-    # Heuristic: recipe has faces+construct; geometry has planes/lines/points.
-    if "faces" in doc or "construct" in doc:
-        return migrate_recipe(doc) if recipe_needs_migrate(doc) else None
-    return migrate_geometry(doc) if geometry_needs_migrate(doc) else None
-
-
-def _migrate_into(root: Path, recipe_path, geometry_path, dry_run: bool, changed: list[str],
-                  errors: list[str]) -> None:
-    if (root / "scans.json").is_file():
-        directory = root / "scans"
-        if directory.is_dir():
-            for scan in list_dir(directory):
-                if scan.is_dir():
-                    _migrate_into(scan, None, None, dry_run, changed, errors)
-        mp = markers_path(root)
-        if mp.is_file():
-            _migrate_file(mp, MARKERS, migrate_markers_doc, dry_run, changed, errors)
-
-    groups_dir = root / "groups"
-    if groups_dir.is_dir():
-        for path in sorted(glob_files(groups_dir, "group_*.json")):
-            if previous_mark_record_number(path) is None:
-                continue
-            _migrate_file(path, GROUP, _group_doc_migrated, dry_run, changed, errors)
-
-    candidates: list[Path] = []
-    if recipe_path is not None:
-        candidates.append(Path(recipe_path))
-    else:
-        for name in ("geometry_recipe.json", "recipe.json"):
-            p = root / name
-            if p.is_file():
-                candidates.append(p)
-    if geometry_path is not None:
-        candidates.append(Path(geometry_path))
-    else:
-        p = root / "geometry.json"
-        if p.is_file():
-            candidates.append(p)
-
-    seen: set[Path] = set()
-    for path in candidates:
+    def convert_file(self, path, kind, *, external=False):
         path = path.resolve()
-        if path in seen or not path.is_file():
-            continue
-        seen.add(path)
-        _migrate_file(path, None, _recipe_or_geometry_migrated, dry_run, changed, errors)
+        if path in self.seen:
+            return
+        self.seen.add(path)
+        try:
+            if not external and not path.is_relative_to(self.root):
+                raise ValueError("the record points outside the project")
+            source, previous_version = decode_record(kind, read_bytes(path), path)
+            payload = validate_payload(path, kind, source["body"], units=source["units"], version=source["version"])
+            changed = _upgraded_payload(kind, payload)
+            if previous_version is None and changed is None:
+                return
+            body = source["body"] if changed is None else encode_payload(kind, changed)
+            validate_payload(path, kind, body)
+            if not self.dry_run:
+                self.publish_conversion(path, kind, {**source, "body": body}, payload, backup_current=previous_version is None)
+            self.changed.append(str(path))
+        except (OSError, ValueError, KeyError, TypeError) as error:
+            self.errors.append(f"{path}: {type(error).__name__}: {error}")
+
+    def publish_conversion(self, path, kind, document, payload, *, backup_current):
+        attachments = None
+        if kind is GROUP:
+            attachments = lambda: previous_mark_attachments(path)
+        elif kind is OBJECTS:
+            attachments = lambda: object_region_attachments(path, payload)
+        root = self.root if path.is_relative_to(self.root) else path.parent
+        write_record(path, kind, document["body"], root=root, created=document["created"], inputs=document["inputs"],
+                     attachments=attachments, backup_previous=backup_current)
+
+
+def _upgraded_payload(kind, payload):
+    if kind is MARKERS:
+        return migrate_markers_doc(payload)
+    if kind is GROUP and group_doc_needs_migrate(payload):
+        return migrate_group_doc(payload)
+    if kind is RECIPE and recipe_needs_migrate(payload):
+        return migrate_recipe(payload)
+    if kind is GEOMETRY and geometry_needs_migrate(payload):
+        return migrate_geometry(payload)
+    return None

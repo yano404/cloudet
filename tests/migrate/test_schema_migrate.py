@@ -10,6 +10,13 @@ import pytest
 from cloudet.cli import main
 from cloudet.cli.storage import build_migrate_parser
 from cloudet.core.plane import Plane
+from cloudet.data.formats import (
+    EDGES, MARKERS, MATCHES, OBJECTS, PHOTOGRAMMETRY, REFERENCES,
+    SCANS, SETTINGS, SOLUTION, SOLUTION_NAMES, TRANSFORMS, load_payload,
+)
+from cloudet.data.osfiles import glob_files
+from cloudet.data.record_backups import restore_record_backup
+from cloudet.data.records import record_backup_paths
 from tests.support.project_records import read_project_json
 from cloudet.data.schema import (
     RECIPE_VERSION,
@@ -19,7 +26,7 @@ from cloudet.data.schema import (
 )
 from cloudet.migrate.geometry_records import migrate_geometry
 from cloudet.migrate.previous_mark_records import migrate_group_doc
-from cloudet.migrate.project_formats import migrate_project
+from cloudet.migrate.project_formats import MigrationError, migrate_project
 
 
 def test_plane_json_roundtrip():
@@ -123,22 +130,29 @@ def test_migrate_group_doc():
 
 
 @pytest.fixture
-def older_project(tmp_path):
-    groups = tmp_path / "groups"
+def project_root(tmp_path):
+    root = tmp_path / "project"
+    root.mkdir()
+    return root
+
+
+@pytest.fixture
+def older_project(project_root):
+    groups = project_root / "groups"
     groups.mkdir()
     group = groups / "group_000.json"
     group.write_text(json.dumps({
         "fit": {"planes": [{"plane_index": 0, "abcd": [0.0, 0.0, 1.0, -1.0], "status": "ok"}]}
     }))
-    (tmp_path / "recipe.json").write_text(json.dumps({
+    (project_root / "recipe.json").write_text(json.dumps({
         "version": 1, "faces": {},
         "construct": [{"id": "in", "op": "offset", "of": "wall", "distance_mm": 1.0}],
     }))
-    (tmp_path / "geometry.json").write_text(json.dumps({
+    (project_root / "geometry.json").write_text(json.dumps({
         "planes": {"wall": {"abcd": [1.0, 0.0, 0.0, 0.0], "of": ["x"]}},
         "lines": {}, "points": {},
     }))
-    return tmp_path, group
+    return project_root, group
 
 
 def test_project_dry_run_lists_changes(older_project):
@@ -198,3 +212,97 @@ def test_migrate_parser():
     assert args.recipe == "r.json"
     assert args.geometry == "g.json"
     assert args.dry_run is True
+
+
+def write_flat(root, name, payload):
+    path = root / name
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(payload), encoding="utf-8")
+    return path
+
+
+@pytest.fixture
+def current_payloads(project_root):
+    records = {
+        "settings.json": (SETTINGS, {"view": {"max_points": 1200}}),
+        "scans.json": (SCANS, {"scans": [{"id": "a", "cloud": "a.ply", "fixed": True}]}),
+        "registration/markers.json": (MARKERS, {
+            "version": 3, "observations": [{"scan": "a", "marker": "C1", "xyz": [1, 2, 3]}],
+        }),
+        "registration/photogrammetry.json": (PHOTOGRAMMETRY, {"points": [{"name": "P1", "xyz": [3, 2, 1]}]}),
+        "registration/photogrammetry_matches.json": (MATCHES, {"pairs": []}),
+        "registration/transforms.json": (TRANSFORMS, {"transforms": {"a": np.eye(4).tolist()}}),
+        "registration/edges/index.json": (EDGES, {"centers": {"a": [1, 2, 3]}}),
+        "objects/references.json": (REFERENCES, {"points": []}),
+        "objects/objects.json": (OBJECTS, {"objects": [], "unassigned": []}),
+        "objects/solutions/s0001.json": (SOLUTION, {"id": "s0001", "inputs": {}}),
+        "objects/solutions/names.json": (SOLUTION_NAMES, {"names": {"s0001": "first"}}),
+    }
+    return {write_flat(project_root, name, payload): kind for name, (kind, payload) in records.items()}
+
+
+def snapshot(root):
+    return {path: (path.stat().st_mtime_ns, path.read_bytes())
+            for path in glob_files(root, "**/*") if path.is_file()}
+
+
+def test_dry_run_lists_every_record(project_root, current_payloads):
+    original = snapshot(project_root)
+    assert set(migrate_project(project_root, dry_run=True)) == {str(path) for path in current_payloads}
+    assert snapshot(project_root) == original
+
+
+@pytest.fixture
+def upgraded_payloads(project_root, current_payloads):
+    before = {path: load_payload(path, kind) for path, kind in current_payloads.items()}
+    original = {path: path.read_bytes() for path in current_payloads}
+    assert set(migrate_project(project_root)) == {str(path) for path in current_payloads}
+    return before, original
+
+
+def test_preserves_values(current_payloads, upgraded_payloads):
+    before, _ = upgraded_payloads
+    for path, kind in current_payloads.items():
+        assert json.loads(path.read_bytes())["format"] == kind.name
+        assert load_payload(path, kind) == before[path]
+
+
+def test_repetition_has_no_writes(project_root, upgraded_payloads):
+    before = snapshot(project_root)
+    assert migrate_project(project_root) == []
+    assert snapshot(project_root) == before
+
+
+def test_original_is_kept(current_payloads, upgraded_payloads):
+    _, original = upgraded_payloads
+    for path, data in original.items():
+        backup, = (candidate for candidate in record_backup_paths(path, current_payloads[path]) if candidate.is_file())
+        assert backup.read_bytes() == data
+
+
+def test_can_restore_pick_attachment(project_root):
+    record = write_flat(project_root, "objects/objects.json", {
+        "objects": [], "unassigned": [{"id": "face", "name": "Plane", "sources": [
+            {"kind": "pick", "scan": "a", "region": {"file": "picks/region.npy"}},
+        ]}],
+    })
+    original = record.read_bytes()
+    attachment = record.parent / "picks" / "region.npy"
+    attachment.parent.mkdir()
+    np.save(attachment, np.arange(3, dtype=np.int64))
+    migrate_project(project_root)
+
+    restored = project_root / "restore" / "objects.json"
+    backup, = (candidate for candidate in record_backup_paths(record, OBJECTS) if candidate.is_file())
+    restore_record_backup(backup, restored)
+
+    assert restored.read_bytes() == original
+    assert (restored.parent / "picks" / attachment.name).read_bytes() == attachment.read_bytes()
+
+
+def test_rejected_record_is_unchanged(project_root):
+    invalid = write_flat(project_root, "settings.json", {"version": 99})
+    original = invalid.read_bytes()
+    with pytest.raises(MigrationError, match="settings.json"):
+        migrate_project(project_root)
+    assert invalid.read_bytes() == original

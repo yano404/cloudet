@@ -62,8 +62,8 @@ def object_catalogue_payload(objs: Objects, regions: dict | None = None) -> dict
     }
 
 
-def _pick_attachments(path: Path):
-    document = load_payload(path, OBJECTS)
+def object_region_attachments(path: Path, document: dict) -> list[Path]:
+    """List the saved point index files referenced by a catalogue document."""
     return sorted({path.parent / source["region"]["file"] for face in stored_object_faces(document)
                    for source in face_source_records(face) if source.get("region")})
 
@@ -105,7 +105,8 @@ def _record_objects(root, path, document, regions, action, history):
 
 
 def _store_objects(root, path, document, regions, *, inputs=()):
-    preserve_legacy_record(path, OBJECTS, attachments=lambda: _pick_attachments(path))
+    preserve_legacy_record(path, OBJECTS,
+                           attachments=lambda: object_region_attachments(path, load_payload(path, OBJECTS)))
     _preserve_equivalent_measurement_input(path, document)
     picks = path.parent / "picks"
     picks.mkdir(parents=True, exist_ok=True)

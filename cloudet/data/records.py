@@ -95,7 +95,8 @@ def _validate(kind: RecordFormat, doc: dict) -> dict:
     return doc
 
 
-def _decode(kind: RecordFormat, data: bytes, path: Path) -> tuple[dict, int | None]:
+def decode_record(kind: RecordFormat, data: bytes, path: Path) -> tuple[dict, int | None]:
+    """Return the decoded record and the version of an older representation, if used."""
     try:
         doc = json.loads(data.decode("utf-8-sig"))
     except (UnicodeError, json.JSONDecodeError) as error:
@@ -127,7 +128,7 @@ def _decode(kind: RecordFormat, data: bytes, path: Path) -> tuple[dict, int | No
 def read_record(path: str | Path, kind: RecordFormat, *, contents: bytes | None = None) -> dict:
     """Read or adapt a project record without changing anything on disk."""
     path = Path(path)
-    doc, _ = _decode(kind, read_bytes(path) if contents is None else contents, path)
+    doc, _ = decode_record(kind, read_bytes(path) if contents is None else contents, path)
     return doc
 
 
@@ -167,7 +168,7 @@ def preserve_legacy_record(path: Path, kind: RecordFormat, *, attachments=None) 
         old = path.read_bytes()
     except FileNotFoundError:
         return
-    _, version = _decode(kind, old, path)
+    _, version = decode_record(kind, old, path)
     if version is None:
         return
     backup = legacy_backup_path(path, version)
