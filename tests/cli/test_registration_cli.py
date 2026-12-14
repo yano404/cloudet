@@ -165,8 +165,8 @@ def test_report_flags_changed_icp_settings(cli_report_project, capsys):
     assert "ICP settings changed" in capsys.readouterr().err
 
 
-def test_report_warns_of_cancelled_icp(cli_report_project, capsys):
-    """Report warns when overlap computation was cancelled."""
+def test_report_warns_about_preserved_icp(cli_report_project, capsys):
+    """Report names the changed input when cancellation leaves the previous overlaps in place."""
     from cloudet.cli import main
     from cloudet.core.plyio import read_ply_xyz
 
@@ -177,8 +177,8 @@ def test_report_warns_of_cancelled_icp(cli_report_project, capsys):
     assert main(["register", str(root), "--report", str(report)]) == 0
     error = capsys.readouterr().err
     assert "ICP edges are stale" in error
-    assert "changed since" not in error
-    assert "2 pair(s) were never computed" in error
+    assert "clouds of b changed since" in error
+    assert "never computed" not in error
 
 
 def test_hold_partial_sticker_noise_for_run(project, tmp_path, capsys):
