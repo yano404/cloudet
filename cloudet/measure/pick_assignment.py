@@ -1,7 +1,6 @@
 """Assign the measured region of one Pick and save its scan sources."""
 
 from dataclasses import dataclass
-from math import degrees
 
 import numpy as np
 
@@ -21,7 +20,7 @@ from cloudet.measure.constants import MIN_PICK_POINTS
 from cloudet.measure.face_source_points import read_source_points
 from cloudet.measure.measure_records import load_active_survey
 from cloudet.measure.measurement_errors import InvalidMeasurement
-from cloudet.measure.pick_routing import PickInfo, Routing, add_pick, face_geom, overlaps, route_pick
+from cloudet.measure.pick_routing import PickInfo, Routing, add_pick, face_geom, route_pick
 from cloudet.measure.survey_solution import identify_adjustment
 from cloudet.data.mark_planes.catalogue import register_planes
 
@@ -104,21 +103,18 @@ def _photo_coordinates(project, snapshot):
     return {} if adjusted is None else adjusted.coordinates()
 
 
-def _existing_geometry(project, objects, snapshot, pick, rules, records):
+def _existing_geometries(project, objects, snapshot, pick, rules, records):
     registered = snapshot.pose.transforms
     scans = load_scans(project)
     clouds = {scan.id: resolve_cloud_path(project, scan) for scan in scans.enabled()}
     photo = _photo_coordinates(project, snapshot)
     saved = load_active_survey(project)
-    geometries = {}
-    tolerance = rules.pick_same_face_mm, degrees(rules.pick_angle_mrad * 1e-3)
+    position = np.mean(pick.points, axis=0)
     for _, face in objects.faces():
         fit = None if saved is None or not saved.is_current else saved.face(face.id)
         plane = None if fit is None else fit.plane
-        if plane is not None:
-            position = np.mean(pick.points, axis=0)
-            if abs(position @ plane.normal + plane.d) > tolerance[0]:
-                continue
+        if plane is not None and abs(position @ plane.normal + plane.d) > rules.pick_same_face_mm:
+            continue
         points = [np.asarray([photo[name] for name in face.photo if name in photo and name not in face.excluded_photo])]
         for source in face.sources:
             if source.scan not in registered:
@@ -131,10 +127,8 @@ def _existing_geometry(project, objects, snapshot, pick, rules, records):
         samples = [part for part in points if len(part)]
         if samples:
             geometry = face_geom(face.id, np.concatenate(samples), None if plane is None else plane.normal)
-            if geometry is not None and overlaps(geometry, pick.normal, pick.points,
-                                                  tol_mm=tolerance[0], tol_deg=tolerance[1])[0]:
-                geometries[face.id] = geometry
-    return geometries
+            if geometry is not None:
+                yield face.id, geometry
 
 
 def save_pick(project, picked, *, destination=None, expected_version=ANY_OBJECTS_VERSION, replace_pick=None):
@@ -161,9 +155,9 @@ def save_pick(project, picked, *, destination=None, expected_version=ANY_OBJECTS
         points = np.vstack([face.uvh, *(region.uvh for region in face.regions.values())])
         world = face.to_world(*points.T)
         pick = PickInfo(face.scan, face.index, names, face.n, world)
-        geometry = _existing_geometry(project, objects, snapshot, pick, rules, reads)
+        geometries = _existing_geometries(project, objects, snapshot, pick, rules, reads)
         shared_faces = _matching_pick_faces(objects, parts)
-        route = route_pick(objects, pick, geometry, add_to=destination, values=rules, shared_faces=shared_faces)
+        route = route_pick(objects, pick, geometries, add_to=destination, values=rules, shared_faces=shared_faces)
         if route.rule == "refused":
             return PickAssignment(objects, None, route.why, {})
         counts = {}

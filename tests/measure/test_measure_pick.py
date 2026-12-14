@@ -5,6 +5,7 @@ from dataclasses import replace
 import numpy as np
 import pytest
 
+from cloudet.measure import pick_assignment
 from cloudet.measure.pick_assignment import save_pick
 from cloudet.measure.pick_surface import RaySurface, collect_pick, find_ray_surfaces
 from tests.support.project_records import save_plane
@@ -42,11 +43,12 @@ def test_reuses_blocks_without_hashing(two_scans, monkeypatch):
     assert _pick(project, display).face.regions.keys() == {"second"}
 
 
-def test_same_rows_add_nothing(two_scans):
-    """Another pick of the same rows adds nothing."""
+def test_same_rows_add_nothing(two_scans, monkeypatch):
+    """Picking the same rows again reuses them without reading their coordinates."""
     project, display = two_scans
     picked = _pick(project, display)
     first = save_pick(project, picked)
+    monkeypatch.setattr(pick_assignment, "read_source_points", lambda *_: pytest.fail("read existing face geometry"))
     second = save_pick(project, picked)
 
     assert second.face_id == first.face_id

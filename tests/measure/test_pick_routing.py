@@ -93,9 +93,10 @@ def test_later_pick_joins_loose_face(unassigned_pick):
 
 def test_manual_overrides_sticker(pick_surfaces):
     """Manual destination overrides sticker suggestion."""
-    objects, faces = pick_surfaces
+    objects, _ = pick_surfaces
     pick = _left_pick(indices=[1], stickers=("ZBOXL11",))
-    routed = route_pick(objects, pick, faces, add_to="BOX_U")
+    geometry = iter(lambda: pytest.fail("the sticker notice does not require face geometry"), None)
+    routed = route_pick(objects, pick, geometry, add_to="BOX_U")
     assert (routed.face, routed.rule) == ("BOX_U", 1) and "BOX_L" in routed.notices[0]
 
 
@@ -115,9 +116,10 @@ def test_matching_destination_needs_no_tip(pick_surfaces):
 
 def test_mixed_stickers_refuse_auto_pick(pick_surfaces):
     """Automatic pick refuses stickers on different faces."""
-    objects, faces = pick_surfaces
+    objects, _ = pick_surfaces
     pick = _left_pick(indices=[1], stickers=("ZBOXL11", "ZBOXU11"))
-    routed = route_pick(objects, pick, faces)
+    geometry = iter(lambda: pytest.fail("a refused pick does not require face geometry"), None)
+    routed = route_pick(objects, pick, geometry)
     assert routed.rule == "refused" and routed.face is None and "two faces" in routed.why
     assert add_pick(objects, routed, pick) == (None, 0)
 

@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 
 import numpy as np
 
+from cloudet.core.plane_geometry import plane_uv_basis
 from cloudet.data.object_faces import Face, Source
 from cloudet.data.objects import Objects
 from cloudet.data.records import edit_timestamp
@@ -26,12 +27,6 @@ class FaceGeom:
     extent: tuple  # (umin, umax, vmin, vmax)
 
 
-def _axes(n: np.ndarray) -> np.ndarray:
-    u = np.cross(n, [1.0, 0.0, 0.0] if abs(n[0]) < 0.9 else [0.0, 1.0, 0.0])
-    u /= np.linalg.norm(u)
-    return np.array([u, np.cross(n, u)])
-
-
 def face_geom(face: str, points: np.ndarray, normal: np.ndarray | None = None) -> FaceGeom | None:
     """A face's geometry from points on it (registered frame): its plane (``normal`` given, or fitted to three or
     more points) and their extent. None for fewer than three points without a normal."""
@@ -41,7 +36,7 @@ def face_geom(face: str, points: np.ndarray, normal: np.ndarray | None = None) -
     c = P.mean(axis=0)
     n = np.asarray(normal, dtype=np.float64) if normal is not None else np.linalg.svd(P - c, full_matrices=False)[2][2]
     n = n / np.linalg.norm(n)
-    A = _axes(n)
+    A = np.array(plane_uv_basis(n, normalized=True))
     q = (P - c) @ A.T
     return FaceGeom(face, n, c, A, (float(q[:, 0].min()), float(q[:, 0].max()), float(q[:, 1].min()), float(q[:, 1].max())))
 
@@ -83,7 +78,21 @@ def overlaps(g: FaceGeom, normal: np.ndarray, P: np.ndarray, *, tol_mm: float = 
     return (ang <= tol_deg and dist <= tol_mm and bool(meets)), dist, ang
 
 
-def route_pick(objs: Objects, pick: PickInfo, geoms: dict, *, add_to: str | None = None,
+def _ordered_overlaps(pick, geometries, tolerance_mm, tolerance_deg):
+    if pick.normal is None or pick.points is None or not len(pick.points):
+        return []
+    points = np.asarray(pick.points, dtype=np.float64).reshape(-1, 3)
+    rows = geometries.items() if isinstance(geometries, Mapping) else geometries
+    candidates = []
+    for face, geometry in rows:
+        matches, distance, angle = overlaps(geometry, pick.normal, points, tol_mm=tolerance_mm, tol_deg=tolerance_deg)
+        if matches:
+            candidates.append((distance, angle, face))
+    return sorted(candidates)
+
+
+def route_pick(objs: Objects, pick: PickInfo, geoms: Mapping[str, FaceGeom] | Iterable[tuple[str, FaceGeom]], *,
+               add_to: str | None = None,
                tol_mm: float = OVERLAP_MM, tol_deg: float | None = None, values=None, shared_faces: Mapping[str, tuple[str, ...]] | None = None) -> Routing:
     """Choose an explicit face, matched stickers, shared source rows or matching geometry, in that order."""
     if values is not None:
@@ -96,14 +105,6 @@ def route_pick(objs: Objects, pick: PickInfo, geoms: dict, *, add_to: str | None
         f = objs.face_of_photo(n)
         if f is not None:
             by_face.setdefault(f.id, []).append(n)
-    over = []
-    if pick.normal is not None and pick.points is not None and len(pick.points):
-        P = np.asarray(pick.points, dtype=np.float64).reshape(-1, 3)
-        for fid, g in geoms.items():
-            ok, d, a = overlaps(g, pick.normal, P, tol_mm=tol_mm, tol_deg=tol_deg)
-            if ok:
-                over.append((d, a, fid))
-        over.sort()
     two = len(by_face) > 1
     stickers = ", ".join(f"{fid} ({', '.join(ns)})" for fid, ns in sorted(by_face.items()))
 
@@ -114,8 +115,11 @@ def route_pick(objs: Objects, pick: PickInfo, geoms: dict, *, add_to: str | None
             r.notices.append(f"the stickers in the range point to two faces: {stickers}")
         elif by_face and next(iter(by_face)) != add_to:
             r.notices.append(f"the stickers in the range point to {stickers}, not {add_to}")
-        elif not by_face and over and over[0][2] != add_to:
-            r.notices.append(f"it overlaps {over[0][2]} ({over[0][0]:.1f} mm, {np.radians(over[0][1]) * 1000:.2f} mrad), not {add_to}")
+        elif not by_face:
+            over = _ordered_overlaps(pick, geoms, tol_mm, tol_deg)
+            if over and over[0][2] != add_to:
+                distance, angle, face = over[0]
+                r.notices.append(f"it overlaps {face} ({distance:.1f} mm, {np.radians(angle) * 1000:.2f} mrad), not {add_to}")
         return r
     if two:
         return Routing(None, "refused", f"the stickers in the range point to two faces: {stickers}; not added")
@@ -124,15 +128,16 @@ def route_pick(objs: Objects, pick: PickInfo, geoms: dict, *, add_to: str | None
                                  for identity, scans in shared_faces.items()))
         return Routing(None, "refused", f"These scan points already belong to {names}. "
                        "Choose the destination face in Next Pick.")
+    if not by_face and shared_faces:
+        identity, = shared_faces
+        return Routing(identity, 3, f"it shares the same source points as {identity}")
+    over = _ordered_overlaps(pick, geoms, tol_mm, tol_deg)
     if by_face:
         fid, ns = next(iter(by_face.items()))
         r = Routing(fid, 2, f"{len(ns)} sticker(s) in the range are on {fid} ({', '.join(ns)})")
         if over and over[0][2] != fid:
             r.notices.append(f"it also overlaps {over[0][2]} ({over[0][0]:.1f} mm, {np.radians(over[0][1]) * 1000:.2f} mrad)")
         return r
-    if shared_faces:
-        identity, = shared_faces
-        return Routing(identity, 3, f"it shares the same source points as {identity}")
     if over:
         d, a, fid = over[0]
         r = Routing(fid, 3, f"it overlaps {fid} in the registered frame ({d:.1f} mm, {np.radians(a) * 1000:.2f} mrad)")

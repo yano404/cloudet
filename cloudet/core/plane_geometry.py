@@ -40,10 +40,11 @@ def inplane_basis(normal: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     return _orthonormal_plane_axes(normal, axis)
 
 
-def plane_uv_basis(normal: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-    """Normalize the normal for circle and patch coordinates, using y at the switch."""
+def plane_uv_basis(normal: np.ndarray, *, normalized: bool = False) -> tuple[np.ndarray, np.ndarray]:
+    """Return a circle or patch basis with y as the reference at the switch."""
     normal = np.asarray(normal, dtype=np.float64).reshape(3)
-    normal = normal / np.linalg.norm(normal)
+    if not normalized:
+        normal = normal / np.linalg.norm(normal)
     axis = _X_AXIS if abs(normal[0]) < PLANE_BASIS_SWITCH_COSINE else _Y_AXIS
     return _orthonormal_plane_axes(normal, axis)
 
