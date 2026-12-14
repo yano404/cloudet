@@ -1,23 +1,17 @@
 """Persist manual inspection choices without overwriting acquired results."""
 
-from collections.abc import Callable
 from dataclasses import dataclass, replace
 from enum import Enum, auto
-from functools import partial
 
-from cloudet.data.face_decisions import FaceApproval, FaceDecisions
+from cloudet.data.face_decisions import FaceApproval
 from cloudet.data.files import project_writer
 from cloudet.data.object_faces import Face
-from cloudet.data.object_face_records import saved_face_decision_values, source_to_record
-from cloudet.data.object_storage import ANY_OBJECTS_VERSION, load_objects, objects_path, save_objects, undo_catalogue_action
-from cloudet.data.object_undo import latest_catalogue_undo
+from cloudet.data.object_face_records import saved_face_decision_values
+from cloudet.data.object_storage import load_objects, save_objects
 from cloudet.data.operations.catalogue_inspection import record_inspection_decision
-from cloudet.data.operations.catalogue_operations import replay_catalogue_operations
 from cloudet.data.operations.catalogue_scan_moves import record_measured_point_move
 from cloudet.data.operations.catalogue_splits import record_region_split
 from cloudet.data.operations.inspection_evidence import capture_inspection_mark_support
-from cloudet.data.operations.operation_controls import effective_actions
-from cloudet.data.operations.operation_history import read_operation_history
 from cloudet.measure.face_inputs import measured_faces, owned_faces
 from cloudet.measure.face_point_rows import select_point_rows
 from cloudet.data.survey.face_partition import partition_face
@@ -37,62 +31,12 @@ class InspectionChange(Enum):
     SPLIT = auto()
 
 
-def restore_inspection_choice(current, kind, previous, applied):
-    """Restore this edit's fields and retain other choices made after it."""
-    changes = {"approved": previous.approved} if current.approved == applied.approved else {}
-    if kind is InspectionChange.APPROVAL:
-        _require_same_choice(current.approved, applied.approved)
-    elif kind is InspectionChange.FIT_SCOPE:
-        _require_same_choice((current.scope_photo, _regions(current.scope)),
-                             (applied.scope_photo, _regions(applied.scope)))
-        changes.update(scope=previous.scope, scope_photo=previous.scope_photo)
-    elif kind is InspectionChange.SCAN_EXCLUSION:
-        changes["excluded_scans"] = _prior_scan_choices(current, previous, applied)
-    elif kind is InspectionChange.MARK_EXCLUSION:
-        count = len(applied.excluded_marks)
-        _require_same_choice(current.excluded_marks[:count], applied.excluded_marks)
-        changes["excluded_marks"] = (*previous.excluded_marks, *current.excluded_marks[count:])
-    elif kind is InspectionChange.REGION_EXCLUSION:
-        count = len(applied.excluded_regions)
-        _require_same_choice(_exclusions(current.excluded_regions[:count]), _exclusions(applied.excluded_regions))
-        changes["excluded_regions"] = (*previous.excluded_regions, *current.excluded_regions[count:])
-    return replace(current, **changes)
-
-
-def _require_same_choice(current, applied):
-    if current != applied:
-        raise InvalidMeasurement("This inspection choice changed after it was saved.")
-
-
-def _regions(sources):
-    return None if sources is None else tuple(map(source_to_record, sources))
-
-
-def _exclusions(regions):
-    return tuple((source_to_record(source), reason) for source, reason in regions)
-
-
-def _prior_scan_choices(current, before, after):
-    revised = dict(current.excluded_scans)
-    for scan, reason in after.excluded_scans.items():
-        if before.excluded_scans.get(scan) == reason:
-            continue
-        _require_same_choice(revised.get(scan), reason)
-        if scan in before.excluded_scans:
-            revised[scan] = before.excluded_scans[scan]
-        else:
-            del revised[scan]
-    return revised
-
-
 @dataclass(frozen=True)
 class InspectionEdit:
-    """The revised catalog and the preceding choices for one face."""
+    """The revised catalogue and the saved inspection action."""
 
     objects: object
-    previous: FaceDecisions
-    kind: InspectionChange | None
-    undo: Callable | None = None
+    kind: InspectionChange
     face_to_select: str | None = None
     operation_id: str | None = None
 
@@ -102,65 +46,27 @@ class InspectionEdit:
         return self.kind is not InspectionChange.APPROVAL
 
 
-def change_inspection(root, identity, change, *, expected_version, kind=None, mark_support=None):
-    """Apply a face decision against the object's current saved version."""
+def _save_inspection_choice(root, identity, change, *, expected_version, kind, mark_support=None):
     with project_writer(root):
         objects = load_objects(root, expected_version=expected_version)
         face = objects.face(identity)
         previous = face.decisions
         revised = change(previous)
         if saved_face_decision_values(revised) == saved_face_decision_values(previous):
-            return InspectionEdit(objects, previous, kind)
+            return InspectionEdit(objects, kind)
         support = None if mark_support is None else mark_support.records
-        action = None if kind is None else record_inspection_decision(face, kind.name.lower(), revised, mark_support=support)
+        action = record_inspection_decision(face, kind.name.lower(), revised, mark_support=support)
         face.decisions = revised
         save_objects(root, objects, action=action, additional_regions=None if mark_support is None else mark_support.regions)
-        if kind is None:
-            return InspectionEdit(objects, previous, kind)
-        saved = latest_catalogue_undo(root)
-        undo = partial(_restore_choice, saved.operation_id, identity, kind, (previous, face.decisions))
-        return InspectionEdit(objects, previous, kind, undo, operation_id=saved.operation_id)
-
-
-def _restore_choice(operation, identity, kind, decisions, root, *, expected_version=ANY_OBJECTS_VERSION):
-    with project_writer(root):
-        objects = load_objects(root, expected_version=expected_version)
-        face = objects.face(identity)
-        current = face.decisions
-        restore_inspection_choice(current, kind, *decisions)
-        restored = undo_catalogue_action(root, operation)
-        return InspectionEdit(restored, current, kind)
-
-
-def _restore_split(operation, original, part, root, *, expected_version=ANY_OBJECTS_VERSION):
-    with project_writer(root):
-        objects = load_objects(root, expected_version=expected_version)
-        previous = objects.face(original).decisions
-        history = read_operation_history(root)
-        action = None if history is None else effective_actions(history).get(operation)
-        if action is None:
-            raise InvalidMeasurement("This split is no longer available.")
-        base = objects_path(root).parent
-        receipts, regions = {}, {}
-        replay_catalogue_operations(history, base=base, regions=regions, split_receipts=receipts)
-        receipt = receipts.get(operation)
-        if receipt is None and "receipt" not in action.values:
-            receipt = objects.saved_split_receipt(original)
-        if receipt is None:
-            raise InvalidMeasurement("This split is no longer available.")
-        if receipt["target"] != original or part not in receipt["after"]["faces"]:
-            raise InvalidMeasurement("This split changed.")
-        objects.restore_split_parts(receipt, base=base, regions={**objects.split_regions, **regions})
-        restored = undo_catalogue_action(root, operation)
-        return InspectionEdit(restored, previous, InspectionChange.SPLIT, face_to_select=original)
+        return InspectionEdit(objects, kind, operation_id=action.identity)
 
 
 def exclude_scan(root, identity, scan, reason, *, expected_version):
     """Record why this scan's contribution to the face is left out."""
     def change(previous):
         return replace(previous, excluded_scans={**previous.excluded_scans, scan: reason}, approved=None)
-    return change_inspection(root, identity, change, expected_version=expected_version,
-                             kind=InspectionChange.SCAN_EXCLUSION)
+    return _save_inspection_choice(root, identity, change, expected_version=expected_version,
+                                   kind=InspectionChange.SCAN_EXCLUSION)
 
 
 def exclude_mark(root, identity, mark, *, expected_version):
@@ -168,8 +74,8 @@ def exclude_mark(root, identity, mark, *, expected_version):
     def change(previous):
         keys = tuple(dict.fromkeys((*previous.excluded_marks, mark)))
         return replace(previous, excluded_marks=keys, approved=None)
-    return change_inspection(root, identity, change, expected_version=expected_version,
-                             kind=InspectionChange.MARK_EXCLUSION)
+    return _save_inspection_choice(root, identity, change, expected_version=expected_version,
+                                   kind=InspectionChange.MARK_EXCLUSION)
 
 
 def _require_current_survey(root, record):
@@ -196,8 +102,8 @@ def accept_face(root, identity, record, *, expected_version):
         objects = load_objects(root, expected_version=expected_version)
         effective = _require_fit(root, objects, identity, record)
         approval = FaceApproval(record.solution.identity, face_point_digest(root, effective))
-        return change_inspection(root, identity, lambda old: replace(old, approved=approval),
-                                 expected_version=expected_version, kind=InspectionChange.APPROVAL)
+        return _save_inspection_choice(root, identity, lambda old: replace(old, approved=approval),
+                                       expected_version=expected_version, kind=InspectionChange.APPROVAL)
 
 
 def fit_in_region(root, identity, record, contains, *, expected_version):
@@ -207,7 +113,7 @@ def fit_in_region(root, identity, record, contains, *, expected_version):
         selected, support = _select_inspection_region(root, objects, identity, record, contains)
         if not selected.sources:
             raise InvalidMeasurement("No scan points in the region. Draw a region over the scan points.")
-        return change_inspection(
+        return _save_inspection_choice(
             root, identity,
             lambda old: replace(old, scope=selected.sources, scope_photo=selected.photogrammetry, approved=None),
             expected_version=expected_version, kind=InspectionChange.FIT_SCOPE, mark_support=support,
@@ -221,7 +127,7 @@ def exclude_part(root, identity, record, contains, reason, *, expected_version):
         selected, support = _select_inspection_region(root, objects, identity, record, contains)
         if not selected.sources:
             raise InvalidMeasurement("No scan points in the chosen part.")
-        return change_inspection(
+        return _save_inspection_choice(
             root, identity,
             lambda old: replace(old, excluded_regions=(*old.excluded_regions,
                                                        *((source, reason) for source in selected.sources)), approved=None),
@@ -266,10 +172,7 @@ def separate_face(root, identity, record, contains, *, expected_version):
                        made={"by": "split", "of": identity})
         action, regions = prepare_region_split(root, objects, owned, sibling)
         save_objects(root, objects, action=action, additional_regions=regions)
-        undo = latest_catalogue_undo(root)
-        return InspectionEdit(objects, current.decisions, InspectionChange.SPLIT,
-                              partial(_restore_split, undo.operation_id, identity, sibling.id),
-                              face_to_select=sibling.id, operation_id=undo.operation_id)
+        return InspectionEdit(objects, InspectionChange.SPLIT, face_to_select=sibling.id, operation_id=action.identity)
 
 
 def prepare_region_split(root, objects, owned, sibling):

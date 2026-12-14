@@ -6,7 +6,6 @@ import pytest
 
 from cloudet.data.formats import RECIPE, store_payload
 from cloudet.surfaces.catalogue_edits import edit_objects
-from cloudet.data.object_undo import latest_catalogue_undo
 from cloudet.data.object_storage import undo_catalogue_action
 from cloudet.data.operations.operation_history import PROJECT_SEED, OperationHistory, read_operation_history
 from cloudet.data.operations.operation_replay import OperationStatus
@@ -274,24 +273,24 @@ def left_face_deleted(fitted):
     root, record, choices = fitted
     _save_offset(root, record, choices["left"], "Left limit")
     edit_objects(root, "delete face", "left", authored=True)
-    restore = latest_catalogue_undo(root)
+    discarded = read_operation_history(root).operations[-1].identity
     run_survey(root)
-    return root, choices["right"], restore
+    return root, choices["right"], discarded
 
 
 def test_restored_face_keeps_right_limit(left_face_deleted):
-    root, right, restore = left_face_deleted
+    root, right, discarded = left_face_deleted
     _save_offset(root, load_active_survey(root), right, "Right limit")
-    restore(root)
+    undo_catalogue_action(root, discarded)
 
     result = run_survey(root)
     assert {"Left limit", "Right limit"} <= result.assembly.planes.keys()
 
 
 def test_discloses_conflicting_step(left_face_deleted):
-    root, right, restore = left_face_deleted
+    root, right, discarded = left_face_deleted
     _save_offset(root, load_active_survey(root), right, "Left limit")
-    restore(root)
+    undo_catalogue_action(root, discarded)
 
     result = run_survey(root)
     assert any(warning.startswith("Left limit: not applied") for warning in result.assembly.warnings)
