@@ -35,6 +35,7 @@ from cloudet.data.registration_files import load_registration
 from cloudet.data.scans import ScanSet, load_scans
 from cloudet.data.settings import load_settings
 from cloudet.data.constants import STICKER_CENTRE_WARNING_MM
+from cloudet.core.plane_geometry import split_normal_component
 from cloudet.core.se3 import apply, rotate_vector
 
 __all__ = ["centre_differences", "format_report", "registration_report"]
@@ -52,11 +53,10 @@ def centre_differences(markers) -> dict:
         if o.xyz_detect is None:
             missing.append({"scan": o.scan, "marker": o.marker, "circle": o.note.split(";")[0]})
             continue
-        n = np.asarray(o.normal)
-        d = np.asarray(o.xyz_detect) - np.asarray(o.xyz)
-        d = d - (d @ n) * n
+        difference = np.asarray(o.xyz_detect) - np.asarray(o.xyz)
+        _, tangent = split_normal_component(difference, np.asarray(o.normal))
         rows.append({"scan": o.scan, "marker": o.marker, "circle": o.note.split(";")[0],
-                     "in_face_mm": float(np.linalg.norm(d)), "vector_mm": d.tolist()})
+                     "in_face_mm": float(np.linalg.norm(tangent)), "vector_mm": tangent.tolist()})
     scans = {}
     for sid in dict.fromkeys(r["scan"] for r in rows):
         v = np.array([r["vector_mm"] for r in rows if r["scan"] == sid])
@@ -175,8 +175,9 @@ def _leave_out_stickers(scans, markers, edges, centers, params, common):
         X = np.mean([y for _, y, _ in ys], axis=0)
         for o, y, n in ys:
             r = y - X
-            rn = float(r @ n)
-            loo.append({"marker": m, "scan": o.scan, "normal_um": rn * 1e3, "tangent_um": float(np.linalg.norm(r - rn * n)) * 1e3})
+            normal, tangent = split_normal_component(r, n)
+            loo.append({"marker": m, "scan": o.scan, "normal_um": float(normal) * 1e3,
+                        "tangent_um": float(np.linalg.norm(tangent)) * 1e3})
     ok = [x for x in loo if "error" not in x]
     return {"n_markers": len({x["marker"] for x in ok}), "n_obs": len(ok),
                   "normal_rms_um": float(np.sqrt(np.mean([x["normal_um"] ** 2 for x in ok]))) if ok else None,
@@ -211,8 +212,8 @@ def _sticker_only_pairs(reference, scans, markers, edges, common, seen):
             normals = rotate_vector(comparison, normals.T).T
             sticker_pose = r.transforms[sb]
             differences = apply(sticker_pose, points) - apply(comparison, points)
-            normal = np.einsum("ij,ij->i", differences, normals)
-            tangent = np.linalg.norm(differences - normal[:, None] * normals, axis=1)
+            normal, tangent_vectors = split_normal_component(differences, normals)
+            tangent = np.linalg.norm(tangent_vectors, axis=1)
             centre = edges.centers.get(sb) if edges and edges.centers else None
             pp.append({
                 "pair": f"{sa}-{sb}", "n_stickers": len(mm),

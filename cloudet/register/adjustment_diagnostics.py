@@ -7,6 +7,7 @@ import numpy as np
 from cloudet.data.rules import RuleValues
 from cloudet.data.photo_matches import Similarity
 from cloudet.register.adjustment_types import SolverState
+from cloudet.core.plane_geometry import normal_component, split_normal_component
 from cloudet.core.pose_uncertainty import point_covariance
 from cloudet.core.se3 import transform_point
 
@@ -45,13 +46,14 @@ class PhotoResidual:
 
     @property
     def residual_normal_mm(self) -> float | None:
-        return None if self.normal is None else float(self.residual_mm @ self.normal)
+        return None if self.normal is None else float(normal_component(self.residual_mm, self.normal))
 
     @property
     def residual_tangent_mm(self) -> float | None:
         if self.normal is None:
             return None
-        return float(np.linalg.norm(self.residual_mm - (self.residual_mm @ self.normal) * self.normal))
+        _, tangent = split_normal_component(self.residual_mm, self.normal)
+        return float(np.linalg.norm(tangent))
 
     @property
     def normalized(self) -> float:
@@ -144,13 +146,14 @@ class ObservationResidual:
 
     @property
     def residual_normal_mm(self) -> float | None:
-        return None if self.normal is None else float(self.residual_mm @ self.normal)
+        return None if self.normal is None else float(normal_component(self.residual_mm, self.normal))
 
     @property
     def residual_tangent_mm(self) -> float | None:
         if self.normal is None:
             return None
-        return float(np.linalg.norm(self.residual_mm - (self.residual_mm @ self.normal) * self.normal))
+        _, tangent = split_normal_component(self.residual_mm, self.normal)
+        return float(np.linalg.norm(tangent))
 
     @property
     def normalized(self) -> float:

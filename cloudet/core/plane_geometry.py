@@ -20,6 +20,20 @@ def project_plane_coordinates(points: np.ndarray, origin: np.ndarray,
     return np.column_stack([offsets @ u, offsets @ v])
 
 
+def normal_component(displacement: np.ndarray, unit_normal: np.ndarray):
+    """Return signed distances for a vector or rows paired with unit normals."""
+    if displacement.ndim == 1:
+        return displacement @ unit_normal
+    return np.einsum("ij,ij->i", displacement, unit_normal)
+
+
+def split_normal_component(displacement: np.ndarray, unit_normal: np.ndarray):
+    """Return the signed normal distance and the remaining tangent vector."""
+    normal = normal_component(displacement, unit_normal)
+    tangent = displacement - np.asarray(normal)[..., None] * unit_normal
+    return normal, tangent
+
+
 def inplane_basis(normal: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     """Return the basis of a unit normal, retaining the x reference at the switch."""
     axis = _Y_AXIS if abs(normal @ _X_AXIS) > PLANE_BASIS_SWITCH_COSINE else _X_AXIS
