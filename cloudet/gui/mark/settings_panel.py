@@ -184,7 +184,7 @@ class MarkSettings:
             message = f"sticker centre warning {old:g} → {new:g} mm: Markers updates the warnings"
             summary = message if summary == "unchanged" else f"{summary} · {message}"
         self.write_form()
-        page.window().status(f"settings applied and saved (settings.json) · {summary}", workspace="mark")
+        page.window().status(f"Mark settings applied and saved · {summary}", workspace="mark")
         return summary
 
     def _apply_detection(self, saved):

@@ -150,8 +150,7 @@ class PlaneActions:
 
     def _after_pick(self, plane_id: int, coarse_plane, *, action: str, depth_tag: str, pick_s: float, depth_s,
                     pick_detail: dict, flow_t0: float) -> None:
-        """After a pick stored plane ``plane_id``: its coarse spread in the status line, then the fit
-        (Auto-fit on) or the pick alone in fit.log, and what came out in the status line."""
+        """Report the picked plane and any automatic fit."""
         plane = self.page.edits.get_plane(plane_id)
         coarse_mad = float(mad_sigma(coarse_plane.signed_distances(self.page.state.full_points[plane["indices"]])))
         coarse_msg = f"{action} | {depth_tag} | coarse mad≈{coarse_mad * 1e3:.0f} µm"
@@ -171,10 +170,7 @@ class PlaneActions:
                 timing["depth_s"] = depth_s
             timing["wall_s"] = time.perf_counter() - flow_t0
             self.page.feedback.log_fit_timing(timing, kind="pick")
-            self.page.window().status(
-                f"{coarse_msg}  |  pick {pick_s:.2f}s"
-                + (f" + depth {depth_s:.2f}s" if depth_s is not None else "")
-                + f" = {timing['wall_s']:.2f}s  |  fit.log", workspace="mark")
+            self.page.window().status(f"{coarse_msg} · {timing['wall_s']:.2f} s", workspace="mark")
             return
         self.page.window().status(f"{coarse_msg} → fitting {len(plane['indices']):,} pts ({compute}) ...", workspace="mark")
         timing = yield from self._fit_plane_steps(plane, log=False)
@@ -187,8 +183,10 @@ class PlaneActions:
         timing["wall_s"] = time.perf_counter() - flow_t0
         timing["pick_detail"] = pick_detail
         self.page.feedback.log_fit_timing(timing, kind="pick+fit")
-        self.page.window().status(f"{plane['name']}: {_fit_detail(plane.get('fit') or {})} "
-                        f"[{compute}, {self.page.feedback.fit_timing_status(timing)}]  | {depth_tag}  |  fit.log", workspace="mark")
+        self.page.window().status(
+            f"{plane['name']} · {_fit_detail(plane.get('fit') or {})} · {depth_tag} · {timing['wall_s']:.2f} s",
+            workspace="mark",
+        )
 
     def _store_picked(self, indices, plane, world, *, replacing: bool, reused_plane_id) -> tuple[int, str]:
         """Store picked points: appended to the active plane (Append), replacing the plane a depth
@@ -311,8 +309,7 @@ class PlaneActions:
         self.page.feedback.log_fit_timing(timing)
         detail = _fit_detail(g.get("fit") or {})
         self.page.window().status(
-            f"{g['name']}: {detail} [{compute}, "
-            f"{self.page.feedback.fit_timing_status(timing)}]  |  fit.log", workspace="mark"
+            f"{g['name']} · {detail} · {timing['wall_s']:.2f} s", workspace="mark"
         )
         self.page.browser.sync_action_states()
 
@@ -337,7 +334,7 @@ class PlaneActions:
             f"session={time.perf_counter() - all_t0:.3f}s"
         )
         self.page.window().status(
-            f"fit all done ({len(totals)} planes, {total_s:.1f}s) — see fit.log", workspace="mark"
+            f"Fitted {len(totals)} planes in {total_s:.1f} s", workspace="mark"
         )
         self.page.browser.sync_action_states()
 

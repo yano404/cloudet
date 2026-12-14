@@ -38,7 +38,7 @@ def _row_cells(marker):
         tip = f"{sticker.scan} {sticker.source}"
     else:
         status, name, sticker_cells, export, scans = "", marker.name, ("",) * 5, "", str(marker.n_scans)
-        tip = f"{marker.scan} {marker.name} ({marker.kind}, markers.json)"
+        tip = f"{marker.scan} {marker.name} ({marker.kind})"
     coordinates = ("", "", "") if marker.xyz is None else tuple(f"{value:.2f}" for value in marker.xyz)
     return tip, (
         marker.kind, marker.scan, name, export, scans, "yes" if marker.use else "no", *coordinates, *sticker_cells,

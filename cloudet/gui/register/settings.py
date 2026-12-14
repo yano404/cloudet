@@ -194,7 +194,7 @@ class RegisterSettings:
             panes.review_left_behind()
         if "review_suspect_mad_um" in rules:
             panes.face_review.refresh_spread_warning()
-        window.status("Register settings applied and saved (settings.json)", workspace="register")
+        window.status("Register settings applied and saved", workspace="register")
         self.effect.clear()
         window.status("Applied · checking what changed…", workspace="register")
         view = window.project_state.view

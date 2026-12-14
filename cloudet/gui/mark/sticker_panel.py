@@ -136,7 +136,7 @@ class StickerPanel:
             self.page.duplicate_stickers.refresh(())
             if self.table is not None:
                 self.table.records.present_records(())
-                self.summary.setText(f"markers.json cannot be read: {self.overlays.error}")
+                self.summary.setText(f"Cannot read saved marker observations. {self.overlays.error}")
                 self.warnings_button.setText("Warnings…")
                 self.warnings_button.setEnabled(False)
             self.overlays.observations_changed()
@@ -240,7 +240,7 @@ class StickerPanel:
             raise UserError(str(error)) from error
         except ChangedMeanwhile as error:
             self.refresh_marker_rows(reload_disk=True)
-            raise UserError(f"{error}; the table shows markers.json as it is now.") from error
+            raise UserError("Saved observations changed. The table has been refreshed. Review it before exporting again.") from error
         state = self.page.window().project_state
         state.publish_catalogue(state.view.catalogue.with_sticker_export(preview.merged.markers))
         self.page.browser.sync_action_states()
@@ -255,8 +255,8 @@ class StickerPanel:
         used = [r for r in rows if r.used]
         warned = sum(1 for r in used if r.warnings)
         n_manual = sum(1 for o in merged.markers.observations if o.kind != STICKER_CLASS)
-        summary = (f"{len(merged.rows)} stickers ({multi} in 2+ scans) and {n_manual} hand-entered "
-                   "observation(s) → registration/markers.json.")
+        summary = (f"Export {len(merged.rows)} stickers ({multi} in 2+ scans) for Register and keep "
+                   f"{n_manual} hand-entered observations.")
         counted = [f"{n} with quality warnings" for n in (warned,) if n]
         if counted:
             summary += f" Exported: {', '.join(counted)} (Status in the table)."
@@ -293,7 +293,7 @@ class StickerPanel:
         try:
             note = self._write_markers(approved)
         except (OSError, ValueError) as error:
-            raise UserError(f"Sticker export still pending (registration/markers.json): {error}") from error
+            raise UserError(f"Sticker export still pending. {error}") from error
         if message := pending_export_message(recording.root):
             raise UserError(message)
         self.page.window().status(note, workspace="mark")

@@ -70,7 +70,7 @@ class StickerControls(QWidget):
         self.sigma.setDecimals(3)
         self.sigma.setSingleStep(0.01)
         self.sigma.setValue(0.1)
-        self.sigma.setToolTip("A-priori sticker noise per coordinate written to markers.json.")
+        self.sigma.setToolTip("A-priori sticker noise per coordinate used in Register.")
         export_options.addWidget(self.sigma)
         self.include_warned = QCheckBox("include warned")
         self.include_warned.setToolTip("Also export circles whose fit has quality warnings.")
@@ -111,7 +111,7 @@ class StickerControls(QWidget):
         buttons.addWidget(self.measure)
         self.export = QPushButton("Export markers…")
         self.export.setToolTip(
-            "Write the stickers from all scans to registration/markers.json and keep the cones. "
+            "Export the stickers from all scans for Register and keep the cones. "
             "This button previews the export and lists what cannot be written."
         )
         self.export.clicked.connect(commands.export)

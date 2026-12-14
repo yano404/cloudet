@@ -35,13 +35,7 @@ class MarkFeedback:
         return "compute: numpy"
 
     def ready_text(self) -> str:
-        ready = "Ready"
-        ready += f"  |  {self._compute_status_suffix()}"
-        ready += "  |  frame: survey"
-        if self.state.vtk_log_path is not None:
-            ready += f"  |  VTK messages -> {self.state.vtk_log_path}"
-        ready += f"  |  fit timing -> {self.state.fit_log_path}"
-        return ready
+        return f"Ready  |  {self._compute_status_suffix()}"
 
     def append_fit_log(self, message: str) -> None:
         """Append one line to project ``fit.log`` (fit timings and breakdown)."""
@@ -103,23 +97,6 @@ class MarkFeedback:
             parts.append(f"total={timing['total_s']:.3f}s")
         parts.append(plane_bits)
         return "  ".join(parts)
-
-    def fit_timing_status(self, timing: dict) -> str:
-        if timing.get("wall_s") is not None:
-            bits = []
-            if timing.get("depth_s") is not None and timing["depth_s"] > 0.005:
-                bits.append(f"depth {timing['depth_s']:.2f}s")
-            if timing.get("pick_s") is not None:
-                bits.append(f"pick {timing['pick_s']:.2f}s")
-            bits.append(f"fit {timing['fit_s']:.2f}s")
-            bits.append(f"uv {timing['uv_s']:.2f}s")
-            if timing.get("post_s") is not None:
-                bits.append(f"ui {timing['post_s']:.2f}s")
-            return " + ".join(bits) + f" = {timing['wall_s']:.2f}s"
-        return (
-            f"fit {timing['fit_s']:.2f}s + uv {timing['uv_s']:.2f}s "
-            f"= {timing['total_s']:.2f}s"
-        )
 
     def log_fit_timing(self, timing: dict, *, kind: str = "fit") -> None:
         self.append_fit_log(self._format_fit_log_line(timing, kind=kind))

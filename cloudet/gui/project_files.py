@@ -280,8 +280,7 @@ class ProjectFiles(QObject):
             return
         saved = self.save_settings_patch(settings, patch)
         self.publish_settings(saved, SettingsRefresh.REGISTRATION)
-        self.window.status("settings of the next Adjust saved (settings.json): "
-                           + ", ".join(f"{name} {value}" for name, value in changes.items()) + "; Pre-check runs again", workspace="register")
+        self.window.status("Settings for the next Adjust saved. Pre-check runs again.", workspace="register")
         self.precheck_requested.emit(True)
 
     def active_solution_name(self) -> str:

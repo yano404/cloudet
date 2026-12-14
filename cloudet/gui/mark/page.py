@@ -77,7 +77,6 @@ class MarkPage(QWidget):
         scan = self.state.open_scan
         window = self.window()
         window.context_label.setText(f"Scan: {scan}" if scan is not None else "Add scans to begin")
-        window.context_label.setToolTip(f"scans/{scan}/\nregistration/markers.json" if scan is not None else "")
         window.frame_label.setText("frame: the scan's own (as exported)")
         window.context_label.show()
         window.frame_label.show()
