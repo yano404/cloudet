@@ -26,9 +26,9 @@ from cloudet.core.plane_pick_candidates import (
     PickParams,
     connected_pick_indices,
     fit_pick_seed_plane,
-    sample_pick_indices,
     select_plane_pick_candidates,
 )
+from cloudet.core.sampling import sample_indices
 
 _EXPAND_MAX_CELLS = 160
 # Refits after the first accumulation look only at points within
@@ -49,7 +49,7 @@ def _fit_plane_on_indices(
     if n <= cap:
         return fit_plane_lsq(points[idx], compute_backend=compute_backend)
     rng = np.random.default_rng(params.seed)
-    sub = sample_pick_indices(n, cap, rng)
+    sub = sample_indices(n, cap, rng, sparse_draws=True)
     return fit_plane_lsq(points[idx[sub]], compute_backend=compute_backend)
 
 
@@ -66,7 +66,7 @@ def _refine_subset(
 
     rng = np.random.default_rng(params.seed)
     pool = min(n, max(cap * 4, cap))
-    cand = sample_pick_indices(n, pool, rng)
+    cand = sample_indices(n, pool, rng, sparse_draws=True)
     clicked = np.asarray(clicked, dtype=np.float64)
     d = np.linalg.norm(points[cand] - clicked, axis=1)
     order = np.argsort(d)
@@ -75,7 +75,7 @@ def _refine_subset(
     far = cand[order[n_near:]]
     n_far = cap - len(near)
     if len(far) > n_far:
-        far = far[sample_pick_indices(len(far), n_far, rng)]
+        far = far[sample_indices(len(far), n_far, rng, sparse_draws=True)]
     return points[np.concatenate([near, far])]
 
 

@@ -53,27 +53,10 @@ from cloudet.core.plane_ransac import (
     ransac_plane_open3d,
     run_ransac,
 )
+from cloudet.core.sampling import sample_indices
 
 _LSQ_MAX_POINTS = 300_000
 _MAD_MAX_SAMPLES = 100_000
-
-
-def _sample_fit_indices(point_count: int, size: int, rng: np.random.Generator) -> np.ndarray:
-    """Draw distinct original indices without allocating a full-cloud index array."""
-    size = int(min(size, point_count))
-    if size <= 0:
-        return np.empty(0, dtype=np.int64)
-    if size >= point_count:
-        return np.arange(point_count, dtype=np.int64)
-    if size * 8 < point_count:
-        buf = np.empty(0, dtype=np.int64)
-        while len(buf) < size:
-            need = size - len(buf)
-            draw = rng.integers(0, point_count, size=max(need * 2, need + 1024), dtype=np.int64)
-            buf = np.unique(np.concatenate([buf, draw]))
-        rng.shuffle(buf)
-        return buf[:size]
-    return rng.choice(point_count, size=size, replace=False).astype(np.int64, copy=False)
 
 
 # Plane model
@@ -204,7 +187,7 @@ def _robust_fit_iterate_cpu(
         mask = new_mask
         in_idx = np.flatnonzero(mask)
         if options.max_fit_points is not None and len(in_idx) > options.max_fit_points:
-            in_idx = in_idx[_sample_fit_indices(len(in_idx), options.max_fit_points, rng)]
+            in_idx = in_idx[sample_indices(len(in_idx), options.max_fit_points, rng, sparse_draws=True)]
         plane = fit_plane_lsq(host[in_idx], compute_backend="numpy")
         r = plane.signed_distances(host)
     return plane, float(thr), converged, it
@@ -225,7 +208,7 @@ def _robust_fit_plane_cpu(points, options, init, fit_mask) -> FitResult:
     work = host
     if options.max_fit_points is not None and n_fit > int(options.max_fit_points):
         rng = np.random.default_rng(int(options.seed))
-        work = host[_sample_fit_indices(n_fit, int(options.max_fit_points), rng)]
+        work = host[sample_indices(n_fit, int(options.max_fit_points), rng, sparse_draws=True)]
 
     plane, thr, converged, it = _robust_fit_iterate_cpu(work, options, init)
 
@@ -284,7 +267,7 @@ def _robust_fit_iterate_cupy(
         if options.max_fit_points is not None and n_lsq > int(options.max_fit_points):
             idx = xp.flatnonzero(mask)
             sel = xp.asarray(
-                _sample_fit_indices(n_lsq, int(options.max_fit_points), rng), dtype=xp.int64
+                sample_indices(n_lsq, int(options.max_fit_points), rng, sparse_draws=True), dtype=xp.int64
             )
             plane = fit_plane_lsq_device(work_pts[idx[sel]], ctx)
         else:
@@ -332,6 +315,6 @@ def _plane_fit_samples_device(points, count, mask, max_points, seed, xp):
     eligible = xp.flatnonzero(mask) if mask is not None else None
     if max_points is not None and selected_count > int(max_points):
         rng = np.random.default_rng(int(seed))
-        sample = xp.asarray(_sample_fit_indices(selected_count, int(max_points), rng), dtype=xp.int64)
+        sample = xp.asarray(sample_indices(selected_count, int(max_points), rng, sparse_draws=True), dtype=xp.int64)
         return points[eligible[sample] if eligible is not None else sample]
     return points[eligible] if eligible is not None else points

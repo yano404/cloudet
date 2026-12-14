@@ -8,7 +8,7 @@ import pytest
 import cloudet.core.picking as picking
 from cloudet.core.neighbors import VoxelHashGrid
 from cloudet.core.picking import PickParams, pick_plane_region
-from cloudet.core.plane_pick_candidates import sample_pick_indices
+from cloudet.core.sampling import sample_indices
 
 
 def _scene(seed: int, tilt: float, extent: float):
@@ -105,7 +105,7 @@ def _sample_indices_reference(n, size, rng):
 def test_sample_indices_match_reference(n, size):
     """Sample indices matches the unique based reference."""
     for seed in range(3):
-        got = sample_pick_indices(n, size, np.random.default_rng(seed))
+        got = sample_indices(n, size, np.random.default_rng(seed), sparse_draws=True)
         want = _sample_indices_reference(n, size, np.random.default_rng(seed))
         assert got.dtype == want.dtype and np.array_equal(got, want)
 

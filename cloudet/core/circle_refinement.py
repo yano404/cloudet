@@ -7,15 +7,7 @@ import numpy as np
 from cloudet.core.circle_geometry import circle_from_three_points
 from cloudet.core.plane_geometry import plane_uv_basis, project_plane_coordinates
 from cloudet.core.plane import PlaneFitOptions, Plane, fit_plane_lsq, mad_sigma, residual_stats, robust_fit_plane
-
-
-def _sample_indices(n: int, size: int, rng: np.random.Generator) -> np.ndarray:
-    size = int(min(size, n))
-    if size <= 0:
-        return np.empty(0, dtype=np.int64)
-    if size >= n:
-        return np.arange(n, dtype=np.int64)
-    return rng.choice(n, size=size, replace=False).astype(np.int64, copy=False)
+from cloudet.core.sampling import sample_indices
 
 
 def fit_circle_2d_lsq(
@@ -252,7 +244,7 @@ def ransac_circle(
     best_mask = np.zeros(len(pts), dtype=bool)
 
     for _ in range(max(1, int(n_iterations))):
-        idx = _sample_indices(len(pts), 3, rng)
+        idx = sample_indices(len(pts), 3, rng)
         cir = _circle_hypothesis(pts[idx], plane, fixed, fixed_diam, diam_tol)
         if cir is None:
             continue

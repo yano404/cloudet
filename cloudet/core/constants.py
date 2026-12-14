@@ -15,6 +15,16 @@ PLANE_SCATTER_CHUNK_POINTS = 262_144
 # Cosine at which a plane basis uses y in place of x as its reference axis.
 PLANE_BASIS_SWITCH_COSINE = 0.9
 
+# Use integer draws when a plane fit needs less than one eighth of its candidates.
+SPARSE_SAMPLE_RATIO = 8
+
+# A dense byte mask is faster near this density, up to a bound on working memory.
+DENSE_SAMPLE_MARKS_PER_POINT = 64
+MAX_DENSE_SAMPLE_MARKS = 16_000_000
+
+# Minimum extra draws when a sparse sample is almost complete.
+SPARSE_SAMPLE_DRAW_MARGIN = 1_024
+
 
 # Angular sectors and radial cells used to measure occupancy of an annulus.
 ANNULUS_SECTORS = 24

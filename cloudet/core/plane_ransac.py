@@ -21,10 +21,9 @@ def ransac_plane(
 ) -> tuple[Plane, np.ndarray]:
     """Pure-numpy plane RANSAC (selector only -- refit afterwards).
 
-    Hypotheses are generated from 3-point samples drawn from a random
-    subset of at most ``n_hypo_points`` points (cheap), but inliers are
-    counted on the full input (exact). Returns the best hypothesis
-    plane and the boolean inlier mask of the *full* input against it.
+    The method generates and scores hypotheses on a random subset of at most
+    ``n_hypo_points`` points. It checks the full input only for the winning
+    plane, when the caller needs its inlier mask.
     """
     points = np.asarray(points, dtype=np.float64)
     if len(points) < 3:

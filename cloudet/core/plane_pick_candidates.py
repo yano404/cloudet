@@ -241,25 +241,3 @@ def select_plane_pick_candidates(
             device_points=device_points,
         )
     return candidate_idx
-
-
-def sample_pick_indices(n: int, size: int, rng: np.random.Generator) -> np.ndarray:
-    """Sample ``size`` distinct indices from ``0..n-1`` without ``choice`` on huge n."""
-    size = int(min(size, n))
-    if size <= 0:
-        return np.empty(0, dtype=np.int64)
-    if size >= n:
-        return np.arange(n, dtype=np.int64)
-    if size * 8 < n:
-        # The sorted distinct draws so far, as np.unique would give them, but
-        # from a mark per index instead of re-sorting every round.
-        seen = np.zeros(n, dtype=bool)
-        buf = np.empty(0, dtype=np.int64)
-        while len(buf) < size:
-            need = size - len(buf)
-            draw = rng.integers(0, n, size=max(need * 2, need + 1024), dtype=np.int64)
-            seen[draw] = True
-            buf = np.flatnonzero(seen)
-        rng.shuffle(buf)
-        return buf[:size]
-    return rng.choice(n, size=size, replace=False).astype(np.int64, copy=False)
