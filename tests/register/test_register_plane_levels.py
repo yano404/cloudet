@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from dataclasses import replace
+
 import numpy as np
 import pytest
 
@@ -7,6 +9,7 @@ pytest.importorskip("PySide6")
 
 from cloudet.data.object_storage import load_objects, save_objects
 from cloudet.data.photogrammetry import PhotoPoint, PhotoSet, save_photogrammetry
+from cloudet.surfaces import level_proposals
 from cloudet.surfaces.level_proposals import propose_levels
 from cloudet.gui.register.objects_ops import proposal_flag
 from cloudet.register.object_tree import proposal_words
@@ -139,20 +142,30 @@ def test_undo_records_current_split_parts():
     assert [face["name"] for face in before] == ["lower plate", "upper"] and all(face["photo"] for face in before)
 
 
-def test_default_spacing_keeps_split():
+def test_default_spacing_keeps_split(monkeypatch):
     """Default level spacing preserves the existing split."""
-    from dataclasses import replace
-
     from cloudet.data.rules import RuleValues
     from cloudet.core.plane_levels import split_by_height
 
     points = named_photo_points()
     names = [name for name in points if name.startswith("ZBL1D")]
-    xyz = np.asarray([points[name] for name in names])
+    xyz = np.asarray([points[name] for name in names]) + np.array([1.25, -2.75, 0.375])
     previous = [[names[i] for i in level] for level in split_by_height(xyz, level_mm=1.0)]
+    calls = []
+
+    def count_split(*args, **kwargs):
+        calls.append(kwargs["gap_mm"])
+        return split_by_height(*args, **kwargs)
+
+    monkeypatch.setattr(level_proposals, "split_by_height", count_split)
     current = propose_levels("D", names, xyz)
     assert current["parts"] == previous and current == propose_levels("D", names, xyz, values=RuleValues())
+    assert calls == [RuleValues().step_gap_mm]
     assert propose_levels("D", names, xyz, values=replace(RuleValues(), step_gap_mm=1000)) is None
+    assert calls[-1] == 1000
+    translated = xyz + np.array([5.5, 0, 0])
+    assert propose_levels("D", names, translated)["parts"] == previous
+    assert len(calls) == 3
 
 
 def test_level_names_use_project_rules():

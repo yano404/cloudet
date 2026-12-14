@@ -1,9 +1,21 @@
 """Geometry of proposed splits of faces into levels."""
 
+from functools import lru_cache
+
 import numpy as np
 
 from cloudet.core.plane_levels import height_reference_plane, split_by_height
 from cloudet.data.rules import RuleValues
+
+
+_CACHED_SPLITS = 128  # Maximum distinct photo configurations retained across proposals.
+_CACHED_PHOTO_POINTS = 128  # Bound the coordinate bytes retained for each split.
+
+
+@lru_cache(maxsize=_CACHED_SPLITS)
+def _split_photo_rows(coordinates: bytes, dtype: np.dtype, gap_mm: float, thickness_mm: float):
+    points = np.frombuffer(coordinates, dtype=dtype).reshape(-1, 3)
+    return tuple(split_by_height(points, gap_mm=gap_mm, level_mm=thickness_mm))
 
 
 def _on_a_line(Q: np.ndarray, line_mm) -> bool:
@@ -24,7 +36,12 @@ def propose_levels(face_id: str, names: list[str], P: np.ndarray, *, values=None
         return None
     rules = values or RuleValues()
     gap = rules.step_gap_mm if gap_mm is None else gap_mm
-    parts = split_by_height(P, gap_mm=gap, level_mm=rules.step_plane_mm)
+    cacheable = (P.shape == (len(P), 3) and len(P) <= _CACHED_PHOTO_POINTS
+                 and P.flags.c_contiguous and P.flags.aligned and P.dtype.kind in "fiu")
+    if cacheable:
+        parts = _split_photo_rows(P.tobytes(), P.dtype, gap, rules.step_plane_mm)
+    else:
+        parts = split_by_height(P, gap_mm=gap, level_mm=rules.step_plane_mm)
     if len(parts) < 2:
         return None
     largest_index = max(range(len(parts)), key=lambda number: len(parts[number]))
