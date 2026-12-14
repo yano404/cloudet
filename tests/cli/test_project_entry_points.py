@@ -1,5 +1,8 @@
 """Open saved projects from startup, Welcome, and Recent Projects."""
 
+import os
+from shlex import split
+
 import pytest
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QApplication, QLabel, QLineEdit, QMenuBar, QMessageBox, QPushButton, QTreeView, QWidget
@@ -194,8 +197,18 @@ def test_reports_unreadable_saved_solution(windows, tmp_path, qtbot):
 
 @pytest.fixture
 def sample_project(tmp_path):
-    save_scans(tmp_path, ScanSet([Scan("sample", "sample.ply")]))
-    return tmp_path
+    project = tmp_path / "owner's project"
+    save_scans(project, ScanSet([Scan("sample", "sample.ply")]))
+    return project
+
+
+def assert_conversion_command(line, action, project):
+    """Check that the suggested command includes the selected project."""
+    if os.name == "nt":
+        escaped = str(project.resolve()).replace("'", "''")
+        assert line == f"cloudet {action} '{escaped}'"
+    else:
+        assert split(line) == ["cloudet", action, str(project.resolve())]
 
 
 @pytest.mark.parametrize("entry_point", ["startup", "menu"])
@@ -214,13 +227,17 @@ def test_warns_before_unconverted_mark(windows, sample_project, monkeypatch, ent
     warning = windows.current.findChild(QMessageBox)
     assert warning.isVisible()
     assert "Run cloudet convert-project" in warning.text()
+    command, _, _ = warning.detailedText().partition("\n")
+    assert_conversion_command(command, "convert-project", sample_project)
 
 
-@pytest.mark.parametrize("entry", ["startup", "menu"])
-def test_lists_all_records_to_convert(windows, sample_project, monkeypatch, entry):
+@pytest.mark.parametrize("entry,mark_groups", [("startup", False), ("menu", True)])
+def test_lists_all_records_to_convert(windows, sample_project, monkeypatch, entry, mark_groups):
     records = {"settings.json": '{"version": 1}', "registration/transforms.json": '{"transforms": {}}',
                "scans/sample/manifest.json": '{"version": 1}',
                "objects/runs/s0001.json": '{"id": "s0001", "inputs": {}}'}
+    if mark_groups:
+        records["scans/sample/groups/group_000.json"] = '{"group_id": 0}'
     for filename, contents in records.items():
         path = sample_project / filename
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -234,4 +251,8 @@ def test_lists_all_records_to_convert(windows, sample_project, monkeypatch, entr
     assert windows.current.project_state.view.root is None
     warning = windows.current.findChild(QMessageBox)
     assert "Run cloudet migrate" in warning.text()
-    assert set(warning.detailedText().splitlines()) == set(records)
+    commands, _, files = warning.detailedText().partition("\n\n")
+    expected = ["migrate", "convert-project"] if mark_groups else ["migrate"]
+    for command, action in zip(commands.splitlines(), expected, strict=True):
+        assert_conversion_command(command, action, sample_project)
+    assert set(files.splitlines()) == set(records)

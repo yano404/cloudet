@@ -1,6 +1,8 @@
 """Explain the required conversion before the project opens for editing."""
 
+import os
 from pathlib import Path
+from shlex import quote
 
 from cloudet.data.files import read_bytes
 from cloudet.data.formats import CHECK, COMPLETE, MARK_PLANE, RECIPE, TRANSFORMS, load_payload
@@ -23,12 +25,24 @@ def project_conversion_notice(root):
     mark_notice = mark_conversion_notice(root)
     if not required and mark_notice is None:
         return None
-    lines = ["Run cloudet migrate before opening this project."] if required else [mark_notice]
-    if required and mark_notice is not None:
-        lines.append(mark_notice)
+    summary = "Run cloudet migrate before opening this project." if required else mark_notice
+    argument = _project_argument(root)
+    lines = [summary]
+    if required:
+        lines.append(f"cloudet migrate {argument}")
+    if mark_notice is not None:
+        lines.append(f"cloudet convert-project {argument}")
+    lines.append("")
     files = (*required, *_mark_conversion_files(directories))
     lines.extend(str(path.relative_to(root)) for path in sorted(set(files)))
     return "\n".join(lines)
+
+
+def _project_argument(root):
+    path = str(root)
+    if os.name == "nt":
+        return "'" + path.replace("'", "''") + "'"
+    return quote(path)
 
 
 def mark_conversion_notice(root):
