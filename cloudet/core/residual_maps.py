@@ -12,6 +12,7 @@ import numpy as np
 
 from cloudet.core.array_backend import get_context
 from cloudet.core.constants import MAX_SURFACE_MAP_BINS
+from cloudet.core.planar_extent import minimum_area_rotation
 from cloudet.core.plane_geometry import Plane, inplane_basis
 
 __all__ = ["ResidualMapFrame", "ResidualMapOptions", "residual_uv_map", "grid_bins_for_span"]
@@ -32,107 +33,6 @@ def grid_bins_for_span(
     if not np.isfinite(span_mm) or span_mm <= 0.0:
         return int(min_bins)
     return int(np.clip(int(np.ceil(float(span_mm) / bs)), min_bins, max_bins))
-
-
-def _drop_interior(pts: np.ndarray) -> np.ndarray:
-    """Points not strictly inside the polygon of the 8 extreme points (Akl–Toussaint).
-
-    A point strictly inside a polygon whose corners are points of the set is
-    never a hull vertex, so the hull of what is left is the same; the Python
-    loop of the monotone chain then runs on a few hundred points, not 80k.
-    """
-    if len(pts) < 64:
-        return pts
-    x, y = pts[:, 0], pts[:, 1]
-    keys = (x, y, x + y, x - y)
-    corners = []
-    for k in keys:
-        corners.append(int(np.argmin(k)))
-        corners.append(int(np.argmax(k)))
-    poly = pts[np.unique(corners)]
-    c = poly.mean(axis=0)
-    ang = np.arctan2(poly[:, 1] - c[1], poly[:, 0] - c[0])
-    poly = poly[np.argsort(ang)]  # counter-clockwise
-    if len(poly) < 3:
-        return pts
-    inside = np.ones(len(pts), dtype=bool)
-    for i in range(len(poly)):
-        a, b = poly[i], poly[(i + 1) % len(poly)]
-        cross = (b[0] - a[0]) * (y - a[1]) - (b[1] - a[1]) * (x - a[0])
-        inside &= cross > 0  # strictly left of every edge
-    return pts[~inside]
-
-
-def _convex_hull_2d(xy: np.ndarray) -> np.ndarray:
-    """Andrew's monotone chain. Returns CCW hull vertices (N, 2)."""
-    pts = np.asarray(xy, dtype=np.float64)
-    if len(pts) == 0:
-        return pts.reshape(0, 2)
-    pts = _drop_interior(pts)
-    order = np.lexsort((pts[:, 1], pts[:, 0]))
-    pts = pts[order]
-    # Drop exact duplicates that break the chain.
-    keep = np.ones(len(pts), dtype=bool)
-    keep[1:] = np.any(pts[1:] != pts[:-1], axis=1)
-    pts = pts[keep]
-    if len(pts) <= 2:
-        return pts
-
-    def cross(o, a, b):
-        return (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0])
-
-    lower: list[np.ndarray] = []
-    for p in pts:
-        while len(lower) >= 2 and cross(lower[-2], lower[-1], p) <= 0:
-            lower.pop()
-        lower.append(p)
-    upper: list[np.ndarray] = []
-    for p in pts[::-1]:
-        while len(upper) >= 2 and cross(upper[-2], upper[-1], p) <= 0:
-            upper.pop()
-        upper.append(p)
-    return np.asarray(lower[:-1] + upper[:-1], dtype=np.float64)
-
-
-def _min_area_rect_rotation(xy: np.ndarray) -> np.ndarray:
-    """2×2 matrix R with ``xy @ R.T`` axis-aligned to a min-area bounding rect.
-
-    Uses convex-hull edges (rotating-calipers style). Falls back to identity
-    when the cloud is too small or degenerate.
-    """
-    xy = np.asarray(xy, dtype=np.float64)
-    if len(xy) < 3:
-        return np.eye(2)
-    # Hull of a capped subsample is enough for orientation and much faster
-    # on multi-million-point faces.
-    work = xy
-    if len(work) > 80_000:
-        rng = np.random.default_rng(0)
-        work = work[rng.choice(len(work), 80_000, replace=False)]
-    hull = _convex_hull_2d(work)
-    if len(hull) < 2:
-        return np.eye(2)
-
-    best_area = np.inf
-    best_R = np.eye(2)
-    for i in range(len(hull)):
-        edge = hull[(i + 1) % len(hull)] - hull[i]
-        elen = float(np.linalg.norm(edge))
-        if elen < 1e-12:
-            continue
-        c = edge[0] / elen
-        s = edge[1] / elen
-        # Rotate by -atan2 so this hull edge lies on +u.
-        R = np.array([[c, s], [-s, c]], dtype=np.float64)
-        rot = hull @ R.T
-        area = float(
-            (rot[:, 0].max() - rot[:, 0].min())
-            * (rot[:, 1].max() - rot[:, 1].min())
-        )
-        if area < best_area:
-            best_area = area
-            best_R = R
-    return best_R
 
 
 def _aligned_inplane_basis(
@@ -158,7 +58,7 @@ def _aligned_inplane_basis(
 
     xy = np.column_stack([(pts - center) @ u0, (pts - center) @ v0])
     xy -= xy.mean(axis=0)
-    R = _min_area_rect_rotation(xy)
+    R = minimum_area_rotation(xy)
     if np.linalg.det(R) < 0:
         R = R.copy()
         R[:, 1] *= -1

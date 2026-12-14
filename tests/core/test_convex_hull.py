@@ -5,7 +5,7 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from cloudet.core.residual_maps import _convex_hull_2d
+from cloudet.core.planar_extent import convex_hull_2d
 
 
 def _reference(xy):
@@ -66,4 +66,4 @@ def _sliver(rng):
 def test_matches_monotone_chain(make_points):
     """Hull matches the plain monotone chain."""
     xy = make_points(np.random.default_rng(0))
-    assert np.array_equal(_convex_hull_2d(xy), _reference(xy))
+    assert np.array_equal(convex_hull_2d(xy), _reference(xy))
