@@ -33,15 +33,9 @@ class StickerPanel:
         changes = preview.merged.pair_changes
         if changes != approved:
             self._confirm_pair_changes(changes)
-        self._publish_export(preview)
-        rows, merged = preview.rows, preview.merged
-        self.refresh_marker_rows(reload_disk=True)
-        n_manual = sum(1 for o in merged.markers.observations if o.kind != STICKER_CLASS)
-        not_written = sum(1 for r in rows if r.selected and not r.used)
-        saved = sum(row.used for row in rows)
-        sticker = "sticker" if saved == 1 else "stickers"
-        entered = "observation" if n_manual == 1 else "observations"
-        text = f"Saved {saved} {sticker} and {n_manual} hand-entered {entered}"
+        saved, kept = self._publish_export(preview)
+        not_written = sum(row.selected and not row.used for row in preview.rows)
+        text = f"Saved {counted(saved, 'sticker')} and {counted(kept, 'hand-entered observation')}"
         if not_written:
             action = "circle needs" if not_written == 1 else "circles need"
             text += f" · {not_written} {action} attention (Markers › Status)"
@@ -216,8 +210,8 @@ class StickerPanel:
             dirty = self.scans.dirty_scan_ids()
             listed = ", ".join(dirty[:8]) + ("…" if len(dirty) > 8 else "")
             box.setText(
-                f"Unsaved planes in {len(dirty)} scan(s): {listed}\n\n"
-                "Save all before export? The export reads the saved planes."
+                f"Unsaved planes in {counted(len(dirty), 'scan')}: {listed}\n\n"
+                "Save all planes before sending markers to Register?"
             )
             box.setStandardButtons(QMessageBox.Save | QMessageBox.Cancel)
             if self.page.window().dialogs.run(box) != QMessageBox.Save:
@@ -225,27 +219,30 @@ class StickerPanel:
             self._show_saved_planes(self._save_planes())
         self.refresh_marker_rows(reload_disk=True)
         preview = self._export_preview()
-        rows, merged = preview.rows, preview.merged
-        if not self._confirm_export(rows, merged):
+        if not self._confirm_export(preview.rows, preview.merged):
             return
-        path = self._publish_export(preview)
-        self.refresh_marker_rows(reload_disk=True)
-        n_manual = sum(1 for o in merged.markers.observations if o.kind != STICKER_CLASS)
-        self.page.window().status(f"wrote {sum(1 for r in rows if r.used)} sticker and {n_manual} hand-entered "
-                         f"observation(s) to {path}", workspace="mark")
+        saved, kept = self._publish_export(preview)
+        self.page.window().status(
+            f"Sent {counted(saved, 'sticker observation')} to Register. "
+            f"Kept {counted(kept, 'hand-entered observation')}.",
+            workspace="mark",
+        )
 
-    def _publish_export(self, preview):
+    def _publish_export(self, preview) -> tuple[int, int]:
+        """Publish the preview and count the observations written and retained."""
         try:
-            path = self.page.sticker_recording.publish(preview)
+            self.page.sticker_recording.publish(preview)
         except ExportPreviewChanged as error:
             raise UserError(str(error)) from error
         except ChangedMeanwhile as error:
             self.refresh_marker_rows(reload_disk=True)
-            raise UserError("Saved observations changed. The table has been refreshed. Review it before exporting again.") from error
+            raise UserError("Saved observations changed. Review the refreshed table before sending again.") from error
         state = self.page.window().project_state
         state.publish_catalogue(state.view.catalogue.with_sticker_export(preview.merged.markers))
         self.page.browser.sync_action_states()
-        return path
+        self.refresh_marker_rows(reload_disk=True)
+        return (sum(row.used for row in preview.rows),
+                sum(observation.kind != STICKER_CLASS for observation in preview.merged.markers.observations))
 
     def _confirm_export(self, rows, merged) -> bool:
         """Ask before the export. Only what changes it or can break the
