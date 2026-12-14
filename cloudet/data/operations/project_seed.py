@@ -1,7 +1,10 @@
 """Start an operation history from already converted project records."""
 
+from pathlib import Path
+
 from cloudet.data.exports import read_export_or_record
 from cloudet.data.face_acquisition import cached_face_acquisition_path, load_face_acquisition
+from cloudet.data.files import project_reader, project_writer
 from cloudet.data.formats import MARKERS, MATCHES, PHOTOGRAMMETRY, REFERENCES, RECIPE, SCANS, SETTINGS, load_payload
 from cloudet.data.input_versions import input_versions
 from cloudet.data.markers import markers_path
@@ -15,6 +18,7 @@ from cloudet.data.osfiles import glob_files
 from cloudet.data.photo_matches import matches_path
 from cloudet.data.photogrammetry import photogrammetry_path
 from cloudet.data.pose_files import active_adjustment_id
+from cloudet.data.project_updates import require_committed_update
 from cloudet.data.references import references_path
 from cloudet.data.registration_files import load_registration
 from cloudet.data.scans import scans_path
@@ -25,11 +29,19 @@ from cloudet.data.survey.result_format import recorded_point_inputs
 
 def initialize_project_history(root, *, dry_run=False):
     """Record the one starting state without replacing existing project files."""
-    if read_operation_history(root) is not None:
-        return None
-    path = operation_history_path(root)
-    if dry_run:
-        return path
+    root = Path(root)
+    access = project_reader if dry_run else project_writer
+    with access(root):
+        require_committed_update(root)
+        if read_operation_history(root) is not None:
+            return None
+        if dry_run:
+            return operation_history_path(root)
+        seed = _project_seed(root)
+        return save_operation_history(root, OperationHistory((seed,)), expected_version=None)
+
+
+def _project_seed(root):
     catalogue = object_catalogue_payload(load_objects(root) or Objects())
     recipe_path = root / SURVEY_RECIPE
     recipe = (read_export_or_record(recipe_path, FACE_RECIPE_EXPORT, RECIPE) if recipe_path.is_file()
@@ -44,8 +56,7 @@ def initialize_project_history(root, *, dry_run=False):
         "register": _register_baseline(root),
         "input_versions": input_versions(root, index_only=True, photo_objects=True),
     }
-    seed = record_operation(PROJECT_SEED, values=values)
-    return save_operation_history(root, OperationHistory((seed,)), expected_version=None)
+    return record_operation(PROJECT_SEED, values=values)
 
 
 def _register_baseline(root):

@@ -8,6 +8,7 @@ from PySide6.QtWidgets import QApplication, QLabel, QMessageBox, QPushButton
 
 from cloudet.gui.common.jobs import JobName
 from cloudet.cli import main
+from cloudet.data.operations.operation_history import PROJECT_SEED, operation_history_path, read_operation_history
 from cloudet.data.scans import ScanSet, load_scans, save_scans
 from cloudet.gui.project_files import ProjectFiles
 from cloudet.gui.common.workers import ComputeWorker
@@ -16,6 +17,12 @@ from tests.support.project_menu_testbed import choose, edited_mark, windows
 
 
 pytestmark = pytest.mark.rendering
+
+
+@pytest.fixture
+def empty_catalogue(tmp_path):
+    save_scans(tmp_path, ScanSet())
+    return tmp_path
 
 
 def test_creates_in_an_empty_folder(windows, tmp_path, monkeypatch):
@@ -91,6 +98,26 @@ def test_opens_a_saved_project(windows, tmp_path, monkeypatch):
     button.click()
 
     assert windows.current.project_state.view.root == folder.resolve()
+
+
+def test_open_records_the_starting_state(windows, empty_catalogue):
+    windows.start(empty_catalogue)
+
+    seed, = read_operation_history(empty_catalogue).operations
+    assert seed.kind == PROJECT_SEED
+
+
+def test_reopening_preserves_the_record(windows, empty_catalogue, monkeypatch):
+    windows.start(empty_catalogue)
+    history = operation_history_path(empty_catalogue)
+    before = history.read_bytes()
+    next_project = empty_catalogue / "other"
+    save_scans(next_project, ScanSet())
+
+    choose(windows, next_project, monkeypatch, "Open Project…")
+    choose(windows, empty_catalogue, monkeypatch, "Open Project…")
+
+    assert history.read_bytes() == before
 
 
 @pytest.mark.parametrize("record", [
@@ -268,10 +295,9 @@ def test_read_only_successor_opens_register(windows, tmp_path, monkeypatch):
     assert windows.current.workspace == "register"
 
 
-def test_closing_blocks_reentrant_commands(windows, tmp_path, monkeypatch):
+def test_closing_blocks_reentrant_commands(windows, empty_catalogue, monkeypatch):
     """Closing the canvas blocks reentrant commands."""
-    save_scans(tmp_path, ScanSet())
-    windows.start(tmp_path)
+    windows.start(empty_catalogue)
     previous = windows.current
     canvas = previous.view3d.plotter
     close = canvas.close
@@ -287,10 +313,9 @@ def test_closing_blocks_reentrant_commands(windows, tmp_path, monkeypatch):
     assert not entered
 
 
-def test_old_canvas_stops_before_release(windows, tmp_path, monkeypatch):
+def test_old_canvas_stops_before_release(windows, empty_catalogue, monkeypatch):
     """Old canvases stop drawing before release."""
-    save_scans(tmp_path, ScanSet())
-    windows.start(tmp_path)
+    windows.start(empty_catalogue)
     previous = windows.current
     previous.dockset.raise_("review")
     review = previous.register_panes.face_review.review.zoom
@@ -308,10 +333,9 @@ def test_old_canvas_stops_before_release(windows, tmp_path, monkeypatch):
     assert active == [False, False]
 
 
-def test_progress_survives_workspace_switch(windows, tmp_path, qtbot):
+def test_progress_survives_workspace_switch(windows, empty_catalogue, qtbot):
     """Progress follows a job across workspace changes."""
-    save_scans(tmp_path, ScanSet())
-    windows.start(tmp_path)
+    windows.start(empty_catalogue)
     window = windows.current
     queue = window.job_queue
     release = Event()

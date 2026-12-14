@@ -8,6 +8,7 @@ from cloudet.data.layout import scan_dir
 from cloudet.data.formats import RECIPE, store_payload
 from cloudet.data.object_storage import load_objects, objects_path, undo_catalogue_action
 from cloudet.data.operations.operation_history import PROJECT_SEED, operation_history_path, read_operation_history
+from cloudet.data.scans import ScanSet, save_scans
 from cloudet.data.survey.paths import SURVEY_RECIPE
 from cloudet.measure.editable_recipe import add_operation, recipe_from_result
 from cloudet.measure.measure_records import load_active_survey
@@ -35,6 +36,14 @@ def test_second_conversion_is_idempotent(fitted):
     assert migrate_project(root, operation_history=True) == []
 
     assert (path.stat().st_mtime_ns, path.read_bytes()) == before
+
+
+def test_seeds_a_scan_catalogue(project_root):
+    save_scans(project_root, ScanSet())
+    migrate_project(project_root)
+
+    seed, = read_operation_history(project_root).operations
+    assert seed.kind == PROJECT_SEED
 
 
 def test_seed_retains_pick_after_deletion(fitted):

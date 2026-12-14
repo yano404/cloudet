@@ -65,7 +65,7 @@ def build_migrate_parser() -> argparse.ArgumentParser:
         help="report files that would change without writing",
     )
     p.add_argument("--operation-history", action="store_true",
-                   help="start the operation history from the converted project's current records")
+                   help="also start an operation history when there is no scan catalog")
     return p
 
 

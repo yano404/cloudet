@@ -12,18 +12,20 @@ from cloudet.data.mark_planes.paths import parse_name
 from cloudet.data.mark_planes.reader import read_plane_record
 from cloudet.data.object_storage import object_region_attachments
 from cloudet.data.osfiles import glob_files, list_dir
+from cloudet.data.operations.project_seed import initialize_project_history
 from cloudet.data.project_updates import require_committed_update
 from cloudet.data.records import conversion_backup_path
 from cloudet.data.registration_files import pending_previous
+from cloudet.data.scans import scans_path
 from cloudet.data.schema import recipe_needs_conversion
 from cloudet.data.settings import settings_from_document
 from cloudet.data.survey.paths import FACE_RECIPE_EXPORT, MEASURE_GEOMETRY_EXPORT
 from cloudet.data.survey.result_format import MEASURE_RESULTS, validate_survey_record
 from cloudet.migrate.check_locations import migrate_check_locations, require_consistent_check_index
+from cloudet.migrate.conversion_notice import project_conversion_notice
 from cloudet.migrate.geometry_records import geometry_needs_migrate, migrate_geometry, migrate_saved_plane
 from cloudet.migrate.input_backups import convert_input_backups
 from cloudet.migrate.marker_records import migrate_markers_doc
-from cloudet.migrate.operation_seed import initialize_project_history
 from cloudet.migrate.position_records import migrate_position_records
 from cloudet.migrate.previous_adjustment import migrate_previous_adjustment
 from cloudet.migrate.previous_mark_records import group_doc_needs_migrate, migrate_group_doc, previous_mark_attachments
@@ -75,7 +77,8 @@ def migrate_project(
         require_consistent_check_index(root)
         migration.convert_directory(root, explicit)
         migration.convert_related_records()
-        if operation_history and not migration.errors:
+        needs_history = operation_history or scans_path(root).is_file()
+        if needs_history and not migration.errors and project_conversion_notice(root) is None:
             if (history := initialize_project_history(root, dry_run=dry_run)) is not None:
                 migration.changed.append(str(history))
     if migration.errors:

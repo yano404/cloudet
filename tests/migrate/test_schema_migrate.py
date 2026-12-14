@@ -15,6 +15,7 @@ from cloudet.data.formats import (
     COMPLETE, EDGES, MARKERS, MARK_PLANE, MATCHES, OBJECTS, PHOTOGRAMMETRY, REFERENCES,
     SCANS, SETTINGS, SOLUTION, SOLUTION_NAMES, TRANSFORMS, load_payload, store_payload,
 )
+from cloudet.data.operations.operation_history import operation_history_path
 from cloudet.data.osfiles import glob_files
 from cloudet.data.record_backups import converted_backup_path, restore_record_backup
 from cloudet.data.records import edit_timestamp, format_backup_path, record_backup_paths
@@ -252,10 +253,10 @@ def snapshot(root):
 
 
 @pytest.fixture
-def conversion_targets(current_payloads):
+def conversion_targets(project_root, current_payloads):
     archives = {converted_backup_path(format_backup_path(path, 1)) for path, kind in current_payloads.items()
                 if kind in (MATCHES, OBJECTS, PHOTOGRAMMETRY, REFERENCES, SETTINGS)}
-    return set(map(str, set(current_payloads) | archives))
+    return set(map(str, set(current_payloads) | archives | {operation_history_path(project_root)}))
 
 
 def test_dry_run_lists_every_record(project_root, conversion_targets):

@@ -8,6 +8,7 @@ from cloudet.data.calculation_values import calculation_payload_version
 from cloudet.data.formats import MARKERS, REFERENCES, SCANS
 from cloudet.data.input_versions import input_versions, observation_version_changes
 from cloudet.data.markers import load_markers
+from cloudet.data.operations.operation_history import operation_history_path
 from cloudet.data.osfiles import glob_files
 from cloudet.data.record_backups import converted_backup_path, position_backup_path
 from cloudet.data.references import load_references
@@ -43,7 +44,8 @@ def named_position(project_root):
 def test_dry_run_plans_all_three(project_root, named_position):
     before = file_snapshot(project_root)
     archives = {converted_backup_path(position_backup_path(path)) for path in named_position}
-    assert set(migrate_project(project_root, dry_run=True)) == set(map(str, set(named_position) | archives))
+    planned = set(named_position) | archives | {operation_history_path(project_root)}
+    assert set(migrate_project(project_root, dry_run=True)) == set(map(str, planned))
     assert file_snapshot(project_root) == before
 
 
