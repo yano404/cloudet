@@ -292,7 +292,8 @@ def merge_stickers(
     ]
     # A name once written is not given to another sticker (photogrammetry
     # pairs and decisions refer to it), even when its circles are gone.
-    used_names = {o.marker for o in kept} | explicit | {o.marker for o in previous}
+    retired = () if existing is None else existing.retired_stickers
+    used_names = explicit | {row.marker for row in (*kept, *previous, *retired)}
     warnings: list[str] = []
 
     names: list[str | None] = [c.name for c in circles]
@@ -331,7 +332,7 @@ def merge_stickers(
                                  for old in previous if old.circle_key in by_circle
                                  and old.marker != by_circle[old.circle_key].marker
                                  and (old.scan, old.marker) in displaced}))
-    return StickerMerge(MarkerSet(kept + observations, sigma_mm=sigma_default), rows, warnings, by_circle,
+    return StickerMerge(MarkerSet(kept + observations, sigma_mm=sigma_default, retired_stickers=retired), rows, warnings, by_circle,
                         displaced_names=displaced, changed_slots=changed_slots)
 
 

@@ -78,24 +78,29 @@ def test_reexport_replaces_existing_rows(merged_stickers):
     assert len(again.markers) == len(out.markers)
 
 
-def test_unchanged_dot_stays_excluded(tmp_path):
+@pytest.fixture
+def dot_project(tmp_path):
+    source = write_sticker_project(tmp_path / "a", [
+        sticker_circle(0, (0, 0, 0), dot=dot_record((0, 0, 0), 0.3)),
+        sticker_circle(1, (500, 0, 0), dot=dot_record((500, 0, 0), 0.3)),
+    ])
+    return tmp_path, sticker_observations(source, "scan_a")
+
+
+def test_unchanged_dot_stays_excluded(dot_project):
     """Setting a sticker observation not used (with why, in its note) is a
     decision about that measurement: a re-export keeps it while the circle
     gives the same point, and says when it drops it.
 
     A sticker set not used stays so while its measurement is unchanged.
     """
-    from dataclasses import replace
-
-    a = write_sticker_project(tmp_path / "a", [sticker_circle(0, (0, 0, 0), dot=dot_record((0, 0, 0), 0.3)),
-                                          sticker_circle(1, (500, 0, 0), dot=dot_record((500, 0, 0), 0.3))])
-    circles = sticker_observations(a, "scan_a")
+    root, circles = dot_project
     out = merge_stickers(circles)
     first = next(o for o in out.markers if o.note == "face/cir0")
     why = "face/cir0; not used: normalized residual 3.4 after the adjustment of 2026-11-23"
-    save_markers(tmp_path, MarkerSet([replace(o, use=False, note=why) if o is first else o
-                                      for o in out.markers.observations]))
-    existing = load_markers(tmp_path)  # through the file, as the GUI does
+    save_markers(root, MarkerSet([replace(o, use=False, note=why) if o is first else o
+                                 for o in out.markers.observations]))
+    existing = load_markers(root)
 
     again = merge_stickers(circles, existing)
     o = next(o for o in again.markers if o.xyz == first.xyz)
@@ -110,6 +115,31 @@ def test_unchanged_dot_stays_excluded(tmp_path):
     o = next(o for o in third.markers if o.xyz == (0.0, 0.2, 0.3))
     assert o.use and o.note == "face/cir0"
     assert any("no longer" in w and first.marker in w for w in third.warnings)
+
+
+@pytest.fixture
+def retired_sticker(dot_project):
+    root, (circle, _) = dot_project
+    saved, = merge_stickers([circle]).markers
+    save_markers(root, MarkerSet([saved]))
+    save_markers(root, MarkerSet())
+    return root, circle, saved
+
+
+def test_retiring_keeps_issued_identity(retired_sticker):
+    root, _, saved = retired_sticker
+    loaded = load_markers(root)
+
+    assert not loaded.observations
+    assert loaded.retired_stickers == (saved,)
+
+
+def test_issued_name_is_not_reused(retired_sticker):
+    root, circle, _ = retired_sticker
+    another = replace(circle, center=(100., 0., 0.3), face_xyz=(100., 0., 0.), plane_id=2)
+    proposed, = merge_stickers([another], load_markers(root)).markers
+
+    assert proposed.marker == "S002"
 
 
 @pytest.fixture

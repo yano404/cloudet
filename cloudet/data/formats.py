@@ -83,9 +83,10 @@ def _coordinates(doc, name, *, reverse=False):
     elif name in _AXES:
         result.setdefault("coordinate_convention", _AXES[name])
     if name in ("cloudet.markers", "cloudet.photogrammetry"):
-        key = "observations" if name == "cloudet.markers" else "points"
-        if isinstance(result.get(key), list):
-            result[key] = [_coordinate_row(row, reverse=reverse) if isinstance(row, dict) else row for row in result[key]]
+        keys = ("observations", "retired_stickers") if name == "cloudet.markers" else ("points",)
+        for key in keys:
+            if isinstance(result.get(key), list):
+                result[key] = [_coordinate_row(row, reverse=reverse) if isinstance(row, dict) else row for row in result[key]]
     elif name == "cloudet.reference_points" and isinstance(result.get("points"), list):
         points = []
         for point in result["points"]:

@@ -95,11 +95,10 @@ __all__ = [
 
 from cloudet.data.marker_text import (
     COLUMN_ORDER,
-    STICKER_CLASS,
     parse_markers_text,
     read_markers_csv,
 )
-from cloudet.data.marker_types import DEFAULT_CLASS, MarkerSet, Observation
+from cloudet.data.marker_types import DEFAULT_CLASS, STICKER_CLASS, MarkerSet, Observation
 
 MARKERS_DIR = "registration"
 MARKERS_FILE = "markers.json"
@@ -209,7 +208,21 @@ def markers_doc(markers: MarkerSet) -> dict:
     if markers.sigma_mm is not None:
         doc["sigma_mm"] = float(markers.sigma_mm)
     doc["observations"] = [_obs_to_json(o) for o in markers.observations]
+    if markers.retired_stickers:
+        doc["retired_stickers"] = [_obs_to_json(row) for row in markers.retired_stickers]
     return doc
+
+
+def _retired_stickers(previous, current):
+    """Reserve names removed by a save, keeping their published measurements."""
+    active = {row["marker"] for row in current["observations"] if row.get("class") == STICKER_CLASS}
+    removed = [row for row in previous.get("observations", ())
+               if row.get("class") == STICKER_CLASS and row["marker"] not in active]
+    retired = {}
+    for row in (*previous.get("retired_stickers", ()), *current.get("retired_stickers", ()), *removed):
+        identity = (row["marker"], row["scan"], row.get("plane_id"), row.get("circle_index"), tuple(row["xyz"]))
+        retired.setdefault(identity, row)
+    return list(retired.values())
 
 
 def save_markers(project_dir: str | Path, markers: MarkerSet) -> Path:
@@ -217,7 +230,10 @@ def save_markers(project_dir: str | Path, markers: MarkerSet) -> Path:
     path = markers_path(project_dir)
     document = markers_doc(markers)
     with project_writer(project_dir):
-        same = path.is_file() and load_payload(path, MARKERS) == document
+        previous = load_payload(path, MARKERS) if path.is_file() else {}
+        if retired := _retired_stickers(previous, document):
+            document["retired_stickers"] = retired
+        same = previous == document
         if same and "format" in read_json(path):
             return path
         return store_payload(path, MARKERS, document, root=project_dir, backup_previous=not same)
@@ -273,7 +289,11 @@ def load_markers(project_dir: str | Path, *, scans=None) -> MarkerSet | None:
     sigma = doc.get("sigma_mm")
     obs = [_sticker_without_dot_point_unused(_obs_from_json(d, i)) for i, d in enumerate(raw)]
     validate_position_links(project_dir, obs, scans=scans)
-    return MarkerSet(obs, sigma_mm=None if sigma is None else float(sigma))
+    retired = doc.get("retired_stickers", [])
+    if not isinstance(retired, list):
+        raise ValueError(f"{path}: 'retired_stickers' must be a list")
+    return MarkerSet(obs, sigma_mm=None if sigma is None else float(sigma),
+                     retired_stickers=tuple(_obs_from_json(row, index) for index, row in enumerate(retired)))
 
 
 _UNUSED_STICKER_NOTE = "not used, export the stickers again"

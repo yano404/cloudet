@@ -119,6 +119,3 @@ def read_markers_csv(path: str | Path) -> list[Observation]:
         return parse_markers_text(text)
     except ValueError as e:
         raise ValueError(f"{path}: {e}") from None
-
-
-STICKER_CLASS = "sticker"

@@ -11,6 +11,7 @@ import numpy as np
 
 
 DEFAULT_CLASS = "cone"
+STICKER_CLASS = "sticker"
 
 
 _CLASS_RE = re.compile(r"^[a-z][a-z0-9_-]{0,31}$")
@@ -149,16 +150,19 @@ class Observation:
 
 @dataclass
 class MarkerSet:
-    """All observations of a project, in file order."""
+    """Current observations and the identities of previously issued sticker names."""
 
     observations: list[Observation] = field(default_factory=list)
     sigma_mm: float | None = None
+    retired_stickers: tuple[Observation, ...] = ()
 
     def __post_init__(self) -> None:
         if self.sigma_mm is not None and not (
             math.isfinite(self.sigma_mm) and self.sigma_mm > 0
         ):
             raise ValueError("sigma_mm must be a positive number")
+        if any(row.kind != STICKER_CLASS for row in self.retired_stickers):
+            raise ValueError("Only sticker observations can be kept as retired stickers")
 
     def __len__(self) -> int:
         return len(self.observations)

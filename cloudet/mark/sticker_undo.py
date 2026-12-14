@@ -1,6 +1,6 @@
 """Carry saved sticker decisions through Undo of a saved Mark edit."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from cloudet.core.calculation_errors import CalculationRefused
 from cloudet.data.markers import MarkerSet, STICKER_CLASS
@@ -67,7 +67,7 @@ class StickerUndo:
     def previous(self, markers, generations, scans):
         """Provide earlier observations only for the inverse being written."""
         scans = set(scans)
-        actual = markers or MarkerSet()
+        actual = MarkerSet() if markers is None else markers
         restores = [edit for edit, generation in self.restores.items()
                     if generation is not None and edit.scan in scans and generations.get(edit.scan) == generation]
         if not restores:
@@ -80,7 +80,7 @@ class StickerUndo:
             if edit.observations(actual) != edit.published:
                 edit.require_published(rows)
             restored = [row for row in rows if not edit.includes(row)] + list(edit.before)
-            rows = MarkerSet(restored, sigma_mm=actual.sigma_mm)
+            rows = replace(rows, observations=restored)
         return rows
 
     def published(self, generations, scans, before, after):

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections import defaultdict
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Mapping, Sequence
 
@@ -15,7 +15,7 @@ from cloudet.data.files import project_writer
 from cloudet.data.mark_planes.files import scan_plane_docs
 from cloudet.data.layout import scan_dir
 from cloudet.data.markers import (
-    STICKER_CLASS, ChangedMeanwhile, MarkerSet, load_markers, manual_digest_now, save_markers,
+    STICKER_CLASS, ChangedMeanwhile, load_markers, manual_digest_now, save_markers,
 )
 from cloudet.data.settings import load_settings
 from cloudet.data.photo_matches import load_matches
@@ -162,7 +162,7 @@ def sticker_table(
     merged.replaced_scans = frozenset(replaced)
     if manual is not None:
         stickers = [o for o in merged.markers.observations if o.kind == STICKER_CLASS]
-        merged.markers = MarkerSet(list(manual) + stickers, sigma_mm=merged.markers.sigma_mm)
+        merged.markers = replace(merged.markers, observations=list(manual) + stickers)
     merged.pair_changes = _changed_pair_notices(root, merged, matches)
     _summarize_exports(rows, merged, held, skipped)
     return rows, merged
