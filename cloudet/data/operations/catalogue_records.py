@@ -16,10 +16,11 @@ def objects_path(root: str | Path) -> Path:
     return Path(root) / "objects" / "objects.json"
 
 
-def object_catalogue_payload(objects: Objects, regions: dict | None = None) -> dict:
+def object_catalogue_payload(objects: Objects, regions: dict | None = None, *, preserve_attachments=False) -> dict:
     """Encode assignments and collect the live and historical Pick regions."""
-    regions = {} if regions is None else regions
-    regions.update(objects.split_regions)
+    if not preserve_attachments:
+        regions = {} if regions is None else regions
+        regions.update(objects.split_regions)
     return {
         "version": OBJECTS.version, "units": "mm",
         **({"origin": dict(objects.origin)} if objects.origin else {}),

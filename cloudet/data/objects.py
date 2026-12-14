@@ -182,16 +182,18 @@ class Objects:
         """Record which device supplied new point indices for one saved Pick."""
         self.edits.append(edit_entry("pick region", face_id, None, {"scans": scan_counts, "compute_backend": backend}, None))
 
-    def rename_object(self, oid: str, name: str, *, at: str | None = None) -> None:
+    def rename_object(self, oid: str, name: str, *, at: str | None = None, record_edit=True) -> None:
         o = self.object(oid)
         name = available_object_name(name, (item.name for item in self.objects if item.id != oid))
-        self.edits.append(edit_entry("rename object", oid, o.name, name, at))
+        if record_edit:
+            self.edits.append(edit_entry("rename object", oid, o.name, name, at))
         o.name = name
 
-    def rename_face(self, fid: str, name: str, *, at: str | None = None) -> None:
+    def rename_face(self, fid: str, name: str, *, at: str | None = None, record_edit=True) -> None:
         f = self.face(fid)
         name = self._name_free(name, self.owner(fid), but=(fid,))
-        self.edits.append(edit_entry("rename face", fid, f.name, name, at))
+        if record_edit:
+            self.edits.append(edit_entry("rename face", fid, f.name, name, at))
         f.name = name
 
     def delete_face(self, fid: str, *, at: str | None = None) -> None:

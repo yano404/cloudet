@@ -11,6 +11,7 @@ from cloudet.data.objects import Objects
 from cloudet.data.operations.catalogue_operations import replay_catalogue_operations
 from cloudet.data.operations.operation_history import PROJECT_SEED, OperationHistory, read_operation_history
 from cloudet.data.operations.operation_replay import OperationStatus
+from cloudet.surfaces.catalogue_edits import edit_objects
 
 
 @pytest.fixture
@@ -47,6 +48,17 @@ def test_skips_edit_of_an_unmade_face(saved_catalogue):
     replay = replay_catalogue_operations(history)
 
     assert replay.outcomes[-1].status is OperationStatus.UNAVAILABLE
+
+
+def test_rename_records_the_intended_name(saved_catalogue):
+    project, identity = saved_catalogue
+    before = object_storage.load_objects(project)
+    edit_objects(project, "rename face", identity, "Boundary", authored="measure")
+
+    action = read_operation_history(project).operations[-1]
+    assert (action.targets, action.values["name"]) == ((f"face:{identity}",), "Boundary")
+    assert not {"objects", "faces", "edits"} & action.values.keys()
+    assert object_storage.load_objects(project).edits == before.edits
 
 
 def test_write_error_restores_history(saved_catalogue, monkeypatch):

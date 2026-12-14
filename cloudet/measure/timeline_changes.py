@@ -111,7 +111,7 @@ def _can_undo_timeline(operation):
 
 
 def _project_timeline(root, history, objects, *, regions=None):
-    catalogue = replay_catalogue_operations(history)
+    catalogue = replay_catalogue_operations(history, base=objects_path(root).parent)
     document = catalogue.state or object_catalogue_payload(objects)
     catalogue_objects = objects_from_payload(document, objects_path(root).parent, listing=True, regions=regions)
     faces = {face.id for _, face in catalogue_objects.faces()}
@@ -160,7 +160,8 @@ def _commit_timeline_change(root, history, operation, *, acquisition=None, regio
             run_survey(root)
     objects = load_objects(root) or Objects()
     record = load_active_survey(root)
-    rows = timeline_rows(revised, objects, adjusted, replay_catalogue_operations(revised), record)
+    rows = timeline_rows(revised, objects, adjusted,
+                         replay_catalogue_operations(revised, base=objects_path(root).parent), record)
     skipped = sum(row.status is OperationStatus.UNAVAILABLE for row in rows)
     return TimelineChangeResult(objects, record, skipped)
 

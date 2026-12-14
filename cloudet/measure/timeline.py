@@ -68,7 +68,7 @@ def measure_timeline(root, *, objects=None, adjustment=None):
     """Read the timeline and the outcomes of replaying its surviving actions."""
     with project_reader(root):
         history = read_operation_history(root) or OperationHistory()
-        catalogue = replay_catalogue_operations(history)
+        catalogue = replay_catalogue_operations(history, base=objects_path(root).parent)
         if objects is None:
             objects = _catalogue_at(root, catalogue.state, history)
         record = load_active_survey(root)
@@ -102,7 +102,7 @@ def preview_measure_action(root, history_version, operation_id, *, cancelled=Non
         if history is None or history.history_version != history_version:
             raise ValueError("The operation history changed. Select the timeline row again.")
         prefix = history.timeline_prefix(operation_id)
-        catalogue = replay_catalogue_operations(prefix)
+        catalogue = replay_catalogue_operations(prefix, base=objects_path(root).parent)
         objects = _catalogue_at(root, catalogue.state, history)
         active = active_adjustment_id(root, load_registration(root))
         identity = timeline_adjustments(history, active).get(operation_id)

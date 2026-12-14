@@ -1,12 +1,14 @@
 """Replay scoped catalogue changes and retain the Pick regions they reference."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from functools import partial
 from pathlib import PurePosixPath
 
 from cloudet.data.operations.catalogue_changes import apply_catalogue_changes, catalogue_changes
 from cloudet.data.files import json_digest
 from cloudet.data.object_face_records import face_source_records, split_face_records, stored_object_faces
-from cloudet.data.operations.operation_history import PROJECT_SEED, OperationHistory
+from cloudet.data.operations.catalogue_records import object_catalogue_payload, objects_from_payload
+from cloudet.data.operations.operation_history import PROJECT_SEED, Operation, OperationHistory
 from cloudet.data.operations.operation_replay import OperationUnavailable, replay_operations
 from cloudet.data.operations.operation_updates import record_operation
 
@@ -14,6 +16,7 @@ from cloudet.data.operations.operation_updates import record_operation
 _CATALOGUE_ACTION = "catalogue."
 _CATALOGUE_SEED = "catalogue.seed"
 _CATALOGUE_INPUT = "catalogue.input"
+_RENAMES = {"catalogue.rename_face": "face", "catalogue.rename_object": "object"}
 
 
 @dataclass(frozen=True)
@@ -25,21 +28,57 @@ class CatalogueAction:
     workspace: str | None = None
 
 
-def _apply_catalogue_operation(document, operation):
+def is_catalogue_rename(operation):
+    """Recognize a rename saved with its entity ID and the requested name."""
+    return operation.kind in _RENAMES and "name" in operation.values
+
+
+def record_catalogue_rename(objects, entity, identity, name, *, workspace=None):
+    """Apply and record a rename by stable identity without appending a second edit."""
+    values = {"name": str(name).strip()}
+    if workspace is not None:
+        values["workspace"] = workspace
+    operation = record_operation(f"catalogue.rename_{entity}", targets=(f"{entity}:{identity}",), values=values)
+    _apply_rename(objects, operation)
+    return operation
+
+
+def _apply_rename(objects, operation):
+    target, = operation.targets
+    entity, _, identity = target.partition(":")
+    if entity != _RENAMES[operation.kind] or not identity:
+        raise ValueError("The rename needs its original object or face identity.")
+    rename = objects.rename_face if entity == "face" else objects.rename_object
+    rename(identity, operation.values["name"], record_edit=False)
+
+
+def replay_catalogue_rename(document, operation, base):
+    """Apply a recorded rename while retaining the saved Pick attachments."""
+    objects = objects_from_payload(document, base, listing=True)
+    _apply_rename(objects, operation)
+    renamed = object_catalogue_payload(objects, preserve_attachments=True)
+    renamed["edits"] = document["edits"]
+    return renamed
+
+
+def _apply_catalogue_operation(document, operation, *, base):
     if operation.kind == PROJECT_SEED:
         return operation.values["catalogue"]
     if operation.kind == _CATALOGUE_SEED:
         return operation.values["document"]
     try:
+        if is_catalogue_rename(operation):
+            return replay_catalogue_rename(document, operation, base)
         return apply_catalogue_changes(document, operation.values)
-    except ValueError as error:
+    except (KeyError, ValueError) as error:
         raise OperationUnavailable(str(error)) from error
 
 
-def replay_catalogue_operations(history):
+def replay_catalogue_operations(history, *, base=None):
     """Rebuild the catalogue at the history's current or selected version."""
     catalogue = history.for_replay(lambda operation: operation.kind == PROJECT_SEED or operation.kind.startswith(_CATALOGUE_ACTION))
-    actions = {operation.kind: _apply_catalogue_operation for operation in catalogue.operations}
+    actions = dict.fromkeys((operation.kind for operation in catalogue.operations),
+                            partial(_apply_catalogue_operation, base=base))
     return replay_operations({}, catalogue, actions)
 
 
@@ -78,10 +117,10 @@ def _catalogue_operation(kind, before, after, context=None):
     return record_operation(kind, targets=targets, values=changes, creates=names)
 
 
-def prepare_catalogue_operation(history, before, after, action, *, versions):
+def prepare_catalogue_operation(history, before, after, action, *, versions, base):
     """Capture the operator's change and derive its saveable catalogue."""
     previous = () if history is None else history.operations
-    carried = replay_catalogue_operations(OperationHistory(previous))
+    carried = replay_catalogue_operations(OperationHistory(previous), base=base)
     operations = ()
     if not carried.outcomes:
         operations = (record_operation(_CATALOGUE_SEED, values={"document": before}),)
@@ -89,17 +128,20 @@ def prepare_catalogue_operation(history, before, after, action, *, versions):
         # Edits from a workspace that has not joined the log are an updated input.
         operations = (_catalogue_operation(_CATALOGUE_INPUT, carried.state, before),)
     context = dict(versions)
-    if isinstance(action, CatalogueAction):
-        label = action.name
-        if action.settings is not None:
-            context["settings"] = action.settings
-        if action.workspace is not None:
-            context["workspace"] = action.workspace
+    if isinstance(action, Operation):
+        operation = replace(action, values={**context, **action.values})
     else:
-        label = action
-    operation = _catalogue_operation(f"{_CATALOGUE_ACTION}{label}", before, after, context)
+        if isinstance(action, CatalogueAction):
+            label = action.name
+            if action.settings is not None:
+                context["settings"] = action.settings
+            if action.workspace is not None:
+                context["workspace"] = action.workspace
+        else:
+            label = action
+        operation = _catalogue_operation(f"{_CATALOGUE_ACTION}{label}", before, after, context)
     operations = (*operations, operation)
-    replayed = replay_catalogue_operations(OperationHistory((*previous, *operations)))
+    replayed = replay_catalogue_operations(OperationHistory((*previous, *operations)), base=base)
     if json_digest(replayed.state) != json_digest(after):
         raise ValueError("The recorded edit does not reproduce the proposed catalogue.")
     return replayed.state, operations
@@ -110,7 +152,7 @@ def _historical_faces(operation):
         yield from stored_object_faces(operation.values["catalogue"])
     elif operation.kind == _CATALOGUE_SEED:
         yield from stored_object_faces(operation.values["document"])
-    elif operation.kind.startswith(_CATALOGUE_ACTION):
+    elif operation.kind.startswith(_CATALOGUE_ACTION) and not is_catalogue_rename(operation):
         changes = operation.values
         for side in ("before", "after"):
             yield from (entry["face"] for entry in changes["faces"][side].values() if entry is not None)

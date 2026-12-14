@@ -45,7 +45,7 @@ def source_to_record(source: Source, regions: dict | None = None) -> dict:
     return record
 
 
-def face_to_record(face: Face, regions: dict) -> dict:
+def face_to_record(face: Face, regions: dict | None) -> dict:
     """Encode the face and keep its attachments next to the source records."""
     record = {"id": face.id, "name": face.name}
     if face.direction:

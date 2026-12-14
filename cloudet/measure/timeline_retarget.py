@@ -38,7 +38,7 @@ class _EditContext:
         return None if state.record is None else state.record.body
 
     def preceding_recipe(self, history):
-        before = replay_catalogue_operations(history).state or self.document
+        before = replay_catalogue_operations(history, base=self.base).state or self.document
         objects = objects_from_payload(before, self.base, listing=True)
         return replay_recipe(history, {face.id for _, face in objects.faces()}).state
 
@@ -79,10 +79,11 @@ def _before_action(history, identity):
 
 def _edit_context(root, history, action):
     prefix = _before_action(history, action.identity)
-    document = replay_catalogue_operations(prefix).state or catalogue_seed_document(history)
+    base = objects_path(root).parent
+    document = replay_catalogue_operations(prefix, base=base).state or catalogue_seed_document(history)
     if document is None:
         document = object_catalogue_payload(load_objects(root) or Objects())
-    return _EditContext(root, history, action, prefix, document, objects_path(root).parent)
+    return _EditContext(root, history, action, prefix, document, base)
 
 
 def timeline_replacements(root, version, identity):

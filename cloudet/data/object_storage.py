@@ -21,7 +21,7 @@ from cloudet.data.operations.catalogue_operations import (
 from cloudet.data.operations.catalogue_records import (
     object_catalogue_payload, objects_from_payload, objects_path, read_catalogue_projection,
 )
-from cloudet.data.operations.operation_history import PROJECT_SEED, OperationHistory, read_operation_history
+from cloudet.data.operations.operation_history import PROJECT_SEED, Operation, OperationHistory, read_operation_history
 from cloudet.data.operations.operation_replay import OperationStatus
 from cloudet.data.operations.operation_updates import publish_operations, record_operation_undo
 from cloudet.data.operations.project_seed import starting_operations
@@ -48,7 +48,7 @@ def require_saved_object_version(root, expected):
         raise ValueError("The object list changed. Read it again before editing.")
 
 
-def save_objects(root: str | Path, objs: Objects, *, action: str | CatalogueAction | None = None) -> Path:
+def save_objects(root: str | Path, objs: Objects, *, action: str | CatalogueAction | Operation | None = None) -> Path:
     """Write ``objects/objects.json``: the regions not there yet first (named by content, never overwritten),
     then the JSON, then remove regions no longer referenced. An authored action
     publishes the catalogue and its history together."""
@@ -83,7 +83,7 @@ def _record_objects(root, path, document, regions, action, history):
         versions = {}  # Catalogue edits can repair inputs even without a readable adjustment.
     starting = starting_operations(root, history)
     base = history if not starting else OperationHistory(starting)
-    projected, actions = prepare_catalogue_operation(base, previous, document, action, versions=versions)
+    projected, actions = prepare_catalogue_operation(base, previous, document, action, versions=versions, base=path.parent)
     operations = (*starting, *actions)
     _publish_catalogue(root, path, projected, regions, history, operations)
     return operations
@@ -101,12 +101,12 @@ def undo_catalogue_action(root, identity):
     with project_writer(root):
         history = read_operation_history(root) or OperationHistory()
         operation = record_operation_undo(history, identity, is_catalogue_edit)
-        before = replay_catalogue_operations(history)
+        before = replay_catalogue_operations(history, base=path.parent)
         if not any(result.identity == identity and result.status is OperationStatus.APPLIED for result in before.outcomes):
             raise ValueError("The catalogue action is not applied.")
         if json_digest(_catalogue_payload(root, path)) != json_digest(before.state):
             raise ValueError("The catalogue has changes outside the saved actions. Undo would replace them.")
-        after = replay_catalogue_operations(OperationHistory((*history.operations, operation)))
+        after = replay_catalogue_operations(OperationHistory((*history.operations, operation)), base=path.parent)
         objects = objects_from_payload(after.state, path.parent)
         _publish_catalogue(root, path, after.state, {}, history, (operation,))
         objects.saved_version = objects_version(root)
@@ -180,13 +180,13 @@ def _catalogue_payload(root, path):
         if (first is not None and first.kind == PROJECT_SEED and not first.values["catalogue_saved"]
                 and not any(is_catalogue_edit(operation) for operation in history.operations)):
             return None
-        return replay_catalogue_operations(history).state or None
+        return replay_catalogue_operations(history, base=path.parent).state or None
     if history is None:
         raise ValueError("The catalogue's operation history is missing.")
     recorded = history.through(provenance["operation"])
     if recorded.history_version != provenance["history_version"]:
         raise ValueError("The catalogue belongs to a different operation history.")
-    rebuilt = replay_catalogue_operations(recorded).state
+    rebuilt = replay_catalogue_operations(recorded, base=path.parent).state
     if json_digest(rebuilt) != json_digest(projected):
         raise ValueError("The saved catalogue does not match its operations.")
     return rebuilt

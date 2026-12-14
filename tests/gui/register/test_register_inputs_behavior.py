@@ -67,7 +67,8 @@ def test_creates_first_object(register, monkeypatch):
     assert load_objects(register.project_state.view.root) is None
     choose_text(monkeypatch, register, "Stand")
     button(tab(register.register_panes.tabs, "Objects"), "New object…").click()
-    assert load_objects(register.project_state.view.root).object("Stand").name == "Stand"
+    created, = load_objects(register.project_state.view.root).objects
+    assert created.name == "Stand"
 
 
 def test_rename_preserves_object_id(objects_window, monkeypatch):
@@ -111,7 +112,7 @@ def test_same_name_cones_keep_both_positions(root, qtbot, page, selection, label
     """Same named cones keep both positions."""
     markers = load_markers(root)
     observation = next(row for row in markers.observations if (row.scan, row.marker) == ("a", "T1"))
-    unused = replace(observation, xyz=(42., 101., 81.), use=False)
+    unused = replace(observation, xyz=(42., 101., 81.), use=False, reading_id="")
     save_markers(root, replace(markers, observations=[*markers.observations, unused]))
     with open_window(qtbot, root) as window:
         choose_row(window, page, selection)
