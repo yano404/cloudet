@@ -10,6 +10,7 @@ from cloudet.data.files import (
     json_digest, project_writer, publish_generation, read_bytes, track_publications, write_json_atomic,
 )
 from cloudet.data.formats import load_payload
+from cloudet.data.operations.operation_history import operation_history_path
 from cloudet.data.project_updates import project_update, recover_project_update
 from cloudet.data.records import RecordFormat, read_record, record_document, record_json, validate_envelope
 
@@ -30,6 +31,9 @@ def export_destination(path: Path, project: Path, protected: Sequence[Path]) -> 
     """Resolve once and reserve the project records for their own writers."""
     target = path.resolve()
     project = project.resolve()
+    history = operation_history_path(project)
+    if target == history.resolve() or (target.parent == project and target.name.casefold() == history.name):
+        raise CalculationRefused("Choose a file outside the project records.")
     if target.is_relative_to(project):
         relative = target.relative_to(project)
         if (not relative.parts or relative.parts[0] in _PROJECT_FOLDERS

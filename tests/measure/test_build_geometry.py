@@ -99,6 +99,19 @@ def test_refuses_ambiguous_portable_face(fitted):
     assert not destination.exists()
 
 
+def test_reserves_unwritten_history(portable_recipe):
+    root, exported = portable_recipe
+    objects = load_objects(root)
+    recipe = scoped_face_recipe(load_recipe(exported), objects)
+    destination = root / "operations.json"
+    assert not destination.exists()
+
+    with pytest.raises(ValueError, match="outside the project records"):
+        save_portable_recipe(root, destination, recipe, objects)
+
+    assert not destination.exists()
+
+
 def test_lists_transitive_dependents():
     """Removing a construction lists its transitive dependents."""
     recipe = {"faces": {"body": {"face_id": "first"}},
