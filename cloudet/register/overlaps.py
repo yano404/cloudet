@@ -16,12 +16,9 @@ import numpy as np
 
 from cloudet.core.calculation_errors import CalculationRefused
 
-from cloudet.data.cache_paths import registration_points_paths
-from cloudet.core.plyio import read_ply_xyz, validate_xyz
 from cloudet.data.settings import RegistrationParams, load_settings
 from cloudet.data.operations.operation_updates import record_operation
 from cloudet.data.operations.project_seed import publish_project_actions
-from cloudet.data.project_updates import project_update
 from cloudet.data.files import (
     FileLock,
     FileVersion,
@@ -29,10 +26,12 @@ from cloudet.data.files import (
     project_reader,
     project_writer,
     read_bytes,
-    write_npy_atomic,
 )
 from cloudet.register.icp import IcpOptions, pair_icp
-from cloudet.register.overlap_cache import capture_overlap_cloud, prepare_review_blocks, reusable_edges, same_cloud, scan_cloud_identity, verify_overlap_cloud
+from cloudet.register.overlap_cache import (
+    capture_overlap_cloud, prepare_overlap_points, prepare_review_geometry,
+    reusable_edges, scan_cloud_identity, verify_overlap_cloud,
+)
 from cloudet.register.overlap_grid import estimate_overlap
 from cloudet.data.overlap_files import (
     IcpResult, overlap_attachment_name, overlap_generation_ready, previous_overlap_name_counts, read_indexed_overlap,
@@ -40,17 +39,15 @@ from cloudet.data.overlap_files import (
     write_overlap_index, write_overlap_result,
 )
 from cloudet.data.osfiles import glob_files
-from cloudet.data.scans import Scan, ScanSet, load_scans, resolve_cloud_path, scans_path
+from cloudet.data.scans import ScanSet, load_scans, resolve_cloud_path, scans_path
 
 from cloudet.data.registration_files import edges_dir
-from cloudet.data.formats import load_cache, store_cache
 
 __all__ = [
     "EDGE_KEYS",
     "Progress",
     "EdgeRecord",
     "EdgeSet",
-    "voxel_downsample",
     "estimate_overlap",
     "edge_key",
     "read_index",
@@ -105,49 +102,6 @@ class EdgeSet:
 
     def accepted(self, params: RegistrationParams) -> list[EdgeRecord]:
         return [r for r in self.records.values() if r.acceptance(params)[0]]
-
-
-def voxel_downsample(xyz: np.ndarray, voxel_mm: float) -> np.ndarray:
-    """Mean of the points in each ``voxel_mm`` cube."""
-    xyz = np.asarray(xyz, dtype=np.float64).reshape(-1, 3)
-    if len(xyz) == 0 or voxel_mm <= 0:
-        return xyz.copy()
-    _, inverse = np.unique(_voxel_keys(xyz, voxel_mm), return_inverse=True)
-    inverse = inverse.ravel()
-    n = np.bincount(inverse).astype(np.float64)
-    return np.stack([np.bincount(inverse, weights=xyz[:, k]) / n for k in range(3)], axis=1)
-
-
-def _voxel_keys(xyz: np.ndarray, cell: float, origin=None) -> np.ndarray:
-    lo = xyz.min(axis=0) if origin is None else origin
-    ijk = np.floor((xyz - lo) / cell).astype(np.int64)
-    if ijk.size and ijk.max() >= 1 << 21:
-        raise CalculationRefused(f"cloud too large for {cell} mm cells")
-    return _pack(ijk)
-
-
-def _pack(ijk: np.ndarray) -> np.ndarray:
-    return (ijk[:, 0] << 42) | (ijk[:, 1] << 21) | ijk[:, 2]
-
-
-def _thinned_cloud(root: Path, scan: Scan, voxel_mm: float, source) -> np.ndarray:
-    """Thinned cloud of ``scan``, cached in ``scans/<id>/cache``."""
-    npy, meta = registration_points_paths(root, scan.id, voxel_mm)
-    verify_overlap_cloud(scan.id, source)
-    with project_reader(root):
-        if npy.is_file() and meta.is_file():
-            try:
-                if same_cloud(load_cache(meta, "register_points", 1), source.identity, root, scan):
-                    return validate_xyz(np.load(npy, allow_pickle=False), npy)
-            except (OSError, ValueError):
-                pass
-    xyz = voxel_downsample(read_ply_xyz(source.path), voxel_mm)
-    with project_update(root, (npy, meta)):
-        verify_overlap_cloud(scan.id, source)
-        npy.parent.mkdir(parents=True, exist_ok=True)
-        write_npy_atomic(npy, xyz)
-        store_cache(meta, "register_points", 1, source.identity)
-    return xyz
 
 
 def edge_key(params: RegistrationParams) -> dict:
@@ -367,22 +321,26 @@ def _compute_edges(root, params, *, force, progress, cancelled, expected_conditi
     pending = edges_dir(root) / _PENDING_FOLDER
     index, saved = overlap_resume_input(root, scans, key, published, current) if not force else (None, EdgeSet())
     reuse = reusable_edges(index, fps, key, root, by_id, saved.records)
+    clouds: dict[str, np.ndarray] = {}
+
+    def prepare_points(scan):
+        if scan.id not in clouds:
+            prepare_overlap_points(root, scan, params.voxel_mm, sources[scan.id])
+
     if index is published and published is not None and _published_overlaps_ready(published, reuse, fps, key):
         with project_reader(root):
             _require_overlap_inputs(root, sources, catalogue_version, saved_conditions)
-        prepare_review_blocks(root, by_id, current, progress, cancelled)
+        prepare_review_geometry(root, by_id, current, prepare_points, progress, cancelled)
         if progress and not (cancelled is not None and cancelled()):
             progress("The saved overlaps are up to date.", 1.0)
         return current
     pairs = list(itertools.combinations(by_id, 2))
     todo = reuse.todo
-    clouds: dict[str, np.ndarray] = {}
-
     def cloud(sid: str) -> np.ndarray:
         if sid not in clouds:
             if progress:
                 progress(f"reading {sid}", done / max(len(todo), 1))
-            clouds[sid] = _thinned_cloud(root, by_id[sid], params.voxel_mm, sources[sid])
+            clouds[sid] = prepare_overlap_points(root, by_id[sid], params.voxel_mm, sources[sid])
         return clouds[sid]
 
     out = EdgeSet()
@@ -395,10 +353,7 @@ def _compute_edges(root, params, *, force, progress, cancelled, expected_conditi
     out.records.update((pair, replace(reuse.pairs[pair])) for pair in pairs if pair in reuse.pairs)
 
     if todo:
-        with project_writer(root):
-            for record in out.records.values():
-                _store_pair_result(pending, record)
-            write_overlap_index(root, pending, out, fps, key)
+        _start_pending_overlaps(root, pending, out, fps, key)
     for source, target in todo:
         if cancelled is not None and cancelled():
             return current
@@ -419,10 +374,18 @@ def _compute_edges(root, params, *, force, progress, cancelled, expected_conditi
         operation = record_operation("register.overlaps.compute", targets=tuple(f"scan:{scan_id}" for scan_id in fps),
                                      values={"settings": key, "source_clouds": fps})
         _publish_overlaps(root, pending, out, sources, key, operation)
-    prepare_review_blocks(root, by_id, out, progress, cancelled)
+    prepare_review_geometry(root, by_id, out, prepare_points, progress, cancelled)
     if progress:
         progress("edges done", 1.0)
     return out
+
+
+def _start_pending_overlaps(root, pending, overlaps, fingerprints, conditions):
+    """Keep reusable pairs together as the starting point for a resumable run."""
+    with project_writer(root):
+        for record in overlaps.records.values():
+            _store_pair_result(pending, record)
+        write_overlap_index(root, pending, overlaps, fingerprints, conditions)
 
 
 def _published_overlaps_ready(index, reuse, fingerprints, key):

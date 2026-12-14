@@ -15,10 +15,16 @@ import itertools
 from dataclasses import dataclass, field
 from pathlib import Path
 
+import numpy as np
+
 from cloudet.core.calculation_errors import CalculationRefused
+from cloudet.core.plyio import read_ply_xyz, validate_xyz
 from cloudet.data.block_cache import build_blocks, load_blocks
-from cloudet.data.cache_paths import scan_cache_dir
+from cloudet.data.cache_paths import registration_points_paths, scan_cache_dir
 from cloudet.data.cloud_identity import cloud_identity, matches_cloud_identity, prepare_cloud_identity
+from cloudet.data.files import project_reader, write_npy_atomic
+from cloudet.data.formats import load_cache, store_cache
+from cloudet.data.project_updates import project_update
 from cloudet.data.scans import Scan, resolve_cloud_path
 from cloudet.data.overlap_files import overlap_generation_ready
 
@@ -52,6 +58,41 @@ def verify_overlap_cloud(scan, source):
 def same_cloud(recorded, fp: dict, root: Path, scan: Scan) -> bool:
     """``recorded`` (an index's or a thinned cloud's fingerprint) is the cloud ``fp`` describes."""
     return matches_cloud_identity(recorded, fp, resolve_cloud_path(root, scan))
+
+
+def voxel_downsample(xyz: np.ndarray, voxel_mm: float) -> np.ndarray:
+    """Average each voxel of a scan in double precision."""
+    points = np.asarray(xyz, dtype=np.float64).reshape(-1, 3)
+    if len(points) == 0 or voxel_mm <= 0:
+        return points.copy()
+    cells = np.floor((points - points.min(axis=0)) / voxel_mm).astype(np.int64)
+    if cells.max() >= 1 << 21:
+        raise CalculationRefused(f"cloud too large for {voxel_mm} mm cells")
+    keys = (cells[:, 0] << 42) | (cells[:, 1] << 21) | cells[:, 2]
+    _, inverse = np.unique(keys, return_inverse=True)
+    inverse = inverse.ravel()
+    counts = np.bincount(inverse).astype(np.float64)
+    return np.stack([np.bincount(inverse, weights=points[:, axis]) / counts for axis in range(3)], axis=1)
+
+
+def prepare_overlap_points(root: Path, scan: Scan, voxel_mm: float, source) -> np.ndarray:
+    """Ensure the saved overlap points come from the scan's current point file."""
+    array_path, identity_path = registration_points_paths(root, scan.id, voxel_mm)
+    verify_overlap_cloud(scan.id, source)
+    with project_reader(root):
+        if array_path.is_file() and identity_path.is_file():
+            try:
+                if same_cloud(load_cache(identity_path, "register_points", 1), source.identity, root, scan):
+                    return validate_xyz(np.load(array_path, allow_pickle=False, mmap_mode="r"), array_path)
+            except (EOFError, OSError, ValueError):
+                pass
+    points = voxel_downsample(read_ply_xyz(source.path), voxel_mm)
+    with project_update(root, (array_path, identity_path)):
+        verify_overlap_cloud(scan.id, source)
+        array_path.parent.mkdir(parents=True, exist_ok=True)
+        write_npy_atomic(array_path, points)
+        store_cache(identity_path, "register_points", 1, source.identity)
+    return points
 
 
 @dataclass
@@ -88,14 +129,19 @@ def reusable_edges(index: dict | None, fps: dict[str, dict], key: dict, root: Pa
     return ReusableEdges(fresh, pairs, centers, todo, prior, unverified)
 
 
-def prepare_review_blocks(root, scans, edges, progress, cancelled):
-    """Prepare exact point blocks for the scans used by the published overlaps."""
+def prepare_review_geometry(root, scans, edges, prepare_points, progress, cancelled):
+    """Prepare the visible overlap points and exact Review blocks for reused and new pairs."""
     needed = {scan for pair, edge in edges.records.items() if edge.result is not None for scan in pair}
     for scan_id, scan in scans.items():
         if cancelled is not None and cancelled():
             return
         if scan_id not in needed:
             continue
+        try:
+            prepare_points(scan)
+        except (OSError, ValueError) as error:
+            if progress is not None:
+                progress(f"Overlap points unavailable for {scan_id}: {error}", 1.0)
         path = resolve_cloud_path(root, scan)
         if load_blocks(root, scan_id, path, exact=True) is not None:
             continue

@@ -381,17 +381,22 @@ def test_index_rejects_switched_file(adjusted_overlaps):
         first.write_bytes(original)
 
 
-@pytest.mark.parametrize("points", [np.empty((0, 3)), np.array([[0.0, 0.0, np.nan]])])
-def test_recomputes_an_invalid_thinned_cloud(overlap_copy, points):
-    from cloudet.data.cache_paths import registration_points_paths
+@pytest.mark.parametrize("points", [None, b"", np.empty((0, 3)), np.array([[0.0, 0.0, np.nan]])])
+def test_reuse_restores_display_points(overlap_copy, points):
+    cached, _ = registration_points_paths(overlap_copy, "a", OVERLAP_SETTINGS.voxel_mm)
+    original_points = cached.read_bytes()
+    original_index = edges_mod.read_index(overlap_copy)
+    if points is None:
+        cached.unlink()
+    elif isinstance(points, bytes):
+        cached.write_bytes(points)
+    else:
+        np.save(cached, points)
 
-    root = overlap_copy
-    cached, metadata = registration_points_paths(root, "a", OVERLAP_SETTINGS.voxel_mm)
-    assert metadata.is_file()
-    np.save(cached, points)
-    overlaps = compute_edges(root, OVERLAP_SETTINGS, force=True)
-    assert np.isfinite(overlaps.centers["a"]).all()
-    assert len(np.load(cached, allow_pickle=False)) > 0
+    compute_edges(overlap_copy, OVERLAP_SETTINGS)
+
+    assert cached.read_bytes() == original_points
+    assert edges_mod.read_index(overlap_copy) == original_index
 
 
 def test_faces_follow_the_open_project(overlap_copy):

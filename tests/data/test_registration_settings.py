@@ -9,7 +9,8 @@ from cloudet.data.formats import SETTINGS
 from tests.support.project_records import write_project_record
 from cloudet.data.settings import RegistrationParams, load_settings, save_settings
 from cloudet.migrate.project_formats import migrate_project
-from cloudet.register.overlaps import estimate_overlap, voxel_downsample
+from cloudet.register.overlap_cache import voxel_downsample
+from cloudet.register.overlaps import estimate_overlap
 from tests.support.project_records import read_project_json
 
 
