@@ -1,13 +1,18 @@
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 import numpy as np
 import pytest
 
 pytest.importorskip("open3d")
 
-from PySide6.QtCore import QItemSelectionModel
+from PySide6.QtCore import QItemSelectionModel, Qt
 
 from cloudet.core.se3 import make_transform, so3_exp
+from cloudet.gui.common.record_items import KEY_ROLE
+from cloudet.gui.register.comparison import CompareView
+from cloudet.gui.register.comparison_marks import comparison_marks
 from cloudet.register.solution_align import ALIGN_FIXED, AlignmentLimit, aligned_moves
 
 from tests.support.window_actions import wait_for_result
@@ -361,20 +366,32 @@ def test_table_keeps_each_placements_degrees(qtbot, adjusted, qapp):
     assert st.overlap_card.d2[0][0] == pytest.approx(fd.d_um(joint)) and st.overlap_card.d2[0][1] == pytest.approx(fd.d_um(lk.icp))
 
 
-def test_compare_scale_uses_125_steps():
-    """Compare scales are 1 2 5 times a power of ten."""
-    from cloudet.gui.register.comparison_marks import _scale, _scale_up
+@pytest.mark.parametrize(("raw", "upper"), ((0.3, 0.5), (3., 5.), (30., 50.), (48., 50.), (300., 500.), (1234., 2000.)))
+def test_glyph_scales_use_125_steps(raw, upper):
+    displacement = np.array([150000. / raw, 0., 0.])
+    turning = np.array([0., raw / 0.3, 0.])
+    poses = {"scan": np.eye(4)}
+    result = {"moves": SimpleNamespace(moves=(("scan", displacement, turning),)),
+              "align": {"Ta": poses, "centres": {}}}
+    _, translation, rotation, _radius = comparison_marks(result)
 
-    for raw in (0.3, 3, 30, 48, 300, 1234):
-        for k in (_scale(raw), _scale_up(raw)):
-            m = k / 10 ** np.floor(np.log10(k) + 1e-9)
-            assert round(m, 6) in (1, 2, 5), (raw, k)
-        assert _scale(raw) <= raw <= _scale_up(raw) * (1 + 1e-9)
-    assert _scale_up(48) == 50 and _scale_up(30) == 50 and _scale_up(3) == 5
+    for scale in (translation, rotation):
+        power = 10 ** np.floor(np.log10(scale) + 1e-9)
+        assert round(scale / power, 6) in (1, 2, 5)
+    assert translation <= raw and rotation == upper
 
 
-def test_scan_column_sorts_numerically():
-    """The compare scan column sorts by number."""
-    from cloudet.gui.register.comparison import _natural
+def test_scan_column_sorts_numerically(qtbot):
+    view = CompareView(SimpleNamespace(guard=lambda command: command()))
+    qtbot.addWidget(view)
+    poses = {name: np.eye(4) for name in ("scan_10", "scan_2", "scan_1a", "scan_1")}
+    align = {"Ta": poses, "Tb": {}, "points": {}, "centres": {}, "fixed": None}
+    result = {"moves": aligned_moves(**align), "align": align, "differs": (), "left_out": (), "sigmas": {}}
+    view.show_result(result, "First", "Second", pair=("first", "second"))
 
-    assert sorted(["scan_10", "scan_2", "scan_1a", "scan_1"], key=_natural) == ["scan_1", "scan_1a", "scan_2", "scan_10"]
+    view.moved.sortByColumn(0, Qt.AscendingOrder)
+
+    model = view.moved.model()
+    assert [model.index(index, 0).data(KEY_ROLE) for index in range(model.rowCount())] == [
+        "scan_1", "scan_1a", "scan_2", "scan_10",
+    ]

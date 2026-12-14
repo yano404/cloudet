@@ -10,8 +10,10 @@ from cloudet.gui.register.summary import single_tests
 pytest.importorskip("open3d")
 
 from PySide6.QtCore import Qt
+from PySide6.QtGui import QTextDocument
 
 from cloudet.data.registration_files import transforms_path
+from cloudet.data.scans import DevicePosition
 from cloudet.data.settings import load_settings
 from cloudet.gui.common.jobs import JobName
 from cloudet.register.precheck import precheck
@@ -306,23 +308,37 @@ def test_closing_during_adjust_waits_for_it(qtbot, qapp, project, monkeypatch):
     assert job.isFinished() and window.project_state.view.pending is None
 
 
-def test_findings_list_the_single_tests_by_p():
-    from cloudet.gui.register.summary import _overall_fit, single_tests
-    from cloudet.data.scans import DevicePosition, ScanSet
+@pytest.fixture
+def tested_solution():
+    return {"observations": [{"scan": "scan_8", "marker": "T27", "kind": "cone", "test": {"p": 0.006, "dof": 3}},
+                             {"scan": "scan_8", "marker": "S1", "kind": "sticker", "test": {"p": 0.5, "dof": 3}}],
+            "photogrammetry": {"points": [{"name": "P17", "test": {"p": 0.03, "dof": 3}}]},
+            "edges": [{"source": "scan_8", "target": "scan_11", "used": True, "test": {"p": 3e-4, "dof": 6}}],
+            "classes": {"markers": {"chi2": 10.0, "redundancy": 9.0, "weight_scale": 1.0}},
+            "scans": {"scan_4": {"translation_std_max_mm": 0.214}, "scan_2": {"translation_std_max_mm": 0.04}},
+            "params": {"variance_components": True}}
 
-    doc = {"observations": [{"scan": "scan_8", "marker": "T27", "kind": "cone", "test": {"p": 0.006, "dof": 3}},
-                            {"scan": "scan_8", "marker": "S1", "kind": "sticker", "test": {"p": 0.5, "dof": 3}}],
-           "photogrammetry": {"points": [{"name": "P17", "test": {"p": 0.03, "dof": 3}}]},
-           "edges": [{"source": "scan_8", "target": "scan_11", "used": True, "test": {"p": 3e-4, "dof": 6}}],
-           "classes": {"markers": {"chi2": 10.0, "redundancy": 9.0}},
-           "scans": {"scan_4": {"translation_std_max_mm": 0.214}, "scan_2": {"translation_std_max_mm": 0.04}},
-           "params": {"variance_components": True}}
-    assert [t[1] for t in single_tests(doc)] == ["8–11", "T27 in scan_8", "P17", "S1 in scan_8"]
-    fit, errors = _overall_fit(doc)
-    assert fit.startswith("χ²/dof 1.111, p ") and errors == [("scan_4", 214), ("scan_2", 40)]
-    doc["device_positions"] = {"scan_4": "pos-4", "scan_2": "pos-2"}
-    scans = ScanSet(positions=(DevicePosition("pos-4", "位置 4"), DevicePosition("pos-2", "2")))
-    assert _overall_fit(doc, scans=scans)[1] == [("位置 4", 214), ("2", 40)]
+
+def test_findings_list_the_single_tests_by_p(tested_solution):
+    assert [test.what for test in single_tests(tested_solution)] == ["8–11", "T27 in scan_8", "P17", "S1 in scan_8"]
+
+
+@pytest.mark.rendering
+def test_biggest_errors_use_position_names(window, monkeypatch, tested_solution):
+    tested_solution["device_positions"] = {"scan_4": "pos-4", "scan_2": "pos-2"}
+    positions = DevicePosition("pos-4", "位置 4"), DevicePosition("pos-2", "2")
+    window.project_state.update(scans=replace(window.project_state.view.scans, positions=positions))
+    monkeypatch.setattr(window.files, "shown_doc", lambda: (tested_solution, "solution fitted"))
+
+    panel = window.register_panes.summary
+    panel.fill()
+    rendered = QTextDocument()
+    rendered.setHtml(panel.cards["overall_fit"].text())
+    lines = rendered.toPlainText().splitlines()
+
+    assert "χ²/dof 1.111, p " in "\n".join(lines)
+    detail = [line.replace("\N{NO-BREAK SPACE}", " ") for line in lines if line]
+    assert detail[-4:] == ["位置 4", "214 µm", "2", "40 µm"]
 
 
 @pytest.mark.rendering

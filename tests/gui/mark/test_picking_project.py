@@ -5,6 +5,7 @@ import pytest
 
 from cloudet.core.plyio import read_ply_xyz
 from cloudet.core.picking import PickParams, pick_plane_region
+from cloudet.core.plane import Plane
 from cloudet.data.formats import SETTINGS, store_payload
 from cloudet.data.mark_planes.files import scan_plane_files
 from cloudet.data.mark_planes.storage import load_plane_indices
@@ -101,52 +102,41 @@ def test_max_inplane_radius_limits_extent():
     assert len(idx) < 25_000
 
 
-def test_progressive_refit_recovers_tilt():
-    """A mildly tilted local neighbourhood should not diagonal-cut a large face.
-
-    Progressive refine recovers from tilted seed.
-    """
-    from cloudet.core.picking import _progressive_refine_plane
-    from cloudet.core.plane import Plane
-
-    rng = np.random.default_rng(5)
-    n = 60_000
-    pts = np.column_stack([
-        rng.uniform(-120, 120, n),
-        rng.uniform(-120, 120, n),
-        rng.normal(0, SIGMA, n),
+@pytest.fixture
+def broad_flat_face():
+    generator = np.random.default_rng(5)
+    return np.column_stack([
+        generator.uniform(-120, 120, 60_000),
+        generator.uniform(-120, 120, 60_000),
+        generator.normal(0, SIGMA, 60_000),
     ])
-    clicked = np.array([0.0, 0.0, 0.0])
-    # ~3 deg tilt about y: normal ~ (sin θ, 0, cos θ)
-    theta = np.deg2rad(3.0)
-    bad = Plane(np.array([np.sin(theta), 0.0, np.cos(theta)]), 0.0)
-    params = PickParams(
-        accumulate_threshold_mm=0.5,
-        expand_step_mm=30.0,
-        max_expand_rounds=20,
-        local_radius_mm=15.0,
-        cell_size_mm=5.0,
-    )
-    refined, _R = _progressive_refine_plane(pts, clicked, bad, params)
-    true_n = np.array([0.0, 0.0, 1.0])
-    bad_ang = bad.angle_to(Plane(true_n, 0.0))
-    good_ang = refined.angle_to(Plane(true_n, 0.0))
-    assert good_ang < 0.4 * bad_ang
 
-    idx, _ = pick_plane_region(
-        pts,
-        clicked,
-        brute_neighbors(pts, clicked, 15.0),
-        PickParams(
-            local_radius_mm=15.0,
-            min_neighbor_points=200,
-            min_local_inliers=100,
-            accumulate_threshold_mm=0.5,
-            expand_step_mm=30.0,
-            max_expand_rounds=20,
-        ),
-    )
-    assert len(idx) > 50_000
+
+def test_progressive_refit_recovers_tilt(broad_flat_face):
+    """A tilted neighborhood should grow into the surrounding flat patch."""
+    points = broad_flat_face
+    clicked = np.zeros(3)
+    initial = brute_neighbors(points, clicked, 10.0)
+    angle = np.deg2rad(3.0)
+    points[initial, 2] -= np.tan(angle) * points[initial, 0]
+    params = PickParams(accumulate_threshold_mm=0.5, expand_step_mm=30.0, max_expand_rounds=20,
+                        local_radius_mm=15.0, cell_size_mm=5.0)
+
+    _, fit = pick_plane_region(points, clicked, initial, params)
+
+    horizontal = Plane(np.array([0., 0., 1.]), 0.)
+    assert fit.angle_to(horizontal) < 0.4 * angle
+
+
+def test_retains_most_of_a_flat_patch(broad_flat_face):
+    clicked = np.zeros(3)
+    neighbors = brute_neighbors(broad_flat_face, clicked, 15.0)
+    params = PickParams(local_radius_mm=15.0, min_neighbor_points=200, min_local_inliers=100,
+                        accumulate_threshold_mm=0.5, expand_step_mm=30.0, max_expand_rounds=20)
+
+    selected, _fit = pick_plane_region(broad_flat_face, clicked, neighbors, params)
+
+    assert len(selected) > 50_000
 
 
 def test_corner_pick_reaches_whole_face():
@@ -204,8 +194,6 @@ def test_accumulated_refit_recovers_tilt(tilt_deg):
 
     Accumulate refit recovers whole face from tilted seed.
     """
-    from cloudet.core.plane import Plane
-
     rng = np.random.default_rng(7)
     n_face = 300_000
     face = np.column_stack([

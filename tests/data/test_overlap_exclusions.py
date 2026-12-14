@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+from dataclasses import replace
+from importlib import import_module
+
 import numpy as np
 import pytest
 
@@ -7,15 +10,21 @@ pytest.importorskip("open3d")
 
 from cloudet.cli import main
 from cloudet.data.formats import EXCLUSIONS, store_payload
+from cloudet.data.markers import load_markers, save_markers
 from cloudet.data.overlap_exclusions import (
     add_edge_exclusion, exclusions_path, load_edge_exclusions, parse_pair, remove_edge_exclusion,
     save_edge_exclusions, temporary_exclusions,
 )
+from cloudet.data.photogrammetry import PhotoPoint, PhotoSet, save_photogrammetry
 from cloudet.data.settings import CloudetSettings, save_settings
 from cloudet.data.registration_files import edges_dir, load_registration
+from cloudet.register.centres import compare_centres
 from cloudet.register.loo import CheckOptions, leave_one_out
 from cloudet.register.results import adjust_project
 from cloudet.register.overlaps import compute_edges
+from cloudet.register.photo_matching import llp_sticker_points, match_project
+from cloudet.register.report import registration_report
+from cloudet.register.surface_error import pose_without_overlap
 from tests.support.project_records import read_project_json, write_project_record
 from tests.support.overlap_testbed import OVERLAP_SETTINGS, unadjusted_copy, project_with_stickers, project
 
@@ -273,21 +282,22 @@ def test_readjust_keeps_current_exclusions(project, tmp_path, monkeypatch):
 
     Every re adjustment leaves out what the adjustment in use left out.
     """
-    import importlib
-
-    from cloudet.register.centres import _cones_edges
-    from cloudet.data.overlap_exclusions import temporary_exclusions
-    from cloudet.register.surface_error import pose_without_overlap
-    from cloudet.data.markers import load_markers
-    from cloudet.register.report import registration_report
-
     root = unadjusted_copy(project_with_stickers(project, tmp_path))
     adjust_project(root, OVERLAP_SETTINGS, exclude_edges=temporary_exclusions([("b", "c")]))
     pose = pose_without_overlap(root, OVERLAP_SETTINGS, frozenset(("a", "b")))
     neither = adjust_project(root, OVERLAP_SETTINGS, save=False, exclude_edges=temporary_exclusions([("b", "c"), ("a", "b")]))
     np.testing.assert_allclose(pose.covariance, neither.adjustment.covariance, rtol=1e-6, atol=1e-15)
 
-    adjust_mod = importlib.import_module("cloudet.register.adjust")  # the package re-exports the function
+    markers = load_markers(root)
+    observations = [replace(item, xyz_detect=item.xyz) if item.kind == "sticker" else item
+                    for item in markers.observations]
+    markers = replace(markers, observations=observations)
+    save_markers(root, markers)
+    centres = llp_sticker_points(markers, load_registration(root)["transforms"])
+    save_photogrammetry(root, PhotoSet([PhotoPoint(name, tuple(point)) for name, point in centres.items()]))
+    match_project(root, OVERLAP_SETTINGS, pairs=[(name, name) for name in list(centres)[:3]])
+
+    adjust_mod = import_module("cloudet.register.adjust")
     seen = []
     real = adjust_mod.adjust
 
@@ -297,5 +307,5 @@ def test_readjust_keeps_current_exclusions(project, tmp_path, monkeypatch):
 
     monkeypatch.setattr(adjust_mod, "adjust", spy)
     registration_report(root, OVERLAP_SETTINGS)
-    _cones_edges(root, OVERLAP_SETTINGS, load_markers(root))
+    compare_centres(root, OVERLAP_SETTINGS)
     assert seen and all(frozenset("bc") not in s and frozenset("ab") in s for s in seen)
