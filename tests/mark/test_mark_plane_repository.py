@@ -1,11 +1,11 @@
 from __future__ import annotations
 
-import json
 import numpy as np
 import pytest
+from cloudet.data.formats import MARK_PLANE
 from cloudet.mark.plane_model import DiskPlaneRepository, ProjectModel, ScanDoc, fingerprint
 from tests.support.project_records import InMemoryRepository
-from tests.support.project_records import read_project_json
+from tests.support.project_records import read_project_json, write_project_record
 from tests.support.mark_model_testbed import fit_record, plane_region
 
 
@@ -52,8 +52,6 @@ def file_snapshot(gdir):
 
 def attached_file(gdir, gid, key="indices_file"):
     """The file group ``gid``'s json names under ``key``."""
-    import json
-
     return gdir / read_project_json(gdir / f"plane_{gid:03d}.json")[key]
 
 
@@ -143,12 +141,10 @@ def test_failed_save_keeps_files(tmp_path, monkeypatch):
 
 def test_partial_entity_keeps_group_whole(tmp_path):
     """Group with an entity that cannot be read is kept whole."""
-    import json
-
     points, gdir = write_saved_groups(tmp_path, n_groups=2)
     doc = read_project_json(gdir / "plane_000.json")
     doc["fit"] = {"plane": {"axis": "invalid format"}}
-    (gdir / "plane_000.json").write_text(json.dumps(doc), encoding="utf-8")
+    write_project_record(gdir / "plane_000.json", MARK_PLANE, doc)
     before = file_snapshot(gdir)
     m = ProjectModel(DiskPlaneRepository(tmp_path, points_for=lambda sid: points))
     m.open_scan("s1")
@@ -242,7 +238,6 @@ def test_readers_agree_on_group_ids(tmp_path, caplog):
 
     Every reader agrees on which groups exist.
     """
-    import json
 
     from tests.support.project_records import load_plane_docs
     from tests.support.project_records import load_scan_docs
@@ -251,11 +246,11 @@ def test_readers_agree_on_group_ids(tmp_path, caplog):
     (gdir / "plane_000.json").write_text("[]", encoding="utf-8")
     doc = read_project_json(gdir / "plane_001.json")
     doc["fit"] = {"circles": [{"broken": True}]}
-    (gdir / "plane_001.json").write_text(json.dumps(doc), encoding="utf-8")
+    write_project_record(gdir / "plane_001.json", MARK_PLANE, doc)
     doc2 = read_project_json(gdir / "plane_002.json")
     (gdir / doc2["indices_file"]).unlink()  # written without point indices
     doc2["indices_file"] = None
-    (gdir / "plane_002.json").write_text(json.dumps(doc2), encoding="utf-8")
+    write_project_record(gdir / "plane_002.json", MARK_PLANE, doc2)
     m = ProjectModel(DiskPlaneRepository(tmp_path, points_for=lambda sid: points))
     m.open_scan("s1")
     assert m.doc().ids == () and set(m.doc().unreadable) == {0, 1, 2}
@@ -303,12 +298,10 @@ def test_inlier_positions_match_lookup(tmp_path):
 
 
 def replace_fit_record(gdir, gid, fit):
-    import json
-
     p = gdir / f"plane_{gid:03d}.json"
     doc = read_project_json(p)
     doc["fit"] = fit
-    p.write_text(json.dumps(doc), encoding="utf-8")
+    write_project_record(p, MARK_PLANE, doc)
 
 
 @pytest.fixture
@@ -431,7 +424,7 @@ def test_unreadable_cylinder_is_retained(tmp_path):
     path = folder / "plane_000.json"
     record = read_project_json(path)
     record["fit"] = {"cylinders": [{"axis": "old format"}]}
-    path.write_text(json.dumps(record), encoding="utf-8")
+    write_project_record(path, MARK_PLANE, record)
     before = file_snapshot(folder)
 
     model = ProjectModel(DiskPlaneRepository(tmp_path, points_for=lambda scan: points))
