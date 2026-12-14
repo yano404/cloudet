@@ -88,15 +88,18 @@ def rail_in_the_name_rule_dialog(qtbot, window, named_rail):
     named_rail.tree.setCurrentIndex(named_rail.register_index(ObjectKey("Rail")))
     window.dialogs.run = accept_dialog(text="Rail bracket")
     window.register_panes.card_button["New face here…"].click()
-    wait_for_result(qtbot, lambda: named_rail.reads.worker is None and named_rail.register_index(FaceKey("Rail_bracket")).isValid(),
-                    timeout=30_000)
-    return named_rail, dialog
+    def bracket_id():
+        return next((face.id for face in load_objects(window.project_state.view.root).object("Rail").faces), None)
+
+    wait_for_result(qtbot, lambda: named_rail.reads.worker is None and bracket_id() is not None
+                    and named_rail.register_index(FaceKey(bracket_id())).isValid(), timeout=30_000)
+    return named_rail, dialog, bracket_id()
 
 
 @pytest.mark.rendering
 def test_open_rules_show_new_face(rail_in_the_name_rule_dialog):
     """A new face appears in the open rule dialog."""
-    _, dialog = rail_in_the_name_rule_dialog
+    _, dialog, _ = rail_in_the_name_rule_dialog
     model = dialog.tree.model()
     owners = (model.index(index, 0) for index in range(model.rowCount()))
     assert any(owner.data() == "Rail" and model.index(0, 0, owner).data() == "Rail bracket" for owner in owners)
@@ -104,17 +107,17 @@ def test_open_rules_show_new_face(rail_in_the_name_rule_dialog):
 
 @pytest.fixture
 def rail_with_manually_placed_photo_points(window, rail_in_the_name_rule_dialog):
-    tab, dialog = rail_in_the_name_rule_dialog
+    tab, dialog, face_id = rail_in_the_name_rule_dialog
     photos = ("ZBOXL12", "ZBOXL13")
-    tab.actions.edit("move photo", photos, "Rail_bracket")
-    return tab, dialog, photos
+    tab.actions.edit("move photo", photos, face_id)
+    return tab, dialog, photos, face_id
 
 
 @pytest.mark.rendering
 def test_preview_respects_manual_assignments(window, rail_with_manually_placed_photo_points):
     """The rule preview respects manual photo assignments."""
-    _, dialog, photos = rail_with_manually_placed_photo_points
-    assert load_objects(window.project_state.view.root).face("Rail_bracket").photo == photos
+    _, dialog, photos, face_id = rail_with_manually_placed_photo_points
+    assert load_objects(window.project_state.view.root).face(face_id).photo == photos
     shown = {marker: face for marker, face, *_ in table_rows(dialog.preview_table)}
     assert all(shown[name] == "Rail › Rail bracket" for name in photos)
 
@@ -124,7 +127,7 @@ def objects_from_rules(qtbot, window, rail_with_manually_placed_photo_points):
     from cloudet.data.settings import load_settings
     from tests.support.project_records import sample_name_rules
 
-    tab, dialog, photos = rail_with_manually_placed_photo_points
+    tab, dialog, photos, face_id = rail_with_manually_placed_photo_points
     root = window.project_state.view.root
     dialog.example_button.click()
     assert dialog.tree.model().index(0, 0).data() == "Frame"
@@ -133,8 +136,10 @@ def objects_from_rules(qtbot, window, rail_with_manually_placed_photo_points):
     assert window.name_rules.dialog is None
     assert any(obj.name == "FRAME" and "FR" in obj.symbols for obj in load_settings(root).name_rules.objects)
     assert tab.create_btn.isEnabled()
-    assert load_objects(root).face("Rail_bracket").photo == photos
-    wait_for_result(qtbot, lambda: tab.reads.worker is None and tab.register_index(FaceKey("BL1_D")).isValid(), timeout=30_000)
+    objects = load_objects(root)
+    assert objects.face(face_id).photo == photos
+    rule_face = objects.face_of_photo("ZBL1D21")
+    wait_for_result(qtbot, lambda: tab.reads.worker is None and tab.register_index(FaceKey(rule_face.id)).isValid(), timeout=30_000)
     return tab, root
 
 
@@ -153,8 +158,9 @@ def test_renamed_proposal_updates_project(window, objects_from_rules):
     """Renaming a proposed face updates the project."""
     tab, root = objects_from_rules
     window.dialogs.run = accept_dialog(text="BOX inside")
-    tab.actions.ask_rename("face", "BOX_L", "left")
-    assert load_objects(root).face("BOX_L").name == "BOX inside"
+    face = load_objects(root).face_of_photo("ZBOXL11")
+    tab.actions.ask_rename("face", face.id, "left")
+    assert load_objects(root).face(face.id).name == "BOX inside"
 
 
 @pytest.fixture

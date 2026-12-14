@@ -223,7 +223,7 @@ def separate_face(root, identity, record, contains, *, expected_version):
             number += 1
         title = f"{current.name} ({number})"
         kept, moved_marks = _remaining_sources(root, owned.sources, selected.sources)
-        sibling = Face(objects.new_face_id(title), title, direction=current.direction,
+        sibling = Face(objects.allocate_face_id(), title, direction=current.direction,
                        photo=selected.photogrammetry, sources=list(selected.sources),
                        made={"by": "split", "of": identity},
                        decisions=FaceDecisions(excluded_marks=moved_marks, split_from=identity))

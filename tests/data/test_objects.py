@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 
 import numpy as np
 import pytest
 
 from cloudet.data.mark_assignment import MarkPlane
+from cloudet.data.face_decisions import FaceDecisions, FaceExclusion
+from cloudet.data.object_edits import add_catalogue_face
 from cloudet.measure.pick_routing import PickInfo, add_pick, route_pick
 from cloudet.data.object_faces import Face, Source
 from cloudet.data.objects import Objects
@@ -378,6 +381,41 @@ def test_undo_split_refuses_a_changed_pick(tmp_path):
         loaded.undo_split("top")
     assert [face.id for face in loaded.unassigned] == [first.id, second.id]
     assert len(list((tmp_path / "objects" / "picks").glob("*.npy"))) == 2
+
+
+def test_recreated_name_gets_a_distinct_id():
+    catalogue = Objects()
+    previous = add_catalogue_face(catalogue, None, "Panel", at=None)
+    catalogue.delete_face(previous.id)
+
+    current = add_catalogue_face(catalogue, None, "Panel", at=None)
+
+    assert current.id != previous.id
+
+
+@pytest.fixture
+def restricted_photo_split():
+    source = Source("pick", "scan", region=np.array([1, 2, 8]))
+    restriction = FaceExclusion("Outside the surface")
+    choices = FaceDecisions(excluded_scans={"scan": restriction}, scope=(source,), scope_photo=("pic-a",))
+    original = Face("top", "Top", photo=("pic-a", "pic-b"), sources=[source], decisions=choices)
+    catalogue = Objects(unassigned=[original])
+    first, second = catalogue.split_face("top", [["pic-a"], ["pic-b"]])
+    return catalogue, first, second
+
+
+def test_photo_split_keeps_scan_exclusion(restricted_photo_split):
+    _, first, second = restricted_photo_split
+    assert tuple(first.decisions.excluded_scans) == ("scan",)
+    assert not second.decisions.excluded_scans
+
+
+def test_undo_split_keeps_later_decisions(restricted_photo_split):
+    catalogue, first, _ = restricted_photo_split
+    first.decisions = replace(first.decisions, scope_photo=())
+
+    with pytest.raises(ValueError, match="Measure options changed"):
+        catalogue.undo_split("top")
 
 
 @pytest.fixture

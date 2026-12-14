@@ -164,7 +164,7 @@ def add_pick(objs: Objects, routing: Routing, pick: PickInfo, *, name: str | Non
         names = {f.name for _o, f in objs.faces()}
         while f"face {k}" in names:
             k += 1
-        face = objs.add_face(Face(f"u{k}", name or f"face {k}", None, (), [],
+        face = objs.add_face(Face(objs.allocate_face_id(), name or f"face {k}", None, (), [],
                                   {"by": "pick", "rule": 4, "at": at or edit_timestamp()}))
     else:
         face = objs.face(routing.face)

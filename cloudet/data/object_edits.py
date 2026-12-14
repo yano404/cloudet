@@ -48,7 +48,7 @@ def _assign_named_points(objects, rows, known, *, at=None):
             used_ids.add(oid.casefold())
         face = by_face.get((obj.id, target.face_name))
         if face is None:
-            face = objects.add_face(Face(f"{obj.id}_{target.direction}", target.face_name, target.direction,
+            face = objects.add_face(Face(objects.allocate_face_id(), target.face_name, target.direction,
                                          made={"by": "photo-names", "at": at or edit_timestamp()}), obj.id)
             by_face[obj.id, target.face_name] = face
         face.photo = tuple(sorted((*face.photo, row.name), key=lambda name: (len(name), name)))
@@ -75,7 +75,7 @@ def photo_owners(objects, names):
 def add_catalogue_face(objects, owner, name, at):
     """Add a hand-named face to the catalogue and record the edit."""
     name = name.strip()
-    face = objects.add_face(Face(name.replace(" ", "_"), name, made={"by": "hand", "at": at or edit_timestamp()}), owner)
+    face = objects.add_face(Face(objects.allocate_face_id(), name, made={"by": "hand", "at": at or edit_timestamp()}), owner)
     objects.edits.append({"at": at or edit_timestamp(), "op": "add face", "target": face.id,
                           "before": None, "after": {"name": face.name, "object": owner}})
     return face

@@ -5,10 +5,12 @@ from __future__ import annotations
 from copy import deepcopy
 from dataclasses import dataclass, field, replace
 import math
+from uuid import uuid4
 
 import numpy as np
 
 from cloudet.data.constants import MAX_ASSUMED_FACE_ERROR_MM
+from cloudet.data.face_decisions import FaceDecisions
 from cloudet.data.files import FileVersion
 from cloudet.data.object_face_records import face_from_record, face_to_record, source_to_record
 from cloudet.data.object_faces import Face, Obj, Source
@@ -99,9 +101,11 @@ class Objects:
     def face_of_photo(self, name: str) -> Face | None:
         return next((f for _o, f in self.faces() if name in f.photo), None)
 
-    def new_face_id(self, base: str, *, also=()) -> str:
-        """``base``, or ``base_2``, ``base_3``… — unique among the faces' ids ignoring case (and ``also``)."""
-        used = {_key(f.id) for _o, f in self.faces()} | {_key(x) for x in also}
+    def allocate_face_id(self, base: str | None = None) -> str:
+        """Allocate a face ID, or check an explicit identity supplied by the caller."""
+        if base is None:
+            return f"face-{uuid4().hex}"
+        used = {_key(face.id) for _, face in self.faces()}
         nid, k = base, 2
         while _key(nid) in used:
             nid, k = f"{base}_{k}", k + 1
@@ -243,7 +247,7 @@ class Objects:
         """``face`` (its id made unique, its name free) to object ``oid`` (None: unassigned)."""
         owner = self.object(oid) if oid is not None else None
         face.name = self._name_free(face.name, owner)
-        face.id = self.new_face_id(face.id)
+        face.id = self.allocate_face_id(face.id)
         (owner.faces if owner is not None else self.unassigned).append(face)
         return face
 
@@ -265,14 +269,13 @@ class Objects:
             raise ValueError(f"{fid}: the parts' names must differ")
         if not 0 <= int(picks_to) < len(parts):
             raise ValueError(f"{fid}: picks_to must be a part (0 … {len(parts) - 1})")
-        new, ids = [], []
-        for k, (p, nm) in enumerate(zip(parts, names)):
-            nid = self.new_face_id(nm.replace(" ", "_"), also=ids) if _key(nm.replace(" ", "_")) != _key(fid) \
-                else self.new_face_id(f"{fid}_{k + 1}", also=ids)
-            ids.append(nid)
-            new.append(Face(nid, nm, f.direction, tuple(sorted(p, key=lambda s: (len(s), s))),
-                            list(f.sources) if k == picks_to else [], {"by": "split", "of": fid},
-                            f.assumed_error_mm, tuple(n for n in f.excluded_photo if n in p)))
+        new = []
+        for index, (points, name) in enumerate(zip(parts, names)):
+            carries_scans = index == picks_to
+            choices = _split_photo_choices(f.decisions, points, carries_scans)
+            new.append(Face(self.allocate_face_id(), name, f.direction, tuple(sorted(points, key=lambda item: (len(item), item))),
+                            list(f.sources) if carries_scans else [], {"by": "split", "of": fid},
+                            f.assumed_error_mm, tuple(point for point in f.excluded_photo if point in points), choices))
         self.replace_with_split(fid, new, picks_to=new[picks_to].id, at=at)
         for pr in self.proposals:
             if pr.get("face") == fid and pr.get("status") == "proposed":
@@ -291,9 +294,8 @@ class Objects:
         original = {"object_id": owner.id if owner is not None else None, "ordinal": ordinal,
                     "face": deepcopy(face_to_record(face, regions))}
         result = {"faces": [part.id for part in parts], "parts": [list(part.photo) for part in parts]}
-        if picks_to is None:
-            result["records"] = {part.id: face_to_record(part, {}) for part in parts}
-        else:
+        result["records"] = {part.id: face_to_record(part, regions) for part in parts}
+        if picks_to is not None:
             result["picks_to"] = picks_to
         home[ordinal:ordinal + 1] = parts
         problems = self.problems()
@@ -407,7 +409,7 @@ class Objects:
         owner = None if original["object_id"] is None else self.object(original["object_id"])
         restored = face_from_record(original["face"], None, regions=self.split_regions)
         records = edit["after"].get("records")
-        if records is None:
+        if records is None or "picks_to" in edit["after"]:
             _check_split_sources(edit, parts, original["face"])
         else:
             _restore_split_exclusions(restored, parts, records)
@@ -416,6 +418,7 @@ class Objects:
 
 def _check_split_sources(edit, parts, original):
     """Check a photo split that assigned all source records to one part."""
+    recorded_parts = edit["after"].get("records")
     for part in parts:
         expected = original["sources"] if part.id == edit["after"]["picks_to"] else []
         if [source_to_record(source, {}) for source in part.sources] != expected:
@@ -423,6 +426,16 @@ def _check_split_sources(edit, parts, original):
         exclusions = set(original.get("excluded_photo", ())) & set(part.photo)
         if set(part.excluded_photo) != exclusions or part.assumed_error_mm != original.get("assumed_error_mm"):
             raise ValueError(f"{part.name}: Measure options changed after the split.")
+        if recorded_parts is not None and face_to_record(part, {}).get("decisions") != recorded_parts[part.id].get("decisions"):
+            raise ValueError(f"{part.name}: Measure options changed after the split.")
+
+
+def _split_photo_choices(choices, points, carries_scans):
+    """Keep the restrictions that still apply to the part's observations."""
+    photos = tuple(name for name in choices.scope_photo if name in points)
+    if carries_scans:
+        return replace(choices, scope_photo=photos, approved=None)
+    return FaceDecisions(scope=None if choices.scope is None else (), scope_photo=photos)
 
 
 def _restore_split_exclusions(restored, parts, records):
