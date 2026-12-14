@@ -8,6 +8,7 @@ from cloudet.data.operations.operation_updates import record_operation
 
 MOVE_PHOTO = "catalogue.move_photo"
 APPLY_NAME_RULES = "catalogue.apply_name_rules"
+FACE_FROM_PHOTO = "catalogue.create_face_from_photo"
 _EDIT_METHODS = {"move photogrammetry point": "hand", "assign photogrammetry by name rule": "rule"}
 
 
@@ -18,8 +19,7 @@ def _photo_face_id(objects, name):
 
 def record_photo_move(objects, names, destination, *, workspace=None):
     """Move the selected points memorizing the face each point came from."""
-    previous = {name: _photo_face_id(objects, name) for name in names}
-    previous = {name: face for name, face in previous.items() if face != destination}
+    previous = previous_photo_faces(objects, names, destination)
     apply_photo_move(objects, destination, previous)
     before_faces = dict.fromkeys(face for face in previous.values() if face is not None)
     targets = (f"face:{destination}", *(f"photo:{name}" for name in previous),
@@ -28,6 +28,12 @@ def record_photo_move(objects, names, destination, *, workspace=None):
     if workspace is not None:
         values["workspace"] = workspace
     return record_operation(MOVE_PHOTO, targets=targets, values=values)
+
+
+def previous_photo_faces(objects, names, destination):
+    """Keep the source face of each selected point that would move."""
+    previous = {name: _photo_face_id(objects, name) for name in names}
+    return {name: face for name, face in previous.items() if face != destination}
 
 
 def apply_photo_move(objects, destination, previous):
@@ -47,7 +53,7 @@ def photo_assignment_methods(history, outcomes):
     for identity, operation in effective_actions(history).items():
         if identity not in applied:
             continue
-        if operation.kind == MOVE_PHOTO and "previous_faces" in operation.values:
+        if operation.kind in (MOVE_PHOTO, FACE_FROM_PHOTO) and "previous_faces" in operation.values:
             methods.update(dict.fromkeys(operation.values["previous_faces"], "hand"))
         elif operation.kind == APPLY_NAME_RULES and "assignments" in operation.values:
             methods.update(dict.fromkeys(operation.values["assignments"], "rule"))

@@ -63,12 +63,17 @@ class FaceLinks:
 
     def attach_for_photos(self, objects, names, face_id, notices, *, at=None):
         """Add the planes that can be attributed to photos on a newly made face."""
+        for link in self.eligible_photo_links(objects, names, face_id, notices):
+            link.attach_mark_link(objects, face_id, edit_by="paired sticker", at=at)
+
+    def eligible_photo_links(self, objects, names, face_id, notices):
+        """Offer each link against the catalogue after the preceding accepted links."""
         names = set(names)
         for mark in self.marks:
             if names.intersection(mark.photo):
                 link = self._link(objects, mark, face_id, automatic=True, notices=notices)
                 if link is not None:
-                    link.attach_mark_link(objects, face_id, edit_by="paired sticker", at=at)
+                    yield link
 
     def _link(self, objects, mark, face_id, *, automatic, notices):
         explicit = assign_mark_planes(objects, self.marks).given

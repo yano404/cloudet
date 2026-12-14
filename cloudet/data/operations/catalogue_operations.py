@@ -5,8 +5,8 @@ from functools import partial
 from pathlib import PurePosixPath
 
 from cloudet.data.operations.catalogue_changes import apply_catalogue_changes, catalogue_changes
-from cloudet.data.operations.catalogue_marks import MARK_COMMANDS, apply_mark_command
-from cloudet.data.operations.catalogue_photos import APPLY_NAME_RULES, MOVE_PHOTO, apply_photo_move
+from cloudet.data.operations.catalogue_marks import MARK_COMMANDS, apply_mark_command, mark_link_from_values
+from cloudet.data.operations.catalogue_photos import APPLY_NAME_RULES, FACE_FROM_PHOTO, MOVE_PHOTO, apply_photo_move
 from cloudet.data.operations.catalogue_rule_assignments import apply_rule_assignments
 from cloudet.data.files import json_digest
 from cloudet.data.object_face_records import face_source_records, split_face_records, stored_object_faces
@@ -30,7 +30,7 @@ _COMMANDS = {
     "catalogue.assume_face_error": ("face", ("sigma_mm",), Objects.assume_face_error),
     "catalogue.use_photo_point_in_face": ("face", ("point", "use"), Objects.set_face_photo_use),
 }
-_CREATIONS = {"catalogue.create_object": "object", "catalogue.create_face": "face"}
+_CREATIONS = {"catalogue.create_object": "object", "catalogue.create_face": "face", FACE_FROM_PHOTO: "face"}
 
 
 @dataclass(frozen=True)
@@ -116,8 +116,12 @@ def _create_catalogue_entity(objects, operation):
     else:
         if objects.allocate_face_id(identity) != identity:
             raise ValueError(f"Face {identity} already exists.")
-        owner = operation.targets[0].removeprefix("object:") if operation.targets else None
+        owner = next((target.removeprefix("object:") for target in operation.targets if target.startswith("object:")), None)
         objects.add_face(Face(identity, name, made=operation.values["made"]), owner)
+    if operation.kind == FACE_FROM_PHOTO:
+        apply_photo_move(objects, identity, operation.values["previous_faces"])
+        for values in operation.values["mark_links"]:
+            mark_link_from_values(values, identity).attach_mark_link(objects, identity)
 
 
 def _apply_catalogue_command(objects, operation):

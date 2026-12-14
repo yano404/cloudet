@@ -43,6 +43,14 @@ def photo_owners(objects, names):
     return owners
 
 
+def shared_photo_owner(objects, names):
+    """Identify the sole object eligible to own a face made from these points."""
+    owners = photo_owners(objects, names)
+    if len(owners) != 1:
+        raise ValueError("Select photogrammetry points from one object.")
+    return owners.pop()
+
+
 def add_catalogue_face(objects, owner, name, at):
     """Add a hand-named face to the catalogue and record the edit."""
     name = name.strip()

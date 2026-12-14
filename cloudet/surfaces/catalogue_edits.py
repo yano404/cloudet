@@ -4,15 +4,17 @@ Load assignment and level-fitting logic only for edits involving that geometry.
 """
 
 from copy import deepcopy
+from dataclasses import replace
 from pathlib import Path
 
 from cloudet.data.files import project_writer
-from cloudet.data.object_edits import add_catalogue_face, move_photo_points, photo_owners, require_current_photo_points
+from cloudet.data.object_edits import add_catalogue_face, move_photo_points, require_current_photo_points, shared_photo_owner
 from cloudet.data.objects import Objects
 from cloudet.data.object_storage import ANY_OBJECTS_VERSION, load_objects, require_saved_object_version, save_objects
 from cloudet.data.operations.catalogue_operations import CatalogueAction, has_catalogue_command, record_catalogue_command
-from cloudet.data.operations.catalogue_photos import record_photo_move
+from cloudet.data.operations.catalogue_photos import FACE_FROM_PHOTO, apply_photo_move, previous_photo_faces, record_photo_move
 from cloudet.data.photogrammetry import load_photogrammetry
+from cloudet.surfaces.face_links import FaceLinks
 
 
 def edit_objects(root: str | Path, op: str, target: str, value=None, *, at: str | None = None,
@@ -31,6 +33,12 @@ def edit_objects(root: str | Path, op: str, target: str, value=None, *, at: str 
             names = (target,) if isinstance(target, str) else tuple(target)
             require_current_photo_points(root, objects, names, from_face)
             action = record_photo_move(objects, names, value, workspace=workspace)
+        elif authored and op == "new face from photo":
+            names = tuple(target)
+            require_current_photo_points(root, objects, names, None)
+            owner = shared_photo_owner(objects, names)
+            created = record_catalogue_command(objects, "new face", owner, value, at=at, workspace=workspace)
+            action = _add_selected_photo_links(root, objects, names, created, [] if notices is None else notices)
         elif authored and has_catalogue_command(op):
             action = record_catalogue_command(objects, op, target, value, workspace=workspace, at=at)
         else:
@@ -39,6 +47,21 @@ def edit_objects(root: str | Path, op: str, target: str, value=None, *, at: str 
             action = CatalogueAction(op.replace(" ", "_"), workspace=workspace) if authored else None
         save_objects(root, objects, action=action)
         return objects
+
+
+def _add_selected_photo_links(root, objects, names, created, notices):
+    face_id = created.creates[0].removeprefix("face:")
+    previous = previous_photo_faces(objects, names, face_id)
+    apply_photo_move(objects, face_id, previous)
+    values = []
+    targets = (*created.targets, *(f"photo:{point}" for point in previous))
+    for link in FaceLinks.read(root).eligible_photo_links(objects, names, face_id, notices):
+        link.attach_mark_link(objects, face_id)
+        scan, plane_id = link.source.mark_key
+        targets += (f"mark:{scan}:{plane_id}", *(f"photo:{point}" for point in link.photos))
+        values.append(link.mark_link_values())
+    return replace(created, kind=FACE_FROM_PHOTO, targets=targets,
+                   values={**created.values, "previous_faces": previous, "mark_links": values})
 
 
 def _edit_objects(root, objs, op, target, value, at, *, from_face, notices):
@@ -86,12 +109,7 @@ def _edit_objects(root, objs, op, target, value, at, *, from_face, notices):
     elif op == "new face":
         add_catalogue_face(objs, target, value, at)
     elif op == "new face from photo":
-        from cloudet.surfaces.face_links import FaceLinks
-
-        owners = photo_owners(objs, target)
-        if len(owners) != 1:
-            raise ValueError("Select photogrammetry points from one object.")
-        face = add_catalogue_face(objs, owners.pop(), value, at)
+        face = add_catalogue_face(objs, shared_photo_owner(objs, target), value, at)
         move_photo_points(root, objs, target, face.id, at)
         FaceLinks.read(root).attach_for_photos(objs, target, face.id, notices, at=at)
     else:

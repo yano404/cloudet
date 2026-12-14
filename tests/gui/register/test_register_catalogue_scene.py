@@ -187,16 +187,13 @@ def test_creates_face_from_selected_points(qtbot, catalogue, monkeypatch):
     assert (face.name, face.photo) == ("Panel", ("Q1", "Q2", "Q3"))
 
 
-def test_new_face_links_paired_plane(catalogue):
-    window, _ = catalogue
-    root = window.project_state.view.root
+def test_created_face_replays_mark_link(catalogue_project):
+    project = catalogue_project
+    edit_objects(project, "new face from photo", ("P1",), "Panel", authored=True)
 
-    objects = edit_objects(root, "new face from photo", ("P1",), "New panel")
+    face = load_objects(project).face_of_photo("P1")
 
-    face = objects.face_of_photo("P1")
-    source, = face.sources
-    assert source.mark_key == ("a", 0)
-    assert objects.edits[-1]["by"] == "paired sticker"
+    assert [source.mark_key for source in face.sources] == [("a", 0)]
 
 
 @pytest.mark.usefixtures("photo_destination")
