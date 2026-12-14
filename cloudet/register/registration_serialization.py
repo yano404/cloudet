@@ -11,7 +11,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 import numpy as np
 from cloudet.core.pose_uncertainty import symmetric_covariance
-from cloudet.data.files import publish_generation
+from cloudet.data.files import publish_generation, remove_file
 from cloudet.data.overlap_exclusions import exclusions_doc
 from cloudet.data.registration_files import (
     ACTIVE_SOLUTION,
@@ -132,7 +132,7 @@ def save_registration(root: str | Path, res: RegistrationResult, *, name: str = 
     perfect_path = perfect_photogrammetry_path(root, name)
     perfect = perfect_photogrammetry_covariance(a)
     if perfect is None:
-        perfect_path.unlink(missing_ok=True)  # it would belong to an earlier registration
+        remove_file(perfect_path)
     else:
         tmp = perfect_path.with_name(perfect_path.name + ".tmp.npz")
         np.savez(tmp, covariance=symmetric_covariance(perfect), origin=a.origin,

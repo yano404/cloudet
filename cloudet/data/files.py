@@ -119,8 +119,8 @@ def read_json(path: str | Path, *, encoding: str = "utf-8-sig") -> Any:
 
 
 @contextmanager
-def track_publications(before_replace: Callable[[Path, Path], None]):
-    """Call each publication hook before replacing the destination."""
+def track_publications(before_replace: Callable[[Path | None, Path], None]):
+    """Observe each replacement, with no source for a removal."""
     parent = _before_publish.get()
 
     def notify(source, target):
@@ -150,6 +150,14 @@ def publish_generation(staged: Iterable[tuple[Path, Path]], *, index: tuple[Path
         if before_replace is not None:
             before_replace(*index)
         os.replace(*index)
+
+
+def remove_file(path: Path) -> None:
+    """Remove a published file without losing its prior version during recovery."""
+    before_replace = _before_publish.get()
+    if before_replace is not None and path.exists():
+        before_replace(None, path)
+    path.unlink(missing_ok=True)
 
 
 def write_atomic(path: str | Path, write, *, sync: bool = False, mkdir: bool = True) -> Path:

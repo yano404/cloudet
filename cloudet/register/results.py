@@ -9,7 +9,9 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
-from cloudet.data.project_updates import InterruptedProjectUpdate, recover_project_update, require_committed_update
+from cloudet.data.project_updates import (
+    InterruptedProjectUpdate, project_update, recover_project_update, require_committed_update,
+)
 from cloudet.data.checks import CHECK_FILENAME, retain_check
 from cloudet.data.settings import RegistrationParams, load_settings
 from cloudet.data.input_versions import InputSnapshot
@@ -21,6 +23,7 @@ from cloudet.data.files import (
     project_writer,
     copy_atomic,
     read_json,
+    remove_file,
 )
 from cloudet.register.adjustment_diagnostics import Adjustment
 
@@ -103,15 +106,8 @@ def adjust_project(
                 solution, _ = keep_solution(root, out, out.snapshot.versions())
                 out.saved_solution_id = solution.id
                 return out
-            recover_previous(root)
-            try:
-                staged = _stage_current(root)
+            with _replace_active_registration(root):
                 save_registration(root, out)
-                if staged:
-                    _commit_previous(root)
-            except BaseException:
-                _undo(root)
-                raise
     return out
 
 
@@ -212,33 +208,26 @@ def use_kept(root: str | Path, name: str, *, retain_in_use: bool = False) -> dic
         raise ValueError(f"no kept adjustment {name!r}")
     with registration_writer(root):
         doc = read_pose_snapshot(root, name).registration
-        if retain_in_use:
-            keep_in_use(root)
-        return _install_kept(root, name, doc)
+        with _replace_active_registration(root):
+            if retain_in_use:
+                keep_in_use(root)
+            _install_kept(root, name, doc)
+        return load_registration(root)
 
 
-def _install_kept(root: Path, name: str, doc: dict) -> dict:
+def _install_kept(root: Path, name: str, doc: dict) -> None:
     reg = registration_dir(root)
     src = {"transforms.json": transforms_path(root, name), "covariance.npz": covariance_path(root, name),
            "covariance_perfect_photogrammetry.npz": perfect_photogrammetry_path(root, name)}
-    recover_previous(root)
-    try:
-        staged = _stage_current(root)
-        preserve_legacy_record(reg / "transforms.json", TRANSFORMS)
-        for filename in _SET[1:] + _SET[:1]:
-            target = reg / filename
-            if filename == "transforms.json":
-                _install_record(root, src[filename], target, TRANSFORMS, doc)
-            elif filename in src and src[filename].is_file():
-                copy_atomic(src[filename], target, preserve_metadata=True)
-            else:
-                target.unlink(missing_ok=True)
-        if staged:
-            _commit_previous(root)
-    except BaseException:
-        _undo(root)
-        raise
-    return load_registration(root)
+    preserve_legacy_record(reg / "transforms.json", TRANSFORMS)
+    for filename in _SET[1:] + _SET[:1]:
+        target = reg / filename
+        if filename == "transforms.json":
+            _install_record(root, src[filename], target, TRANSFORMS, doc)
+        elif src[filename].is_file():
+            copy_atomic(src[filename], target, preserve_metadata=True)
+        else:
+            remove_file(target)
 
 
 #
@@ -253,6 +242,23 @@ def _install_kept(root: Path, name: str, doc: dict) -> dict:
 _SET = ("transforms.json", "covariance.npz", "covariance_perfect_photogrammetry.npz")
 _VERIFIED_FILES = (*_SET, CHECK_FILENAME)
 _COMPLETE = "complete.json"
+
+
+@contextmanager
+def _replace_active_registration(root: Path):
+    recover_project_update(root)
+    recover_previous(root)
+    if not transforms_path(root).is_file():
+        with project_update(root, tuple(registration_dir(root) / filename for filename in _SET)):
+            yield
+        return
+    try:
+        _stage_current(root)
+        yield
+        _commit_previous(root)
+    except BaseException:
+        _undo(root)
+        raise
 
 
 def previous_dir(root: str | Path) -> Path:

@@ -206,14 +206,14 @@ def project_update(project: str | Path, targets: tuple[Path, ...], *, move_folde
             raise
         tracked = {target.resolve(): target.resolve().relative_to(root).as_posix() for target in targets}
 
-        def before_replace(source: Path, target: Path) -> None:
+        def before_replace(source: Path | None, target: Path) -> None:
             relative = tracked.get(target.resolve())
             if relative is None:
                 return
             known = versions[relative]
             if _existing_digest(target) not in known:
                 raise InterruptedProjectUpdate(f"{relative} changed during the project update.")
-            digest = file_digest(source)
+            digest = None if source is None else file_digest(source)
             if digest not in known:
                 known.append(digest)
                 write_json_atomic(journal / _MANIFEST, manifest, sync=True)

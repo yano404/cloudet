@@ -3,30 +3,79 @@ from __future__ import annotations
 import os
 from dataclasses import replace
 from pathlib import Path
+import subprocess
+import sys
 import numpy as np
 import pytest
 
 pytest.importorskip("open3d")
 
-from cloudet.data.registration_files import load_registration
-from cloudet.register.results import adjust_project, previous_dir, restore_previous
-from cloudet.data.registration_files import transforms_path
+from cloudet.data.pose_files import read_pose_snapshot
+from cloudet.data.project_updates import InterruptedProjectUpdate
+from cloudet.data.registration_files import covariance_path, load_registration, perfect_photogrammetry_path, transforms_path
+from cloudet.register.results import adjust_project, previous_dir, recover_registration_on_open, restore_previous
 from tests.support.project_records import read_project_json
 from tests.support.overlap_testbed import OVERLAP_SETTINGS, saved_adjustment_ids, unadjusted_copy, project_with_stickers, project
 
 
 @pytest.fixture
-def first_adjustment(project, tmp_path):
-    root = unadjusted_copy(project_with_stickers(project, tmp_path))
+def unadjusted_project(project, tmp_path):
+    return unadjusted_copy(project_with_stickers(project, tmp_path))
+
+
+@pytest.fixture
+def first_adjustment(unadjusted_project):
+    root = unadjusted_project
     adjust_project(root, OVERLAP_SETTINGS)
     first, previous = saved_adjustment_ids(root)
     return root, first, previous
 
 
-def test_first_has_no_predecessor(first_adjustment):
-    """First adjustment has no previous solution."""
-    _, _, previous = first_adjustment
-    assert previous is None
+def _stop_first_save(root):
+    writer = """
+from pathlib import Path
+import os
+import sys
+from cloudet.data.files import track_publications
+from cloudet.data.registration_files import transforms_path
+from cloudet.register.results import adjust_project
+from tests.support.overlap_testbed import OVERLAP_SETTINGS
+
+root = Path(sys.argv[1])
+
+def stop_before_transforms(_source, target):
+    if target == transforms_path(root):
+        os._exit(23)
+
+with track_publications(stop_before_transforms):
+    adjust_project(root, OVERLAP_SETTINGS)
+"""
+    stopped = subprocess.run([sys.executable, "-B", "-c", writer, str(root)], check=False)
+    assert stopped.returncode == 23
+
+
+@pytest.mark.parametrize("interruption", [None, "empty", "orphaned attachment"])
+def test_first_save_leaves_a_complete_pose(unadjusted_project, interruption):
+    """A first publication works even after interrupted publication and recovery."""
+    root = unadjusted_project
+    optional = perfect_photogrammetry_path(root)
+    prior_attachment = b"earlier covariance" if interruption == "orphaned attachment" else None
+    if prior_attachment is not None:
+        optional.write_bytes(prior_attachment)
+    if interruption is not None:
+        _stop_first_save(root)
+        assert covariance_path(root).is_file()
+        with pytest.raises(InterruptedProjectUpdate):
+            recover_registration_on_open(root, editable=False)
+        recover_registration_on_open(root, editable=True)
+        assert not transforms_path(root).exists()
+        assert not covariance_path(root).exists()
+        assert (optional.read_bytes() if optional.exists() else None) == prior_attachment
+
+    adjust_project(root, OVERLAP_SETTINGS)
+
+    assert len(read_pose_snapshot(root).registration["transforms"]) == 3
+    assert not previous_dir(root).exists()
 
 
 @pytest.fixture
