@@ -180,14 +180,14 @@ def test_escape_cancels_marker_fit(mark_window, qtbot):
     assert not fit_marker.isChecked()
 
 
-def test_scan_frame_shows_project_paths(mark_window):
-    """Mark shows the scan frame with its project paths."""
+def test_frame_names_the_open_scan(mark_window):
+    """The scan frame identifies the scan and its exported coordinates."""
     window = mark_window
     assert window.pages.currentWidget() is window.view3d
     assert window.mark_page.isVisibleTo(window)
     assert window.view3d.plotter.width() >= window.width() / 4
     assert window.context_label.text() == "Scan: scan_1"
-    assert "registration/markers.json" in window.context_label.toolTip()
+    assert not window.context_label.toolTip()
     assert window.frame_label.text() == "frame: the scan's own (as exported)"
 
 

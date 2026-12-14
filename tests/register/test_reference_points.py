@@ -267,7 +267,8 @@ def test_object_tree_lists_proposed_levels(listed_reference_matches):
     """Object tree lists the proposed levels."""
     top, _ = listed_reference_matches
     block_face = top[0].children[0]
-    assert block_face.flag == "proposed" and block_face.info.startswith("2 levels proposed (24.0 mm)")
+    assert block_face.flag == "proposed"
+    assert block_face.info == "2 levels proposed (24.0 mm, tilt unavailable)"
 
 
 def test_object_tree_flags_excluded_point(listed_reference_matches):
