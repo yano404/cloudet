@@ -1,5 +1,6 @@
 """Re-fit the network once for each observation omitted from Check."""
 
+from collections import Counter
 from concurrent.futures import FIRST_COMPLETED, ProcessPoolExecutor, wait
 from dataclasses import dataclass, replace
 from enum import Enum
@@ -8,7 +9,7 @@ import os
 
 import numpy as np
 
-from cloudet.data.markers import STICKER_CLASS
+from cloudet.data.marker_types import STICKER_CLASS, reading_test_key
 from cloudet.data.settings import RegistrationParams
 from cloudet.register.adjustment_inputs import AdjustmentInputs
 from cloudet.register.adjustment_diagnostics import Adjustment, OutlierTest
@@ -67,7 +68,7 @@ class CheckRefits:
         weights = {kind: stats.weight_scale for kind, stats in full.classes.items()}
         options = replace(inputs.options(used), initial_weights=weights, initial_transforms=full.transforms,
                           shift_positions=tuple(full.cone_shifts) if used.cone_position_shifts else None)
-        markers = {(row.scan, row.marker): row for row in full.kinds if isinstance(row, MarkerObservation)}
+        markers = {(row.scan, row.marker, row.reading_id): row for row in full.kinds if isinstance(row, MarkerObservation)}
         return cls(inputs, used, options, markers)
 
     def evaluate(self, omission, cancelled):
@@ -111,8 +112,8 @@ class CheckRefits:
         remaining = replace(self.inputs.markers, observations=observations[:index] + observations[index + 1:])
         photo = self.inputs.photogrammetry
         point = photo_point(photo, photo.markers.index(row.marker)) if photo is not None and row.marker in photo.markers else None
-        return self._test_omission(cancelled, lambda prediction: prediction.marker_test(self.markers[(row.scan, row.marker)], point),
-                           markers=remaining)
+        reading = self.markers[(row.scan, row.marker, row.reading_id)]
+        return self._test_omission(cancelled, lambda prediction: prediction.marker_test(reading, point), markers=remaining)
 
 
 def testable_observations(inputs, full: Adjustment, kinds):
@@ -124,14 +125,14 @@ def testable_observations(inputs, full: Adjustment, kinds):
         for index, row in enumerate(full.photogrammetry.residuals):
             yield OmittedObservation("photogrammetry", index, row.name, f"photogrammetry {row.name}")
     if inputs.markers is not None:
-        testable = {(row.scan, row.marker) for row in full.observations if row.test is not None}
+        testable = _marker_test_keys(full.observations)
         for index, row in enumerate(inputs.markers.observations):
             if not row.use or row.scan not in full.transforms:
                 continue
             kind = "stickers" if row.kind == STICKER_CLASS else "cones"
-            if kind in kinds and (row.scan, row.marker) in testable:
-                key = f"{row.scan}/{row.marker}"
-                yield OmittedObservation(kind, index, key, key)
+            key = testable.get((row.scan, row.marker, row.reading_id))
+            if kind in kinds and key is not None:
+                yield OmittedObservation(kind, index, key, reading_test_key(row.scan, row.marker))
     if "edges" in kinds:
         testable = {(row.source, row.target) for row in full.edges if row.test is not None}
         for index, row in enumerate(inputs.edges):
@@ -148,9 +149,17 @@ def _block_diagonal(covariance):
     return not np.any(off_diagonal)
 
 
+
+def _marker_test_keys(observations):
+    counts = Counter((row.scan, row.marker) for row in observations)
+    return {(row.scan, row.marker, row.reading_id): reading_test_key(
+                row.scan, row.marker, row.reading_id if counts[(row.scan, row.marker)] > 1 else "")
+            for row in observations if row.test is not None}
+
 def fixed_weight_tests(adjustment: Adjustment):
     """Index the full fit's linear leave-one-out tests by their saved names."""
-    tests = {("observations", f"{row.scan}/{row.marker}"): row.test
+    marker_keys = _marker_test_keys(adjustment.observations)
+    tests = {("observations", marker_keys[(row.scan, row.marker, row.reading_id)]): row.test
              for row in adjustment.observations if row.test is not None}
     tests.update({("edges", f"{row.source}/{row.target}"): row.test
                   for row in adjustment.edges if row.test is not None})

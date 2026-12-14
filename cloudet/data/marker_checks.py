@@ -160,11 +160,12 @@ def check_markers(
 
 
 def _duplicate_observations(used):
-    counts: dict[tuple[str, str], int] = defaultdict(int)
+    kinds = defaultdict(list)
     for observation in used:
-        counts[(observation.scan, observation.marker)] += 1
-    for (scan, name), count in counts.items():
-        if count > 1:
+        kinds[(observation.scan, observation.marker)].append(observation.kind)
+    for (scan, name), observed in kinds.items():
+        count = len(observed)
+        if count > 1 and any(kind != "cone" for kind in observed):
             yield Issue(
                 "error",
                 "duplicate_observation",

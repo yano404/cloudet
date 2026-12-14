@@ -152,6 +152,7 @@ class ObservationResidual(_OrientedResidual):
     sigma_normal_mm: float | None = None
     sigma_tangent_mm: float | None = None
     test: OutlierTest | None = None  # None: nothing else checks it (a marker seen once)
+    reading_id: str = ""
 
     @property
     def normalized(self) -> float:

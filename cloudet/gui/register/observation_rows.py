@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -52,6 +53,7 @@ class ObservationViewRow:
     position_ids: tuple[str, ...] = ()
     photogrammetry: str = ""
     approximate_check: bool = False
+    reading_id: str = ""
 
 
 def _um(v) -> str:
@@ -136,15 +138,22 @@ def load_observation_rows(root: str | Path, params, doc: dict | None, *, scans=N
 
 def _marker_rows(params, doc, scans, positions, position_ids, markers, pairs_by_marker):
     rows = []
-    fitted = {(obs["scan"], obs["marker"]): obs for obs in doc.get("observations", [])}
+    saved = doc.get("observations", [])
+    fitted = {row["reading_id"]: row for row in saved if row.get("reading_id")}
+    old = {(row["scan"], row["marker"]): row for row in saved if not row.get("reading_id")}
+    old_counts = Counter((row["scan"], row["marker"]) for row in saved)
     seen: dict[str, list[str]] = {}
-    for o in markers if markers is not None else ():
-        owner = observation_owner(scans, o, representatives=positions)
+    readings = [(row, observation_owner(scans, row, representatives=positions)) for row in markers or ()]
+    storage_counts = Counter(owner.record_key for _, owner in readings)
+    fit_counts = Counter((owner.adjustment_scan or owner.storage_scan, row.marker) for row, owner in readings)
+    for o, owner in readings:
         if o.use:
             seen.setdefault(o.marker, []).append(o.scan)
         pid = owner.position
         fit_key = (owner.adjustment_scan or owner.storage_scan, o.marker)
-        f = fitted.get(fit_key, {})
+        f = fitted.get(o.reading_id, {})
+        if not f and fit_counts[fit_key] == old_counts[fit_key] == 1:
+            f = old.get(fit_key, {})
         test, p, approximate = _test(f.get("test"))
         if o.kind == "sticker":
             kind, used = "sticker", params.use_stickers
@@ -162,7 +171,7 @@ def _marker_rows(params, doc, scans, positions, position_ids, markers, pairs_by_
             if not o.has_dot_point() or o.dot_point_error():
                 switchable, status = False, "not used: no silver-dot point (Mark: Measure marker points)"
             note_editable = not o.use
-        in_doc = fit_key in fitted
+        in_doc = bool(f)
         exclusion = owner.exclusion if kind == "cone" else None
         if exclusion:
             status, switchable, note_editable = exclusion.value, False, False
@@ -180,10 +189,13 @@ def _marker_rows(params, doc, scans, positions, position_ids, markers, pairs_by_
         if pair and pair.distance_mm is not None:
             photo += f" · {pair.distance_mm:.3g} mm"
         use = bool(o.use and not exclusion)
-        rows.append(ObservationViewRow(kind, shown_scans, f"{o.marker} · xyz", sigma, status, owner.record_key,
+        key = owner.record_key
+        if kind == "cone" and storage_counts[key] > 1:
+            key = (*key, o.reading_id)
+        rows.append(ObservationViewRow(kind, shown_scans, f"{o.marker} · xyz", sigma, status, key,
                            _um(f.get("residual_mm")), test, p, use=use, switchable=switchable, note=o.note,
                            note_editable=note_editable, differs=bool(doc) and in_doc != bool(use and used), source=o.source,
-                           position_ids=keys, photogrammetry=photo, approximate_check=approximate))
+                           position_ids=keys, photogrammetry=photo, approximate_check=approximate, reading_id=o.reading_id))
 
     return rows, seen
 

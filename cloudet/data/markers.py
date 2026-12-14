@@ -121,6 +121,8 @@ def _obs_to_json(o: Observation) -> dict:
         d["position_id"] = o.position_id
     elif o.position:
         d["position"] = o.position
+    if o.reading_id:
+        d["reading_id"] = o.reading_id
     if o.source:
         d["source"] = o.source
     if o.plane_id is not None:
@@ -189,6 +191,7 @@ def _obs_from_json(d: dict, index: int) -> Observation:
             xyz_detect=None if xd is None else tuple(xd),
             position=d.get("position", ""),
             position_id=d.get("position_id", ""),
+            reading_id=d.get("reading_id", ""),
             source=d.get("source", ""),
             plane_id=d.get("plane_id"),
             circle_index=d.get("circle_index"),
@@ -248,6 +251,8 @@ def manual_digest(observations) -> str:
     from cloudet.data.files import json_digest
 
     doc = markers_doc(MarkerSet(list(observations)))["observations"]
+    for row in doc:
+        row.pop("reading_id", None)
     return json_digest(doc)
 
 

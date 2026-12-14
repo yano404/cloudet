@@ -10,7 +10,7 @@ the value before (``edits``).
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 import numpy as np
@@ -68,6 +68,7 @@ class RefObservation:
     kind: str = "cone"  # its class in markers.json (cone, …; never sticker)
     position: str = ""
     position_id: str = ""
+    reading_id: str = field(default="", compare=False)
 
     @property
     def position_key(self):
@@ -109,17 +110,32 @@ class References:
         """Type or correct one scan's observation of a point, a new point made when the name is new (kept: when,
         and the value before)."""
         try:
-            p = self.point(name)
+            point = self.point(name)
         except KeyError:
-            p = RefPoint(name)
-            self.points.append(p)
-        old = next((o for o in p.observations if o.scan == scan), None)
-        new = RefObservation(scan, xyz, covariance, use, note, source, kind, position, position_id)
+            point = RefPoint(name)
+            self.points.append(point)
+        old = next((o for o in point.observations if o.scan == scan), None)
+        new = RefObservation(scan, xyz, covariance, use, note, source, kind, position, position_id,
+                             "" if old is None else old.reading_id)
         if old is None:
-            p.observations.append(new)
+            point.observations.append(new)
         else:
-            p.observations[p.observations.index(old)] = new
+            point.observations[point.observations.index(old)] = new
         self.edits.append(edit_entry("set observation", f"{name}@{scan}", None if old is None else _obs_json(old), _obs_json(new), at))
+
+    def change_reading(self, name, scan, reading_id, *, use=None, note=None):
+        """Change one probe reading's selection or note, without replacing its values."""
+        point = self.point(name)
+        matches = [(index, row) for index, row in enumerate(point.observations)
+                   if row.scan == scan and (not reading_id or row.reading_id == reading_id)]
+        if len(matches) != 1:
+            raise ValueError(f"Choose a single current reading of {name} in {scan}.")
+        index, before = matches[0]
+        after = replace(before, use=before.use if use is None else use, note=before.note if note is None else note)
+        if before.use != after.use or before.note != after.note:
+            point.observations[index] = after
+            self.edits.append(edit_entry("change reading", after.reading_id, _obs_json(before), _obs_json(after)))
+        return after
 
     def remove_observation(self, name: str, scan: str, *, at: str | None = None) -> None:
         """Remove one scan's observation of a point (kept: when, and the value before); a point left with neither
@@ -149,6 +165,8 @@ def _obs_json(o: RefObservation) -> dict:
         d["use"] = False
     if o.note:
         d["note"] = o.note
+    if o.reading_id:
+        d["reading_id"] = o.reading_id
     if o.source:
         d["source"] = o.source
     if o.kind != "cone":
@@ -178,7 +196,7 @@ def references_from_payload(doc: dict) -> References:
                             [RefObservation(str(o["scan"]), o["xyz"], o.get("covariance"), o.get("use", True),
                                             str(o.get("note", "")), str(o.get("source", "")),
                                             str(o.get("kind", "cone")), str(o.get("position", "")),
-                                            str(o.get("position_id", "")))
+                                            str(o.get("position_id", "")), o.get("reading_id", ""))
                              for o in d.get("observations") or ()]))
     return References(pts, [dict(e) for e in doc.get("edits") or ()])
 

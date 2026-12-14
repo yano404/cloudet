@@ -4,10 +4,13 @@ from __future__ import annotations
 
 import math
 import re
-from dataclasses import dataclass, field
+from collections import Counter
+from dataclasses import dataclass, field, replace
 from typing import Mapping
 
 import numpy as np
+
+from cloudet.data.files import json_digest
 
 
 DEFAULT_CLASS = "cone"
@@ -29,6 +32,12 @@ def marker_point(circle: Mapping) -> tuple[float, float, float] | None:
 def circle_key(scan, plane_id, circle_index):
     """Identify a fitted circle without relying on its displayed name."""
     return (scan, plane_id, circle_index) if plane_id is not None and circle_index is not None else None
+
+
+def reading_test_key(scan, marker, reading_id=""):
+    """Address a Check result, qualifying the name when it has several readings."""
+    name = f"{scan}/{marker}"
+    return f"{name}@{reading_id}" if reading_id else name
 
 
 @dataclass(frozen=True)
@@ -56,6 +65,7 @@ class Observation:
     position_id: str = ""
     plane_id: int | None = None
     circle_index: int | None = None
+    reading_id: str = field(default="", compare=False)
 
     def __post_init__(self) -> None:
         if not isinstance(self.scan, str) or not self.scan.strip():
@@ -110,6 +120,8 @@ class Observation:
             if len(x) != 3 or not all(math.isfinite(v) for v in x):
                 raise ValueError(f"{where}: xyz_detect must be 3 finite values")
             object.__setattr__(self, "xyz_detect", x)
+        if not isinstance(self.reading_id, str) or (self.reading_id and self.kind == STICKER_CLASS):
+            raise ValueError(f"{where}: only a cone observation can have a reading ID")
         self._check_directional_sigma(where)
 
     def _check_directional_sigma(self, where):
@@ -148,6 +160,26 @@ class Observation:
         return f"xyz is not face_xyz + offset_mm * normal ({tuple(round(v, 6) for v in top)})"
 
 
+def _identify_readings(observations):
+    """Keep established IDs and identify old rows without writing their records."""
+    identities = Counter(row.reading_id for row in observations if row.reading_id)
+    if any(count > 1 for count in identities.values()):
+        raise ValueError("Two cone observations have the same reading ID")
+    occurrences = Counter()
+    for row in observations:
+        if row.kind == STICKER_CLASS or row.reading_id:
+            yield row
+            continue
+        origin = json_digest([row.scan, row.marker, row.kind, row.source, row.xyz])
+        occurrence = occurrences[origin] + 1
+        identity = f"{origin}-{occurrence}"
+        while identity in identities:
+            occurrence += 1
+            identity = f"{origin}-{occurrence}"
+        occurrences[origin] = occurrence
+        yield replace(row, reading_id=identity)
+
+
 @dataclass
 class MarkerSet:
     """Current observations and the identities of previously issued sticker names."""
@@ -163,6 +195,7 @@ class MarkerSet:
             raise ValueError("sigma_mm must be a positive number")
         if any(row.kind != STICKER_CLASS for row in self.retired_stickers):
             raise ValueError("Only sticker observations can be kept as retired stickers")
+        self.observations = list(_identify_readings(self.observations))
 
     def __len__(self) -> int:
         return len(self.observations)

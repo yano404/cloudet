@@ -282,10 +282,15 @@ class ObservationsTable:
     def select_keys(self, keys) -> int:
         """The rows of ``keys`` selected (the tree's choice shown in the table); returns how many."""
         keys = set(keys)
+        readings = {key[3] for key in keys if key[0] == "cone" and len(key) == 4}
         table = self.table
         model = table.model()
-        indexes = [index for row in range(model.rowCount())
-                   if table.record_at(index := model.index(row, 0)).key in keys]
+        indexes = []
+        for row in range(model.rowCount()):
+            index = model.index(row, 0)
+            observation = table.record_at(index)
+            if observation.key in keys or observation.key[:3] in keys or observation.reading_id in readings:
+                indexes.append(index)
         select_rows(table.selectionModel(), indexes)
         if indexes:
             table.scrollTo(indexes[0])

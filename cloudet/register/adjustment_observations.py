@@ -95,6 +95,7 @@ class MarkerObservation(ObservationKind):
     kind: str
     direction: tuple | None = None  # (unit normal in the scan's frame, σ_n, σ_t)
     xs: np.ndarray | None = None  # x in the shifted frame (start)
+    reading_id: str = ""
 
     @property
     def parts(self) -> list:
@@ -161,11 +162,12 @@ class MarkerObservation(ObservationKind):
         y = self.registered(sol)
         r = Rg.T @ (y - sol.X[self.marker])
         if self.direction is None:
-            res = ObservationResidual(self.scan, self.marker, r, self.sigma, self.kind, test=test)
+            res = ObservationResidual(self.scan, self.marker, r, self.sigma, self.kind, test=test, reading_id=self.reading_id)
         else:
             d = self.direction
             res = ObservationResidual(self.scan, self.marker, r, self.sigma, self.kind,
-                                      Rg.T @ sol.T[self.scan][:3, :3] @ d[0], d[1], d[2], test=test)
+                                      Rg.T @ sol.T[self.scan][:3, :3] @ d[0], d[1], d[2], test=test,
+                                      reading_id=self.reading_id)
         ctx["observations"].append(res)
 
     def prediction_test(self, b: SolverState, scales: dict, photo: PhotogrammetryObservations | None = None,
@@ -302,7 +304,7 @@ def marker_observations(markers, known: set, in_use: set, default_sigma_mm: floa
             raise ValueError(f"{o.scan}/{o.marker}: no sigma_mm (set it in markers.json or pass default_sigma_mm)")
         out.append(MarkerObservation(o.scan, o.marker, np.asarray(o.xyz, dtype=np.float64), float(sigma), o.kind,
                                      (np.asarray(o.normal, dtype=np.float64), float(o.sigma_n_mm), float(o.sigma_t_mm))
-                                     if aniso else None))
+                                     if aniso else None, reading_id=o.reading_id))
     return out
 
 

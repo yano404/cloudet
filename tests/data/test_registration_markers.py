@@ -42,13 +42,14 @@ def test_writes_into_registration(tmp_path, saved_markers):
 
 def test_record_versions_mm_observations(saved_markers):
     """Marker record has versioned millimetre observations."""
-    path, _ = saved_markers
+    path, markers = saved_markers
     document = read_project_json(path)
     assert document["version"] == MARKERS_VERSION == 3
     assert document["units"] == "mm"
     assert document["sigma_mm"] == 0.03
     assert document["observations"][0] == {
-        "scan": "scan_1", "marker": "T4", "xyz": [-1107.102, 102.288, 76.871]
+        "scan": "scan_1", "marker": "T4", "xyz": [-1107.102, 102.288, 76.871],
+        "reading_id": markers.observations[0].reading_id,
     }
 
 

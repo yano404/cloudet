@@ -10,6 +10,7 @@ pytest.importorskip("open3d")
 from PySide6.QtCore import Qt
 
 from cloudet.core.se3 import translate
+from cloudet.data.markers import MarkerSet, Observation
 from cloudet.data.scans import Scan, ScanSet
 from cloudet.data.settings import RegistrationParams
 from cloudet.register.adjust import PairEdge
@@ -196,3 +197,18 @@ def test_registration_has_one_check_command(adjusted):
     assert panel.buttons["Check"].isEnabled()
     assert not any("check" in action.text().lower() for action in panel.widget.findChildren(QAction))
     assert not any(button.menu() for button in panel.widget.findChildren(QToolButton))
+
+
+def test_refits_each_repeated_reading():
+    scans = ScanSet([Scan("a", "a.ply", fixed=True), Scan("b", "b.ply", fixed=True)])
+    cones = MarkerSet([Observation("a", "T1", (0, 0, 0)), Observation("a", "T1", (0, 0, 3)),
+                       Observation("b", "T1", (0, 0, 1))], sigma_mm=1.0)
+    inputs = AdjustmentInputs(scans, cones, [], None, None, {}, ())
+    params = RegistrationParams(variance_components=False)
+    adjustment = inputs.adjust(params)
+    refits = CheckRefits.from_adjustment(inputs, params, adjustment)
+    first, second, _ = candidate_observations(inputs, adjustment, ("cones",))
+
+    assert first.key != second.key
+    assert refits.evaluate(first, lambda: False).test.chi2 == pytest.approx(8 / 3)
+    assert refits.evaluate(second, lambda: False).test.chi2 == pytest.approx(25 / 6)

@@ -64,8 +64,10 @@ def single_tests(doc: dict) -> list[_ObservationTest]:
         t = o.get("test")
         if t and "p" in t:
             kind = "sticker" if o.get("kind") == "sticker" else "cone"
-            out.append(_ObservationTest(kind, f"{o['marker']} in {o['scan']}", t["p"],
-                                        (kind, o["scan"], o["marker"]), t.get("exact") is False))
+            key = (kind, o["scan"], o["marker"])
+            if o.get("reading_id"):
+                key = (*key, o["reading_id"])
+            out.append(_ObservationTest(kind, f"{o['marker']} in {o['scan']}", t["p"], key, t.get("exact") is False))
     for p in (doc.get("photogrammetry") or {}).get("points", []):
         t = p.get("test")
         if t and "p" in t:
@@ -317,14 +319,14 @@ class SummaryPanel:
         window.register_panes.table.set_position(None)
         window.register_panes.table.set_kind(kind)
         window.dockset.raise_("observations")
-        if window.register_panes.table.select_keys([key]) or kind != "cone":
+        if window.register_panes.table.select_keys([key]) or kind != "cone" or len(key) > 3:
             return
         # Position cones can be fitted under the representative scan and stored under the position ID.
         scan = window.project_state.view.scans.get(key[1])
         if scan is not None and scan.position_key:
-            keys = [row.key for row in window.register_panes.table.visible_observations if row.key[-1] == key[-1] and scan.position_key in row.position_ids]
-            if keys:
-                window.register_panes.table.select_keys(keys[:1])
+            keys = [row.key for row in window.register_panes.table.visible_observations if row.key[2] == key[2] and scan.position_key in row.position_ids]
+            if len(keys) == 1:
+                window.register_panes.table.select_keys(keys)
 
     def _registration_commands(self):
         window = self.window

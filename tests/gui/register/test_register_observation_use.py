@@ -12,6 +12,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PySide6.QtCore import Qt
 from cloudet.data.markers import MarkerSet, Observation, load_markers, save_markers
+from cloudet.data.operations.operation_history import read_operation_history
 from cloudet.data.overlap_exclusions import load_edge_exclusions
 from cloudet.data.photo_matches import MatchPair, MatchResult, Similarity, save_matches
 from cloudet.data.photogrammetry import PhotoPoint, PhotoSet, save_photogrammetry
@@ -199,3 +200,19 @@ def test_rule_rejected_overlap_cannot_toggle(window):
     key = "overlap", "a", "b"
     assert not (_observation_index(w, key).flags() & Qt.ItemIsUserCheckable)
     assert "blocks" in _observation_index(w, key, w.register_panes.table.STATUS).data()
+
+
+def test_second_cone_reading_is_edited(window):
+    root = window.project_state.view.root
+    markers = load_markers(root)
+    repeated = Observation("a", "T1", (2100.0, -400.0, 1103.0))
+    save_markers(root, MarkerSet([*markers, repeated], sigma_mm=markers.sigma_mm))
+    window.files.inputs_changed(records=("markers",))
+    table = window.register_panes.table
+    table.set_kind("cone")
+    rows = [row for row in table.visible_observations if row.key[:3] == ("cone", "a", "T1")]
+    _tick(window, rows[1].key, False)
+    readings = {row.xyz[2]: row.use for row in load_markers(root) if (row.scan, row.marker) == ("a", "T1")}
+    assert readings == {1100.0: True, 1103.0: False}
+    action = read_operation_history(root).operations[-1]
+    assert action.targets == (f"cone:{rows[1].reading_id}",)

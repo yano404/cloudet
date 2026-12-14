@@ -82,6 +82,8 @@ def _observation_record(observation: ObservationResidual) -> dict:
         "sigma_mm": float(observation.sigma_mm), "normalized": round(observation.normalized, 3),
         "test": saved_test(observation.test),
     }
+    if observation.reading_id:
+        record["reading_id"] = observation.reading_id
     if observation.sigma_normal_mm is not None:
         record.update(normal=_rounded_vector(observation.normal, 6),
                       sigma_normal_mm=float(observation.sigma_normal_mm),

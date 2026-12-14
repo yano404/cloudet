@@ -19,6 +19,7 @@ other scan observes (no other probe value, no sticker of that name) and that has
 
 from __future__ import annotations
 
+from collections import defaultdict
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
@@ -30,6 +31,8 @@ from cloudet.data.reference_tables import RowCheck, check_reference_rows, refere
 from cloudet.data.table_input import named_cells, text_table_rows
 from cloudet.data.marker_checks import check_manual_markers
 from cloudet.data.markers import ChangedMeanwhile, MarkerSet, Observation, load_markers, manual_digest, markers_path
+from cloudet.data.operations.operation_history import read_operation_history
+from cloudet.data.operations.operation_updates import publish_operations
 from cloudet.data.project_updates import project_update, recover_project_update
 from cloudet.data.references import (
     RefObservation,
@@ -98,7 +101,10 @@ def _merge_reference_observations(ms, saved, digest):
     manual = [o for o in ms.observations if o.kind != STICKER] if ms is not None else []
     stickers = frozenset(o.marker for o in (ms.observations if ms else ()) if o.kind == STICKER)
     version = ReferenceVersion(manual_digest(manual), digest)
-    extras = {(o.scan, p.name): o for p in (saved.points if saved else ()) for o in p.observations}
+    extras = defaultdict(list)
+    for p in saved.points if saved else ():
+        for reading in p.observations:
+            extras[(reading.scan, p.name)].append(reading)
     refs = References(edits=list(saved.edits) if saved else [])
     notes = [saved.read_notice] if saved and saved.read_notice else []
     by_name: dict[str, RefPoint] = {}
@@ -109,24 +115,42 @@ def _merge_reference_observations(ms, saved, digest):
             refs.points.append(by_name[name])
         return by_name[name]
 
-    for o in manual:
-        ex = extras.pop((o.scan, o.marker), None)
-        if ex is not None and np.allclose(ex.xyz, o.xyz, rtol=0, atol=_SAME_MM) and ex.use == o.use \
-                and ex.kind == o.kind and _sigma_of(ex.covariance, strict=False) == o.sigma_mm:
-            obs = replace(ex, note=o.note, position=o.position, position_id=o.position_id, source=o.source or ex.source)
+    for marker in manual:
+        extra_rows = extras.get((marker.scan, marker.marker), [])
+        ex = _take_reference_detail(extra_rows, marker)
+        if ex is not None and _same_marker_reading(ex, marker):
+            obs = replace(ex, note=marker.note, position=marker.position, position_id=marker.position_id,
+                          source=marker.source or ex.source, reading_id=marker.reading_id)
         else:
             if ex is not None:
-                notes.append(f"{o.marker} in {o.scan}: changed in markers.json after references.json was saved "
+                notes.append(f"{marker.marker} in {marker.scan}: changed in markers.json after references.json was saved "
                              "taken from markers.json")
-            obs = RefObservation(o.scan, o.xyz, _cov_of_sigma(o.sigma_mm), o.use, o.note,
-                                 o.source or "markers.json", o.kind, o.position, o.position_id)
-        point(o.marker).observations.append(obs)
-    for (scan, name) in sorted(extras):
-        notes.append(f"{name} in {scan}: in references.json but not in markers.json left out")
+            obs = RefObservation(marker.scan, marker.xyz, _cov_of_sigma(marker.sigma_mm), marker.use, marker.note,
+                                 marker.source or "markers.json", marker.kind, marker.position, marker.position_id, marker.reading_id)
+        point(marker.marker).observations.append(obs)
+    for (scan, name), remaining in sorted(extras.items()):
+        if remaining:
+            notes.append(f"{name} in {scan}: in references.json but not in markers.json left out")
     for p in saved.points if saved else ():
         if p.world is not None:
             point(p.name).world = p.world
     return ReferenceState(refs, notes, None if ms is None else ms.sigma_mm, stickers, based_on=version)
+
+
+
+def _same_marker_reading(detail, marker):
+    return (np.allclose(detail.xyz, marker.xyz, rtol=0, atol=_SAME_MM) and detail.use == marker.use
+            and detail.kind == marker.kind and _sigma_of(detail.covariance, strict=False) == marker.sigma_mm)
+
+
+def _take_reference_detail(details, marker):
+    order = next((index for index, detail in enumerate(details) if detail.reading_id == marker.reading_id), None)
+    if order is None:
+        order = next((index for index, detail in enumerate(details)
+                      if not detail.reading_id and _same_marker_reading(detail, marker)), None)
+    if order is None and len(details) == 1:
+        order = 0
+    return None if order is None else details.pop(order)
 
 
 def _reference_version(root, manual):
@@ -362,6 +386,7 @@ def _manual_markers(root, references):
             observations.append(Observation(
                 row.scan, point.name, tuple(row.xyz), use=row.use, sigma_mm=sigma,
                 note=row.note, kind=row.kind, position=row.position, position_id=row.position_id, source=source,
+                reading_id=row.reading_id,
             ))
     invalid, _ = check_manual_markers(root, observations)
     if errors or invalid:
@@ -370,7 +395,7 @@ def _manual_markers(root, references):
 
 
 def save_reference_points(root: str | Path, refs: References, *,
-                          based_on: ReferenceVersion | None = None) -> tuple[Path, Path]:
+                          based_on: ReferenceVersion | None = None, operation=None) -> tuple[Path, Path]:
     """Save cones and reference details together, preserving exported stickers."""
     with project_writer(root):
         recover_project_update(root)
@@ -384,7 +409,10 @@ def save_reference_points(root: str | Path, refs: References, *,
         if based_on is not None and current.references != based_on.references:
             raise ChangedMeanwhile("references.json changed since the reference points were read; "
                                    "nothing was written; read them again and make the change again")
-        with project_update(root, (markers_path(root), references_path(root))):
+        targets = (markers_path(root), references_path(root))
+        update = (project_update(root, targets) if operation is None else
+                  publish_operations(root, read_operation_history(root), (operation,), targets))
+        with update:
             references = save_references(root, refs)
             marker_file = marker_records.save_markers(root, MarkerSet(manual + stickers, sigma_mm=saved.sigma_mm))
     return marker_file, references

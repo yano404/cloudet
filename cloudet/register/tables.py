@@ -10,9 +10,12 @@ as saved).
 
 from __future__ import annotations
 
+from collections import Counter
 from dataclasses import dataclass
 
 import numpy as np
+
+from cloudet.data.marker_types import reading_test_key
 
 __all__ = [
     "LEVEL_WORDS",
@@ -69,13 +72,25 @@ def with_exact(doc: dict | None, loo: dict | None, *, include_quick: bool = True
         out["photogrammetry"] = {**ph, "points": [{**p, "test": pick(exact.get(p["name"]), p.get("test"))}
                                                   for p in ph.get("points", [])]}
     exact = loo.get("observations", {})
-    out["observations"] = [{**o, "test": pick(exact.get(f"{o['scan']}/{o['marker']}"), o.get("test"))}
-                           for o in doc.get("observations", [])]
+    observations = doc.get("observations", [])
+    counts = Counter((row["scan"], row["marker"]) for row in observations)
+    out["observations"] = [
+        {**row, "test": pick(_check_for_reading(exact, row, counts), row.get("test"))}
+        for row in observations
+    ]
     exact = loo.get("edges", {})
     out["edges"] = [{**e, "test": pick(exact.get(f"{e['source']}/{e['target']}"), e.get("test"))}
                     if e.get("used") else e for e in doc.get("edges", [])]
     return out
 
+
+
+def _check_for_reading(tests, row, counts):
+    scan, marker = row["scan"], row["marker"]
+    if counts[(scan, marker)] == 1:
+        return tests.get(reading_test_key(scan, marker))
+    identity = row.get("reading_id")
+    return tests.get(reading_test_key(scan, marker, identity)) if identity else None
 
 def test_counts(doc: dict | None) -> dict:
     """``{"photogrammetry"|"cones"|"stickers"|"edges": {"strong": n, "suspect": n, "tested": n}}``."""

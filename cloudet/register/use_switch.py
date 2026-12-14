@@ -10,6 +10,7 @@ from pathlib import Path
 
 from cloudet.data.markers import ChangedMeanwhile, MarkerSet, load_markers, markers_path, save_markers
 from cloudet.data.files import file_digest, project_writer
+from cloudet.data.operations.operation_updates import record_operation
 
 __all__ = ["set_note", "set_use"]
 
@@ -32,7 +33,7 @@ def set_use(root: str | Path, key: tuple, use: bool, note: str = "") -> str:
         add_edge_exclusion(root, a, b, note, reason_required=False)
         return f"overlap {overlap_pair_label(frozenset((a, b)))} left out" + (f" ({note})" if note else "")
     if kind == "cone":
-        return _set_cone(root, key[1], key[2], use=use, note=note if note else None)
+        return _set_cone(root, key[1], key[2], key[3] if len(key) > 3 else "", use=use, note=note if note else None)
     if kind == "sticker":
         return _set_sticker(root, key[1], key[2], use=use, note=note if note else None)
     if kind == "photo":
@@ -56,24 +57,26 @@ def set_note(root: str | Path, key: tuple, note: str) -> str:
         save_edge_exclusions(root, [replace(x, reason=str(note).strip()) if x.pair == pair else x for x in cur])
         return f"overlap {overlap_pair_label(pair)}: reason {note!r}"
     if kind == "cone":
-        return _set_cone(root, key[1], key[2], use=None, note=str(note))
+        return _set_cone(root, key[1], key[2], key[3] if len(key) > 3 else "", use=None, note=str(note))
     if kind == "sticker":
         return _set_sticker(root, key[1], key[2], use=None, note=str(note), only_unused=True)
     raise ValueError("this observation's note is set with its use (photogrammetry: the pair's note)")
 
 
-def _set_cone(root, scan: str, name: str, *, use, note) -> str:
+def _set_cone(root, scan: str, name: str, reading_id: str, *, use, note) -> str:
     from cloudet.register.reference_points import load_reference_points, save_reference_points
 
-    st = load_reference_points(root)
-    p = st.references.point(name)
-    o = next((x for x in p.observations if x.scan == scan), None)
-    if o is None:
-        raise ValueError(f"no observation of {name} in {scan}")
-    st.references.set_observation(name, scan, o.xyz, covariance=o.covariance, use=o.use if use is None else use,
-                                  note=o.note if note is None else note, kind=o.kind, source=o.source,
-                                  position=o.position, position_id=o.position_id)
-    save_reference_points(root, st.references, based_on=st.based_on)
+    with project_writer(root):
+        state = load_reference_points(root)
+        edits = len(state.references.edits)
+        reading = state.references.change_reading(name, scan, reading_id, use=use, note=note)
+        if len(state.references.edits) != edits:
+            operation = record_operation(
+                "register.cone.note" if use is None else "register.cone.use",
+                targets=(f"cone:{reading.reading_id}",),
+                values={"scan": scan, "marker": name, "use": reading.use, "note": reading.note},
+            )
+            save_reference_points(root, state.references, based_on=state.based_on, operation=operation)
     return f"cone {name} in {scan}: " + ("note saved" if use is None else ("used" if use else "left out"))
 
 

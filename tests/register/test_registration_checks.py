@@ -81,7 +81,7 @@ def test_empty_markers_is_an_error():
 
 @pytest.mark.parametrize("observation, diagnostic", [
     (Observation("ghost", "A", TRI["A"]), "unknown_scan"),
-    (Observation("scan_1", "A", TRI["A"]), "duplicate_observation"),
+    (Observation("scan_1", "A", TRI["A"], kind="sticker"), "duplicate_observation"),
 ])
 def test_inconsistent_marker_rows_are_errors(observation, diagnostic):
     markers = chain_markers()
