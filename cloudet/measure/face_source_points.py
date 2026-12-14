@@ -5,7 +5,7 @@ from io import BytesIO
 
 import numpy as np
 
-from cloudet.core.plyio import read_ply_xyz_rows
+from cloudet.core.plyio import read_ply_xyz_rows, vertex_row_indices
 from cloudet.data.files import content_digest, read_bytes
 from cloudet.data.formats import MARK_PLANE
 from cloudet.data.mark_planes.files import read_plane_record
@@ -130,9 +130,9 @@ def _mark_region(root, source, records):
     if plane.ply is None or plane.indices is None or inliers_path is None:
         raise InvalidMeasurement("Mark plane has no saved inlier points")
     try:
-        inliers = np.load(BytesIO(read_bytes(inliers_path)), allow_pickle=False)
-        indices = np.load(BytesIO(read_bytes(plane.indices)), allow_pickle=False)
-    except (ValueError, EOFError) as error:
+        inliers = vertex_row_indices(np.load(BytesIO(read_bytes(inliers_path)), allow_pickle=False), label=inliers_path.name)
+        indices = vertex_row_indices(np.load(BytesIO(read_bytes(plane.indices)), allow_pickle=False), label=plane.indices.name)
+    except (ValueError, IndexError, EOFError) as error:
         raise InvalidMeasurement(str(error)) from error
     return plane, inliers, indices
 

@@ -2,6 +2,7 @@
 
 import numpy as np
 
+from cloudet.core.plyio import vertex_row_indices
 from cloudet.data.files import content_digest
 from cloudet.data.schema import (
     circle_from_json,
@@ -110,12 +111,10 @@ def source_inlier_rows(entry, plane_indices, *, label):
     source = entry.get("inlier_source")
     local = entry.get("inlier_local")
     if source is not None:
-        return np.asarray(source, dtype=np.int64)
+        return vertex_row_indices(source, label=label)
     if local is None or plane_indices is None:
         return None
-    local = np.asarray(local, dtype=np.int64)
-    if local.size and (local.min() < 0 or local.max() >= len(plane_indices)):
-        raise ValueError(f"{label}: inlier_local out of range for plane indices")
+    local = vertex_row_indices(local, len(plane_indices), label=label)
     return np.asarray(plane_indices, dtype=np.int64)[local]
 
 

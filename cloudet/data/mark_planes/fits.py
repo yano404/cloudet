@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 import numpy as np
+from cloudet.core.plyio import vertex_row_indices
 from cloudet.data.schema import circle_from_json, circle_to_json
 from cloudet.data.mark_planes.files import PlaneFiles
 from cloudet.data.mark_planes.storage import plane_files_for_id
@@ -28,7 +29,7 @@ def load_plane_fit(
 
     def _stored(kind: str, index: int | None) -> np.ndarray | None:
         path = files.inliers.get((kind, index))
-        return None if path is None else np.load(path)
+        return None if path is None else vertex_row_indices(np.load(path, allow_pickle=False), label=path.name)
 
     local_of = None if plane_indices is None else _plane_index_lookup(plane_indices)
 

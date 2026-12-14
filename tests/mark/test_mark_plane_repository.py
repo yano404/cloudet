@@ -3,6 +3,7 @@ from __future__ import annotations
 import numpy as np
 import pytest
 from cloudet.data.formats import MARK_PLANE
+from cloudet.data.mark_planes.fits import load_plane_fit
 from cloudet.mark.plane_model import DiskPlaneRepository, ProjectModel, ScanDoc, fingerprint
 from tests.support.project_records import InMemoryRepository
 from tests.support.project_records import read_project_json, write_project_record
@@ -265,7 +266,6 @@ def test_inlier_positions_match_lookup(tmp_path):
 
     Inlier positions match the reference lookup.
     """
-    from cloudet.data.mark_planes.fits import load_plane_fit
     from tests.support.project_records import save_plane
 
     rng = np.random.default_rng(4)
@@ -327,6 +327,33 @@ def test_saves_changed_inlier_rows(project_with_a_flat_fit):
     saved = record.with_name("plane_001.json")
     entry = read_project_json(saved)["fit"]["plane"]
     np.testing.assert_array_equal(np.load(saved.parent / entry["inlier_indices_file"], allow_pickle=False), [13, 14, 15])
+
+
+def test_save_refuses_negative_inliers(project_with_a_flat_fit):
+    model, record, _ = project_with_a_flat_fit
+    before = file_snapshot(record.parent)
+    fit = fit_record()
+    fit["plane"]["inlier_source"] = [-1, 11, 12]
+
+    with pytest.raises(IndexError, match="nonnegative"):
+        model.update_plane(1, fit=fit)
+        model.save()
+
+    assert file_snapshot(record.parent) == before
+
+
+def test_read_refuses_negative_inliers(project_with_a_flat_fit):
+    model, record, _ = project_with_a_flat_fit
+    fit = fit_record()
+    fit["plane"]["inlier_local"] = [0, 1, 2]
+    model.update_plane(1, fit=fit)
+    model.save()
+    plane = read_project_json(record.with_name("plane_001.json"))
+    attachment = record.parent / plane["fit"]["plane"]["inlier_indices_file"]
+    np.save(attachment, [-1, 11, 12])
+
+    with pytest.raises(IndexError, match="nonnegative"):
+        load_plane_fit(record.parent.parent, 1)
 
 
 def test_a_flat_fit_cannot_be_edited(project_with_a_flat_fit):
