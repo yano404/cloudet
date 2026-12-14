@@ -34,9 +34,9 @@ _NO = {"0", "no", "n", "false", "f", "off"}
 _YES = {"1", "yes", "y", "true", "t", "on"}
 
 
-def photo_use(text: str, *, editing: bool = False) -> bool:
+def photo_use(text: str) -> bool:
     """Interpret a photo table's use flag with the input's accepted words."""
-    return enabled_cell(str(text), false_words=_NO, true_words=_YES if editing else None)
+    return enabled_cell(str(text), false_words=_NO, true_words=_YES)
 
 
 def _norm_header(h: str) -> str:
@@ -103,7 +103,7 @@ def photo_point_from_cells(row: dict, *, unit: float = 1.0, editing: bool = Fals
     sigma, covariance = _photo_cell_uncertainty(row, name, editing, retained_covariance)
     text = row.get("use", "")
     try:
-        use = photo_use(text, editing=editing)
+        use = photo_use(text)
     except ValueError:
         raise ValueError(f"{name}: use is {text!r} (true or false)") from None
     return PhotoPoint(name, xyz, use=use, sigma_mm=sigma, covariance=covariance, note=row.get("note", ""))
@@ -112,7 +112,7 @@ def photo_point_from_cells(row: dict, *, unit: float = 1.0, editing: bool = Fals
 def _photo_cell_uncertainty(row, name, editing, retained_covariance):
     axes = [row.get(key, "").strip() for key in ("sx", "sy", "sz")]
     sigma = row.get("sigma_mm", "")
-    if editing and any(axes) and not all(axes):
+    if any(axes) and not all(axes):
         raise ValueError(f"{name}: σ given for some axes only")
     if not all(axes):
         return (float(sigma) if sigma else None), None
@@ -122,9 +122,9 @@ def _photo_cell_uncertainty(row, name, editing, retained_covariance):
         if not editing:
             raise
         raise ValueError(f"{name}: σ is not a number") from None
+    if not all(math.isfinite(value) and value > 0 for value in values):
+        raise ValueError(f"{name}: σ must be more than 0")
     if editing:
-        if min(values) <= 0 or not all(math.isfinite(value) for value in values):
-            raise ValueError(f"{name}: σ must be more than 0")
         if retained_covariance is not None:
             return None, retained_covariance
         if len(set(values)) == 1:

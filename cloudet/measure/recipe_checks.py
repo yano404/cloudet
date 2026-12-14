@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from math import isfinite
 from cloudet.measure.frame import is_aligned_id
 from cloudet.data.schema import (
     MULTISCAN_RECIPE_VERSION,
@@ -55,7 +56,7 @@ def check_recipe(recipe: dict) -> CheckedRecipe:
     if not isinstance(construct, list):
         raise InvalidMeasurement("recipe.construct must be a list")
     constructions = []
-    seen_ids: set[str] = set()
+    seen_ids = set(faces)
     for i, step in enumerate(construct):
         parsed = parse_construct_step(step, where=f"recipe.construct[{i}]")
         entity_id = parsed.values["id"]
@@ -71,13 +72,12 @@ def check_recipe(recipe: dict) -> CheckedRecipe:
     if "measures" in recipe and recipe["measures"] is not None:
         if not isinstance(recipe["measures"], list):
             raise InvalidMeasurement("recipe.measures must be a list")
-        seen: set[str] = set()
         for spec in recipe["measures"]:
             parsed = _parse_measure_spec(spec)
             mid = parsed["id"]
-            if mid in seen:
+            if mid in seen_ids:
                 raise InvalidMeasurement(f"recipe.measures duplicate id {mid!r}")
-            seen.add(mid)
+            seen_ids.add(mid)
             measurements.append(parsed)
     return CheckedRecipe(tuple(constructions), frame, tuple(measurements))
 
@@ -201,19 +201,23 @@ def parse_construct_step(step, *, where: str) -> ConstructionStep:
     for key in scalars:
         if key not in step:
             raise InvalidMeasurement(f"{where}: needs {key}")
-        try:
-            values[key] = float(step[key])
-        except (TypeError, ValueError) as exc:
-            raise InvalidMeasurement(f"{where}.{key}: expected number") from exc
+        values[key] = _finite_operand(step[key], f"{where}.{key}")
     if op == "intersect_normal_plane" and "through" in step:
         through = step["through"]
         if not isinstance(through, (list, tuple)) or len(through) != 3:
             raise InvalidMeasurement(f"{where}.through: expected [x, y, z]")
-        try:
-            values["through"] = tuple(float(coordinate) for coordinate in through)
-        except (TypeError, ValueError) as exc:
-            raise InvalidMeasurement(f"{where}.through: expected numeric [x, y, z]") from exc
+        values["through"] = tuple(_finite_operand(coordinate, f"{where}.through") for coordinate in through)
     return ConstructionStep(dict(step), values)
+
+
+def _finite_operand(value, label):
+    try:
+        number = float(value)
+    except (TypeError, ValueError) as exc:
+        raise InvalidMeasurement(f"{label}: expected number") from exc
+    if not isfinite(number):
+        raise InvalidMeasurement(f"{label}: expected finite number")
+    return number
 
 
 def frame_ref_ids(spec: dict | None) -> set[str]:

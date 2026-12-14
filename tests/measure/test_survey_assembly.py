@@ -18,6 +18,8 @@ from cloudet.core.block_plane_fit import FaceChart
 from cloudet.measure.face_covariance import FaceSourceEstimate, SharedFaceErrors, combine_face
 from cloudet.measure.construction_geometry import ConstructionGeometry
 from cloudet.measure import survey_assembly
+from cloudet.measure.measurement_errors import InvalidMeasurement
+from cloudet.measure.recipe_checks import check_recipe
 from cloudet.measure.survey_assembly import build_survey
 
 
@@ -203,3 +205,17 @@ def test_unexpected_derivative_error_escapes(monkeypatch):
 
     with pytest.raises(ValueError, match="derivative failed unexpectedly"):
         build_survey(_assembly_input(), _recipe())
+
+def test_rejects_cross_group_id():
+    recipe = _recipe()
+    recipe["measures"][0]["id"] = recipe["construct"][0]["id"]
+    with pytest.raises(InvalidMeasurement, match="duplicate id"):
+        check_recipe(recipe)
+
+
+@pytest.mark.parametrize("distance", ["NaN", "inf"])
+def test_refuses_nonfinite_offset(distance):
+    recipe = _recipe()
+    recipe["construct"][0]["distance_mm"] = distance
+    with pytest.raises(InvalidMeasurement, match="expected finite number"):
+        check_recipe(recipe)

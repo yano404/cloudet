@@ -278,3 +278,14 @@ def test_the_delivered_file_reads_as_it_is():
     assert len(pts) >= 80
     assert lines[0] == f"{len(pts)} points (mm), all with their own sigma"
     assert all("are" in line and "apart" in line for line in lines[1:])  # only two-name warnings follow
+
+
+@pytest.mark.parametrize("cells", [
+    "0.7,,0.9,true",
+    "-0.3,0.4,0.5,true",
+    "oops,0.4,0.5,true",
+    "0.3,0.4,0.5,flase",
+])
+def test_refuses_ambiguous_cells(cells):
+    with pytest.raises(ValueError, match=r"row 1"):
+        parse_photogrammetry_text(f"name,x,y,z,sx,sy,sz,use\nP,1,2,3,{cells}\n")

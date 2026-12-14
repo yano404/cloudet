@@ -62,7 +62,7 @@ class BuildDraft:
             return "Name the result and press Apply."
         want = " or ".join(sorted(kinds))
         position = ("first", "second", "third", "next")[min(len(self.operands), 3)]
-        return f"Click the {position} {want} in 3D, the object tree, or Built."
+        return f"Click the {position} {want} in 3D, the object tree, or Construction."
 
     def prepare(self, record, label, values):
         """Check the recipe and preview the result with the common geometry evaluation."""

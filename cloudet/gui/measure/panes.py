@@ -9,6 +9,6 @@ MEASURE_LAYOUT = PaneLayout("measure", (
     Pane("measure_browser", "Browser", Qt.LeftDockWidgetArea, width=270),
     Pane("measure_residuals", "Residuals", Qt.BottomDockWidgetArea, height=230, scroll=False),
     Pane("measure_review", "Review", Qt.BottomDockWidgetArea, scroll=False),
-    Pane("measure_build", "Built", Qt.BottomDockWidgetArea, height=190, scroll=False),
+    Pane("measure_build", "Construction", Qt.BottomDockWidgetArea, height=190, scroll=False),
 ), version=5, split=("measure_residuals", "measure_review"), tabify=False,
     width_groups=({"measure_residuals": 300, "measure_review": 640},))
