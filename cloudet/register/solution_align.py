@@ -20,7 +20,7 @@ from cloudet.core.calculation_errors import DegenerateGeometry
 from cloudet.data.cache_paths import registration_points_files, registration_points_paths
 from cloudet.core.se3 import rotate_vector, transform_point, transform_rows
 
-__all__ = ["ALIGN_ALL", "ALIGN_FIXED", "Aligned", "AlignmentLimit", "aligned_moves", "kabsch", "scan_box_points"]
+__all__ = ["ALIGN_ALL", "ALIGN_FIXED", "Aligned", "AlignmentLimit", "aligned_moves", "alignment_reference", "kabsch", "scan_box_points"]
 
 ALIGN_ALL = "all scans"
 ALIGN_FIXED = "the fixed scan"
@@ -101,6 +101,11 @@ def _rotvec(R: np.ndarray) -> np.ndarray:
     return Rotation.from_matrix(R).as_rotvec()
 
 
+def alignment_reference(common_scans, fixed):
+    """Pick the shared fixed scan or the first shared scan by name."""
+    return fixed if fixed in common_scans else min(common_scans, default=None)
+
+
 def aligned_moves(Ta: dict, Tb: dict, points: dict, centres: dict, *, mode: str = ALIGN_ALL,
                   fixed: str | None = None) -> Aligned:
     """Each scan's difference from solution a to b (poses ``Ta``, ``Tb``: exported → each solution's frame) after b
@@ -124,7 +129,7 @@ def aligned_moves(Ta: dict, Tb: dict, points: dict, centres: dict, *, mode: str 
         if limit is not None:
             mode = ALIGN_FIXED
     if mode == ALIGN_FIXED:
-        anchor = fixed if fixed in common else min(common, default=None)
+        anchor = alignment_reference(common, fixed)
         if anchor is None:
             alignment = np.eye(4)
             limit = AlignmentLimit.NO_COMMON_SCAN

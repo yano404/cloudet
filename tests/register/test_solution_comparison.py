@@ -169,6 +169,32 @@ def test_alignment_fallback_is_visible(compared_alternatives):
     assert "relative to a (the fixed scan)" in view.moved_head.text()
 
 
+
+@pytest.mark.rendering
+def test_names_inputs_without_record_keys(compared_alternatives):
+    view = compared_alternatives
+    results = dict(view.res, differs=[], inputs=["photogrammetry_matches"])
+
+    view.show_result(results, *view.labels, pair=view.pair)
+
+    assert "Same registration choices · different inputs: photo-to-sticker pairs" in view.head.text()
+
+
+@pytest.mark.rendering
+def test_marks_reference_scan_in_table(compared_alternatives):
+    view = compared_alternatives
+    alignment = dict(view.res["align"], fixed=None, points={}, centres={})
+    results = dict(view.res, align=alignment, moves=aligned_moves(**alignment))
+
+    view.show_result(results, *view.labels, pair=view.pair)
+
+    assert view.align.currentText() == "a (reference)"
+    assert "first shared scan by name" in view.align.toolTip()
+    reference = view.moved.index_for_row("a")
+    assert reference.data() == "a (reference)"
+    assert [reference.siblingAtColumn(column).data() for column in (2, 3, 4, 6, 7, 8)] == ["0"] * 6
+
+
 @pytest.mark.rendering
 def test_weights_identify_their_solutions(compared_alternatives):
     table = compared_alternatives.weights
@@ -296,7 +322,8 @@ def _assert_comparison_table(cv):
         assert sizes[sid] == pytest.approx(round(float(np.linalg.norm(d))), abs=0.5)
         row = next(i for i in range(table.model().rowCount()) if table.model().index(i, 0).data(Qt.UserRole) == sid)
         for col, value in zip((2, 3, 4, 6, 7, 8), (*d, *r)):
-            assert table.model().index(row, col).data() == f"{value:+.0f}".replace("-", "−")
+            expected = "0" if round(value) == 0 else f"{value:+.0f}".replace("-", "−")
+            assert table.model().index(row, col).data() == expected
             assert table.model().index(row, col).data(Qt.TextAlignmentRole) & Qt.AlignRight
             assert not table.model().index(row, col).data(Qt.ToolTipRole)
     vals = [float(table.model().index(i, 1).data()) for i in range(table.model().rowCount())]

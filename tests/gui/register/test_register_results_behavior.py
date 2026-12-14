@@ -381,7 +381,9 @@ def test_movement_components_are_signed(comparison):
     table.sortByColumn(2, Qt.DescendingOrder)
     rows = table_rows(table)
     assert len(rows) == 2
-    assert all(component.startswith(("+", "−")) for row in rows for component in (*row[2:5], *row[6:9]))
+    components = [component for row in rows for component in (*row[2:5], *row[6:9])]
+    assert all(component == "0" or component.startswith(("+", "−")) for component in components)
+    assert not {"+0", "−0"}.intersection(components)
     values = [int(row[2].replace("−", "-")) for row in rows]
     assert values == sorted(values, reverse=True)
     assert "right-handed" in comparison.register_panes.compare_view.moved_head.text()

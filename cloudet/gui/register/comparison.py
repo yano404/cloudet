@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import re
 from html import escape
 
 import numpy as np
@@ -12,13 +11,15 @@ from PySide6.QtWidgets import (
     QComboBox, QHBoxLayout, QLabel, QTabWidget, QVBoxLayout, QWidget,
 )
 
+from cloudet.data.scans import natural_key
 from cloudet.gui.common.appearance import CAUTION_COLOUR, PROBLEM_COLOUR
 from cloudet.gui.common.notices import Notice
 from cloudet.gui.common.scene_content import CameraFit
 from cloudet.gui.common.record_items import KEY_ROLE, RecordCell, RecordRow, report_table
-from cloudet.register.solution_align import ALIGN_ALL, ALIGN_FIXED, AlignmentLimit, aligned_moves
+from cloudet.register.solution_align import ALIGN_ALL, ALIGN_FIXED, AlignmentLimit, aligned_moves, alignment_reference
 
 from .comparison_marks import comparison_geometry
+from .solution_input_names import solution_input_names
 
 ORANGE, RED = QColor(CAUTION_COLOUR), QColor(PROBLEM_COLOUR)
 ALIGNMENT_NOTICES = {
@@ -94,16 +95,15 @@ class CompareView(QWidget):
         self.res, self.pair, self.labels = res, pair, (la, lb)
         self._geometry = comparison_geometry(res, self.labels, self.picked)
         self._shown_scene = None
-        what = "; ".join(f"{w} {b}" + (f" (was {a})" if a else "") for w, a, b in res["differs"]) or "nothing"
-        inputs = (" · inputs read: another version of " + ", ".join(res["inputs"])) if res.get("inputs") else ""
+        what = "; ".join(f"{name} {after}" + (f" (was {before})" if before else "")
+                         for name, before, after in res["differs"]) or "Same registration choices"
+        details = solution_input_names(res.get("inputs", ()))
+        inputs = f" · different inputs: {details}" if details else ""
         self.head.setText(f"{escape(lb)}: {escape(what + inputs)}")
         self.head.setToolTip(f"what differs: {lb} against {la}\nNot yet: the comparison with one solution's weights "
                              "held, and the final quantities")
         mv = res["moves"]
-        with QSignalBlocker(self.align):
-            has_fixed = res["align"]["fixed"] in res["align"]["Ta"] and res["align"]["fixed"] in res["align"]["Tb"]
-            self.align.setItemText(self.align.findData(ALIGN_FIXED), ALIGN_FIXED if has_fixed else "the reference scan")
-            self.align.setCurrentIndex(self.align.findData(mv.mode))
+        self._show_alignment(res["align"], mv.mode)
         self.alignment_notice.set_notice(ALIGNMENT_NOTICES.get(mv.limit, ""))
         self.common.setText(mv.common_text() if mv.limit is None else "")
         relative = f" · relative to {mv.anchor}" if mv.anchor else ""
@@ -111,10 +111,10 @@ class CompareView(QWidget):
             relative += " (the fixed scan)"
         self.moved_head.setText(f"{lb} − {la}{relative} · axes of {la} · translation µm, rotation µrad (right-handed)")
         table = self.moved
-        table.records.present_records(_scan_move(scan, delta, rotation) for scan, delta, rotation in mv.moves)
+        table.records.present_records(_scan_move(scan, delta, rotation, reference=scan == mv.anchor)
+                                       for scan, delta, rotation in mv.moves)
         table.sortByColumn(1, Qt.DescendingOrder)
         table.resizeColumnsToContents()
-        table.setColumnWidth(0, max(48, min(table.columnWidth(0), 70)))
         if chosen is not None and self.chosen() != chosen:
             self.picked(chosen)
         self._fill_comparison(self.left, self._left_rows(res, la, lb))
@@ -124,6 +124,19 @@ class CompareView(QWidget):
         if not keep_tab:
             self.tabs.setCurrentIndex(0)
         self.show_arrows(keep_camera=keep_tab)
+
+    def _show_alignment(self, alignment, mode):
+        shared = alignment["Ta"].keys() & alignment["Tb"].keys()
+        fixed = alignment["fixed"]
+        anchor = alignment_reference(shared, fixed)
+        label, tip = ALIGN_FIXED, self.align_tip
+        if fixed not in shared and anchor is not None:
+            label = f"{anchor} (reference)"
+            tip += f"\nThere is no shared fixed scan. {anchor} is the first shared scan by name."
+        with QSignalBlocker(self.align):
+            self.align.setItemText(self.align.findData(ALIGN_FIXED), label)
+            self.align.setCurrentIndex(self.align.findData(mode))
+        self.align.setToolTip(tip)
 
     def _left_rows(self, res, la, lb) -> list:
         rows = []
@@ -187,8 +200,9 @@ class CompareView(QWidget):
         self._shown_scene = scene
 
 
-def _scan_move(scan, delta, rotation):
-    cells = [RecordCell(scan.replace("scan_", ""), sort_value=_natural(scan))]
+def _scan_move(scan, delta, rotation, *, reference):
+    label = f"{scan} (reference)" if reference else scan
+    cells = [RecordCell(label, sort_value=tuple(natural_key(scan.removeprefix("scan_"))))]
     alignment = Qt.AlignRight | Qt.AlignVCenter
     if delta is None:
         cells += [RecordCell("not in both", sort_value=float("-inf"), alignment=alignment)]
@@ -197,12 +211,13 @@ def _scan_move(scan, delta, rotation):
         for vector in (delta, rotation):
             size = float(np.linalg.norm(vector))
             cells.append(RecordCell(f"{size:.0f}", sort_value=size, alignment=alignment))
-            cells.extend(RecordCell(f"{value:+.0f}".replace("-", "−"), sort_value=float(value), alignment=alignment)
+            cells.extend(RecordCell(_signed_component(value), sort_value=float(value), alignment=alignment)
                          for value in vector)
     return RecordRow(scan, tuple(cells))
 
 
-def _natural(sid: str) -> tuple:
-    """A scan's name sorted by its number: scan_2 before scan_10, scan_1 before scan_1a."""
-    m = re.match(r"(?:scan_)?(\d+)(.*)", sid)
-    return (int(m.group(1)), m.group(2)) if m else (10 ** 9, sid)
+def _signed_component(value):
+    digits = f"{abs(value):.0f}"
+    if digits == "0":
+        return digits
+    return ("−" if value < 0 else "+") + digits

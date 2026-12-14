@@ -34,6 +34,7 @@ from cloudet.gui.common.errors import UserError
 from cloudet.gui.common.item_selection import ItemSelectionBinding
 from cloudet.gui.common.record_items import RecordCell, RecordTreeModel, TreeRecord
 from cloudet.gui.project_selection import SolutionKey
+from cloudet.gui.register.solution_input_names import solution_input_names
 from cloudet.data import solution_catalogue
 from cloudet.register.solution_commands import use_in_measure
 from cloudet.register.adjustment_inputs import PHOTO_REFERENCE
@@ -319,7 +320,7 @@ class SolutionsTab:
         stale, changed = self._position_staleness(doc, stale, changed)
         if stale:
             text += (f"<br><span style='color:{CAUTION_COLOUR}'>Inputs changed since this solution was made: "
-                     f"{escape(', '.join(changed))}.</span><br>"
+                     f"{escape(solution_input_names(changed))}.</span><br>"
                      "To use the current inputs, run Pre-check, then Adjust. This makes a new solution and keeps this one.")
         elif sol is None or sol.extra.get("inputs_unknown"):
             text += "<br>Inputs not recorded (made before inputs were recorded)."
