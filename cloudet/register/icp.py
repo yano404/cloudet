@@ -1,7 +1,7 @@
 """Pairwise point-to-plane ICP (Open3D) producing a joint-adjustment edge.
 
-The only place registration calls Open3D. Input: two point arrays in their
-exported frames (mm, already thinned by the caller). Output: the transform
+Input: two point arrays in their exported frames (mm, already thinned by
+the caller). Output: the transform
 ``T`` with ``T @ x_source ≈ x_target``, a 6×6 information matrix built here
 (not Open3D's point-to-point one) and correspondence statistics.
 
@@ -17,6 +17,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from cloudet.core.open3d_backend import load_open3d
 from cloudet.core.plane_uncertainty import correlated_information
 from cloudet.data.constants import ICP_NORMAL_RADIUS_MM, ICP_ROBUST_K_MM
 from cloudet.data.overlap_files import IcpResult
@@ -104,7 +105,10 @@ def pair_icp(
             icp_block_mm=icp_block_mm,
             icp_shared_sigma_mm=icp_shared_sigma_mm,
         )
-    open3d = _overlap_engine()
+    try:
+        open3d = load_open3d()
+    except ImportError as error:  # pragma: no cover - depends on the environment
+        raise ImportError("pair_icp needs open3d (pip install 'cloudet[open3d]')") from error
 
     src = np.asarray(source_xyz, dtype=np.float64).reshape(-1, 3)
     tgt = np.asarray(target_xyz, dtype=np.float64).reshape(-1, 3)
@@ -135,15 +139,6 @@ def pair_icp(
         n_blocks=n_blocks,
         shape_information=point_to_plane_information(p, n, 1.0) / len(p),
     )
-
-
-def _overlap_engine():
-    # Defer importing Open3D because reading cached overlaps does not need it.
-    try:
-        import open3d
-    except ImportError as error:  # pragma: no cover - depends on the environment
-        raise ImportError("pair_icp needs open3d (pip install 'cloudet[open3d]')") from error
-    return open3d
 
 
 def _require_correspondences(count, minimum, distance_mm):

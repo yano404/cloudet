@@ -2,10 +2,9 @@
 
 from __future__ import annotations
 
-from importlib import import_module
-
 import numpy as np
 from cloudet.core.array_backend import cupy_available, get_context
+from cloudet.core.open3d_backend import load_open3d
 
 
 _DISPLAY_WORK_CAP = 8_000_000
@@ -99,7 +98,7 @@ def resolve_display_backend(backend: str = "auto") -> str:
         return "cupy"
     if backend == "open3d":
         try:
-            import_module("open3d")
+            load_open3d()
         except ImportError as e:
             raise ImportError(
                 "display downsample backend 'open3d' requested but open3d "
@@ -128,7 +127,7 @@ def _cap_points(points: np.ndarray, max_points: int, seed: int) -> np.ndarray:
 def _display_xyz_open3d(
     points: np.ndarray, voxel_size: float, max_points: int, seed: int
 ) -> np.ndarray:
-    import open3d as o3d
+    o3d = load_open3d()
 
     points = np.asarray(points, dtype=np.float64)
     if len(points) == 0:

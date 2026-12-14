@@ -7,6 +7,7 @@ from functools import partial
 import numpy as np
 from cloudet.core.calculation_errors import DegenerateGeometry
 from cloudet.core.array_backend import ArrayContext, DevicePoints, cupy_available, get_context
+from cloudet.core.open3d_backend import load_open3d
 from cloudet.core.plane_geometry import (Plane)
 
 
@@ -131,9 +132,8 @@ def ransac_plane_open3d(
     [`robust_fit_plane`][cloudet.core.plane.robust_fit_plane], so both backends feed
     the identical final estimator. Requires open3d to be installed.
     """
-    # Keep Open3D optional for either seeded sampler.
     try:
-        import open3d as o3d
+        o3d = load_open3d()
     except ImportError as e:
         raise ImportError(
             "RANSAC backend 'open3d' requested but open3d is not installed "

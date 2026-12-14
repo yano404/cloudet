@@ -25,6 +25,7 @@ from cloudet.register.constants import (
 from cloudet.data.constants import ICP_NORMAL_RADIUS_MM, ICP_ROBUST_K_MM, OVERLAP_RADIUS_MM
 from cloudet.core.se3 import transform_rows
 from cloudet.core.local_planes import voxel_key
+from cloudet.core.open3d_backend import load_open3d
 from cloudet.core.plane_geometry import plane_uv_basis
 __all__ = ["FacesFound", "LABELS", "OverlapFace", "OverlapFaceOptions", "cell_planes",
            "directions", "face_hint",
@@ -64,9 +65,9 @@ def icp_points(src_xyz, tgt_xyz, icp_transform, *, overlap_mm: float = OVERLAP_R
                normal_radius_mm: float = ICP_NORMAL_RADIUS_MM):
     """The ICP's last step again: (inliers' source points placed in the target's frame, their target normals,
     their point-to-plane residuals, how many correspondences)."""
-    import open3d as o3d
     from scipy.spatial import cKDTree
 
+    o3d = load_open3d()
     A = np.asarray(tgt_xyz, float)
     T = np.asarray(icp_transform, float)
     B = transform_rows(T, np.asarray(src_xyz, float))
