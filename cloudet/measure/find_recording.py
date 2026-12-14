@@ -117,7 +117,8 @@ class FindRecording:
         versions = inputs.acquisition_versions(objects, cloud_key, pairs=pairs)
         scans = [source.scan for source in inputs.scans.sources]
         rules = inputs.settings.rules
-        values = {"adjustment": solution, "assignments": versions.ownership, "scans": scans, "scan_inputs": cloud_key,
+        assignments = inputs.search_ownership(versions.ownership)
+        values = {"adjustment": solution, "assignments": assignments, "scans": scans, "scan_inputs": cloud_key,
                   "detection": asdict(inputs.settings.detection),
                   "limits": [rules.pick_same_face_mm, rules.pick_angle_mrad, rules.circle_plane_mm, rules.circle_plane_deg]}
         targets = tuple(versions.faces)

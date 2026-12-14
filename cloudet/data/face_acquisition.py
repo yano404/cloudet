@@ -66,6 +66,7 @@ class AcquisitionVersions:
     scan_inputs: str | None = None
     mark_claims: dict = field(default_factory=dict)
     stat_scan_inputs: str | None = None
+    unreadable_mark_scans: frozenset[str] = frozenset()
 
 
 def face_acquisition_path(root, solution):
@@ -100,6 +101,8 @@ def load_face_acquisition(root, solution, *, listing=False, only=None, versions=
                    and (saved_scans is None or versions.stat_scan_inputs != saved_scans))
     saved_claims = body.get("mark_claims", {})
     changed_claims = _changed_mark_claims(versions, saved_claims)
+    blocked = versions.unreadable_mark_scans if versions is not None else frozenset()
+    partial_claims = bool(changed_claims) and changed_claims <= blocked
     faces = {}
     for identity, value in body["faces"].items():
         if only is not None and identity != only:
@@ -107,8 +110,9 @@ def load_face_acquisition(root, solution, *, listing=False, only=None, versions=
         inputs = value.get("inputs")
         limited = value.get("limited_by_assignments", False)
         sources = (*value["sources"], *(value.get("candidates") or {}).get("sources", ()))
-        stale_claims = any(row["scan"] in changed_claims for row in sources)
-        if versions is not None and (stale_scans or stale_claims or (limited and saved_ownership != versions.ownership)
+        stale_claims = any(row["scan"] in changed_claims for row in sources) and not partial_claims
+        if versions is not None and (stale_scans or stale_claims
+                                     or (limited and saved_ownership != versions.ownership and not partial_claims)
                                      or not isinstance(inputs, dict) or versions.faces.get(identity) != json_digest(inputs)):
             if identity in versions.faces and (listing or value["sources"]):
                 reason = _stale_reason(stale_scans, saved_scans, stale_claims)

@@ -63,15 +63,15 @@ def owned_faces(root, solution, objects, *, only=None, snapshot=None, audit=None
         return pairs
     pose = snapshot if snapshot is not None else read_project_pose_snapshot(root)
     inputs = AcquisitionInputs.read(root, pose, objects)
-    cloud_version = inputs.scans.cloud_content_version(root)
-    versions = inputs.acquisition_versions(objects, cloud_version, pairs=pairs)
-    acquisition = load_face_acquisition(root, solution, only=only, versions=versions, result_key=result_key)
-    if acquisition is None:
-        return pairs
     manual_marks = [source for _, face in all_faces for source in face.sources if source.kind == "mark"]
     mark_keys = {source.mark_key for source in manual_marks}
     mark_claims = inputs.mark_claims(source.mark_key for source in manual_marks if source.region is None)
     blocked = mark_claims.blocked_scans
+    cloud_version = inputs.scans.cloud_content_version(root)
+    versions = inputs.acquisition_versions(objects, cloud_version, pairs=pairs, unreadable_mark_scans=blocked)
+    acquisition = load_face_acquisition(root, solution, only=only, versions=versions, result_key=result_key)
+    if acquisition is None:
+        return pairs
     claims = FacePointClaims()
     for _, face in all_faces:
         claims.add_sources(face.id, face.sources, mark_claims.rows)

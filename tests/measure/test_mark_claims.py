@@ -3,10 +3,8 @@
 import numpy as np
 import pytest
 
-from cloudet.data.face_acquisition import face_acquisition_path
+from cloudet.data.face_acquisition import face_acquisition_path, load_face_acquisition
 from cloudet.data.layout import scan_dir
-from cloudet.data.object_faces import Source
-from cloudet.data.object_storage import load_objects, save_objects
 from cloudet.measure.find_faces import find_faces
 from cloudet.measure.measurement_errors import InvalidMeasurement
 from cloudet.measure.survey_workflow import run_survey
@@ -40,11 +38,7 @@ def test_unreadable_claim_preserves_result(manually_claimed_mark):
 
 def test_unreadable_source_keeps_other_fit(manually_claimed_mark):
     root, _ = manually_claimed_mark
-    found = find(root)
-    objects = load_objects(root)
-    region, = found.faces["top"].sources
-    objects.face("top").sources = [Source("pick", region.scan, region=region.region)]
-    save_objects(root, objects)
+    assert find(root).faces["top"].scans == ("second",)
     _damage_inliers(root)
 
     result = run_survey(root)
@@ -64,3 +58,17 @@ def test_reuse_checks_claim_vertices(manually_claimed_mark):
 
     with pytest.raises(InvalidMeasurement, match="vertex rows outside nonnegative"):
         find_faces(root, cancelled=lambda: False, progress=lambda *_: None, reuse=True)
+
+
+def test_changed_vertices_get_distinct_key(manually_claimed_mark):
+    root, _ = manually_claimed_mark
+    original = find(root)
+    attachment = _inlier_attachment(root)
+    np.save(attachment, np.load(attachment, allow_pickle=False)[:400])
+
+    current = find(root)
+
+    assert current.result_key != original.result_key
+    assert current.faces["top"].scans == ("first", "second")
+    retained = load_face_acquisition(root, "placed", result_key=original.result_key)
+    assert retained.faces["top"].scans == ("second",)

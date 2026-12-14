@@ -2,12 +2,13 @@
 
 from collections import defaultdict
 from dataclasses import asdict, dataclass
+from functools import cached_property
 
 import numpy as np
 
 from cloudet.data.face_acquisition import AcquisitionVersions
 from cloudet.data.markers import load_markers
-from cloudet.data.files import json_digest
+from cloudet.data.files import content_digest, json_digest
 from cloudet.data.mark_planes.reader import read_vertex_attachment
 from cloudet.data.object_face_records import source_to_record
 from cloudet.measure.adjusted_photogrammetry import resolve_adjusted_photogrammetry
@@ -94,7 +95,7 @@ class AcquisitionInputs:
         return cls(placed_photo_points(root, snapshot), by_plane, settings,
                    {surface.mark.key: surface for surface in surfaces}, point_files)
 
-    def acquisition_versions(self, objects, cloud_version, *, pairs=None):
+    def acquisition_versions(self, objects, cloud_version, *, pairs=None, unreadable_mark_scans=()):
         """Identify the acquisition inputs shared by Find, the guide and Measure."""
         selected = objects.faces() if pairs is None else pairs
         faces = {face.id: json_digest(self.for_face(face)) for _, face in selected}
@@ -102,16 +103,17 @@ class AcquisitionInputs:
         for _, face in objects.faces():
             for source in face.sources:
                 if source.mark_key is not None:
-                    claims[source.scan].append((face.id, source.mark_key, self._mark_version(source.mark_key)))
+                    claim = self._claim_values(source)
+                    claims[source.scan].append((face.id, source.mark_key, json_digest(claim)))
         versions = {scan: json_digest(sorted(assigned)) for scan, assigned in claims.items()}
-        return AcquisitionVersions(faces, self.ownership_version(objects), cloud_version, versions, self.scans.stat_token)
+        return AcquisitionVersions(faces, self.ownership_version(objects), cloud_version, versions,
+                                   self.scans.stat_token, frozenset(unreadable_mark_scans))
 
-    def mark_claims(self, keys):
-        """Read Mark vertices, retaining unreadable claims instead of treating them as free."""
+    @cached_property
+    def _saved_claims(self):
         rows, unreadable = {}, {}
-        for key in sorted(set(keys)):
-            surface = self.surfaces.get(key)
-            path = surface.files.inliers.get(("plane", None)) if surface is not None else None
+        for key, surface in sorted(self.surfaces.items()):
+            path = surface.files.inliers.get(("plane", None))
             if path is None:
                 unreadable[key] = "the linked plane has no readable vertex attachment"
                 continue
@@ -120,6 +122,29 @@ class AcquisitionInputs:
             except (OSError, ValueError, IndexError, EOFError) as error:
                 unreadable[key] = str(error)
         return MarkClaims(rows, unreadable)
+
+    def mark_claims(self, keys):
+        """Retain the unreadable claims instead of treating their points as free."""
+        selected = sorted(set(keys))
+        if not selected:
+            return MarkClaims({}, {})
+        saved = self._saved_claims
+        rows = {key: saved.rows[key] for key in selected if key in saved.rows}
+        unreadable = {key: saved.unreadable.get(key, "the linked plane has no readable vertex attachment")
+                      for key in selected if key not in saved.rows}
+        return MarkClaims(rows, unreadable)
+
+    @cached_property
+    def _mark_vertex_versions(self):
+        return {key: content_digest(memoryview(rows.astype("<i8", copy=False)).cast("B"))
+                for key, rows in self._saved_claims.rows.items()}
+
+    def search_ownership(self, ownership):
+        """Identify the actual vertex attachments used when recording a Find."""
+        if not self.surfaces:
+            return ownership
+        rows = [(scan, plane, version) for (scan, plane), version in sorted(self._mark_vertex_versions.items())]
+        return json_digest((ownership, rows))
 
     def for_face(self, face):
         """Collect the inputs to this face without depending on labels or manual regions."""
@@ -156,4 +181,6 @@ class AcquisitionInputs:
                   if key in ("kind", "scan", "plane_id", "region", "refs")}
         if source.mark_key is not None:
             values["fingerprint"] = self._mark_version(source.mark_key)
+            if source.region is None:
+                values["inliers"] = self._mark_vertex_versions.get(source.mark_key)
         return values
