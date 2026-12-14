@@ -8,6 +8,8 @@ pytest.importorskip("PySide6")
 from cloudet.data.object_storage import load_objects, save_objects
 from cloudet.data.photogrammetry import PhotoPoint, PhotoSet, save_photogrammetry
 from cloudet.surfaces.level_proposals import propose_levels
+from cloudet.gui.register.objects_ops import proposal_flag
+from cloudet.register.object_tree import proposal_words
 from tests.support.object_samples import named_photo_points, sample_objects
 
 
@@ -27,9 +29,11 @@ def test_line_has_no_plane_statistics(proposal_with_a_linear_level):
     assert [f"ZRAILL2{index}" for index in range(1, 6)] in proposal["levels_without_plane"]
 
 
-def test_line_does_not_affect_parallelism(proposal_with_a_linear_level):
-    """Linear level does not count against parallelism."""
-    assert proposal_with_a_linear_level["parallel"]
+def test_one_fit_has_no_tilt_comparison(proposal_with_a_linear_level):
+    proposal = proposal_with_a_linear_level
+    assert not proposal["parallel"]
+    assert "25.0 mm apart, tilt unavailable" in proposal_flag(proposal)
+    assert "25.0 mm, tilt unavailable" in proposal_words(proposal)[0]
 
 
 @pytest.fixture

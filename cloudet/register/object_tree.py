@@ -40,7 +40,7 @@ from cloudet.surfaces.mark_guides import read_mark_guides
 from cloudet.register.match_layout import MatchLayout, match_layout
 from cloudet.register.object_report_inputs import photogrammetry_similarity
 from cloudet.surfaces.mark_surfaces import read_mark_surfaces, surfaces_from_marks
-from cloudet.surfaces.level_proposals import level_proposals
+from cloudet.surfaces.level_proposals import largest_level_angle, level_proposals
 from cloudet.register.reference_points import ReferenceState, reference_points_from_markers
 
 
@@ -96,14 +96,17 @@ def catalogue_label_changes(previous, current):
 
 
 def proposal_words(pr: dict) -> tuple[str, str]:
-    offs = [lv["offset_mm"] for lv in pr.get("levels", [])]
-    sep = max(offs) - min(offs) if offs else 0.0
-    if pr.get("parallel"):
-        text = f"2 levels proposed ({sep:.1f} mm)" if len(offs) == 2 else f"{len(offs)} levels proposed ({sep:.1f} mm)"
+    levels = pr.get("levels", [])
+    offsets = [level["offset_mm"] for level in levels]
+    separation = max(offsets) - min(offsets) if offsets else 0.0
+    angle = largest_level_angle(levels)
+    if angle is None:
+        text = f"{len(offsets)} levels proposed ({separation:.1f} mm, tilt unavailable)"
+    elif pr.get("parallel"):
+        text = f"{len(offsets)} levels proposed ({separation:.1f} mm)"
     else:
-        ang = max((lv["angle_deg"] or 0.0) for lv in pr["levels"])
-        text = f"split proposed: not parallel ({ang:.1f}°)"
-    tip = "; ".join(f"level at {lv['offset_mm']:+.1f} mm: {', '.join(lv['photo'])}" for lv in pr.get("levels", []))
+        text = f"split proposed: not parallel ({angle:.1f}°)"
+    tip = "; ".join(f"level at {level['offset_mm']:+.1f} mm: {', '.join(level['photo'])}" for level in levels)
     if "follows_name_rules" in pr:
         tip += f". Follows the project's face rules: {'yes' if pr['follows_name_rules'] else 'no'}."
     tip += ". A person applies a split."

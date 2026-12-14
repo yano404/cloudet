@@ -12,6 +12,12 @@ def _on_a_line(Q: np.ndarray, line_mm) -> bool:
     return float(s[1]) / np.sqrt(len(Q)) <= line_mm
 
 
+def largest_level_angle(levels) -> float | None:
+    """Find the largest difference in tilt when at least two levels have planes."""
+    angles = [level["angle_deg"] for level in levels if level.get("angle_deg") is not None]
+    return max(angles) if len(angles) > 1 else None
+
+
 def propose_levels(face_id: str, names: list[str], P: np.ndarray, *, values=None, gap_mm=None) -> dict | None:
     """Propose splitting assigned photogrammetry points using only their geometry."""
     if len(P) < 4:
@@ -45,11 +51,10 @@ def propose_levels(face_id: str, names: list[str], P: np.ndarray, *, values=None
             rec["flatness_mm"] = None
             rec["angle_deg"] = None
         out.append(rec)
-    angles = [r["angle_deg"] for r in out if r["angle_deg"] is not None]
+    angle = largest_level_angle(out)
     return {
         "face": face_id, "status": "proposed", "rule": f"split_by_height (levels {gap:g} mm apart, each within {rules.step_plane_mm:g} mm)",
-        # parallel planes (a step): every level of three or more points within PARALLEL_DEG of the largest
-        "parallel": all(a <= rules.step_parallel_deg for a in angles),
+        "parallel": angle is not None and angle <= rules.step_parallel_deg,
         "levels_without_plane": [r["photo"] for r in out if r["n"] < 3 or r["line"]],
         "parts": [r["photo"] for r in out], "levels": out,
         "distance_mm": {names[i]: round(float((P[i] - c0) @ n0), 3) for i in range(len(names))},
@@ -86,6 +91,8 @@ def level_proposals(objects, photo, values, *, only=None, name_rules=None):
         if current is not None:
             current = {key: value for key, value in current.items()
                        if key not in ("face_numbers", "follows_face_numbers", "follows_name_rules")}
+            if current.get("parallel") and largest_level_angle(current.get("levels", ())) is None:
+                current["parallel"] = False
             current.update(_name_rule_evidence(current, face.photo, name_rules))
             proposals[face.id] = current
     return proposals

@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from cloudet.data.name_rules import NameMatch
+from cloudet.surfaces.level_proposals import largest_level_angle
 
 __all__ = ["OPS", "name_rule_marker_rows", "proposal_flag", "proposal_text"]
 
@@ -14,24 +15,24 @@ OPS = ("rename object", "rename face", "move photo", "move face", "apply split",
 
 def proposal_flag(pr: dict) -> str:
     """Describe a possible split in the face tree."""
-    offs = [lv["offset_mm"] for lv in pr.get("levels", [])]
-    n = len(offs)
+    levels = pr.get("levels", [])
+    offsets = [level["offset_mm"] for level in levels]
+    count = len(offsets)
+    separation = max(offsets) - min(offsets) if offsets else 0.0
+    angle = largest_level_angle(levels)
+    if angle is None:
+        return f"{count} levels {separation:.1f} mm apart, tilt unavailable · split into {count} faces?"
     if pr.get("parallel"):
-        return f"{n} levels {max(offs) - min(offs) if offs else 0.0:.1f} mm apart · split into {n} faces?"
-    return f"{n} levels, {max((lv['angle_deg'] or 0.0) for lv in pr['levels']):.1f}° apart · split into {n} faces?"
+        return f"{count} levels {separation:.1f} mm apart · split into {count} faces?"
+    return f"{count} levels, {angle:.1f}° apart · split into {count} faces?"
 
 
 def proposal_text(pr: dict) -> str:
-    offs = [lv["offset_mm"] for lv in pr.get("levels", [])]
-    sep = max(offs) - min(offs) if offs else 0.0
+    """Describe the proposed level groups and any that only determine a line."""
     parts = " · ".join(f"{len(p)} ({', '.join(p[:3])}{'…' if len(p) > 3 else ''})" for p in pr.get("parts", []))
     flat = [lv for lv in pr.get("levels", []) if lv.get("line")]
     line = f"; {len(flat)} level(s) along a line: no plane, no angle" if flat else ""
-    n = len(offs)
-    if pr.get("parallel"):
-        return f"{n} levels {sep:.1f} mm apart · split into {n} faces? ({parts}){line}"
-    ang = max((lv["angle_deg"] or 0.0) for lv in pr["levels"])
-    return f"{n} levels, {ang:.1f}° apart · split into {n} faces? ({parts}){line}"
+    return f"{proposal_flag(pr)} ({parts}){line}"
 
 
 @dataclass(frozen=True)

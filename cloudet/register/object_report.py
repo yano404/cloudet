@@ -6,6 +6,7 @@ from collections import Counter, defaultdict
 from typing import TYPE_CHECKING
 
 import numpy as np
+from cloudet.surfaces.level_proposals import largest_level_angle
 
 if TYPE_CHECKING:
     # Load the record readers only when an object report is requested.
@@ -59,9 +60,12 @@ def format_object_report(report: ObjectReportInputs) -> str:
     append("")
     append("== Stepped faces: splits proposed (a person applies them)")
     for p in report.objects.proposals:
-        kind = "parallel planes (a step)" if p.get("parallel") else "NOT parallel (not a step; other faces?)"
+        if largest_level_angle(p["levels"]) is None:
+            kind = "tilt unavailable with fewer than two fitted planes"
+        else:
+            kind = "parallel planes (a step)" if p.get("parallel") else "NOT parallel (not a step; other faces?)"
         if p.get("levels_without_plane"):
-            kind += "; levels without a plane of their own (1-2 points): " + \
+            kind += "; levels without a plane of their own: " + \
                 " / ".join(", ".join(x) for x in p["levels_without_plane"])
         append(f"{p['face']}: {p['status']}; {kind}")
         for lv in p["levels"]:
