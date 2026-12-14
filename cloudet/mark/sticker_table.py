@@ -10,7 +10,7 @@ from typing import Mapping, Sequence
 import numpy as np
 
 from cloudet.core.se3 import transform_point
-from cloudet.data.marker_types import circle_key, marker_point
+from cloudet.data.marker_types import Observation, circle_key, marker_point
 from cloudet.data.files import project_writer
 from cloudet.data.mark_planes.files import scan_plane_docs
 from cloudet.data.layout import scan_dir
@@ -118,7 +118,7 @@ def sticker_table(
     manual: Sequence | None = None,
     unreadable: Mapping[str, Mapping] | None = None,
     existing=_READ_EXISTING_MARKERS,
-    preserve_review: bool = False,
+    restored_observations: frozenset[Observation] = frozenset(),
     settings=None,
     matches=_READ_MATCHES,
 ) -> tuple[list[StickerTableRow], StickerMerge]:
@@ -157,7 +157,8 @@ def sticker_table(
     if existing is _READ_EXISTING_MARKERS:
         existing = load_markers(root)
     replaced = [sid for sid in scan_ids if sid not in held]
-    merged = merge_stickers(circles, existing, sigma_mm=sigma_mm, scans=replaced, preserve_review=preserve_review)
+    merged = merge_stickers(circles, existing, sigma_mm=sigma_mm, scans=replaced,
+                            restored_observations=restored_observations)
     merged.replaced_scans = frozenset(replaced)
     if manual is not None:
         stickers = [o for o in merged.markers.observations if o.kind == STICKER_CLASS]

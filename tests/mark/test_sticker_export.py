@@ -2,11 +2,13 @@ from __future__ import annotations
 
 from dataclasses import replace
 import json
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
 
 from cloudet.data.markers import MarkerSet, Observation, load_markers, save_markers
+from cloudet.mark.sticker_undo import StickerUndo
 from cloudet.mark.stickers import StickerCircle, detect_marker_point, merge_stickers, rim_check, select_features
 from tests.support.project_records import sticker_observations
 from tests.support.sticker_testbed import STICKER_RADIUS_MM, sticker_circle, dot_record, _lined_sticker
@@ -129,6 +131,28 @@ def test_merge_keeps_dot_exclusion(excluded_observation):
 
     observation = result.by_circle[("a", 2, 3)]
     assert (observation.marker, observation.use, observation.note) == ("S001", False, "Rejected by hand")
+
+
+def test_undo_updates_unrelated_sigma(excluded_observation):
+    """Undo retains the saved sigma only for the observation it restores."""
+    circle, reviewed = excluded_observation
+    restored = replace(reviewed.observations[0], sigma_mm=0.12)
+    other_circle = replace(circle, center=(500., 0., 0.3), plane_id=2, source="p2/cir0", name="other")
+    unrelated, = merge_stickers([other_circle], sigma_mm=0.10).markers
+    before = MarkerSet([restored, unrelated])
+    after = MarkerSet([unrelated])
+    undo = StickerUndo()
+    edit = undo.track(circle.scan, [SimpleNamespace(id=circle.plane_id)])
+    undo.planes_saved(circle.scan, "removed")
+    undo.published({circle.scan: "removed"}, [circle.scan], before, after)
+    undo.restore(edit, after, lambda: None)
+    undo.planes_saved(circle.scan, "restored")
+
+    previous, restored_observations = undo.previous(after, {circle.scan: "restored"}, [circle.scan])
+    result = merge_stickers([circle, other_circle], previous, sigma_mm=0.22,
+                            restored_observations=restored_observations)
+
+    assert {row.marker: row.sigma_mm for row in result.markers} == {restored.marker: 0.12, "other": 0.22}
 
 
 def test_moved_dot_drops_old_exclusion(excluded_observation):

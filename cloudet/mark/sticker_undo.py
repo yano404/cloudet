@@ -71,8 +71,8 @@ class StickerUndo:
         restores = [edit for edit, generation in self.restores.items()
                     if generation is not None and edit.scan in scans and generations.get(edit.scan) == generation]
         if not restores:
-            return markers, False
-        return self._with_restores(actual, restores), True
+            return markers, frozenset()
+        return self._with_restores(actual, restores), frozenset(row for edit in restores for row in edit.before)
 
     def _with_restores(self, actual, restores):
         rows = actual

@@ -83,14 +83,14 @@ class StickerRecording:
         with project_writer(self.root):
             inputs = self._inputs()
             planes = {scan_id: scan_plane_docs(scan_dir(self.root, scan_id), editable=True) for scan_id in scan_ids}
-            previous, restoring = self.undo.previous(load_markers(self.root), inputs.planes, scan_ids)
+            previous, restored_observations = self.undo.previous(load_markers(self.root), inputs.planes, scan_ids)
             rows, merged = sticker_table(
                 self.root, scan_ids, {scan_id: docs for scan_id, (docs, _) in planes.items()},
                 unreadable={scan_id: bad for scan_id, (_, bad) in planes.items()},
                 diameter_mm=options.diameter_mm,
                 include_warned=options.include_warned,
                 sigma_mm=options.sigma_mm,
-                existing=previous, preserve_review=restoring,
+                existing=previous, restored_observations=restored_observations,
             )
         return StickerExport(rows, merged, inputs)
 
