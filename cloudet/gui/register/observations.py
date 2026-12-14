@@ -101,6 +101,7 @@ class ObservationsTable:
             self.P: (
                 "Baarda's test compares this observation against all the others. Degrees of freedom: "
                 "cone 3, ICP overlap 6, sticker normal 1, sticker in face 2. "
+                "For an overlap between fixed scans, their poses are treated as exact. "
                 "Check can show approximate p values from the fixed-weight test. "
                 "Hover a value to see how it was calculated."
             ),

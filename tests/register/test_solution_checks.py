@@ -1,15 +1,53 @@
 from __future__ import annotations
 
 import json
+
+import numpy as np
 import pytest
 
 pytest.importorskip("open3d")
 
 from PySide6.QtCore import Qt
 
+from cloudet.core.se3 import translate
+from cloudet.data.scans import Scan, ScanSet
+from cloudet.data.settings import RegistrationParams
+from cloudet.register.adjust import PairEdge
+from cloudet.register.adjustment_inputs import AdjustmentInputs
+from cloudet.register.check_refits import CheckRefits, testable_observations as candidate_observations
 from tests.support.project_records import read_project_json
 from tests.support.window_actions import wait_for_result
 from tests.support.adjustment_window_testbed import adjust_and_save, adjusted, project, qapp, walls
+
+
+@pytest.fixture
+def fixed_overlap():
+    scans = ScanSet([Scan("a", "a.ply", fixed=True), Scan("b", "b.ply", fixed=True)])
+    edge = PairEdge("a", "b", translate([1.0, 0.0, 0.0]), np.eye(6) / 0.1**2)
+    inputs = AdjustmentInputs(scans, None, [edge], None, None, {}, ())
+    params = RegistrationParams(variance_components=False)
+    return inputs, params, inputs.adjust(params)
+
+
+def test_two_fixed_poses_have_overlap_p(fixed_overlap):
+    """Fixed poses independently predict the measured overlap."""
+    _, _, adjustment = fixed_overlap
+    residual, = adjustment.edges
+
+    assert residual.test.chi2 == pytest.approx(100.0)
+    assert residual.test.dof == 6
+    assert residual.test.p == pytest.approx(2.5093e-19, rel=1e-4, abs=0)
+
+
+def test_exact_includes_fixed_overlap(fixed_overlap):
+    """An overlap between fixed scans can be left out and tested."""
+    inputs, params, adjustment = fixed_overlap
+    omission, = candidate_observations(inputs, adjustment, ("edges",))
+    refits = CheckRefits.from_adjustment(inputs, params, adjustment)
+
+    outcome = refits.evaluate(omission, lambda: False)
+
+    assert outcome.test == adjustment.edges[0].test
 
 
 @pytest.fixture

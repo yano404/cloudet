@@ -247,6 +247,8 @@ class EdgeObservation(ObservationKind):
 
     def report(self, sol: SolverState, tests: list, Rg: np.ndarray, ctx: dict) -> None:
         test = tests[0] if tests else None
+        if self.source not in sol.scan_col and self.target not in sol.scan_col:
+            test = self.prediction_test(sol, sol.scale[EDGES])
         e = relative_pose_residual(sol.T[self.source], self.Tij, sol.T[self.target])
         ctx["edges"].append(EdgeResidual(self.source, self.target, e, float(e @ (sol.scale[EDGES] * self.H) @ e),
                                          information_rank(self.H), test))
