@@ -105,34 +105,13 @@ def check_overlap_points(
     pts_b: np.ndarray,
     pose: PoseCovariance,
     *,
-    block_mm: float = OverlapCheckOptions.block_mm,
-    overlap_mm: float = OverlapCheckOptions.overlap_mm,
-    local_mm: float = OverlapCheckOptions.local_mm,
-    min_points: int = OverlapCheckOptions.min_points,
-    min_local_points: int = OverlapCheckOptions.min_local_points,
-    max_rms_mm: float = OverlapCheckOptions.max_rms_mm,
-    max_angle_deg: float = OverlapCheckOptions.max_angle_deg,
-    min_local_planes: int = OverlapCheckOptions.min_local_planes,
-    face_gap_surface_sigma_mm: float = OverlapCheckOptions.face_gap_surface_sigma_mm,
-    options: OverlapCheckOptions | None = None,
+    options: OverlapCheckOptions = OverlapCheckOptions(),
 ) -> OverlapResult:
     """Group signed point-to-plane gaps in the registered frame and estimate their uncertainty.
 
     Require planar patches with agreeing normals in both scans. Reject blocks
     supported by too few local planes of the reference scan.
     """
-    if options is None:
-        options = OverlapCheckOptions(
-            block_mm=block_mm,
-            overlap_mm=overlap_mm,
-            local_mm=local_mm,
-            min_points=min_points,
-            min_local_points=min_local_points,
-            max_rms_mm=max_rms_mm,
-            max_angle_deg=max_angle_deg,
-            min_local_planes=min_local_planes,
-            face_gap_surface_sigma_mm=face_gap_surface_sigma_mm,
-        )
     pts_a = np.asarray(pts_a, dtype=np.float64)
     pts_b = np.asarray(pts_b, dtype=np.float64)
     reference_rows, d, nrm, foot = _planar_overlap_samples(
