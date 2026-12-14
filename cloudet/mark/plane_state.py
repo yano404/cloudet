@@ -9,6 +9,7 @@ from dataclasses import dataclass, field
 from functools import cached_property
 from typing import Any
 import numpy as np
+from cloudet.core.plyio import vertex_row_indices
 from cloudet.data.files import json_bytes
 from cloudet.data.mark_planes.fit_records import fit_content
 
@@ -143,7 +144,7 @@ class PlaneRegion:
         set_ = object.__setattr__
         set_(self, "id", int(self.id))
         set_(self, "name", str(self.name))
-        set_(self, "indices", _ro(np.asarray(self.indices, dtype=np.int64)))
+        set_(self, "indices", _ro(vertex_row_indices(self.indices, label=f"plane {self.id}")))
         set_(self, "clicked", _opt_array(self.clicked, np.float64))
         set_(self, "coarse_plane", _opt_array(self.coarse_plane, np.float64))
         set_(self, "fit", freeze(self.fit) if self.fit else None)

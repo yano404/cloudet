@@ -1,26 +1,37 @@
 import numpy as np
 import pytest
 
-from cloudet.core.plyio import read_ply_xyz, write_ply_xyz
+from cloudet.core.plyio import read_ply_xyz, read_ply_xyz_rows, write_ply_xyz
 
 
-def test_roundtrip_binary(tmp_path):
+@pytest.fixture
+def source_file(tmp_path):
+    return tmp_path / "points.ply"
+
+
+def test_roundtrip_binary(source_file):
     rng = np.random.default_rng(0)
     pts = rng.uniform(-1000, 1000, size=(1234, 3))
-    path = tmp_path / "pts.ply"
-    write_ply_xyz(path, pts, binary=True)
-    back = read_ply_xyz(path)
+    write_ply_xyz(source_file, pts, binary=True)
+    back = read_ply_xyz(source_file)
     assert back.shape == pts.shape
     assert np.array_equal(back, pts)  # double precision, bit-exact
 
 
-def test_roundtrip_ascii(tmp_path):
+def test_roundtrip_ascii(source_file):
     rng = np.random.default_rng(1)
     pts = rng.uniform(-1000, 1000, size=(57, 3))
-    path = tmp_path / "pts_ascii.ply"
-    write_ply_xyz(path, pts, binary=False)
-    back = read_ply_xyz(path)
+    write_ply_xyz(source_file, pts, binary=False)
+    back = read_ply_xyz(source_file)
     assert np.allclose(back, pts, atol=1e-9)
+
+
+@pytest.mark.parametrize("binary", [False, True], ids=["ascii", "binary"])
+def test_rejects_negative_vertex_number(source_file, binary):
+    write_ply_xyz(source_file, np.eye(3), binary=binary)
+
+    with pytest.raises(IndexError, match="vertex rows outside"):
+        read_ply_xyz_rows(source_file, [-1])
 
 
 def test_extra_properties_skipped(tmp_path):

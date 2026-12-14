@@ -21,15 +21,31 @@ from tests.support.plane_storage_testbed import (
 )
 
 
-def test_json_names_generation_files(tmp_path):
+@pytest.fixture
+def saved_plane_directory(tmp_path):
+    return write_plane_records(tmp_path)
+
+
+def test_json_names_generation_files(saved_plane_directory):
     """Saved json names the generation files."""
-    plane_directory = write_plane_records(tmp_path)
+    plane_directory = saved_plane_directory
     for plane_id in (0, 1, 2):
         d = plane_record(plane_directory, plane_id)
         assert d["files"] == 2
         assert d["ply_file"] == f"plane_{plane_id:03d}_s1.ply"
         assert d["indices_file"] == f"plane_{plane_id:03d}_s1_indices.npy"
         assert_plane_complete(plane_directory, plane_id)
+
+
+def test_invalid_vertex_keeps_generation(saved_plane_directory):
+    plane_directory = saved_plane_directory
+    before = file_snapshot(plane_directory)
+    indices = np.array([-1, 0, 1])
+
+    with pytest.raises(IndexError, match="vertex rows outside"):
+        save_plane(plane_directory.parent, 0, "Panel", PLANE_POINTS[:len(indices)], indices, None, None)
+
+    assert file_snapshot(plane_directory) == before
 
 
 def test_loads_latest_generation(tmp_path):

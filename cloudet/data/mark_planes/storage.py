@@ -8,7 +8,7 @@ from pathlib import Path
 import numpy as np
 import cloudet
 from cloudet.core.picking import PickParams
-from cloudet.core.plyio import write_ply_xyz
+from cloudet.core.plyio import vertex_row_indices, write_ply_xyz
 from cloudet.data.mark_planes.fit_records import fit_entries, fit_summary_record, source_inlier_rows
 from cloudet.data.mark_planes.files import PlaneFiles, PlaneWriter, scan_plane_files
 
@@ -35,6 +35,10 @@ def stage_plane(
     """
     if int(plane_id) != writer.plane_id:
         raise ValueError(f"plane {plane_id} written through the writer of plane {writer.plane_id}")
+    if indices is not None:
+        indices = vertex_row_indices(indices, label=f"plane {plane_id}")
+        if len(indices) != len(points):
+            raise ValueError(f"plane {plane_id} has {len(indices)} vertex numbers for {len(points)} points")
     ply = writer.create("ply")
     write_ply_xyz(ply, points)
     writer.done(ply)
@@ -43,7 +47,7 @@ def stage_plane(
     if indices is not None:
         path = writer.create("indices")
         with open(path, "wb") as f:
-            np.save(f, np.asarray(indices, dtype=np.int64))
+            np.save(f, indices)
         writer.done(path)
         indices_name = path.name
 
@@ -82,7 +86,7 @@ def load_plane_indices(project_dir: str | Path, plane_id: int, files: PlaneFiles
     files = files if files is not None else plane_files_for_id(project_dir, plane_id)
     if files is None or files.indices is None:
         return None
-    return np.load(files.indices)  # plain int64 npy, no pickle
+    return vertex_row_indices(np.load(files.indices, allow_pickle=False), label=f"plane {plane_id}")
 
 
 def _write_fit_inlier_files(writer, plane_indices, fits):

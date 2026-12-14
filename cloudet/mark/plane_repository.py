@@ -7,6 +7,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Protocol
 import numpy as np
+from cloudet.core.plyio import vertex_row_indices
 from cloudet.data.files import reserve_number
 from cloudet.data.mark_planes.files import commit_planes, scan_plane_files, warn_unreadable
 from cloudet.data.mark_planes.fits import load_plane_fit
@@ -113,9 +114,11 @@ class DiskPlaneRepository:
             if self.points_for is None:
                 raise RuntimeError("DiskPlaneRepository needs points_for to save")
             points = self.points_for(sid)
-            for g in planes:
-                if len(g.indices) and int(g.indices.max()) >= len(points):
-                    raise ValueError(f"{sid}/{g.name}: indices exceed the cloud ({len(points):,} points)")
+            for plane in planes:
+                try:
+                    vertex_row_indices(plane.indices, len(points), label=f"{sid}/{plane.name}")
+                except IndexError as error:
+                    raise ValueError(str(error)) from error
         detection = self.detection_for() if self.detection_for is not None else None
         # Everything that may fail runs before the swap (reading the source
         # PLY header included); nothing after it can turn a done save into an error.

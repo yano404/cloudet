@@ -15,7 +15,8 @@ import numpy as np
 
 from cloudet.core.calculation_errors import CalculationRefused
 
-__all__ = ["read_ply_count", "read_ply_xyz", "read_ply_xyz_in_box", "read_ply_xyz_rows", "write_ply_xyz"]
+__all__ = ["read_ply_count", "read_ply_xyz", "read_ply_xyz_in_box", "read_ply_xyz_rows", "vertex_row_indices",
+           "write_ply_xyz"]
 
 class InvalidPointCloud(CalculationRefused):
     """A point file is malformed or has no usable coordinates."""
@@ -249,17 +250,28 @@ def read_ply_xyz_in_box(path: str | Path, keep, *, chunk: int = 4_000_000) -> tu
     return np.concatenate(pts), np.concatenate(idx).astype(np.int64)
 
 
+def vertex_row_indices(rows, vertex_count: int | None = None, *, label="vertex rows") -> np.ndarray:
+    """Require one-dimensional nonnegative integer indices within any known vertex count."""
+    indices = np.asarray(rows)
+    if indices.ndim != 1 or (indices.size and indices.dtype.kind not in "iu"):
+        raise ValueError(f"{label}: expected a sequence of integer vertex numbers")
+    if indices.size:
+        last = np.iinfo(np.int64).max if vertex_count is None else vertex_count - 1
+        if int(indices.min()) < 0 or int(indices.max()) > last:
+            valid = "nonnegative int64" if vertex_count is None else f"0..{last}"
+            raise IndexError(f"{label}: vertex rows outside {valid}")
+    return indices.astype(np.int64, copy=False)
+
+
 def read_ply_xyz_rows(path: str | Path, rows) -> np.ndarray:
     """The vertices ``rows`` (increasing vertex numbers) as float64 (len(rows), 3): a binary file is
     memory-mapped and only those rows are read; an ASCII file is read whole."""
     path = Path(path)
-    rows = np.asarray(rows, dtype=np.int64)
     with open(path, "rb") as f:
         fmt, n_vertex, props, offset = _parse_header(f)
+    rows = vertex_row_indices(rows, n_vertex, label=path.name)
     if fmt == "ascii":
         return read_ply_xyz(path)[rows]
-    if len(rows) and (rows.min() < 0 or rows.max() >= n_vertex):
-        raise IndexError(f"{path.name}: vertex rows outside 0..{n_vertex - 1}")
     dtype = _vertex_dtype(props)
     _check_binary_payload(path, offset, n_vertex, dtype.itemsize)
     mm = np.memmap(path, dtype=dtype, mode="r", offset=offset, shape=(n_vertex,))
