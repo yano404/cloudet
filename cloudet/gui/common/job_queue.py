@@ -238,7 +238,7 @@ class JobQueue:
 
         def finish_status(inputs):
             if self._status is not None:
-                self._status.finish_work(status_owner(inputs))
+                self._status.clear_owned(status_owner(inputs))
 
         lane = JobRequests(start, self._request_generation, calculate, adopt, options, finish_status)
         self._requests.append(lane)

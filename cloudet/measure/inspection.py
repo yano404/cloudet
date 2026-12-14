@@ -82,7 +82,7 @@ def group_scan_issues(issues, minimum_faces):
     for issue in issues:
         if issue.kind is IssueKind.SCAN:
             affected[issue.scan].append(issue)
-    repeated = {scan: entries for scan, entries in affected.items() if len(entries) >= minimum_faces}
+    repeated = {scan: entries for scan, entries in affected.items() if len(entries) > 1 and len(entries) >= minimum_faces}
     groups = [
         InspectionIssue(IssueKind.REPEATED, tuple(face for entry in entries for face in entry.faces), scan,
                         max((entry.difference_mm for entry in entries), key=abs))

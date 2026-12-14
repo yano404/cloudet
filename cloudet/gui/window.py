@@ -271,10 +271,10 @@ class ProjectWindow(QMainWindow):
         if not self.closed and self.workspace == workspace:
             self.status_line.show(msg, started=started, immediate=True)
 
-    def status_for_work(self, request, message, *, workspace, immediate=False):
-        """Display progress until the request ends or a new message supersedes it."""
+    def show_owned_status(self, owner, message, *, workspace, immediate=False):
+        """Display workspace feedback that the publisher can later clear."""
         if not self.closed and self.workspace == workspace:
-            self.status_line.show_work(request, message, immediate=immediate)
+            self.status_line.show_owned(owner, message, immediate=immediate)
 
     def status_message(self, *, workspace) -> str:
         """Read the active workspace's status without taking ownership of the bar."""

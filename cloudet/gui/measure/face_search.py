@@ -100,14 +100,14 @@ class FaceSearch(QObject):
         view = self.window.project_state.view
         request = self.window.project_state.request("Find faces", (view.root, object(), self.page.found_faces()))
         message = "Waiting for the inspection…" if waiting else "Finding faces from photogrammetry …"
-        self.window.status_for_work(request, message, workspace="measure", immediate=True)
+        self.window.show_owned_status(request, message, workspace="measure", immediate=True)
         self.work.request(request)
         self.page.update_face_stage()
 
     def cancel(self):
         """Stop after the current read or face, keeping the saved acquisition."""
         if (request := self.work.wanted) is not None:
-            self.window.status_for_work(request, "Stopping … any saved scan regions are kept.", workspace="measure")
+            self.window.show_owned_status(request, "Stopping … any saved scan regions are kept.", workspace="measure")
         self.work.cancel(stop_running=True)
         self.previews.clear()
         self.page.refresh_face_guides()
@@ -125,7 +125,7 @@ class FaceSearch(QObject):
     def _show_fitting(self, request, done, total):
         if self.work.accepts(request):
             message = f"Measuring faces: {done} / {total} …" if done < total else "Saving the measured faces …"
-            self.window.status_for_work(request, message, workspace="measure")
+            self.window.show_owned_status(request, message, workspace="measure")
 
     def _finished(self, request):
         if self.work.wanted is None and self.window.project_state.accepts(request):

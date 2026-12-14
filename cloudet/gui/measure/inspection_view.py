@@ -90,6 +90,7 @@ class InspectionView:
         inputs = (record, view.settings.rules, objects_version(view.root)) if record is not None else None
         if record is not None and record.is_current and self.ready and inputs == self.shown_inputs:
             return
+        self.window.status_line.clear_owned(self)
         self.record = record
         self.target = InspectionTarget(self.page.selected_face, record)
         if retain:
@@ -165,6 +166,11 @@ class InspectionView:
         """Show the current issue list after the operator chooses Inspect."""
         self._show_issues(self.issues)
         self.show_actions()
+        self._announce_finding()
+
+    def dismiss_finding_status(self):
+        """Remove the finding message when the operator leaves Inspect."""
+        self.window.status_line.clear_owned(self)
 
     def _show_issues(self, issues, *, pending=False):
         flagged = {face for issue in issues for face in issue.faces}
@@ -221,7 +227,9 @@ class InspectionView:
     def _announce_finding(self):
         if self.page.stage is MeasureStage.INSPECT and self.ready and self.target.issue is not None:
             message = issue_status(self._face_finding(), self.target.face, self.record, self.page.face_name)
-            self.window.status(message, workspace="measure")
+            self.window.show_owned_status(self, message, workspace="measure")
+        else:
+            self.window.status_line.clear_owned(self)
 
     def require_target(self, target):
         """Check that an operation still refers to the measured face on display."""

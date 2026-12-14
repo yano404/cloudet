@@ -36,10 +36,13 @@ def findings(tmp_path, qtbot, monkeypatch, request):
         InspectionIssue(IssueKind.SPLIT, ("left",), patch=patch),
         InspectionIssue(IssueKind.PATCH, ("right",), patch=patch),
     )
-    if getattr(request, "param", None) == "scan":
+    variant = getattr(request, "param", None)
+    if variant == "scan":
         individual = (issues[0], InspectionIssue(IssueKind.SCAN, ("right",), "scan", -.42, .0001))
         grouped = InspectionIssue(IssueKind.REPEATED, ("left", "right"), "scan", -.42)
         result = InspectionResult((grouped, *issues[1:]), individual=individual)
+    elif variant == "single finding":
+        result = InspectionResult(issues[:1])
     else:
         result = InspectionResult(issues)
     monkeypatch.setattr(inspection_view, "inspect_faces", lambda *_, **__: result)
@@ -47,7 +50,7 @@ def findings(tmp_path, qtbot, monkeypatch, request):
         window.set_workspace("measure")
         page = window.measure_page
         page.choose_stage(MeasureStage.INSPECT)
-        qtbot.waitUntil(lambda: page.inspection.ready and _findings(page.inspection.panel) == 3)
+        qtbot.waitUntil(lambda: page.inspection.ready and _findings(page.inspection.panel) == len(result.issues))
         yield page, tmp_path
 
 
@@ -93,6 +96,17 @@ def test_status_names_the_disagreement(findings):
     page.inspection.panel.issues.setCurrentRow(0)
 
     assert page.window.status_message(workspace="measure").endswith(" · scan differs by 250 µm")
+
+
+@pytest.mark.parametrize("findings", ["single finding"], indirect=True)
+def test_unflagged_face_clears_message(findings):
+    page, _ = findings
+    page.inspection.panel.issues.setCurrentRow(0)
+    assert page.window.status_message(workspace="measure")
+
+    page.viewport.choose_scene_item(SceneItem(SceneItemKind.FACE, "right"))
+
+    assert page.window.status_message(workspace="measure") == ""
 
 
 @pytest.mark.parametrize("findings", ["scan"], indirect=True)

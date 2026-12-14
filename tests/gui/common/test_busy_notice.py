@@ -56,9 +56,9 @@ def test_finished_work_keeps_later_message(qtbot):
     qtbot.addWidget(bar)
     status = WindowStatus(bar)
     first, second = object(), object()
-    status.show_work(first, "Reviewing a face")
-    status.show_work(second, "Finding faces")
+    status.show_owned(first, "Reviewing a face")
+    status.show_owned(second, "Finding faces")
 
-    status.finish_work(first)
+    status.clear_owned(first)
 
     assert bar.currentMessage() == "Finding faces"

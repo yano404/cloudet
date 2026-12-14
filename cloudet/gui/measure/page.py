@@ -195,6 +195,8 @@ class MeasurePage(QWidget):
         self.show_stage_panes(force=True)
         if stage is MeasureStage.INSPECT:
             self.inspection.enter()
+        elif before is MeasureStage.INSPECT:
+            self.inspection.dismiss_finding_status()
         if self.catalogue_selection is not None:
             self.faces.select(self.catalogue_selection)
         self.faces.card.setVisible(stage is not MeasureStage.BUILD and self.selected_face is not None)

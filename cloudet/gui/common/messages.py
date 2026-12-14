@@ -30,7 +30,7 @@ class WindowStatus:
         self._latest_event = 0.0
         self._expires_at = None
         self._before_busy = None
-        self._work_owner = None
+        self._owner = None
         self._busy_notice = QTimer(bar)
         self._busy_notice.setSingleShot(True)
         self._busy_notice.timeout.connect(self.restore_message)
@@ -47,26 +47,26 @@ class WindowStatus:
             return
         self._latest_event = origin
         self._stop_busy_notice()
-        self._work_owner = None
+        self._owner = None
         self._expires_at = monotonic() + timeout / 1000 if timeout else None
         self._publication += 1
         show_status(self.bar, message, timeout, details=details)
         if immediate:
             self.bar.repaint()
 
-    def show_work(self, owner, message, *, immediate=False):
-        """Show progress that belongs to one request."""
+    def show_owned(self, owner, message, *, immediate=False):
+        """Show a message that its publisher can clear."""
         self.show(message, immediate=immediate)
-        self._work_owner = owner
+        self._owner = owner
 
-    def finish_work(self, owner):
-        """Clear the request's progress while retaining newer messages."""
-        if owner is None or self._work_owner is not owner:
+    def clear_owned(self, owner):
+        """Clear the owner's message while retaining newer messages."""
+        if owner is None or self._owner is not owner:
             return
         if self._before_busy is None:
             self.clear()
         else:
-            self._work_owner = None
+            self._owner = None
             self._before_busy = "", ""
             self._publication += 1
 
@@ -100,7 +100,7 @@ class WindowStatus:
         """Clear the previous workspace's message."""
         self._stop_busy_notice()
         self._expires_at = None
-        self._work_owner = None
+        self._owner = None
         self._latest_event = monotonic()
         self._publication += 1
         show_status(self.bar, "")

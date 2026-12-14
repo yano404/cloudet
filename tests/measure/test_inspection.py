@@ -55,6 +55,12 @@ def test_repeated_offsets_flag_registration():
     assert issue.faces == ("top", "left", "right")
 
 
+def test_single_disagreement_stays_on_face():
+    finding = InspectionIssue(IssueKind.SCAN, ("top",), "scan", .18, .01)
+
+    assert group_scan_issues((finding,), 1) == (finding,)
+
+
 def test_disconnected_bins_are_not_a_patch():
     """Disconnected bins do not make a patch."""
     values = np.zeros((10, 10))
