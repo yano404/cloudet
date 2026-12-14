@@ -75,17 +75,50 @@ def voxel_downsample(xyz: np.ndarray, voxel_mm: float) -> np.ndarray:
     return np.stack([np.bincount(inverse, weights=points[:, axis]) / counts for axis in range(3)], axis=1)
 
 
+@dataclass(frozen=True)
+class OverlapPoints:
+    """Saved overlap points, or the reason the scan's points cannot be shown."""
+
+    points: np.ndarray | None
+    problem: str = ""
+    needs_compute: bool = False
+
+
+def read_overlap_points(root: str | Path, scan: Scan, voxel_mm: float, *, source_identity=None, should_stop=None):
+    """Read the saved points without changing files, and identify results Compute overlaps can restore."""
+    root = Path(root)
+    array_path, identity_path = registration_points_paths(root, scan.id, voxel_mm)
+    try:
+        source = resolve_cloud_path(root, scan)
+        if not source.is_file():
+            return OverlapPoints(None, f"The point cloud for {scan.id} could not be found.")
+        if not array_path.is_file() or not identity_path.is_file():
+            return _points_need_compute(scan)
+        if source_identity is None:
+            source_identity = cloud_identity(source, memo_dir=array_path.parent, write_memo=False, should_stop=should_stop)
+    except (OSError, ValueError):
+        return OverlapPoints(None, f"The point cloud for {scan.id} could not be read.")
+    with project_reader(root):
+        try:
+            if same_cloud(load_cache(identity_path, "register_points", 1), source_identity, root, scan):
+                points = np.load(array_path, allow_pickle=False, mmap_mode="r")
+                return OverlapPoints(validate_xyz(points, array_path))
+        except (EOFError, OSError, ValueError):
+            pass
+    return _points_need_compute(scan)
+
+
+def _points_need_compute(scan):
+    return OverlapPoints(None, f"Compute overlaps to show the overlap points for {scan.id}.", needs_compute=True)
+
+
 def prepare_overlap_points(root: Path, scan: Scan, voxel_mm: float, source) -> np.ndarray:
     """Ensure the saved overlap points come from the scan's current point file."""
-    array_path, identity_path = registration_points_paths(root, scan.id, voxel_mm)
     verify_overlap_cloud(scan.id, source)
-    with project_reader(root):
-        if array_path.is_file() and identity_path.is_file():
-            try:
-                if same_cloud(load_cache(identity_path, "register_points", 1), source.identity, root, scan):
-                    return validate_xyz(np.load(array_path, allow_pickle=False, mmap_mode="r"), array_path)
-            except (EOFError, OSError, ValueError):
-                pass
+    available = read_overlap_points(root, scan, voxel_mm, source_identity=source.identity)
+    if available.points is not None:
+        return available.points
+    array_path, identity_path = registration_points_paths(root, scan.id, voxel_mm)
     points = voxel_downsample(read_ply_xyz(source.path), voxel_mm)
     with project_update(root, (array_path, identity_path)):
         verify_overlap_cloud(scan.id, source)

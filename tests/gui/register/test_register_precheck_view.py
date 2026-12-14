@@ -7,8 +7,12 @@ pytest.importorskip("open3d")
 
 from PySide6.QtCore import Qt
 
+from cloudet.data.scans import load_scans
 from cloudet.data.settings import load_settings
-from cloudet.register.overlap_faces import OverlapFaceOptions, FacesFound, OverlapFace, directions
+from cloudet.gui.register.precheck_view import PrecheckView
+from cloudet.register.overlap_cache import read_overlap_points
+from cloudet.register.overlap_faces import OverlapFaceOptions, FacesFound, OverlapFace, directions, icp_points, overlap_faces
+from cloudet.register.overlaps import load_edges
 from cloudet.register.precheck import OverlapHold, PreCheck, ScanTies, changes, precheck
 from tests.support.window_actions import wait_for_result
 from tests.support.adjustment_window_testbed import adjusted, project, qapp, walls
@@ -129,6 +133,23 @@ def test_broken_cache_does_not_stop_check(project):
     assert pc.ok and all(o.why_no_faces for o in pc.overlaps)
 
 
+@pytest.mark.rendering
+def test_shows_one_geometry_notice(qtbot, project):
+    params = load_settings(project).registration
+    for path in (project / "scans").glob("*/cache/register_v*.npy"):
+        path.write_bytes(b"")
+    result = precheck(project, params)
+    view = PrecheckView()
+    qtbot.addWidget(view)
+    view.show_result(result, None, params)
+
+    assert not view.overlap_notice.isHidden()
+    for hold in result.overlaps:
+        row = view.table.index_for_row(frozenset((hold.source, hold.target)))
+        assert row.siblingAtColumn(4).data(Qt.DisplayRole) == "—"
+        assert "1σ" in row.siblingAtColumn(4).data(Qt.ToolTipRole)
+
+
 def test_one_face_is_written_in_one_line():
     one = OverlapHold("scan_5", "scan_8", (74.0, 120.0, 222.0), [("face A", "plane n ≈ +x", 0.25),
                                                                   ("face B", "plane n ≈ +x", 0.06)],
@@ -155,16 +176,12 @@ def test_ignores_submicrometre_changes():
 
 def test_review_reuses_own_icp_points(project):
     """The icp points found again are the icp s own."""
-    from cloudet.register.overlaps import load_edges
-    from cloudet.register.overlap_faces import cached_thinned_cloud, icp_points, overlap_faces
-    from cloudet.data.scans import load_scans
-
     params = load_settings(project).registration
     scans = load_scans(project)
     by = {s.id: s for s in scans.scans}
     for (a, b), rec in load_edges(project, scans).records.items():
-        A, _ = cached_thinned_cloud(project, by[b], params.voxel_mm)
-        B, _ = cached_thinned_cloud(project, by[a], params.voxel_mm)
+        A = read_overlap_points(project, by[b], params.voxel_mm).points
+        B = read_overlap_points(project, by[a], params.voxel_mm).points
         pts, _n, r, n_corr = icp_points(B, A, rec.result.transform, overlap_mm=params.overlap_mm)
         assert (n_corr, len(pts)) == (rec.result.n_correspondences, rec.result.n_inliers)  # as the ICP counted
         assert float(np.sqrt(np.mean(r ** 2))) == pytest.approx(rec.result.rmse_mm, rel=1e-6)

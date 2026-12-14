@@ -22,6 +22,7 @@ from cloudet.data.settings import RegistrationParams
 from cloudet.register.adjustment_types import UndeterminedScans
 from cloudet.register.adjustment_inputs import adjustment_inputs
 from cloudet.register.constants import OVERLAP_MIN_SHARE
+from cloudet.register.overlap_cache import read_overlap_points
 from cloudet.register.overlap_faces import directions
 from cloudet.register.overlap_review import shared_overlap_faces
 from cloudet.data.markers import STICKER_CLASS
@@ -126,6 +127,7 @@ class OverlapHold:
     holds: list = field(default_factory=list)  # (face label, 1σ along its normal, µm)
     weakest: tuple = ("", 0.0)  # (where, 1σ µm)
     why_no_faces: str = ""
+    needs_compute: bool = False
 
     def text(self) -> str:
         """By the faces it rests on: what it holds, where it is weakest (1σ as weighted; no mark)."""
@@ -134,9 +136,12 @@ class OverlapHold:
 
         if not self.holds:
             curved = f" (faces: {', '.join(f'{lb} {h}, {sh:.0%}' for lb, h, sh in self.faces)})" if self.faces else ""
-            return (f"no plane or cylinder found ({self.why_no_faces or 'its faces are curved'}){curved} · weakest "
-                    f"{self.weakest[0]} (1σ {um(self.weakest[1])}) · 1σ along its three directions "
-                    f"{' / '.join(um(s) for s in self.sigmas_um)}")
+            directions = f"{self.weakest[0]} (1σ {um(self.weakest[1])}) · 1σ along its three directions "
+            directions += " / ".join(um(s) for s in self.sigmas_um)
+            if self.needs_compute:
+                return f"Weakest direction: {directions}"
+            reason = self.why_no_faces or "No plane or cylinder found"
+            return f"{reason}{curved} · weakest {directions}"
         if len(self.holds) == 1:  # it holds one direction (one plane or parallel planes) or across one cylinder
             name, sg, kind = self.holds[0]
             members = [r for r in self.faces if r[0].split()[-1] in name.split()[-1].split("·")]
@@ -240,30 +245,28 @@ def _cones_of(inp) -> dict:
 
 def _faces_for(root, inp, params, face_cache, cancelled=None):
     """Read the same faces as Positions, allowing the network check to finish without them."""
-    from cloudet.register.overlap_faces import cached_thinned_cloud
-
     clouds = {}
 
     def read_cloud(scan, files):
         if files not in clouds:
-            clouds[files] = cached_thinned_cloud(root, scan, params.voxel_mm, should_stop=cancelled)
+            clouds[files] = read_overlap_points(root, scan, params.voxel_mm, should_stop=cancelled)
         return clouds[files]
 
     out = {}
     for edge in inp.edges:
         pair = (edge.source, edge.target)
         if cancelled is not None and cancelled():
-            out[pair] = (None, "not looked for (closing)")
+            out[pair] = (None, "Not checked (closing)", False)
             continue
         try:
             result = shared_overlap_faces(root, params, inp.scans, edge, face_cache, cloud_read=read_cloud)
         except Exception as error:  # Review geometry is informative and cannot stop the network check.
-            out[pair] = (None, f"faces could not be found ({type(error).__name__}: {error})")
+            out[pair] = (None, f"Could not find the overlap shapes ({error})", False)
         else:
             why = result.why
             if result.has_thinned_clouds and not result.found.faces:
-                why = "no planar patch in common: the overlap rests on curved or small surfaces"
-            out[pair] = (result.found if result.has_thinned_clouds else None, why)
+                why = "No common planar patch: the overlap rests on curved or small surfaces"
+            out[pair] = (result.found if result.has_thinned_clouds else None, why, result.needs_compute)
     return out
 
 
@@ -347,13 +350,13 @@ def _describe_overlap_holds(edges, faces, weight, transforms):
     """Summarize the directions supported by each overlap's surfaces."""
     holds = []
     for edge in edges:
-        found, reason = faces[(edge.source, edge.target)]
+        found, reason, needs_compute = faces[(edge.source, edge.target)]
         held = directions(edge.information, weight, found if found is not None else [],
                           to_world=transforms.get(edge.target))
         if found is not None and found.faces and not held["faces"]:
-            reason = f"its faces hold less than {MIN_SHARE_TEXT} of the ICP's points each"
+            reason = f"Its faces hold less than {MIN_SHARE_TEXT} of the ICP's points each"
         holds.append(OverlapHold(edge.source, edge.target, held["sigmas_um"], held["faces"],
-                                held["holds"], held["weakest"], reason))
+                                held["holds"], held["weakest"], reason, needs_compute))
     return holds
 
 

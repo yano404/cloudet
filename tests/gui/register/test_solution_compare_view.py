@@ -13,6 +13,9 @@ from cloudet.core.se3 import make_transform, so3_exp
 from cloudet.gui.common.record_items import KEY_ROLE
 from cloudet.gui.register.comparison import CompareView
 from cloudet.gui.register.comparison_marks import comparison_marks
+from cloudet.register.overlap_cache import read_overlap_points
+from cloudet.register.overlap_faces import named_faces
+from cloudet.register.overlap_residuals import FaceD
 from cloudet.register.solution_align import ALIGN_FIXED, AlignmentLimit, aligned_moves
 
 from tests.support.window_actions import wait_for_result
@@ -346,9 +349,6 @@ def test_mirrored_points_use_proper_rotation(alignment_scene):
 @pytest.mark.rendering
 def test_table_keeps_each_placements_degrees(qtbot, adjusted, qapp):
     """The table s d are each placement s own."""
-    from cloudet.register.overlap_residuals import FaceD
-    from cloudet.register.overlap_faces import cached_thinned_cloud, named_faces
-
     w = adjusted
     w.register_panes.tabs.setCurrentWidget(w.register_panes.scans_tab.page)
     st = w.register_panes.scans_tab
@@ -357,8 +357,8 @@ def test_table_keeps_each_placements_degrees(qtbot, adjusted, qapp):
     wait_for_result(qtbot, lambda: not w.job_queue.active, timeout=60_000)
     lk = st.look_result
     by = {s.id: s for s in w.project_state.view.scans.scans}
-    src = cached_thinned_cloud(w.project_state.view.root, by[lk.source], w.project_state.view.settings.registration.voxel_mm)[0]
-    tgt = cached_thinned_cloud(w.project_state.view.root, by[lk.target], w.project_state.view.settings.registration.voxel_mm)[0]
+    src = read_overlap_points(w.project_state.view.root, by[lk.source], w.project_state.view.settings.registration.voxel_mm).points
+    tgt = read_overlap_points(w.project_state.view.root, by[lk.target], w.project_state.view.settings.registration.voxel_mm).points
     f = named_faces(lk.found)[0]
     fd = FaceD(src, tgt, lk.icp, lk.found, lk.found.faces.index(f))
     T = w.project_state.view.transforms

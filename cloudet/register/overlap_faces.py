@@ -9,14 +9,8 @@ Load the spatial or fitting backend only for the points and shapes this operatio
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from pathlib import Path
-
 import numpy as np
 
-from cloudet.data.cloud_identity import cloud_identity
-from cloudet.data.files import project_reader
-from cloudet.data.scans import resolve_cloud_path
-from cloudet.data.cache_paths import registration_points_paths
 from cloudet.register.constants import (
     OVERLAP_CELL_MM as CELL_MM,
     OVERLAP_CYLINDER_DEG as CYLINDER_DEG,
@@ -32,9 +26,7 @@ from cloudet.data.constants import ICP_NORMAL_RADIUS_MM, ICP_ROBUST_K_MM, OVERLA
 from cloudet.core.se3 import transform_rows
 from cloudet.core.local_planes import voxel_key
 from cloudet.core.plane_geometry import plane_uv_basis
-from cloudet.data.formats import load_cache
-
-__all__ = ["FacesFound", "LABELS", "OverlapFace", "OverlapFaceOptions", "cached_thinned_cloud", "cell_planes",
+__all__ = ["FacesFound", "LABELS", "OverlapFace", "OverlapFaceOptions", "cell_planes",
            "directions", "face_hint",
            "icp_points", "named_faces", "overlap_faces"]
 
@@ -66,31 +58,6 @@ class FacesFound:
     n_correspondences: int = 0
     rms_um: float | None = None
     version: object = field(default_factory=object, init=False, repr=False, compare=False)
-
-
-def cached_thinned_cloud(root: str | Path, scan, voxel_mm: float, should_stop=None):
-    """(the ICP's thinned cloud of ``scan``, why not): the cloud only when its cache is there and is of the scan's
-    cloud file now. Nothing is written (the cloud's identity is read without remembering it)."""
-    from cloudet.register.overlap_cache import same_cloud
-
-    root = Path(root)
-    npy, meta = registration_points_paths(root, scan.id, voxel_mm)
-    if not (npy.is_file() and meta.is_file()):
-        return None, f"{scan.id}'s thinned cloud is not cached (Compute overlaps makes it)"
-    try:
-        ply = resolve_cloud_path(root, scan)
-    except (OSError, ValueError) as e:
-        return None, f"{scan.id}'s cloud file cannot be found ({e})"
-    if not Path(ply).is_file():
-        return None, f"{scan.id}'s cloud file cannot be found ({ply})"
-    try:
-        fp = cloud_identity(ply, memo_dir=npy.parent, write_memo=False, should_stop=should_stop)
-        with project_reader(root):
-            if not same_cloud(load_cache(meta, "register_points", 1), fp, root, scan):
-                return None, f"{scan.id}'s thinned cloud is of another cloud (Compute overlaps makes it again)"
-            return np.load(npy), ""
-    except Exception as e:  # noqa: BLE001 - an explanation only: said, never stops the Pre-check
-        return None, f"{scan.id}'s thinned cloud cannot be read ({type(e).__name__}: {e})"
 
 
 def icp_points(src_xyz, tgt_xyz, icp_transform, *, overlap_mm: float = OVERLAP_RADIUS_MM, robust_k_mm: float = ICP_ROBUST_K_MM,

@@ -163,7 +163,7 @@ class OverlapCard:
         if not look.has_thinned_clouds:
             self.look_spec = None
             self.look_labels = np.zeros(0, dtype=int)
-            message = "Compute overlaps to show the points used by ICP."
+            message = "Compute overlaps to show the points used by ICP." if look.needs_compute else look.why
             self.window.register_panes.set_card("<br>".join([*self._summary, message]), [], check=self._included,
                                             tip=f"{self._tip}\n{look.why}")
             self.window.status(message, workspace="register")

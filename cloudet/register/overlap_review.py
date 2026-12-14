@@ -22,7 +22,8 @@ from cloudet.data.scans import resolve_cloud_path
 
 from cloudet.register.cylinder_surface import cylinder_review
 from cloudet.register.face_gap import FaceGapFit
-from cloudet.register.overlap_faces import LABELS, FacesFound, OverlapFaceOptions, cached_thinned_cloud, named_faces, overlap_faces
+from cloudet.register.overlap_cache import read_overlap_points
+from cloudet.register.overlap_faces import LABELS, FacesFound, OverlapFaceOptions, named_faces, overlap_faces
 
 @dataclass
 class OverlapLook:
@@ -34,6 +35,7 @@ class OverlapLook:
     has_thinned_clouds: bool = True
     source_version: str | None = None
     cloud_sources: tuple = ()
+    needs_compute: bool = False
 
 
 @dataclass(frozen=True)
@@ -74,16 +76,19 @@ def shared_overlap_faces(root, params, scans, geometry, cache, *, cloud_read=Non
     result = None if cache is None else cache.get(key)
     if result is not None:
         return result
-    cloud_read = cloud_read or (lambda scan, _files: cached_thinned_cloud(root, scan, params.voxel_mm))
+    cloud_read = cloud_read or (lambda scan, _files: read_overlap_points(root, scan, params.voxel_mm))
     source, target = geometry.source, geometry.target
     transform = np.asarray(geometry.transform, float)
     source_files, target_files = key[-1]
-    own, reason_source = cloud_read(scans.get(source), source_files)
-    other, reason_target = cloud_read(scans.get(target), target_files)
-    if own is None or other is None:
-        return OverlapLook(source, target, transform, FacesFound([], 0), reason_source or reason_target,
-                           has_thinned_clouds=False)
-    found = overlap_faces(own, other, transform, options=OverlapFaceOptions(overlap_mm=float(params.overlap_mm)))
+    first = cloud_read(scans.get(source), source_files)
+    second = cloud_read(scans.get(target), target_files)
+    missing = [result for result in (first, second) if result.points is None]
+    if missing:
+        problem = next((result for result in missing if not result.needs_compute), missing[0])
+        return OverlapLook(source, target, transform, FacesFound([], 0), problem.problem,
+                           has_thinned_clouds=False, needs_compute=problem.needs_compute)
+    found = overlap_faces(first.points, second.points, transform,
+                          options=OverlapFaceOptions(overlap_mm=float(params.overlap_mm)))
     why = "" if found.faces else "no planar patch among the ICP's points"
     if face_key(root, scans, geometry, params) != key:
         raise CalculationRefused("The overlap point files changed. Choose the overlap again.")

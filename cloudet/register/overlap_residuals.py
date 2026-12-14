@@ -10,6 +10,7 @@ import numpy as np
 from cloudet.data.scans import load_scans
 from cloudet.core.se3 import transform_rows
 from cloudet.register.constants import OVERLAP_CELL_MM as CELL_MM
+from cloudet.register.overlap_cache import read_overlap_points
 
 
 def _normal_at(f, x):
@@ -96,7 +97,7 @@ def face_d_key(look, k_all: int, placement_M, voxel_mm: float) -> tuple:
 def faces_d(root, look, T_reg: dict, voxel_mm: float, cache: dict, clouds: dict, cancelled=None, only=None):
     """Every face shown's d with both placements ({named index: (d Solution, d ICP only)}), from the ICP's
     thinned clouds (read once into ``clouds``); ``cache`` keeps each (face, placement)'s d (:func:`face_d_key`)."""
-    from cloudet.register.overlap_faces import cached_thinned_cloud, named_faces
+    from cloudet.register.overlap_faces import named_faces
 
     found = look.found
     shown = named_faces(found)
@@ -118,10 +119,10 @@ def faces_d(root, look, T_reg: dict, voxel_mm: float, cache: dict, clouds: dict,
         for sid in (look.source, look.target):
             if (sid, voxel_mm) not in clouds:
                 sc = {x.id: x for x in load_scans(root).scans}[sid]
-                xyz, why = cached_thinned_cloud(root, sc, voxel_mm)
-                if xyz is None:
-                    raise ValueError(why)
-                clouds[(sid, voxel_mm)] = xyz
+                available = read_overlap_points(root, sc, voxel_mm)
+                if available.points is None:
+                    raise ValueError(available.problem)
+                clouds[(sid, voxel_mm)] = available.points
         try:
             fd = FaceD(clouds[(look.source, voxel_mm)], clouds[(look.target, voxel_mm)], look.icp, found, ka)
         except (ValueError, IndexError):  # this face only: said "—", the others go on

@@ -25,6 +25,10 @@ class PrecheckView(QWidget):
         lay = QVBoxLayout(self)
         self.head = Notice("Run Pre-check to see how the scans are linked.")
         lay.addWidget(self.head)
+        self.overlap_notice = QLabel("Compute overlaps to see the shapes of the overlaps marked —.")
+        self.overlap_notice.setWordWrap(True)
+        self.overlap_notice.hide()
+        lay.addWidget(self.overlap_notice)
         self.table = report_table(("scan", "1σ µm (prior σ)", "change", "to the world", "linked to other scans by"), stretch_last=True)
         self.table.clicked.connect(self._select_row)
         self.table.activated.connect(self._select_row)
@@ -38,6 +42,7 @@ class PrecheckView(QWidget):
         moved = changes(previous, pc)
         positions = any(r.position for r in pc.scans)
         t.records.describe_column(0, "device position" if positions else "scan")
+        self.overlap_notice.setVisible(any(hold.needs_compute for hold in pc.overlaps))
         rows = []
         for scan in pc.scans:
             name = f"{scan.position} · {', '.join(scan.members)}" if scan.position else scan.scan
@@ -51,7 +56,9 @@ class PrecheckView(QWidget):
             for hold in pc.overlaps:
                 pair = hold.source, hold.target
                 label = f"{hold.source.replace('scan_', '')}–{hold.target.replace('scan_', '')}"
-                cells = tuple(RecordCell(text, text) for text in (label, "", "", "", hold.text()))
+                details = hold.text()
+                explanation = RecordCell("—" if hold.needs_compute else details, details)
+                cells = (RecordCell(label, label), RecordCell(), RecordCell(), RecordCell(), explanation)
                 rows.append(RecordRow(frozenset(pair), cells, pair))
         t.records.present_records(rows)
         t.resizeColumnsToContents()
