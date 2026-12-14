@@ -116,3 +116,23 @@ def test_skips_edit_with_missing_operand(fitted):
     result = replay_recipe(history, {"left", "right"})
 
     assert result.outcomes[-1].status is OperationStatus.UNAVAILABLE
+
+
+def test_keeps_referenced_centre_geometry(fitted):
+    root, _, _ = fitted
+    _centre(fitted)
+    before = load_active_survey(root)
+    choices = {choice.identity: choice for choice in available_geometry(before, {})}
+    recipe = add_operation(recipe_from_result(before), action="distance_points", name="Half width",
+                           choices={"point_a": choices["centre:housing:x:near"],
+                                    "point_b": choices["centre:housing:x:far"]}, measurement=True)
+    save_survey_recipe(root, before, recipe)
+    saved = load_active_survey(root)
+    previous = (root / SURVEY_RECIPE).read_bytes()
+    pairs = tuple(OppositeFaces(axis, None, None) for axis in ("x", "y", "z"))
+    replacement = add_centre_sizes(recipe_from_result(saved), "housing", "Housing", pairs)
+
+    with pytest.raises(ValueError, match="Build operand .* is unavailable"):
+        save_survey_recipe(root, saved, replacement)
+
+    assert (root / SURVEY_RECIPE).read_bytes() == previous

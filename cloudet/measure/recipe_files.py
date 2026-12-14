@@ -52,6 +52,7 @@ def save_portable_recipe(project, destination, recipe, objects):
         identity = spec.pop("face_id")
         face, owner = objects.face(identity), objects.owner(identity)
         spec.update(object=None if owner is None else owner.name, face=face.name)
+    scoped_face_recipe(exported, objects)
     try:
         existing = load_recipe(target)
         if not isinstance(existing.get("faces"), dict) or not existing["faces"]:
