@@ -166,24 +166,24 @@ def _world_json(w: World) -> dict:
 
 def reference_reading_payload(o: RefObservation) -> dict:
     """Encode one reading without discarding its identity or source."""
-    d = {"scan": o.scan, "xyz": list(o.xyz)}
+    payload = {"scan": o.scan, "xyz": list(o.xyz)}
     if o.covariance is not None:
-        d["covariance"] = o.covariance.tolist()
+        payload["covariance"] = o.covariance.tolist()
     if not o.use:
-        d["use"] = False
+        payload["use"] = False
     if o.note:
-        d["note"] = o.note
+        payload["note"] = o.note
     if o.reading_id:
-        d["reading_id"] = o.reading_id
+        payload["reading_id"] = o.reading_id
     if o.source:
-        d["source"] = o.source
+        payload["source"] = o.source
     if o.kind != "cone":
-        d["kind"] = o.kind
+        payload["kind"] = o.kind
     if o.position_id:
-        d["position_id"] = o.position_id
+        payload["position_id"] = o.position_id
     elif o.position:
-        d["position"] = o.position
-    return d
+        payload["position"] = o.position
+    return payload
 
 
 def reference_points_payload(refs: References) -> dict:

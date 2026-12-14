@@ -116,22 +116,22 @@ def _point_to_json(p: PhotoPoint) -> dict:
     return d
 
 
-def _point_from_json(d: dict, index: int, unit: float) -> PhotoPoint:
-    if not isinstance(d, dict):
+def _point_from_json(payload: dict, index: int, unit: float) -> PhotoPoint:
+    if not isinstance(payload, dict):
         raise ValueError(f"points[{index}] must be an object")
     for key in ("name", "xyz"):
-        if key not in d:
+        if key not in payload:
             raise ValueError(f"points[{index}] is missing '{key}'")
     try:
-        xyz = [float(v) * unit for v in d["xyz"]]
-        sigma = d.get("sigma_mm")
+        xyz = [float(v) * unit for v in payload["xyz"]]
+        sigma = payload.get("sigma_mm")
         return PhotoPoint(
-            name=str(d["name"]),
+            name=str(payload["name"]),
             xyz=tuple(xyz),
-            use=bool(d.get("use", True)),
+            use=bool(payload.get("use", True)),
             sigma_mm=None if sigma is None else float(sigma),
-            covariance=None if d.get("covariance") is None else tuple(tuple(r) for r in d["covariance"]),
-            note=str(d.get("note", "")),
+            covariance=None if payload.get("covariance") is None else tuple(tuple(r) for r in payload["covariance"]),
+            note=str(payload.get("note", "")),
         )
     except (TypeError, ValueError) as e:
         raise ValueError(f"points[{index}]: {e}") from e

@@ -79,39 +79,39 @@ def input_versions(root: str | Path, *, recorded=None, index_only: bool = False,
     it cannot be read (said, not taken as any version)."""
     root = Path(root)
     recorded = {} if recorded is None else recorded
-    out = {}
+    versions = {}
     for kind, name in INPUTS.items():
-        f = root / name
-        key = f.resolve()
+        input_path = root / name
+        key = input_path.resolve()
         if kind == "photo_objects" and not (photo_objects or key in recorded):
             continue
-        if (key in recorded and recorded[key] is None) or (key not in recorded and not f.exists()):
-            out[kind] = {"path": None}
+        if (key in recorded and recorded[key] is None) or (key not in recorded and not input_path.exists()):
+            versions[kind] = {"path": None}
             continue
         try:
             if kind == "overlaps":
-                index = f / "index.json"
+                index = input_path / "index.json"
                 key = index.resolve()
                 if (key in recorded and recorded[key] is not None) or (key not in recorded and index.is_file()):
                     data = recorded[key] if key in recorded else read_bytes(index)
                     document = json.loads(data.decode("utf-8-sig"))
                     generation = document.get("body", document).get("generation")
                     if index_only:
-                        out[kind] = {"path": name, "sha256": content_digest(data)}
+                        versions[kind] = {"path": name, "sha256": content_digest(data)}
                         continue
                 elif index_only:
-                    out[kind] = {"path": None}
+                    versions[kind] = {"path": None}
                     continue
                 else:
                     generation = None
             else:
                 generation = None
-            out[kind] = {"path": name, "sha256": _digest(f, kind, recorded)}
+            versions[kind] = {"path": name, "sha256": _digest(input_path, kind, recorded)}
             if generation is not None:
-                out[kind]["generation"] = generation
+                versions[kind]["generation"] = generation
         except (OSError, ValueError) as e:
-            out[kind] = {"path": name, "error": f"{type(e).__name__}: {e}"}
-    return out
+            versions[kind] = {"path": name, "error": f"{type(e).__name__}: {e}"}
+    return versions
 
 
 _OBSERVATION_PATHS = set(INPUTS.values()) - {INPUTS["overlaps"], INPUTS["settings"], INPUTS["edge_exclusions"]}

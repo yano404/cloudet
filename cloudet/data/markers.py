@@ -109,77 +109,77 @@ def markers_path(project_dir: str | Path) -> Path:
     return Path(project_dir) / MARKERS_DIR / MARKERS_FILE
 
 
-def _obs_to_json(o: Observation) -> dict:
-    d: dict = {"scan": o.scan, "marker": o.marker, "xyz": [float(v) for v in o.xyz]}
-    if not o.use:
-        d["use"] = False
-    if o.sigma_mm is not None:
-        d["sigma_mm"] = float(o.sigma_mm)
-    if o.note:
-        d["note"] = o.note
-    if o.position_id:
-        d["position_id"] = o.position_id
-    elif o.position:
-        d["position"] = o.position
-    if o.reading_id:
-        d["reading_id"] = o.reading_id
-    if o.source:
-        d["source"] = o.source
-    if o.plane_id is not None:
-        d["plane_id"] = o.plane_id
-    if o.circle_index is not None:
-        d["circle_index"] = o.circle_index
-    if o.kind != DEFAULT_CLASS:
-        d["class"] = o.kind
-    if o.normal is not None:
-        d["normal"] = [float(v) for v in o.normal]
-    if o.offset_mm is not None:
-        d["offset_mm"] = float(o.offset_mm)
-    if o.fit_sigma_mm is not None:
-        d["fit_sigma_mm"] = float(o.fit_sigma_mm)
-    if o.face_xyz is not None:
-        d["face_xyz"] = [float(v) for v in o.face_xyz]
-    if o.offset_n is not None:
-        d["offset_n"] = int(o.offset_n)
-    if o.offset_sigma_mm is not None:
-        d["offset_sigma_mm"] = float(o.offset_sigma_mm)
-    if o.xyz_detect is not None:
-        d["xyz_detect"] = [float(v) for v in o.xyz_detect]
-    if o.sigma_n_mm is not None and o.kind != "sticker":  # stickers: the settings (see _obs_from_json)
-        d["sigma_n_mm"] = float(o.sigma_n_mm)
-        d["sigma_t_mm"] = float(o.sigma_t_mm)
-    return d
+def _obs_to_json(observation: Observation) -> dict:
+    payload: dict = {"scan": observation.scan, "marker": observation.marker, "xyz": [float(v) for v in observation.xyz]}
+    if not observation.use:
+        payload["use"] = False
+    if observation.sigma_mm is not None:
+        payload["sigma_mm"] = float(observation.sigma_mm)
+    if observation.note:
+        payload["note"] = observation.note
+    if observation.position_id:
+        payload["position_id"] = observation.position_id
+    elif observation.position:
+        payload["position"] = observation.position
+    if observation.reading_id:
+        payload["reading_id"] = observation.reading_id
+    if observation.source:
+        payload["source"] = observation.source
+    if observation.plane_id is not None:
+        payload["plane_id"] = observation.plane_id
+    if observation.circle_index is not None:
+        payload["circle_index"] = observation.circle_index
+    if observation.kind != DEFAULT_CLASS:
+        payload["class"] = observation.kind
+    if observation.normal is not None:
+        payload["normal"] = [float(v) for v in observation.normal]
+    if observation.offset_mm is not None:
+        payload["offset_mm"] = float(observation.offset_mm)
+    if observation.fit_sigma_mm is not None:
+        payload["fit_sigma_mm"] = float(observation.fit_sigma_mm)
+    if observation.face_xyz is not None:
+        payload["face_xyz"] = [float(v) for v in observation.face_xyz]
+    if observation.offset_n is not None:
+        payload["offset_n"] = int(observation.offset_n)
+    if observation.offset_sigma_mm is not None:
+        payload["offset_sigma_mm"] = float(observation.offset_sigma_mm)
+    if observation.xyz_detect is not None:
+        payload["xyz_detect"] = [float(v) for v in observation.xyz_detect]
+    if observation.sigma_n_mm is not None and observation.kind != "sticker":  # stickers: the settings (see _obs_from_json)
+        payload["sigma_n_mm"] = float(observation.sigma_n_mm)
+        payload["sigma_t_mm"] = float(observation.sigma_t_mm)
+    return payload
 
 
-def _obs_from_json(d: dict, index: int) -> Observation:
-    if not isinstance(d, dict):
+def _obs_from_json(payload: dict, index: int) -> Observation:
+    if not isinstance(payload, dict):
         raise ValueError(f"observations[{index}] must be an object")
     for key in ("scan", "marker", "xyz"):
-        if key not in d:
+        if key not in payload:
             raise ValueError(f"observations[{index}] is missing '{key}'")
-    sigma = d.get("sigma_mm")
-    normal = d.get("normal")
-    offset = d.get("offset_mm")
-    fit_sigma = d.get("fit_sigma_mm")
-    face = d.get("face_xyz")
-    n_dot = d.get("offset_n")
-    h_sigma = d.get("offset_sigma_mm")
-    sn, st = d.get("sigma_n_mm"), d.get("sigma_t_mm")
-    xd = d.get("xyz_detect")
-    if d.get("class") == "sticker":
+    sigma = payload.get("sigma_mm")
+    normal = payload.get("normal")
+    offset = payload.get("offset_mm")
+    fit_sigma = payload.get("fit_sigma_mm")
+    face = payload.get("face_xyz")
+    n_dot = payload.get("offset_n")
+    h_sigma = payload.get("offset_sigma_mm")
+    sn, st = payload.get("sigma_n_mm"), payload.get("sigma_t_mm")
+    xd = payload.get("xyz_detect")
+    if payload.get("class") == "sticker":
         # Stickers come only from the export, whose noise is a setting of the
         # adjustment; values here were written by an older export (its then
         # settings) and would silently override the current ones.
         sn = st = None
     try:
         return Observation(
-            scan=str(d["scan"]),
-            marker=str(d["marker"]),
-            xyz=tuple(d["xyz"]),
-            use=d.get("use", True),
+            scan=str(payload["scan"]),
+            marker=str(payload["marker"]),
+            xyz=tuple(payload["xyz"]),
+            use=payload.get("use", True),
             sigma_mm=None if sigma is None else float(sigma),
-            note=str(d.get("note", "")),
-            kind=str(d.get("class", DEFAULT_CLASS)),
+            note=str(payload.get("note", "")),
+            kind=str(payload.get("class", DEFAULT_CLASS)),
             normal=None if normal is None else tuple(normal),
             offset_mm=None if offset is None else float(offset),
             fit_sigma_mm=None if fit_sigma is None else float(fit_sigma),
@@ -189,12 +189,12 @@ def _obs_from_json(d: dict, index: int) -> Observation:
             sigma_n_mm=None if sn is None else float(sn),
             sigma_t_mm=None if st is None else float(st),
             xyz_detect=None if xd is None else tuple(xd),
-            position=d.get("position", ""),
-            position_id=d.get("position_id", ""),
-            reading_id=d.get("reading_id", ""),
-            source=d.get("source", ""),
-            plane_id=d.get("plane_id"),
-            circle_index=d.get("circle_index"),
+            position=payload.get("position", ""),
+            position_id=payload.get("position_id", ""),
+            reading_id=payload.get("reading_id", ""),
+            source=payload.get("source", ""),
+            plane_id=payload.get("plane_id"),
+            circle_index=payload.get("circle_index"),
         )
     except (TypeError, ValueError) as e:
         raise ValueError(f"observations[{index}]: {e}") from e
@@ -298,17 +298,17 @@ def markers_from_payload(path: Path, doc: dict) -> MarkerSet:
 UNUSED_STICKER_NOTE = "not used, export the stickers again"
 
 
-def _sticker_without_dot_point_unused(o: Observation) -> Observation:
+def _sticker_without_dot_point_unused(observation: Observation) -> Observation:
     """A sticker without its silver-dot fields (or whose fields disagree with
     its xyz) has no silver-dot point: whatever the file says, it is read as
     not used. It is kept until a sticker export replaces it; the note is added
     once (a sticker of an older version converted by ``cloudet migrate``
     carries it already)."""
-    err = o.dot_point_error()
-    if o.kind != "sticker" or (o.has_dot_point() and not err):
-        return o
-    if UNUSED_STICKER_NOTE in o.note:  # noted when it was first read or converted
-        return replace(o, use=False)
-    why = f"sticker: {err}" if err else "sticker without its silver-dot point"
+    error = observation.dot_point_error()
+    if observation.kind != "sticker" or (observation.has_dot_point() and not error):
+        return observation
+    if UNUSED_STICKER_NOTE in observation.note:  # noted when it was first read or converted
+        return replace(observation, use=False)
+    why = f"sticker: {error}" if error else "sticker without its silver-dot point"
     note = f"{why}; {UNUSED_STICKER_NOTE}"
-    return replace(o, use=False, note=f"{note} ({o.note})" if o.note else note)
+    return replace(observation, use=False, note=f"{note} ({observation.note})" if observation.note else note)

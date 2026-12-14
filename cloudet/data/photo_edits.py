@@ -83,21 +83,23 @@ def point_rows(points: PhotoSet | None, *, source: str = "photogrammetry.json") 
     return out
 
 
-def _unchanged(r: dict) -> PhotoPoint | None:
+def _unchanged(edited_row: dict) -> PhotoPoint | None:
     """The row's point when the row still reads as it did (then kept as it is)."""
-    p = r.get("point")
-    if p is None:
+    original_point = edited_row.get("point")
+    if original_point is None:
         return None
-    sx, sy, sz = _sigmas(p)
-    same = (r.get("name", "").strip() == p.name and [r.get(k, "").strip() for k in ("sx", "sy", "sz")] == [sx, sy, sz]
-            and r.get("note", "") == p.note and photo_use(r.get("use", "")) == p.use)
+    sx, sy, sz = _sigmas(original_point)
+    same = (edited_row.get("name", "").strip() == original_point.name
+            and [edited_row.get(k, "").strip() for k in ("sx", "sy", "sz")] == [sx, sy, sz]
+            and edited_row.get("note", "") == original_point.note
+            and photo_use(edited_row.get("use", "")) == original_point.use)
     if not same:
         return None
     try:
-        xyz = [float(r[k]) for k in ("x", "y", "z")]
+        xyz = [float(edited_row[k]) for k in ("x", "y", "z")]
     except (KeyError, ValueError):
         return None
-    return p if xyz == list(p.xyz) else None
+    return original_point if xyz == list(original_point.xyz) else None
 
 
 def validate_photo_rows(rows: list[dict], *, default_sigma_mm: float | None = None,
@@ -107,27 +109,29 @@ def validate_photo_rows(rows: list[dict], *, default_sigma_mm: float | None = No
     out: list[PhotoPoint | None] = []
     checks: list[PointCheck] = []
     seen: dict[str, int] = {}
-    for i, r in enumerate(rows):
+    for i, row in enumerate(rows):
         try:
-            p = _unchanged(r)
-            if p is None:
-                previous = r.get("point")
-                axes = [r.get(key, "").strip() for key in ("sx", "sy", "sz")]
+            point = _unchanged(row)
+            if point is None:
+                previous = row.get("point")
+                axes = [row.get(key, "").strip() for key in ("sx", "sy", "sz")]
                 covariance = previous.covariance if previous is not None and axes == _sigmas(previous) else None
-                p = photo_point_from_cells(r, editing=True, retained_covariance=covariance)
+                point = photo_point_from_cells(row, editing=True, retained_covariance=covariance)
         except ValueError as e:
             checks.append(PointCheck(i, "error", str(e)))
             out.append(None)
             continue
-        if p.name in seen:
-            checks.append(PointCheck(i, "error", f"{p.name}: the name is in row {seen[p.name] + 1} too"))
+        if point.name in seen:
+            checks.append(PointCheck(i, "error", f"{point.name}: the name is in row {seen[point.name] + 1} too"))
             out.append(None)
             continue
-        seen[p.name] = i
-        out.append(p)
-        if p.sigma_mm is None and p.covariance is None:
-            d, where = (file_sigma_mm, "file") if file_sigma_mm is not None else (default_sigma_mm, "setting")
-            checks.append(PointCheck(i, "info", f"σ: default {d:g} mm ({where})" if d is not None else "σ: no default"))
+        seen[point.name] = i
+        out.append(point)
+        if point.sigma_mm is None and point.covariance is None:
+            default_sigma, where = (file_sigma_mm, "file") if file_sigma_mm is not None else (default_sigma_mm, "setting")
+            checks.append(PointCheck(i, "info",
+                                     f"σ: default {default_sigma:g} mm ({where})"
+                                     if default_sigma is not None else "σ: no default"))
     good = [p for p in out if p is not None]
     for pair in nearby_photo_points(good):
         checks.append(PointCheck(seen[pair.first], "notice", pair.proximity_warning()))

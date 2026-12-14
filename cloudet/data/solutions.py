@@ -123,22 +123,22 @@ def check_solution(root: str | Path, run: SavedSolution) -> tuple[bool, list[Inp
     observations = run.extra.get("observation_versions")
     if observations is not None:
         return _check_calculation_inputs(root, run, observations)
-    cur = input_versions(root, photo_objects="photo_objects" in run.inputs)
-    out = []
-    for kind in sorted(set(cur) | set(run.inputs)):
-        a, b = run.inputs.get(kind, {"path": None}), cur.get(kind, {"path": None})
-        if "error" in b:
-            st = "unreadable"
-        elif a.get("path") is None and b.get("path") is None:
-            st = "same"
-        elif a.get("path") is None:
-            st = "new"
-        elif b.get("path") is None:
-            st = "gone"
+    current_inputs = input_versions(root, photo_objects="photo_objects" in run.inputs)
+    checks = []
+    for kind in sorted(set(current_inputs) | set(run.inputs)):
+        recorded_input, current_input = run.inputs.get(kind, {"path": None}), current_inputs.get(kind, {"path": None})
+        if "error" in current_input:
+            status = "unreadable"
+        elif recorded_input.get("path") is None and current_input.get("path") is None:
+            status = "same"
+        elif recorded_input.get("path") is None:
+            status = "new"
+        elif current_input.get("path") is None:
+            status = "gone"
         else:
-            st = "same" if a.get("sha256") == b.get("sha256") else "changed"
-        out.append(InputCheck(kind, st, a, b))
-    return any(c.status != "same" for c in out), out
+            status = "same" if recorded_input.get("sha256") == current_input.get("sha256") else "changed"
+        checks.append(InputCheck(kind, status, recorded_input, current_input))
+    return any(c.status != "same" for c in checks), checks
 
 
 

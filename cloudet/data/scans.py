@@ -226,39 +226,39 @@ def resolve_cloud_path(project_dir: str | Path, scan: Scan, *, path_type: type[P
     return path_type(project_dir).joinpath(*parts)
 
 
-def _scan_to_json(s: Scan) -> dict:
-    d: dict = {"id": s.id, "cloud": s.cloud}
-    if s.label:
-        d["label"] = s.label
-    if s.fixed:
-        d["fixed"] = True
-    if not s.enabled:
-        d["enabled"] = False
-    if s.n_points is not None:
-        d["n_points"] = int(s.n_points)
-    if s.position_id:
-        d["position_id"] = s.position_id
-    elif s.position:
-        d["position"] = s.position
-    return d
+def _scan_to_json(scan: Scan) -> dict:
+    payload: dict = {"id": scan.id, "cloud": scan.cloud}
+    if scan.label:
+        payload["label"] = scan.label
+    if scan.fixed:
+        payload["fixed"] = True
+    if not scan.enabled:
+        payload["enabled"] = False
+    if scan.n_points is not None:
+        payload["n_points"] = int(scan.n_points)
+    if scan.position_id:
+        payload["position_id"] = scan.position_id
+    elif scan.position:
+        payload["position"] = scan.position
+    return payload
 
 
-def _scan_from_json(d: dict, index: int) -> Scan:
-    if not isinstance(d, dict):
+def _scan_from_json(payload: dict, index: int) -> Scan:
+    if not isinstance(payload, dict):
         raise ValueError(f"scans[{index}] must be an object")
     for key in ("id", "cloud"):
-        if key not in d:
+        if key not in payload:
             raise ValueError(f"scans[{index}] is missing '{key}'")
-    n_points = d.get("n_points")
+    n_points = payload.get("n_points")
     return Scan(
-        id=str(d["id"]),
-        cloud=str(d["cloud"]),
-        label=str(d.get("label", "")),
-        fixed=d.get("fixed", False),
-        enabled=d.get("enabled", True),
+        id=str(payload["id"]),
+        cloud=str(payload["cloud"]),
+        label=str(payload.get("label", "")),
+        fixed=payload.get("fixed", False),
+        enabled=payload.get("enabled", True),
         n_points=None if n_points is None else int(n_points),
-        position=d.get("position", ""),
-        position_id=d.get("position_id", ""),
+        position=payload.get("position", ""),
+        position_id=payload.get("position_id", ""),
     )
 
 

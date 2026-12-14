@@ -100,17 +100,17 @@ def propose_scans(
         return []
     used = set(existing.ids())
     out = []
-    for s in scan_set_from_files(root, new, fixed_first=len(existing) == 0):
-        sid, k = s.id, 2
-        while sid in used:
-            sid, k = f"{s.id}_{k}", k + 1
-        used.add(sid)
-        path = resolve_cloud_path(root, s)
+    for candidate_scan in scan_set_from_files(root, new, fixed_first=len(existing) == 0):
+        scan_id, suffix = candidate_scan.id, 2
+        while scan_id in used:
+            scan_id, suffix = f"{candidate_scan.id}_{suffix}", suffix + 1
+        used.add(scan_id)
+        path = resolve_cloud_path(root, candidate_scan)
         try:
-            n = check_ply(path)
+            point_count = check_ply(path)
         except (OSError, ValueError, KeyError) as error:
             raise CalculationRefused(f"{path.name}: not a readable PLY ({error})") from error
-        out.append(replace(s, id=sid, n_points=n))
+        out.append(replace(candidate_scan, id=scan_id, n_points=point_count))
     return out
 
 
@@ -186,10 +186,10 @@ def build_scan_caches(root: str | Path, scan: Scan, *, settings=None, force: boo
     settings = settings if settings is not None else load_settings(root, warn=lambda *_: None)
     cell = VoxelHashGrid.cell_size_for_radius(settings.detection.local_radius_mm)
     cloud = resolve_cloud_path(root, scan)
-    d = scan_dir(root, scan.id)
+    scan_folder = scan_dir(root, scan.id)
     source = capture_cloud_source(cloud)
-    n = scan.n_points if scan.n_points is not None else read_ply_count(source.path)
-    out = {"display": "cached", "grid": "cached", "n_points": int(n)}
+    point_count = scan.n_points if scan.n_points is not None else read_ply_count(source.path)
+    out = {"display": "cached", "grid": "cached", "n_points": int(point_count)}
     full = None
 
     def load_full():
@@ -198,14 +198,14 @@ def build_scan_caches(root: str | Path, scan: Scan, *, settings=None, force: boo
             full = source.read_points()
         return full
 
-    display = prepare_display_points(d, source, n, load_full, display_key(ViewSettings()), force=force)
+    display = prepare_display_points(scan_folder, source, point_count, load_full, display_key(ViewSettings()), force=force)
     if not display.cached:
         if display.saved is None:
-            raise OSError(f"{scan.id}: could not write the display points under {d}")
+            raise OSError(f"{scan.id}: could not write the display points under {scan_folder}")
         out["display"] = "built"
-    if force or not voxel_grid_cache_fresh(d, source, n, cell):
-        if save_voxel_grid(d, VoxelHashGrid(load_full(), cell_size=cell), source) is None:
-            raise OSError(f"{scan.id}: could not write the pick index under {d}")
+    if force or not voxel_grid_cache_fresh(scan_folder, source, point_count, cell):
+        if save_voxel_grid(scan_folder, VoxelHashGrid(load_full(), cell_size=cell), source) is None:
+            raise OSError(f"{scan.id}: could not write the pick index under {scan_folder}")
         out["grid"] = "built"
     if full is not None:
         out["n_points"] = int(len(full))

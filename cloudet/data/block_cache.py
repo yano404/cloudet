@@ -216,47 +216,47 @@ def load_blocks(root: str | Path, scan_id: str, path: str | Path, *, write_memo:
     ``write_memo=False`` nothing is written at all (the hash memo is only read).
     With ``exact=True`` only caches preserving the original coordinates are accepted. With
     ``hash_source=False`` an existing, still-current memo is required."""
-    d = blocks_dir(root, scan_id)
-    head = d / HEADER
+    cache_folder = blocks_dir(root, scan_id)
+    head = cache_folder / HEADER
     if not head.is_file():
         return None
     try:
-        doc = _load_header(head)
-        version = int(doc.get("version", 0))
+        header = _load_header(head)
+        version = int(header.get("version", 0))
         if version not in (1, VERSION) or (exact and version != VERSION):
             return None
         identity = (_identity(root, scan_id, Path(path), write_memo=write_memo) if hash_source
-                    else memoized_cloud_identity(path, memo_dir=d.parent))
-        if identity is None or doc.get("source") != identity:
+                    else memoized_cloud_identity(path, memo_dir=cache_folder.parent))
+        if identity is None or header.get("source") != identity:
             return None
-        xyz = np.load(d / doc["files"]["xyz"], mmap_mode="r")
-        index = np.load(d / doc["files"]["index"], mmap_mode="r")
-        n = int(doc["n_points"])
-        if xyz.shape != (n, 3) or index.shape != (n,) or xyz.dtype != (np.float64 if version == VERSION else np.float32):
+        xyz = np.load(cache_folder / header["files"]["xyz"], mmap_mode="r")
+        index = np.load(cache_folder / header["files"]["index"], mmap_mode="r")
+        point_count = int(header["n_points"])
+        if xyz.shape != (point_count, 3) or index.shape != (point_count,) or xyz.dtype != (np.float64 if version == VERSION else np.float32):
             return None
         if version != VERSION:
             coordinates = _BlockCoordinates.RELATIVE
-        elif doc.get("source_crops", True):
+        elif header.get("source_crops", True):
             coordinates = _BlockCoordinates.SOURCE
         else:
             coordinates = _BlockCoordinates.SOURCE_WITH_ROUNDED_CROPS
-        return Blocks(d, float(doc["block_mm"]), np.asarray(doc["origin"], dtype=np.float64),
-                      np.asarray(doc["keys"], dtype=np.int64), np.asarray(doc["starts"], dtype=np.int64),
-                      np.asarray(doc["counts"], dtype=np.int64), xyz, index, coordinates)
+        return Blocks(cache_folder, float(header["block_mm"]), np.asarray(header["origin"], dtype=np.float64),
+                      np.asarray(header["keys"], dtype=np.int64), np.asarray(header["starts"], dtype=np.int64),
+                      np.asarray(header["counts"], dtype=np.int64), xyz, index, coordinates)
     except (OSError, ValueError, KeyError, TypeError):
         return None
 
 
-def _sweep(d: Path) -> None:
+def _sweep(cache_folder: Path) -> None:
     """Remove everything in the cache folder its header does not name: data and temporary files of
     earlier, stopped or crashed builds (there is one build at a time; the OS's ._ files are not ours)."""
     keep = {HEADER}
     try:
-        doc = _load_header(d / HEADER)
+        doc = _load_header(cache_folder / HEADER)
         keep |= set(doc.get("files", {}).values())
     except (OSError, ValueError, AttributeError):
         pass
-    for f in list_dir(d):
+    for f in list_dir(cache_folder):
         if f.is_file() and f.name not in keep and (f.name.endswith(".writing") or f.name.endswith(".npy")):
             try:
                 f.unlink()
