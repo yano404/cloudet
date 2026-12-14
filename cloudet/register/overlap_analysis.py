@@ -25,6 +25,7 @@ from __future__ import annotations
 import csv
 
 from cloudet.core.local_planes import local_planes, voxel_key
+from cloudet.core.plane_geometry import mad_sigma, median_and_mad_sigma, plane_uv_basis
 from cloudet.core.plyio import read_ply_xyz
 from cloudet.data.pose_files import load_pose_covariance
 from cloudet.data.scans import load_scans, resolve_cloud_path
@@ -114,57 +115,61 @@ def check_overlap_points(
     """
     pts_a = np.asarray(pts_a, dtype=np.float64)
     pts_b = np.asarray(pts_b, dtype=np.float64)
-    reference_rows, d, nrm, foot = _planar_overlap_samples(
-        pts_a, pts_b, options.local_mm, options.min_local_points, options.max_rms_mm, options.max_angle_deg, options.overlap_mm)
+    reference_rows, distances, normals, projected = _planar_overlap_samples(pts_a, pts_b, options)
     cells = []
-    if len(foot):
-        ck = voxel_key(np.floor(foot / options.block_mm).astype(np.int64))
-        order = np.argsort(ck, kind="stable")
-        ks = ck[order]
-        starts = np.flatnonzero(np.r_[True, ks[1:] != ks[:-1]])
+    if len(projected):
+        cell_keys = voxel_key(np.floor(projected / options.block_mm).astype(np.int64))
+        order = np.argsort(cell_keys, kind="stable")
+        keys_sorted = cell_keys[order]
+        starts = np.flatnonzero(np.r_[True, keys_sorted[1:] != keys_sorted[:-1]])
         cos_max = np.cos(np.radians(options.max_angle_deg))
-        for s0, s1 in zip(starts, np.r_[starts[1:], len(ks)]):
-            idx = order[s0:s1]
-            if len(idx) < options.min_points:
+        for start, stop in zip(starts, np.r_[starts[1:], len(keys_sorted)]):
+            rows = order[start:stop]
+            if len(rows) < options.min_points:
                 continue
-            M = nrm[idx].T @ nrm[idx]
-            n_cell = np.linalg.eigh(M)[1][:, -1]
-            n_cell = n_cell * np.sign(n_cell[np.argmax(np.abs(n_cell))])
-            dots = nrm[idx] @ n_cell
+            normal_scatter = normals[rows].T @ normals[rows]
+            cell_normal = np.linalg.eigh(normal_scatter)[1][:, -1]
+            cell_normal = cell_normal * np.sign(cell_normal[np.argmax(np.abs(cell_normal))])
+            dots = normals[rows] @ cell_normal
             keep = np.abs(dots) >= cos_max
             if keep.sum() < options.min_points:
                 continue
-            dd = d[idx][keep] * np.sign(dots[keep])
-            med = float(np.median(dd))
-            spread = 1.4826 * float(np.median(np.abs(dd - med)))
-            centre = foot[idx][keep].mean(axis=0)
-            var = gap_pose_variance(centre, centre, n_cell, pose, b, a)
-            n_a = int(np.unique(reference_rows[idx][keep]).size)  # A's local planes used
-            if n_a < options.min_local_planes:
+            signed = distances[rows][keep] * np.sign(dots[keep])
+            median, spread = median_and_mad_sigma(signed)
+            centre = projected[rows][keep].mean(axis=0)
+            variance = gap_pose_variance(centre, centre, cell_normal, pose, b, a)
+            reference_planes = int(np.unique(reference_rows[rows][keep]).size)
+            if reference_planes < options.min_local_planes:
                 continue
-            cells.append(OverlapCell(tuple(map(float, centre)), tuple(map(float, n_cell)), n_a, int(keep.sum()),
-                                     med * 1e3, spread * 1e3, float(np.sqrt(var)) * 1e3,
-                                     float(np.sqrt(var + 2 * options.face_gap_surface_sigma_mm ** 2)) * 1e3))
+            cells.append(OverlapCell(
+                tuple(map(float, centre)), tuple(map(float, cell_normal)), reference_planes, int(keep.sum()),
+                median * 1e3, spread * 1e3, float(np.sqrt(variance)) * 1e3,
+                float(np.sqrt(variance + 2 * options.face_gap_surface_sigma_mm ** 2)) * 1e3,
+            ))
     params = {"block_mm": options.block_mm, "overlap_mm": options.overlap_mm, "local_mm": options.local_mm, "min_points": options.min_points,
               "max_rms_mm": options.max_rms_mm, "max_angle_deg": options.max_angle_deg, "min_local_planes": options.min_local_planes,
               "face_gap_surface_sigma_mm": options.face_gap_surface_sigma_mm}
     return OverlapResult(a, b, cells, _summary(cells, pose, a, b, options.face_gap_surface_sigma_mm), params)
 
 
-def _planar_overlap_samples(reference, moving, cell_mm, min_points, max_rms_mm, max_angle_deg, band_mm):
+def _planar_overlap_samples(reference, moving, options):
     """Project agreeing planar neighborhoods of the moving scan onto the reference planes."""
-    keys, centers, normals, planar = local_planes(reference, cell_mm, min_points, max_rms_mm)
-    moving_keys, _, moving_normals, moving_planar = local_planes(moving, cell_mm, min_points, max_rms_mm)
-    keys_at_points = voxel_key(np.floor(moving / cell_mm).astype(np.int64))
+    keys, centers, normals, planar = local_planes(
+        reference, options.local_mm, options.min_local_points, options.max_rms_mm,
+    )
+    moving_keys, _, moving_normals, moving_planar = local_planes(
+        moving, options.local_mm, options.min_local_points, options.max_rms_mm,
+    )
+    keys_at_points = voxel_key(np.floor(moving / options.local_mm).astype(np.int64))
     indices = np.clip(np.searchsorted(keys, keys_at_points), 0, len(keys) - 1)
     moving_indices = np.searchsorted(moving_keys, keys_at_points)
     cosines = np.einsum("ij,ij->i", normals[indices], moving_normals[moving_indices])
-    facing = np.abs(cosines) >= np.cos(np.radians(max_angle_deg))
+    facing = np.abs(cosines) >= np.cos(np.radians(options.max_angle_deg))
     match = (keys[indices] == keys_at_points) & planar[indices] & moving_planar[moving_indices] & facing
     indices = indices[match]
     points = moving[match]
     distances = np.einsum("ij,ij->i", points - centers[indices], normals[indices])
-    inside = np.abs(distances) <= band_mm
+    inside = np.abs(distances) <= options.overlap_mm
     reference_rows = indices[inside]
     closest = points[inside] - distances[inside, None] * normals[reference_rows]
     return reference_rows, distances[inside], normals[reference_rows], closest
@@ -200,9 +205,7 @@ def _tilt(cells: list[OverlapCell], pose: PoseCovariance, a: str, b: str, face_g
         return {"tilt_cells": len(sel)}
     n0 = _canonical(np.mean([N[i] * np.sign(N[i] @ N[k]) for i in sel], axis=0))
     n0 /= np.linalg.norm(n0)
-    u = np.cross(n0, [1.0, 0, 0] if abs(n0[0]) < 0.9 else [0, 1.0, 0])
-    u /= np.linalg.norm(u)
-    v = np.cross(n0, u)
+    u, v = plane_uv_basis(n0, normalized=True)
     C = np.array([cells[i].center for i in sel])
     c0 = C.mean(axis=0)
     X = np.c_[np.ones(len(sel)), (C - c0) @ u, (C - c0) @ v]
@@ -213,7 +216,7 @@ def _tilt(cells: list[OverlapCell], pose: PoseCovariance, a: str, b: str, face_g
     for _ in range(3):  # robust: cubes off the fitted plane by > 3 × 1.4826 MAD are left out, then refit
         coef = np.linalg.lstsq(X[use], d[use], rcond=None)[0]
         r = d - X @ coef
-        mad = 1.4826 * float(np.median(np.abs(r[use] - np.median(r[use]))))
+        mad = mad_sigma(r[use])
         new = np.abs(r) <= max(3.0 * mad, 1e-6)
         if new.sum() < 3 or np.linalg.matrix_rank(X[new]) < 3 or (new == use).all():
             break

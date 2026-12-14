@@ -139,7 +139,13 @@ def mad_sigma(
     if max_samples is not None and r.size > int(max_samples):
         rng = np.random.default_rng(int(seed))
         r = r[rng.choice(r.size, size=int(max_samples), replace=False)]
-    return float(1.4826 * np.median(np.abs(r - np.median(r))))
+    return median_and_mad_sigma(r)[1]
+
+
+def median_and_mad_sigma(residuals: np.ndarray) -> tuple[float, float]:
+    """Return the median and robust standard deviation of nonempty residuals."""
+    median = np.median(residuals)
+    return float(median), float(1.4826 * np.median(np.abs(residuals - median)))
 
 
 def residual_stats(
