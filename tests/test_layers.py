@@ -100,8 +100,6 @@ UNUSED_PUBLIC = {
     ("register/tables.py", "judgement"),
     # Explicit recovery can restore to a caller-selected folder.
     ("data/record_backups.py", "restore_record_backup"),
-    # Remove when Find uses the recorded result key.
-    ("data/operations/operation_results.py", "operation_result_key"),
     # The test runner subscribes to exceptions independently of the window.
     ("gui/common/errors.py", "add_listener"),
 }

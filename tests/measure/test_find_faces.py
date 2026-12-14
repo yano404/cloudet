@@ -5,11 +5,12 @@ from dataclasses import replace
 import numpy as np
 import pytest
 
-from cloudet.data.face_acquisition import load_face_acquisition
+from cloudet.data.face_acquisition import face_acquisition_path, load_face_acquisition
 from cloudet.core.plyio import read_ply_xyz, write_ply_xyz
 from cloudet.data.formats import TRANSFORMS, store_payload
 from cloudet.data.object_faces import Face, Source
 from cloudet.data.object_storage import load_objects, objects_path, save_objects
+from cloudet.data.operations.operation_history import read_operation_history
 from cloudet.data.photogrammetry import PhotoPoint, PhotoSet, load_photogrammetry, save_photogrammetry
 from cloudet.data.registration_files import covariance_path, load_registration, transforms_path
 from cloudet.data.scans import Scan, load_scans, save_scans
@@ -242,6 +243,31 @@ def test_reuse_returns_released_vertices(released_vertices):
     """A fresh search can claim points released by a different face."""
     current = find_faces(released_vertices, cancelled=lambda: False, progress=lambda *_: None, reuse=True)
     assert current.faces["top"].scans == ("first", "second")
+
+
+def test_records_completed_search(tmp_path):
+    project = tmp_path
+    photogrammetry_search_project(project)
+
+    find(project)
+
+    operation, = read_operation_history(project).operations
+    assert (operation.kind, operation.targets) == ("measure.find", ("top",))
+
+
+def test_reuses_retained_region(tmp_path, monkeypatch):
+    project = tmp_path
+    photogrammetry_search_project(project)
+    original = find(project)
+    path = face_acquisition_path(project, "placed")
+    path.unlink()
+    monkeypatch.setattr(coarse_face_search.CoarseFaceSearch, "refine_surface",
+                        lambda *_: pytest.fail("a retained search should not extract points"))
+
+    reused = find_faces(project, cancelled=lambda: False, progress=lambda *_: None, reuse=True)
+
+    assert reused.result_key == original.result_key
+    assert load_face_acquisition(project, "placed").faces["top"].scans == ("first", "second")
 
 
 def test_search_rules_version_cached_fit(tmp_path):

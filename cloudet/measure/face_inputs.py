@@ -4,7 +4,7 @@ from dataclasses import replace
 
 import numpy as np
 
-from cloudet.data.face_acquisition import face_acquisition_path, load_face_acquisition
+from cloudet.data.face_acquisition import AcquisitionVersions, face_acquisition_path, load_face_acquisition
 from cloudet.data.files import json_digest
 from cloudet.data.object_faces import Source
 from cloudet.data.pose_files import read_project_pose_snapshot
@@ -31,8 +31,8 @@ def owned_faces(root, solution, objects, *, only=None, snapshot=None):
         pose = snapshot if snapshot is not None else read_project_pose_snapshot(root)
         inputs = AcquisitionInputs.read(root, pose, objects)
         keys = {face.id: json_digest(inputs.for_face(face)) for _, face in pairs}
-        acquisition = load_face_acquisition(root, solution, only=only, versions=keys,
-                                            ownership_version=inputs.ownership_version(objects))
+        versions = AcquisitionVersions(keys, inputs.ownership_version(objects))
+        acquisition = load_face_acquisition(root, solution, only=only, versions=versions)
     if acquisition is None:
         return pairs
     manual_marks = {source.mark_key for _, face in all_faces for source in face.sources if source.kind == "mark"}

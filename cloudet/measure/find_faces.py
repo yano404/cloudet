@@ -5,8 +5,8 @@ from pathlib import Path
 
 import numpy as np
 
-from cloudet.data.face_acquisition import AcquiredFace, FaceAcquisition, load_face_acquisition, save_face_acquisition
-from cloudet.data.files import capture_reads, json_digest, project_reader, project_writer
+from cloudet.data.face_acquisition import AcquiredFace, FaceAcquisition, adopt_cached_face_acquisition
+from cloudet.data.files import capture_reads, project_reader, project_writer
 from cloudet.data.object_faces import Source
 from cloudet.data.object_storage import load_objects
 from cloudet.data.pose_files import read_project_pose_snapshot
@@ -18,6 +18,7 @@ from cloudet.core.plane_outline import outline
 from cloudet.data.mark_assignment import mark_links
 from cloudet.surfaces.mark_guides import MAX_OUTLINE_SAMPLES
 from cloudet.measure.face_point_claims import FacePointClaims
+from cloudet.measure.find_recording import FindRecording
 from cloudet.measure.measurement_errors import InvalidMeasurement
 from cloudet.core.block_plane_fit import MIN_SURFACE_POINTS
 from cloudet.measure.photogrammetry_seed import photogrammetry_seed
@@ -153,14 +154,20 @@ def find_faces(root, *, cancelled, progress, found=None, solution=None, reuse=Fa
         inputs = _read_inputs(root, records)
         if solution is not None and solution != inputs.solution:
             raise InvalidMeasurement("The adjustment changed before acquiring faces.")
-        ownership = inputs.acquisition.ownership_version(inputs.objects)
+        recording = FindRecording.capture_discovery(inputs.solution, inputs.objects, inputs.acquisition)
+        retained = None
         if reuse:
-            versions = {face.id: json_digest(inputs.acquisition.for_face(face)) for _, face in inputs.objects.faces()}
-            existing = load_face_acquisition(root, inputs.solution, listing=True, versions=versions)
-            if (existing is not None and existing.ownership_version == ownership
-                    and existing.faces.keys() == versions.keys()
-                    and not any(face.stale for face in existing.faces.values())):
+            existing = recording.reusable(root)
+            if existing is not None:
                 return existing
+            retained = recording.reusable(root, retained=True)
+    if retained is not None:
+        with project_writer(root):
+            if cancelled():
+                return None
+            SurveyReadSet(root, records).require_current()
+            adopt_cached_face_acquisition(root, inputs.solution, recording.key)
+        return retained
     links, notices = mark_links(inputs.objects, (surface.mark for surface in inputs.acquisition.surfaces.values()))
     claims = FacePointClaims()
     pairs = inputs.objects.faces()
@@ -186,10 +193,10 @@ def find_faces(root, *, cancelled, progress, found=None, solution=None, reuse=Fa
         if found is not None and not cancelled():
             found(face.id, result, outlines)
         progress(index, len(pairs))
-    acquisition = FaceAcquisition(inputs.solution, results, notices, ownership)
+    acquisition = FaceAcquisition(inputs.solution, results, notices, recording.versions.ownership, recording.key)
     with project_writer(root):
         if cancelled():
             return None
         SurveyReadSet(root, records).require_current()
-        save_face_acquisition(root, acquisition)
+        recording.publish_acquisition(root, acquisition, explicit=not reuse)
     return acquisition
