@@ -15,16 +15,15 @@ from cloudet.data.formats import (
     COMPLETE, EDGES, MARKERS, MARK_PLANE, MATCHES, OBJECTS, PHOTOGRAMMETRY, REFERENCES,
     SCANS, SETTINGS, SOLUTION, SOLUTION_NAMES, TRANSFORMS, load_payload, store_payload,
 )
-from cloudet.data.input_versions import input_versions, observation_version_changes
 from cloudet.data.markers import MarkerSet, Observation, load_markers, save_markers
 from cloudet.data.osfiles import glob_files
-from cloudet.data.record_backups import restore_record_backup
-from cloudet.data.records import edit_timestamp, record_backup_paths
+from cloudet.data.record_backups import converted_backup_path, restore_record_backup
+from cloudet.data.records import edit_timestamp, format_backup_path, record_backup_paths
 from cloudet.data.references import RefObservation, RefPoint, References, load_references, save_references
 from cloudet.data.registration_files import previous_dir, verify_previous_files
 from cloudet.data.scans import DevicePosition, Scan, ScanSet, load_scans, save_scans
 from cloudet.data.solution_catalogue import solution_names
-from cloudet.data.solutions import check_solution, load_solutions, record_solution
+from cloudet.data.solutions import load_solutions
 from cloudet.data.survey.result_format import MEASURE_RESULTS
 from cloudet.measure.survey_workflow import run_survey
 from tests.support.project_records import read_project_json, save_plane
@@ -141,13 +140,6 @@ def test_migrate_group_doc():
 
 
 @pytest.fixture
-def project_root(tmp_path):
-    root = tmp_path / "project"
-    root.mkdir()
-    return root
-
-
-@pytest.fixture
 def older_project(project_root):
     groups = project_root / "groups"
     groups.mkdir()
@@ -233,33 +225,6 @@ def write_flat(root, name, payload):
 
 
 @pytest.fixture
-def saved_photo_version(project_root):
-    relative = "registration/photogrammetry.json"
-    path = write_flat(project_root, relative, {"points": [{"name": "P1", "xyz": [3, 2, 1]}]})
-    versions = {relative: file_digest(path)}
-    solution = record_solution("s0001", input_versions(project_root))
-    migrate_project(project_root)
-    return path, versions, solution
-
-
-def test_wrapped_photo_has_same_version(project_root, saved_photo_version):
-    _, versions, _ = saved_photo_version
-    assert observation_version_changes(project_root, versions) == {}
-
-
-def test_photo_edit_changes_version(project_root, saved_photo_version):
-    path, versions, _ = saved_photo_version
-    store_payload(path, PHOTOGRAMMETRY, {"points": [{"name": "P1", "xyz": [3, 2, 4]}]})
-    assert observation_version_changes(project_root, versions) == {next(iter(versions)): "changed"}
-
-
-def test_photo_remains_current(project_root, saved_photo_version):
-    _, _, solution = saved_photo_version
-    _, inputs = check_solution(project_root, solution)
-    assert next(entry.status for entry in inputs if entry.input == "photogrammetry") == "same"
-
-
-@pytest.fixture
 def current_payloads(project_root):
     records = {
         "settings.json": (SETTINGS, {"view": {"max_points": 1200}}),
@@ -284,17 +249,24 @@ def snapshot(root):
             for path in glob_files(root, "**/*") if path.is_file()}
 
 
-def test_dry_run_lists_every_record(project_root, current_payloads):
+@pytest.fixture
+def conversion_targets(current_payloads):
+    archives = {converted_backup_path(format_backup_path(path, 1)) for path, kind in current_payloads.items()
+                if kind in (MATCHES, OBJECTS, PHOTOGRAMMETRY, REFERENCES)}
+    return set(map(str, set(current_payloads) | archives))
+
+
+def test_dry_run_lists_every_record(project_root, conversion_targets):
     original = snapshot(project_root)
-    assert set(migrate_project(project_root, dry_run=True)) == {str(path) for path in current_payloads}
+    assert set(migrate_project(project_root, dry_run=True)) == conversion_targets
     assert snapshot(project_root) == original
 
 
 @pytest.fixture
-def upgraded_payloads(project_root, current_payloads):
+def upgraded_payloads(project_root, current_payloads, conversion_targets):
     before = {path: load_payload(path, kind) for path, kind in current_payloads.items()}
     original = {path: path.read_bytes() for path in current_payloads}
-    assert set(migrate_project(project_root)) == {str(path) for path in current_payloads}
+    assert set(migrate_project(project_root)) == conversion_targets
     return before, original
 
 

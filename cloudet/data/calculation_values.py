@@ -3,12 +3,13 @@
 from dataclasses import asdict
 from pathlib import Path
 
-from cloudet.data.files import content_digest, json_digest, read_bytes
+from cloudet.data.files import content_digest, json_digest
 from cloudet.data.formats import EDGES, MARKERS, MATCHES, OBJECTS, PHOTOGRAMMETRY, REFERENCES, SCANS, SETTINGS, TRANSFORMS
 from cloudet.data.formats import load_payload
 from cloudet.data.object_face_records import measured_object_values
 from cloudet.data.photo_exclusions import photo_objects_from_document
-from cloudet.data.records import legacy_backup_path
+from cloudet.data.record_backups import backup_contents
+from cloudet.data.records import record_backup_paths
 
 VALUE_VERSION = "values-v1:"
 
@@ -65,9 +66,10 @@ def registered_matching_frame(root, registration, *, current=None, previous=None
         return False
     path = Path(root) / "registration" / "photogrammetry_matches.json"
     if previous is None:
-        for version in MATCHES.legacy:
+        _, *backups = record_backup_paths(path, MATCHES)
+        for backup in backups:
             try:
-                previous = read_bytes(legacy_backup_path(path, version))
+                previous = backup_contents(backup, MATCHES)
                 break
             except FileNotFoundError:
                 pass

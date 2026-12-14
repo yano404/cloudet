@@ -8,6 +8,7 @@ from cloudet.data.calculation_values import VALUE_VERSION, calculation_input_ver
 from cloudet.data.files import capture_reads, content_digest, read_bytes
 from cloudet.data.formats import PHOTOGRAMMETRY
 from cloudet.data.photogrammetry import PhotoPoint, PhotoSet, load_photogrammetry, photogrammetry_path
+from cloudet.data.record_backups import backup_contents
 from cloudet.data.records import record_backup_paths
 from cloudet.data.registration_files import photogrammetry_placement, registration_identity, registration_provenance
 from cloudet.data.solution_catalogue import saved_solution_identity, solution_for_registration
@@ -90,8 +91,10 @@ def _verify_fitted_photos(project, snapshot, photos, contents):
         if not backup.is_file():
             continue
         previous = read_bytes(backup)
-        if _matches_version(project, relative, previous, expected):
-            original = load_photogrammetry(project, contents=previous)
+        archived = backup_contents(backup, PHOTOGRAMMETRY, original=previous)
+        saved = archived if expected.startswith(VALUE_VERSION) else previous
+        if _matches_version(project, relative, saved, expected):
+            original = load_photogrammetry(project, contents=archived)
             if _same_fitted_observations(original, photos, snapshot.photo_names):
                 return
     raise InvalidMeasurement("Photo observations used by this adjustment changed. Adjust again.")

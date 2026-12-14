@@ -95,14 +95,25 @@ def _validate(kind: RecordFormat, doc: dict) -> dict:
     return doc
 
 
-def decode_record(kind: RecordFormat, data: bytes, path: Path) -> tuple[dict, int | None]:
-    """Return the decoded record and the version of an older representation, if used."""
+def record_json(kind: RecordFormat, data: bytes, path: Path) -> dict:
+    """Parse a record as a JSON object, reporting its location on failure."""
     try:
         doc = json.loads(data.decode("utf-8-sig"))
     except (UnicodeError, json.JSONDecodeError) as error:
         raise InvalidRecord(f"{path.name}: {error}") from error
     if not isinstance(doc, dict):
         raise InvalidRecord(f"{kind.name}: top level must be an object")
+    return doc
+
+
+def validate_record_document(kind: RecordFormat, data: bytes, path: Path) -> dict:
+    """Decode an envelope at its current version without adapting older data."""
+    return _validate(kind, record_json(kind, data, path))
+
+
+def decode_record(kind: RecordFormat, data: bytes, path: Path) -> tuple[dict, int | None]:
+    """Return the decoded record and the version of an older representation, if used."""
+    doc = record_json(kind, data, path)
     if "format" in doc:
         version = doc.get("version")
         upgrade = kind.previous_versions.get(version) if type(version) is int else None
@@ -152,14 +163,14 @@ def previous_record_path(path: Path) -> Path:
     return path.with_name(path.name + ".bak")
 
 
-def legacy_backup_path(path: Path, version: int) -> Path:
+def format_backup_path(path: Path, version: int) -> Path:
     """Locate the original record kept during a format change."""
     return path.with_suffix(f".v{version}.bak.json")
 
 
 def record_backup_paths(path: Path, kind: RecordFormat) -> tuple[Path, ...]:
     """List the previous record and the originals of earlier formats."""
-    return previous_record_path(path), *(legacy_backup_path(path, version) for version in kind.legacy)
+    return previous_record_path(path), *(format_backup_path(path, version) for version in kind.legacy)
 
 
 def preserve_legacy_record(path: Path, kind: RecordFormat, *, attachments=None) -> None:
@@ -171,7 +182,7 @@ def preserve_legacy_record(path: Path, kind: RecordFormat, *, attachments=None) 
     _, version = decode_record(kind, old, path)
     if version is None:
         return
-    backup = legacy_backup_path(path, version)
+    backup = format_backup_path(path, version)
     if backup.exists() and backup.read_bytes() != old:
         raise ValueError(f"{path.name}: migration backup already holds different data")
     if attachments is not None:

@@ -14,6 +14,7 @@ from cloudet.data.calculation_values import VALUE_VERSION, calculation_input_ver
 from cloudet.data.files import content_digest, json_bytes, read_bytes
 from cloudet.data.formats import MATCHES, OBJECTS, PHOTOGRAMMETRY
 from cloudet.data.osfiles import glob_files
+from cloudet.data.record_backups import backup_contents
 from cloudet.data.records import record_backup_paths, record_inputs
 from cloudet.data.registration_files import load_registration
 
@@ -125,19 +126,20 @@ def _is_observation(relative: str) -> bool:
 
 
 
-def _saved_input_with_digest(backups, expected):
+def _saved_input_with_digest(backups, expected, kind):
     for path in backups:
         try:
             previous = read_bytes(path)
         except FileNotFoundError:
             continue
         if content_digest(previous) == expected:
-            return previous
+            return backup_contents(path, kind, original=previous)
     return None
 
 
-def _same_saved_input(root, relative, data, expected, backups, *, measurement=False):
-    previous = _saved_input_with_digest(backups, expected)
+def _same_saved_input(root, relative, data, expected, kind, *, measurement=False):
+    backups = record_backup_paths(Path(root) / relative, kind)
+    previous = _saved_input_with_digest(backups, expected, kind)
     return previous is not None and (calculation_input_version(root, relative, data, measurement=measurement)
                                      == calculation_input_version(root, relative, previous, measurement=measurement))
 
@@ -145,7 +147,7 @@ def _same_saved_input(root, relative, data, expected, backups, *, measurement=Fa
 def _matches_legacy_version(root, relative, data, expected):
     path = Path(root) / relative
     _, *backups = record_backup_paths(path, MATCHES)
-    previous = _saved_input_with_digest(backups, expected)
+    previous = _saved_input_with_digest(backups, expected, MATCHES)
     if previous is None:
         return False
     if calculation_input_version(root, relative, data) == calculation_input_version(root, relative, previous):
@@ -161,8 +163,7 @@ def _observation_digest(root, relative: str, data: bytes | None, expected=None) 
         return None
     digest = _input_digest(data, kind)
     if digest != expected and relative == INPUTS["photogrammetry"]:
-        backups = record_backup_paths(Path(root) / relative, PHOTOGRAMMETRY)
-        if _same_saved_input(root, relative, data, expected, backups):
+        if _same_saved_input(root, relative, data, expected, PHOTOGRAMMETRY):
             return expected
     if (digest != expected and relative == INPUTS["photogrammetry_matches"]
             and _matches_legacy_version(root, relative, data, expected)):
@@ -228,9 +229,7 @@ def measurement_version_changes(root, provenance):
         original_digest = entries[relative]["digest"]
         if content_digest(data) == original_digest:
             return expected
-        path = Path(root) / relative
-        backups = record_backup_paths(path, OBJECTS)
-        if _same_saved_input(root, relative, data, original_digest, backups, measurement=True):
+        if _same_saved_input(root, relative, data, original_digest, OBJECTS, measurement=True):
             return expected
         return current
 

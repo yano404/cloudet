@@ -1,0 +1,40 @@
+"""Prepare saved inputs for comparison without altering the restoration copies."""
+
+from cloudet.data.files import read_bytes, write_json_atomic
+from cloudet.data.formats import MATCHES, OBJECTS, PHOTOGRAMMETRY, REFERENCES, validate_payload
+from cloudet.data.record_backups import backup_input, converted_backup_path
+from cloudet.data.records import decode_record, format_backup_path, record_backup_paths, validate_record_document
+
+
+def convert_input_backups(path, kind, contents, version, *, dry_run):
+    """Yield the current-format archives needed for comparison with saved inputs."""
+    if kind not in (MATCHES, OBJECTS, PHOTOGRAMMETRY, REFERENCES):
+        return
+    pending = format_backup_path(path, version) if version is not None else None
+    for backup in record_backup_paths(path, kind):
+        if backup == pending:
+            original, source = contents, path
+        elif backup.is_file():
+            original, source = read_bytes(backup), backup
+        else:
+            continue
+        document, previous = decode_record(kind, original, source)
+        if previous is None:
+            continue
+        target = converted_backup_path(backup)
+        input_entry = backup_input(backup, original)
+        if _matches_original(target, kind, input_entry):
+            continue
+        validate_payload(path, kind, document["body"], units=document["units"], version=document["version"])
+        if not dry_run:
+            target.parent.mkdir(exist_ok=True)
+            write_json_atomic(target, {**document, "inputs": [input_entry]}, sync=True)
+        yield target
+
+
+def _matches_original(path, kind, input_entry):
+    try:
+        document = validate_record_document(kind, read_bytes(path), path)
+    except FileNotFoundError:
+        return False
+    return input_entry in document["inputs"]

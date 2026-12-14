@@ -18,6 +18,7 @@ from cloudet.data.registration_files import pending_previous
 from cloudet.data.schema import migrate_recipe, recipe_needs_migrate
 from cloudet.data.survey.result_format import MEASURE_RESULTS, validate_survey_record
 from cloudet.migrate.geometry_records import geometry_needs_migrate, migrate_geometry
+from cloudet.migrate.input_backups import convert_input_backups
 from cloudet.migrate.previous_adjustment import migrate_previous_adjustment
 from cloudet.migrate.previous_mark_records import group_doc_needs_migrate, migrate_group_doc, previous_mark_attachments
 from cloudet.migrate.record_locations import project_records
@@ -104,23 +105,26 @@ class _ProjectMigration:
         try:
             if not external and not path.is_relative_to(self.root):
                 raise ValueError("the record points outside the project")
-            source, previous_version = decode_record(kind, read_bytes(path), path)
+            contents = read_bytes(path)
+            source, previous_version = decode_record(kind, contents, path)
             payload = validate_payload(path, kind, source["body"], units=source["units"], version=source["version"])
             changed = _upgraded_payload(kind, payload)
-            if previous_version is None and changed is None:
-                return
-            body = source["body"] if changed is None else encode_payload(kind, changed)
-            validate_payload(path, kind, body)
-            if kind is MEASURE_RESULTS:
-                validate_survey_record(body, path.stem)
-            attachments = _record_attachments(path, kind, payload)
-            if not self.dry_run:
-                self.publish_conversion(
-                    path, kind, {**source, "body": body}, attachments, backup_current=previous_version is None,
-                )
-            self.changed.append(str(path))
+            if previous_version is not None or changed is not None:
+                self.convert_payload(path, kind, source, payload, changed, backup_current=previous_version is None)
+            archives = convert_input_backups(path, kind, contents, previous_version, dry_run=self.dry_run)
+            self.changed.extend(str(archive) for archive in archives)
         except (OSError, ValueError, KeyError, TypeError) as error:
             self.errors.append(f"{path}: {type(error).__name__}: {error}")
+
+    def convert_payload(self, path, kind, source, payload, changed, *, backup_current):
+        body = source["body"] if changed is None else encode_payload(kind, changed)
+        validate_payload(path, kind, body)
+        if kind is MEASURE_RESULTS:
+            validate_survey_record(body, path.stem)
+        attachments = _record_attachments(path, kind, payload)
+        if not self.dry_run:
+            self.publish_conversion(path, kind, {**source, "body": body}, attachments, backup_current=backup_current)
+        self.changed.append(str(path))
 
     def publish_conversion(self, path, kind, document, attachments, *, backup_current):
         root = self.root if path.is_relative_to(self.root) else path.parent

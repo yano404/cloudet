@@ -16,7 +16,8 @@ from pathlib import Path
 import numpy as np
 
 from cloudet.data.files import project_writer, read_bytes, write_atomic
-from cloudet.data.records import edit_timestamp
+from cloudet.data.record_backups import backup_contents
+from cloudet.data.records import edit_timestamp, record_backup_paths
 from cloudet.data.record_validation import validate_position_links
 from cloudet.data.formats import REFERENCES, load_payload, store_payload
 
@@ -197,9 +198,9 @@ def _prior_observation_version(root, document):
 
 
 def _before_interrupted_save(path: Path, version: str) -> References:
-    for backup in (path.with_name(path.name + ".bak"), path.with_suffix(f".v{REFERENCES_VERSION}.bak.json")):
+    for backup in record_backup_paths(path, REFERENCES):
         try:
-            document = load_payload(backup, REFERENCES)
+            document = load_payload(backup, REFERENCES, contents=backup_contents(backup, REFERENCES))
         except (OSError, ValueError):
             continue
         if (document.get("sync") or {}).get("after") == version:

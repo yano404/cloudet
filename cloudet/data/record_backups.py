@@ -6,10 +6,38 @@ import shutil
 from pathlib import Path
 from uuid import uuid4
 
-from cloudet.data.files import copy_atomic, file_digest, project_writer, publish_generation, read_json, write_json_atomic
+from cloudet.data.files import capture_reads, copy_atomic, file_digest, project_writer, publish_generation, read_bytes
+from cloudet.data.files import read_json, write_json_atomic
 from cloudet.data.project_updates import project_update, recover_project_update
+from cloudet.data.records import record_input, validate_record_document
 
 _INDEX = "attachments.json"
+
+
+def converted_backup_path(backup: Path) -> Path:
+    """Locate the converted values corresponding to a preserved original record."""
+    return backup.parent / ".converted-inputs" / backup.name
+
+
+def backup_input(backup: Path, originals: bytes) -> dict:
+    """Identify the exact bytes used to prepare an archived calculation input."""
+    return record_input("archived_input", backup.name, originals)
+
+
+def backup_contents(backup: Path, kind, *, original: bytes | None = None) -> bytes:
+    """Read the converted values when their source still matches the original backup."""
+    original = read_bytes(backup) if original is None else original
+    converted = converted_backup_path(backup)
+    try:
+        # The companion is derived from the already recorded original input.
+        with capture_reads(isolated=True):
+            contents = read_bytes(converted)
+    except FileNotFoundError:
+        return original
+    document = validate_record_document(kind, contents, converted)
+    if backup_input(backup, original) in document["inputs"]:
+        return contents
+    return original
 
 
 def _relative(record: Path, attachment: Path) -> Path:

@@ -23,6 +23,7 @@ from cloudet.data.operations.catalogue_operations import (
 from cloudet.data.operations.operation_history import read_operation_history
 from cloudet.data.operations.operation_updates import publish_operations
 from cloudet.data.osfiles import glob_files
+from cloudet.data.record_backups import backup_contents
 from cloudet.data.records import preserve_legacy_record, previous_record_path, read_record, record_backup_paths
 
 _PICK_FILE = re.compile(r"^[0-9a-f]{64}\.npy$")
@@ -139,7 +140,7 @@ def _preserve_equivalent_measurement_input(path, document):
         return
     backup = previous_record_path(path)
     try:
-        saved = measured_object_values(load_payload(backup, OBJECTS))
+        saved = measured_object_values(load_payload(backup, OBJECTS, contents=backup_contents(backup, OBJECTS)))
     except FileNotFoundError:
         saved = None
     if saved != previous_values:
