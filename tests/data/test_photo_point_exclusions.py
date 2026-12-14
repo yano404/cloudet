@@ -89,7 +89,7 @@ def test_exclude_keeps_other_observation(paired_photo_points):
     """Leaving out a paired point keeps the other adjustment observation."""
     from cloudet.data.markers import load_markers
     from cloudet.data.settings import RegistrationParams
-    from cloudet.register.photo_matching import photogrammetry_observations
+    from cloudet.register.adjustment_inputs import photogrammetry_observations
 
     root = paired_photo_points
     _exclude_point(root, "A")

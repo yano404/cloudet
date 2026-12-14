@@ -1,30 +1,4 @@
-"""Photogrammetry points: the file, matching them to the LLP stickers, and the
-observations they give the joint adjustment.
-
-Photogrammetry measures the centre of each sticker's silver dot (no target
-thickness correction), the same point as a sticker's ``xyz`` in
-``markers.json`` version 3. Its frame has nothing to do with the scans'
-(origin, axes and even scale differ), and its point names are its own, so
-the stickers are matched by the layout of the points alone (see
-:func:`match_auto`).
-
-Files::
-
-    <root>/registration/
-      photogrammetry.json          the points (mm, the photogrammetry frame)
-      photogrammetry_matches.json  which point is which sticker, and the similarity
-
-``photogrammetry.json``::
-
-    {"version": 1, "units": "mm", "sigma_mm": 0.2,
-     "points": [{"name": "P7", "xyz": [..], "sigma_mm": 0.15},
-                {"name": "P8", "xyz": [..], "covariance": [[..], [..], [..]], "use": false, "note": ".."}]}
-
-``units`` may be ``mm`` (written), ``cm``, ``m``, ``um`` or ``in``: coordinates
-are read in mm. Sigmas and covariances are always mm / mm².
-
-Load the spatial or adjustment routines only when using them to match points.
-"""
+"""Match photogrammetry points to the sticker centres in a registered scan set."""
 
 from __future__ import annotations
 
@@ -35,7 +9,6 @@ from dataclasses import dataclass, replace
 import numpy as np
 
 from cloudet.data.markers import load_markers
-from cloudet.data.photo_exclusions import excluded_photo_points
 from cloudet.data.registration_files import load_transforms
 from cloudet.register.constants import (
     LLP_POINT_SIGMA_MM,
@@ -72,7 +45,6 @@ __all__ = [
     "match_auto",
     "match_from_pairs",
     "match_project",
-    "photogrammetry_observations",
     "save_matches",
 ]
 
@@ -498,33 +470,3 @@ def match_project(root: str | Path, params, *, pairs=None, near_mm=None, save=Tr
                     raise ValueError(f"{record.name} changed during matching. Match again.")
             save_matches(root, res, inputs=record_inputs(root, records))
     return res
-
-
-def photogrammetry_observations(root: str | Path, params, markers):
-    """The adjustment's photogrammetry observations
-    (:class:`cloudet.register.adjust.PhotoObservations`) from the
-    project's points and matches, or None (not used, no files, or every pair
-    excluded). A used pair whose point is gone, not used or not where it was
-    matched (re-imported, renumbered), or whose sticker is no longer a used
-    sticker, is not silently dropped: ValueError, Match again. Points
-    without a sigma get the file's, else ``params.photogrammetry_sigma_mm``."""
-    from cloudet.register.adjust import PhotoObservations
-
-    if not params.use_photogrammetry:
-        return None
-    points, matches = load_photogrammetry(root), load_matches(root)
-    if points is None or matches is None:
-        return None
-    rows = checked_pairs(points, matches, markers)
-    left_out = excluded_photo_points(root, params.photogrammetry_exclude)
-    rows = [row for row in rows if row[2] not in left_out]
-    if not rows:
-        return None
-    C = np.zeros((3 * len(rows), 3 * len(rows)))
-    for i, (pt, _m, _n) in enumerate(rows):
-        C[3 * i : 3 * i + 3, 3 * i : 3 * i + 3] = points.covariance_of(pt, params.photogrammetry_sigma_mm)
-    return PhotoObservations(
-        names=tuple(n for _, _, n in rows), markers=tuple(m for _, m, _ in rows),
-        xyz=np.array([pt.xyz for pt, _, _ in rows]), covariance=C,
-        initial=matches.similarity, fixed_scale=bool(params.photogrammetry_fixed_scale),
-    )

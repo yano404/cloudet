@@ -240,7 +240,7 @@ def test_only_excluded_objects_lose_points(tmp_path):
     from cloudet.data.markers import MarkerSet, Observation
     from cloudet.data.photo_matches import MatchPair, MatchResult, Similarity, save_matches
     from cloudet.data.photogrammetry import PhotoPoint, PhotoSet, save_photogrammetry
-    from cloudet.register.photo_matching import photogrammetry_observations
+    from cloudet.register.adjustment_inputs import photogrammetry_observations
 
     from cloudet.data.object_faces import Face, Obj
     from cloudet.data.objects import Objects

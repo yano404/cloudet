@@ -13,7 +13,7 @@ import numpy as np
 
 from cloudet.data.files import project_reader
 from cloudet.data.photo_exclusions import excluded_photo_points
-from cloudet.data.photo_matches import Similarity, load_matches, matches_path
+from cloudet.data.photo_matches import Similarity, checked_pairs, load_matches, matches_path
 from cloudet.data.photogrammetry import load_photogrammetry
 from cloudet.data.registration_files import ACTIVE_SOLUTION
 from cloudet.core.se3 import rotate_vector, transform_point
@@ -25,6 +25,7 @@ from cloudet.data.settings import (
     with_registration_changes,
 )
 from cloudet.register.adjust import AdjustOptions, Adjustment, adjust
+from cloudet.register.adjustment_types import PhotoObservations
 from cloudet.data.markers import MarkerSet, load_markers
 from cloudet.data.observation_ownership import resolve_position_cones
 from cloudet.data.scans import ScanSet, load_scans
@@ -294,13 +295,34 @@ def _read_adjustment_inputs(root, params, exclude, exclude_edges, require_overla
                   for p, (ok, why) in status.items()}
     photo = None
     if params.use_stickers:  # it is tied to the scans through the stickers only
-        from cloudet.register.photo_matching import photogrammetry_observations
-
         photo = photogrammetry_observations(root, params, markers)  # its pairs checked against every sticker
         if photo is not None:
             photo = _photo_initial(root, scans, photo, anchor)
     return AdjustmentInputs(scans, _markers_in_use(with_sticker_sigmas(markers, params), params), use,
                             edges.centers or None, photo, status, excluded, datum, exclusions)
+
+
+def photogrammetry_observations(root: str | Path, params, markers) -> PhotoObservations | None:
+    """Build observations and their covariance from the verified photo pairs."""
+    if not params.use_photogrammetry:
+        return None
+    points, matches = load_photogrammetry(root), load_matches(root)
+    if points is None or matches is None:
+        return None
+    rows = checked_pairs(points, matches, markers)
+    left_out = excluded_photo_points(root, params.photogrammetry_exclude)
+    rows = [row for row in rows if row[2] not in left_out]
+    if not rows:
+        return None
+    covariance = np.zeros((3 * len(rows), 3 * len(rows)))
+    for index, (point, _, _) in enumerate(rows):
+        columns = slice(3 * index, 3 * index + 3)
+        covariance[columns, columns] = points.covariance_of(point, params.photogrammetry_sigma_mm)
+    return PhotoObservations(
+        names=tuple(n for _, _, n in rows), markers=tuple(m for _, m, _ in rows),
+        xyz=np.array([pt.xyz for pt, _, _ in rows]), covariance=covariance,
+        initial=matches.similarity, fixed_scale=bool(params.photogrammetry_fixed_scale),
+    )
 
 
 def in_use(root: str | Path, params: RegistrationParams, name: str = ACTIVE_SOLUTION) -> tuple[RegistrationParams, tuple[str, ...]]:
