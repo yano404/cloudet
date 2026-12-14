@@ -298,7 +298,8 @@ def merge_stickers(
     auto = [n is None for n in names]
     centers = np.array([c.center for c in circles], dtype=np.float64).reshape(-1, 3)
     points = [_sticker_point(circle) for circle in circles]
-    matches = correspond_stickers([StickerPoint(o.scan, o.xyz, o.circle_key) for o in previous], points)
+    matches = correspond_stickers([StickerPoint(o.scan, o.xyz, o.circle_key, saved_name=o.marker)
+                                    for o in previous], points)
     inherited = {index: previous[old] for index, old in matches.previous_measurement_rows.items()}
     previous_names = [None] * len(circles)
     for index, old in matches.previous_name_rows.items():
@@ -334,8 +335,9 @@ def merge_stickers(
 
 
 def _sticker_point(circle):
-    radius = None if circle.diameter_mm is None or circle.merge_source != "" else circle.diameter_mm / 2
-    return StickerPoint(circle.scan, circle.center, circle_key(circle.scan, circle.plane_id, circle.circle_index), radius)
+    radius = None if circle.diameter_mm is None or circle.merge_source is None else circle.diameter_mm / 2
+    source = circle_key(circle.scan, circle.plane_id, circle.circle_index)
+    return StickerPoint(circle.scan, circle.center, source, radius, circle.name if circle.merge_source else None)
 
 
 def _name_new_stickers(circles, names, auto, P, used_names, warnings, *, match_mm, warn_mm, prefix) -> None:

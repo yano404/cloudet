@@ -17,6 +17,7 @@ class StickerPoint:
     xyz: tuple[float, float, float] | None
     circle_key: tuple[str, int, int] | None = None
     radius_mm: float | None = None
+    saved_name: str | None = None
 
 
 @dataclass(frozen=True)
@@ -59,14 +60,21 @@ def _physical_names(previous, current, pairs, ambiguous):
     """A small refit of a known circle can keep its name even if the value changed."""
     occupied = set(pairs.values()) | ambiguous
     remaining_by_id = defaultdict(list)
+    remaining_by_name = defaultdict(list)
     for index, point in enumerate(previous):
-        if index not in occupied and point.circle_key is not None and point.xyz is not None:
+        if index in occupied or point.xyz is None:
+            continue
+        if point.circle_key is not None:
             remaining_by_id[point.circle_key].append(index)
+        if point.saved_name is not None:
+            remaining_by_name[point.scan, point.saved_name].append(index)
     candidates = {}
     for index, point in enumerate(current):
-        if index in pairs or point.circle_key is None or point.radius_mm is None or point.xyz is None:
+        if index in pairs or point.radius_mm is None or point.xyz is None:
             continue
-        candidates[index] = [old for old in remaining_by_id[point.circle_key]
+        origins = (remaining_by_name[point.scan, point.saved_name] if point.saved_name is not None
+                   else remaining_by_id[point.circle_key])
+        candidates[index] = [old for old in origins
                              if dist(previous[old].xyz, point.xyz) < point.radius_mm]
     return pairs | _unique_pairs(candidates)
 

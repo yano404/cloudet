@@ -246,7 +246,8 @@ def test_undo_restores_sticker_review(tmp_path, qtbot, merge_with_stickers, rena
         rename_plane()
     mark.browser.save_all_btn.click()
     wait_for_result(qtbot, lambda: not window.job_queue.sequence.busy)
-    assert all(row.marker != "Sticker 1" for row in load_markers(tmp_path))
+    remeasured, = (row for row in load_markers(tmp_path) if row.marker == "Sticker 1")
+    assert remeasured.use and remeasured.sigma_mm == mark.stickers.sigma.value()
     if rename == "after Save All":
         rename_plane()
         mark.browser.save_all_btn.click()

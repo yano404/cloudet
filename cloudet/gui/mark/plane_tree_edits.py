@@ -59,13 +59,16 @@ class PlaneTreeEdits:
         previous = tuple(model.plane(identity) for identity in ids)
         cloud, settings = page.state.full_points, page.state.settings
         window.status(f"Combining {len(ids)} planes …", workspace="mark")
-        region = yield lambda: merged_region(previous)
+        merge = yield lambda: merged_region(scan, previous)
+        region = merge.plane
         detection = page.detection_for_work(len(region.indices))
         window.status(f"fitting {region.name} ({len(region.indices):,} pts, {detection.compute_backend}) ...",
                       workspace="mark")
         started = perf_counter()
+        saved = window.project_state.view.catalogue.markers
         result = yield lambda: fit_merged_plane(
-            scan, cloud, region, previous, detection, settings.features, settings.markers.rim_max_move_mm,
+            merge, cloud, detection, settings.features, settings.markers.rim_max_move_mm,
+            saved_observations=() if saved is None else saved,
         )
         yield from page.face.cache.prepare(result.plane.to_dict(), result.plane.fit["plane"])
         with model.transaction():
