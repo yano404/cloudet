@@ -11,7 +11,8 @@ from cloudet.data.object_storage import load_objects
 from cloudet.data.operations.operation_controls import effective_actions
 from cloudet.data.operations.operation_history import PROJECT_SEED, Operation, read_operation_history
 from cloudet.data.operations.operation_results import operation_result_key
-from cloudet.data.operations.operation_updates import publish_operations, record_operation
+from cloudet.data.operations.operation_updates import record_operation
+from cloudet.data.operations.project_seed import publish_project_actions
 from cloudet.measure.measurement_errors import InvalidMeasurement
 
 
@@ -140,11 +141,10 @@ class FindRecording:
         """Commit the user action with its result, or save a refit calculation."""
         if not explicit:
             return save_face_acquisition(root, acquisition)
-        history = read_operation_history(root)
         previous = load_face_acquisition(root, self.solution, listing=True)
         operation = self.with_outcome(acquisition, None if previous is None else previous.result_key)
         prepared = prepare_acquisition_write(root, acquisition)
-        with publish_operations(root, history, (operation,), prepared.paths) as provenance:
+        with publish_project_actions(root, (operation,), prepared.paths) as provenance:
             return prepared.store(root, inputs=(provenance,))
 
     def with_outcome(self, acquisition, previous_key):

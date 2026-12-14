@@ -14,7 +14,7 @@ from cloudet.data.formats import TRANSFORMS, store_payload
 from cloudet.data.layout import scan_dir
 from cloudet.data.object_faces import Face, Source
 from cloudet.data.object_storage import load_objects, objects_path, save_objects
-from cloudet.data.operations.operation_history import read_operation_history
+from cloudet.data.operations.operation_history import PROJECT_SEED, read_operation_history
 from cloudet.data.photogrammetry import PhotoPoint, PhotoSet, load_photogrammetry, save_photogrammetry
 from cloudet.data.registration_files import covariance_path, load_registration, transforms_path
 from cloudet.data.scans import Scan, load_scans, save_scans
@@ -384,8 +384,8 @@ def test_records_completed_search(tmp_path):
 
     find(project)
 
-    operation, = read_operation_history(project).operations
-    assert (operation.kind, operation.targets) == ("measure.find", ("top",))
+    seed, operation = read_operation_history(project).operations
+    assert (seed.kind, operation.kind, operation.targets) == (PROJECT_SEED, "measure.find", ("top",))
 
 
 def test_reuses_retained_region(tmp_path, monkeypatch):
