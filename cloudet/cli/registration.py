@@ -229,8 +229,9 @@ def _show_registration(project, args, params, res):
     for (a, b), (ok, why) in res.edge_status.items():
         print(f"  edge {a} -> {b}: {'used' if ok else 'not used (' + why + ')'}")
     adj = res.adjustment
-    for name, c in adj.classes.items():
-        print(f"  {name:16s} n={c.count:4d} variance factor {c.variance_factor:8.3f}")
+    for name, stats in adj.classes.items():
+        factor = "not estimated" if stats.variance_factor is None else f"{stats.variance_factor:8.3f}"
+        print(f"  {name:16s} n={stats.count:4d} variance factor {factor}")
     for sid, d in adj.scans.items():
         tag = "fixed" if d.fixed else (
             f"|d|={float(np.linalg.norm(d.displacement)):.3f} mm  "

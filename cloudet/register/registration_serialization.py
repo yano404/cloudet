@@ -53,7 +53,7 @@ def registration_doc(res: RegistrationResult) -> dict:
         "vce_status": a.vce_status,
         "iterations": int(a.iterations),
         **({"observation_versions": res.snapshot.observation_versions()} if res.snapshot is not None else {}),
-        "sigma0_sq": float(a.sigma0_sq),
+        "sigma0_sq": None if a.sigma0_sq is None else float(a.sigma0_sq),
         "used_observations": observation_kinds(res.params),
         "excluded_scans": list(res.excluded),
         "excluded_edges": exclusions_doc(res.edge_exclusions),
@@ -74,8 +74,9 @@ def registration_doc(res: RegistrationResult) -> dict:
             for sid, d in a.scans.items()
         },
         "classes": {
-            k: {f: (round(float(v), 6) if isinstance(v, float) else int(v)) for f, v in asdict(c).items()}
-            for k, c in a.classes.items()
+            name: {field: (None if value is None else round(float(value), 6) if isinstance(value, float) else int(value))
+                   for field, value in asdict(stats).items()}
+            for name, stats in a.classes.items()
         },
         "edges": [
             {

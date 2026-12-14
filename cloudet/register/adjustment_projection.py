@@ -23,7 +23,7 @@ def report_adjustment(problem: AdjustmentProblem, scans, fit) -> Adjustment:
     n = problem.size_without_cone_shifts
     total_chi = sum(s.chi2 for s in stats.values())
     total_red = sum(s.redundancy for s in stats.values())
-    sigma0_sq = total_chi / total_red if total_red > 1e-9 else float("nan")
+    sigma0_sq = total_chi / total_red if total_red > 1e-9 else None
     transforms, scan_diag = _reported_poses(problem, Ninv)
     marker_xyz = {m: sol.X[m] + origin for m in marker_names}
 

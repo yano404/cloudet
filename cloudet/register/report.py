@@ -65,6 +65,21 @@ def centre_differences(markers) -> dict:
                       "mean_vector_mm": float(np.linalg.norm(v.mean(axis=0)))}
     return {"rows": rows, "missing": missing, "scans": scans}
 
+def _reported_variances(document):
+    settings = document.get("params") or {}
+    sticker_sigmas = {f"markers:sticker:{direction}": settings[f"sticker_sigma_{direction}_mm"]
+                      for direction in ("normal", "tangent") if settings.get(f"sticker_sigma_{direction}_mm") is not None}
+    classes = {}
+    for name, stats in document["classes"].items():
+        variance = stats["variance_factor"]
+        factor = None if variance is None or np.isnan(variance) else variance
+        entry = {"count": stats["count"], "variance_factor": factor,
+                 "sigma_factor": None if factor is None else float(np.sqrt(factor)),
+                 "weight_scale": stats["weight_scale"]}
+        if name in sticker_sigmas:
+            entry["sigma_est_mm"] = sticker_sigmas[name] / np.sqrt(stats["weight_scale"])
+        classes[name] = entry
+    return classes
 
 
 def registration_report(root: str | Path, params=None, *, previous: dict | None = None, sticker_inspection=None) -> dict:
@@ -92,14 +107,7 @@ def registration_report(root: str | Path, params=None, *, previous: dict | None 
     rep: dict = {"transforms_created": doc.get("created"), "params": doc.get("params"),
                  "not_exported": [] if sticker_inspection is None else sticker_inspection(root, scans)}
 
-    stored = doc.get("params") or {}
-    sticker_sigmas = {f"markers:sticker:{direction}": stored[f"sticker_sigma_{direction}_mm"]
-                      for direction in ("normal", "tangent") if stored.get(f"sticker_sigma_{direction}_mm") is not None}
-    rep["classes"] = {k: {"count": c["count"], "variance_factor": c["variance_factor"],
-                          "sigma_factor": float(np.sqrt(c["variance_factor"])) if c["variance_factor"] == c["variance_factor"] else None,
-                          "weight_scale": c["weight_scale"],
-                          **({"sigma_est_mm": sticker_sigmas[k] / np.sqrt(c["weight_scale"])} if k in sticker_sigmas else {})}
-                      for k, c in doc["classes"].items()}
+    rep["classes"] = _reported_variances(doc)
     rep["scans"] = {s: {"t_std_max_um": d["translation_std_max_mm"] * 1e3, "r_std_max_urad": d["rotation_std_max_urad"],
                         "hops": d["hops"]} for s, d in doc["scans"].items()}
     rep["edges"] = [{"edge": f"{e['source']}->{e['target']}", "used": e["used"],
@@ -228,7 +236,7 @@ def format_report(rep: dict) -> str:
         L.append(f"       {x['reason']}")
     L += ["", "2. Variance factors (sqrt) and sticker sigma estimates"]
     for k, c in rep["classes"].items():
-        sf = "nan" if c["sigma_factor"] is None else f"{c['sigma_factor']:.3f}"
+        sf = "not estimated" if c["sigma_factor"] is None else f"{c['sigma_factor']:.3f}"
         L.append(f"   {k:26s} n={c['count']:4d} sqrt(VF)={sf}" + (f"  sigma_est={c['sigma_est_mm']:.3f} mm" if "sigma_est_mm" in c else ""))
     L += ["", "3. Scan pose 1-sigma (max translation at the scan centre / max rotation)"]
     for s, d in rep["scans"].items():

@@ -126,8 +126,8 @@ class PhotoResult:
 class ClassStats:
     """Fit of one observation class (``markers``, ``markers:<kind>`` or ``edges``).
 
-    ``variance_factor`` is the estimated ``sigma0**2`` of the class with the
-    weights as given (1 = the stated noise is right). With variance component
+    ``variance_factor`` estimates ``sigma0**2`` with the given weights, or is absent
+    when the class has no redundancy. With variance component
     estimation, ``weight_scale`` is what the weights were divided by.
     """
 
@@ -135,7 +135,7 @@ class ClassStats:
     dof: int
     chi2: float
     redundancy: float
-    variance_factor: float
+    variance_factor: float | None
     weight_scale: float
 
 
@@ -222,7 +222,7 @@ class Adjustment:
     origin: np.ndarray
     iterations: int
     converged: bool
-    sigma0_sq: float
+    sigma0_sq: float | None
     classes: dict[str, ClassStats]
     scans: dict[str, ScanDiagnostics]
     edges: list[EdgeResidual] = field(default_factory=list)

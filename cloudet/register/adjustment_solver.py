@@ -66,10 +66,10 @@ def solve_adjustment(problem: AdjustmentProblem, options: AdjustOptions, *, canc
         factors = {}
         for c in class_keys:
             red = dofs[c] - float(np.trace(Ninv @ Nc[c])) if n else float(dofs[c])
-            vf = chi[c] / red if red > 1e-9 else float("nan")
-            factors[c] = vf
+            factor = chi[c] / red if red > 1e-9 else None
+            factors[c] = factor
             stats[c] = ClassStats(count=counts[c], dof=dofs[c], chi2=chi[c], redundancy=red,
-                                  variance_factor=vf / sol.scale[c] if np.isfinite(vf) else vf,
+                                  variance_factor=None if factor is None else factor / sol.scale[c],
                                   weight_scale=sol.scale[c])
         if not options.variance_components:
             break
@@ -77,7 +77,8 @@ def solve_adjustment(problem: AdjustmentProblem, options: AdjustOptions, *, canc
             vce_status = "pose did not converge"
             break
         update = {key: factor for key, factor in factors.items()
-                  if key not in held and np.isfinite(factor) and factor > 0 and stats[key].redundancy > 0.5}
+                  if key not in held and factor is not None and np.isfinite(factor) and factor > 0
+                  and stats[key].redundancy > 0.5}
         if all(abs(factor - 1.0) <= vce_tol for factor in update.values()):
             vce_status = "converged"
             break
