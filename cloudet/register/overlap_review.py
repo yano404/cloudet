@@ -21,6 +21,7 @@ from cloudet.data.operations.operation_updates import record_operation
 from cloudet.data.scans import resolve_cloud_path
 
 from cloudet.register.cylinder_surface import cylinder_review
+from cloudet.register.face_gap import FaceGapFit
 from cloudet.register.overlap_faces import LABELS, FacesFound, OverlapFaceOptions, cached_thinned_cloud, named_faces, overlap_faces
 
 @dataclass
@@ -32,6 +33,7 @@ class OverlapLook:
     why: str = ""  # why no points / faces
     has_thinned_clouds: bool = True
     source_version: str | None = None
+    cloud_sources: tuple = ()
 
 
 @dataclass(frozen=True)
@@ -86,7 +88,8 @@ def shared_overlap_faces(root, params, scans, geometry, cache, *, cloud_read=Non
     if face_key(root, scans, geometry, params) != key:
         raise CalculationRefused("The overlap point files changed. Choose the overlap again.")
     version = overlap_file_digest((*source_files, *target_files))
-    result = OverlapLook(source, target, transform, found, why, source_version=version)
+    result = OverlapLook(source, target, transform, found, why, source_version=version,
+                         cloud_sources=(source_files[0], target_files[0]))
     if cache is not None:
         cache[key] = result
     return result
@@ -103,13 +106,16 @@ class ReviewRules:
     review_band_mm: float
     same_plane_mm: float | None = None
     same_plane_deg: float | None = None
+    fit: FaceGapFit | None = None
 
     @classmethod
-    def for_surface(cls, rules, surface):
+    def for_surface(cls, settings, surface, compute_backend):
         """Keep only values that enter this surface's measurement."""
+        rules = settings.rules
         if surface == "cylinder":
             return cls(rules.review_band_mm)
-        return cls(rules.review_band_mm, rules.same_plane_mm, rules.same_plane_deg)
+        return cls(rules.review_band_mm, rules.same_plane_mm, rules.same_plane_deg,
+                   FaceGapFit.from_settings(settings, compute_backend))
 
 
 def overlap_file_digest(files):
@@ -152,7 +158,8 @@ def review_start_message(root, look, face_index, placement, *, surface="plane"):
 
 
 def face_review(root: str | Path, look: OverlapLook, face_index: int, placement: str, snapshot,
-                progress=None, *, values=None, prepare_blocks=None, cancelled=None, compute_backend=None):
+                progress=None, *, values=None, prepare_blocks=None, cancelled=None, compute_backend=None,
+                cloud_paths=None):
     """The Review of face ``face_index`` (of the faces shown) of the overlap: (Face, {scan: Gap}, to_world) —
     ``to_world(u, v)`` a point of the face in the registered frame. A plane: face_gap_project, the target scan the seed and the source compared with it. A cylinder: its two scans' radial
     differences on the cylinder unrolled (:func:`cylinder_review`). ``placement``: "joint" (both scans as the
@@ -165,7 +172,7 @@ def face_review(root: str | Path, look: OverlapLook, face_index: int, placement:
     f = named_faces(look.found)[face_index]
     Tt, transforms = _placements(look, placement, snapshot.pose.transforms)
     band_mm = REVIEW_BAND_MM if values is None else values.review_band_mm
-    cache = CropCache(exact_blocks=True, prepare_blocks=prepare_blocks, cancelled=cancelled)
+    cache = CropCache(exact_blocks=True, prepare_blocks=prepare_blocks, cancelled=cancelled, cloud_paths=cloud_paths)
     if f.kind == "cylinder":
         return cylinder_review(root, look, f, transforms, band_mm=band_mm, progress=progress, cache=cache)
     if f.kind != "plane":
@@ -180,7 +187,8 @@ def face_review(root: str | Path, look: OverlapLook, face_index: int, placement:
     regions = RegionOptions(band_mm=band_mm) if values is None else RegionOptions(
         band_mm=band_mm, same_face=(values.same_plane_mm, values.same_plane_deg),
     )
-    options = FaceGapOptions(regions=regions, compute_backend=compute_backend)
+    options = FaceGapOptions(regions=regions, compute_backend=compute_backend,
+                             fit=values.fit if isinstance(values, ReviewRules) else None)
     placed = (ReviewPlacement(transforms, None) if placement == "alone" else
               ReviewPlacement(snapshot.pose.transforms, snapshot.pose))
     face, gaps, _info = face_gap_project(root, FaceSeed(look.target, x, -n, up), [look.source],

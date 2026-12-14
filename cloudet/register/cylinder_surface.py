@@ -5,7 +5,6 @@ from __future__ import annotations
 import numpy as np
 from cloudet.core.calculation_errors import CalculationRefused
 from cloudet.data.constants import REVIEW_BAND_MM
-from cloudet.data.scans import scan_cloud_path
 from cloudet.surfaces import face_crops
 from cloudet.register.constants import (
     CYLINDER_CROP_PADDING_MM,
@@ -75,7 +74,7 @@ def cylinder_review(root, look, f, transforms, *, band_mm: float = REVIEW_BAND_M
     for s in (look.target, look.source):
         if progress is not None:
             progress(f"reading {s} around the cylinder ...")
-        path = scan_cloud_path(root, s)
+        path = cache.crop_source(root, s)
         blocks = cache.blocks_for(root, s, path)
         options = {"blocks": blocks, "exact_blocks": True} if blocks is not None and blocks.has_source_coordinates else {}
         crop = face_crops.read_crop(path, s, transforms[s], centre, cube, **options)

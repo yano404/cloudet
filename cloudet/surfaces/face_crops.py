@@ -199,7 +199,7 @@ def read_face_slab(path: str | Path, scan: str, T: np.ndarray, face, blocks, *, 
 
 def prepare_pick_slab(root, scan, transform, face, seed, *, cube_mm=CUBE_MM, band_mm=PICK_SLAB_MM, cache):
     """Resolve the immutable scan inputs before the worker reads its slab."""
-    path = scan_cloud_path(Path(root), scan)
+    path = cache.crop_source(root, scan)
     blocks = cache.blocks_for(root, scan, path)
     exact = cache._uses_source_crops(blocks)
     relative = np.asarray(seed, dtype=np.float64) - face.origin
@@ -222,7 +222,7 @@ class CropCache:
 
     def __init__(self, max_points: int = MAX_CACHED_POINTS, *, use_blocks: bool = True,
                  max_block_points: int = MAX_BLOCK_CROP_POINTS, exact_blocks: bool = False, prepare_blocks=None,
-                 cancelled=None, read_blocks=load_blocks):
+                 cancelled=None, read_blocks=load_blocks, cloud_paths=None):
         self.max_points = int(max_points)
         self.max_block_points = int(max_block_points)
         self.use_blocks = bool(use_blocks)  # read through each scan's block cache when it has a valid one
@@ -230,6 +230,7 @@ class CropCache:
         self._mapped_blocks = {}
         self._prepare_blocks = prepare_blocks
         self._read_blocks = read_blocks
+        self._cloud_paths = cloud_paths
         self._cancelled = cancelled or (lambda: False)
         self._crops: OrderedDict[_CropKey, Crop] = OrderedDict()
         self._in_use: set[_CropKey] = set()
@@ -245,6 +246,10 @@ class CropCache:
 
     def _uses_source_crops(self, blocks):
         return blocks is not None and self.exact_blocks and blocks.uses_source_crops
+
+    def crop_source(self, root, scan):
+        """Use the source path captured for the calculation when supplied."""
+        return scan_cloud_path(Path(root), scan) if self._cloud_paths is None else self._cloud_paths[scan]
 
     def blocks_for(self, root, scan, path):
         """Find a scan's cache, reusing its mapped generation within an exact Review."""
@@ -266,7 +271,7 @@ class CropCache:
         """The crop of ``scan`` holding a pick at ``x`` (central half) or the box ``need`` = (lo, hi)."""
 
         self.require_active_point_request()
-        path = scan_cloud_path(Path(root), scan)
+        path = self.crop_source(root, scan)
         ident = _identity(path)
         T = np.asarray(T, dtype=np.float64)
         for key, c in self._crops.items():
@@ -315,7 +320,7 @@ class CropCache:
                  band_mm: float = BAND_MM) -> Crop:
         """Another scan's points for a face: from its block cache, the face's slab only (read each
         time: cheap, and not held); without one, the crop holding the face's whole box (:meth:`get`)."""
-        path = scan_cloud_path(Path(root), scan)
+        path = self.crop_source(root, scan)
         blocks = self.blocks_for(root, scan, path)
         if blocks is None or self._uses_source_crops(blocks):
             return self.get(root, scan, T, cube_mm=cube_mm, need=face.box(band_mm))

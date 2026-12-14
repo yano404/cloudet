@@ -9,6 +9,7 @@ from time import perf_counter
 
 import numpy as np
 
+from cloudet.core.plane_pick_candidates import PickParams
 from cloudet.core.pose_uncertainty import PoseCovariance
 from cloudet.data.pose_files import project_pose
 from cloudet.data.settings import load_settings
@@ -20,12 +21,31 @@ from cloudet.surfaces.face_sampling import OverlapFaceSamples, band_points
 
 
 @dataclass(frozen=True)
+class FaceGapFit:
+    """Capture the plane fitting and uncertainty values used by a comparison."""
+
+    detection: PickParams
+    surface_sigma_mm: float
+    block_mm: float
+
+    @classmethod
+    def from_settings(cls, settings, compute_backend=None):
+        """Resolve the effective fitting settings for the chosen backend."""
+        detection = settings.detection
+        if compute_backend is not None:
+            detection = detection.on_device(compute_backend)
+        params = settings.registration
+        return cls(detection, params.face_gap_surface_sigma_mm, params.face_gap_block_mm)
+
+
+@dataclass(frozen=True)
 class FaceGapOptions:
     """Set the face search limits and the fitting backend."""
 
     regions: RegionOptions = RegionOptions()
     max_cube_mm: float = MAX_CUBE_MM
     compute_backend: str | None = None
+    fit: FaceGapFit | None = None
 
 
 @dataclass(frozen=True)
@@ -41,6 +61,8 @@ def face_gap_project(root: str | Path, seed: FaceSeed, scans, *, options: FaceGa
                      placement: ReviewPlacement | None = None, progress=None):
     """Compare a face across the chosen scans, increasing the crop until it fits."""
     root = Path(root)
+    if options.fit is None:
+        options = replace(options, fit=FaceGapFit.from_settings(load_settings(root), options.compute_backend))
     region_options = options.regions
     cube_mm = region_options.cube_mm if previous is None else float(previous.cube_mm)
     while True:
@@ -58,17 +80,13 @@ def face_gap_project(root: str | Path, seed: FaceSeed, scans, *, options: FaceGa
 
 def _face_gap_once(root, seed, scans, *, options, cache, previous, placement, progress):
     """Collect points on the face and compare the scans over the common bins."""
-    settings = load_settings(root)
     if placement is None:
         pose = project_pose(root)
         placement = ReviewPlacement(pose.transforms, pose)
     transforms = placement.transforms
     if seed.scan not in transforms:
         raise ValueError(f"{seed.scan} is not in the registration")
-    detection = settings.detection
-    if options.compute_backend is not None:
-        detection = detection.on_device(options.compute_backend)
-    values = settings.registration
+    fit = options.fit
     options = options.regions
     scan = seed.scan
     seed = replace(seed, point=np.asarray(seed.point, dtype=np.float64))
@@ -76,7 +94,7 @@ def _face_gap_once(root, seed, scans, *, options, cache, previous, placement, pr
     cache.begin()
     say = progress or (lambda _text: None)
     collection = collect_face_regions(
-        root, seed, scans, transforms=transforms, detection=detection, cache=cache,
+        root, seed, scans, transforms=transforms, detection=fit.detection, cache=cache,
         options=options, previous=previous, progress=say,
     )
     new = collection.face
@@ -84,8 +102,8 @@ def _face_gap_once(root, seed, scans, *, options, cache, previous, placement, pr
     others = [name for name in scans if name != scan]
     say("comparing the scans on the face ...")
     seen = _face_points(root, scan, others, collection, cache, transforms, options.cube_mm, options.band_mm)
-    new, out = compare_scans(new, seen, pose=placement.covariance, face_gap_surface_sigma_mm=values.face_gap_surface_sigma_mm,
-                             face_gap_block_mm=values.face_gap_block_mm)
+    new, out = compare_scans(new, seen, pose=placement.covariance, face_gap_surface_sigma_mm=fit.surface_sigma_mm,
+                             face_gap_block_mm=fit.block_mm)
     out = _reported_gaps(new, out, scan, scans, others, skipped, screen)
     return new, out, {"crop_points": cache.points(), "crop_bytes": cache.nbytes(), "crops": cache.sizes(),
                       "skipped": skipped, "screen": screen, "read": read, "seconds": secs,

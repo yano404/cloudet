@@ -10,7 +10,7 @@ from cloudet.data.files import FileVersion
 from cloudet.data.pose_files import read_pose_snapshot
 from cloudet.data.registration_files import covariance_path, transforms_path
 from cloudet.data.settings import load_settings
-from cloudet.data.scans import resolve_cloud_path
+from cloudet.data.scans import load_scans, resolve_cloud_path
 from cloudet.register.overlap_faces import LABELS, named_faces
 from cloudet.register import overlap_review
 from cloudet.register.overlap_review import OverlapLook, ReviewRules, overlap_file_digest, review_result_key
@@ -32,6 +32,7 @@ class ReviewRequest:
     rules: ReviewRules
     writable: bool
     compute_backend: str
+    cloud_sources: tuple
 
     @property
     def selection(self):
@@ -45,11 +46,15 @@ class ReviewRequest:
         snapshot = read_pose_snapshot(self.root)
         if not snapshot.matches(self.registration):
             raise UserError("The solution changed while opening Review. Choose the face again.")
+        if _cloud_sources(self.root, self.look) != self.cloud_sources:
+            raise UserError("The scan files changed. Choose the overlap again.")
         blocks = ReviewBlocks(self.writable, cancelled)
+        paths = {name: source[0] for name, source in zip((self.look.source, self.look.target), self.cloud_sources)}
         try:
             surface, gaps, coordinates = overlap_review.face_review(
                 self.root, self.look, self.index, self.placement, snapshot, values=self.rules,
                 prepare_blocks=blocks.prepare, cancelled=cancelled, compute_backend=self.compute_backend,
+                cloud_paths=paths,
             )
             face = replace(surface, compute_backend=self.compute_backend), gaps, coordinates
         except InterruptedError:
@@ -57,6 +62,15 @@ class ReviewRequest:
                 return None
             raise
         return None if cancelled() else (face, snapshot.pose.transforms, blocks.notice())
+
+
+def _cloud_sources(root, look):
+    catalogue = load_scans(root)
+    names = (look.source, look.target)
+    if catalogue is None or any(name not in catalogue for name in names):
+        raise UserError("The scan files changed. Choose the overlap again.")
+    paths = (resolve_cloud_path(root, catalogue.get(name)).resolve() for name in names)
+    return tuple((path, FileVersion.at_path(path)) for path in paths)
 
 
 class ReviewOperations:
@@ -105,12 +119,15 @@ class ReviewOperations:
         if missing:
             raise UserError(f"{', '.join(missing)} not registered: Adjust (and use the solution in Measure) first")
         compute = self._compute_backend(look, index)
-        rules = ReviewRules.for_surface(view.settings.rules, face.kind)
-        if ReviewRules.for_surface(load_settings(root).rules, face.kind) != rules:
+        rules = ReviewRules.for_surface(view.settings, face.kind, compute)
+        if ReviewRules.for_surface(load_settings(root), face.kind, compute) != rules:
             raise UserError("Review settings changed in another window. Reload them and choose the face again.")
-        key = self._versions(look, index, placement, rules)
+        sources = _cloud_sources(root, look)
+        if look.cloud_sources and sources != look.cloud_sources:
+            raise UserError("The scan files changed. Choose the overlap again.")
+        key = self._versions(look, index, placement, rules, sources)
         return ReviewRequest(root, look, index, placement, view.registration, key,
-                             window.files.active_solution_name(), rules, not window.files.read_only, compute)
+                             window.files.active_solution_name(), rules, not window.files.read_only, compute, sources)
 
     def _start(self, request, show, is_current):
         window = self.window
@@ -122,12 +139,12 @@ class ReviewOperations:
 
         def versions():
             try:
-                current_rules = load_settings(request.root).rules
+                kind = self._face(request.look, request.index).kind
+                compute = self._compute_backend(request.look, request.index)
+                values = ReviewRules.for_surface(load_settings(request.root), kind, compute)
+                return self._versions(request.look, request.index, request.placement, values)
             except (OSError, ValueError):
                 return None
-            kind = self._face(request.look, request.index).kind
-            values = ReviewRules.for_surface(current_rules, kind)
-            return self._versions(request.look, request.index, request.placement, values)
 
         def current():
             return is_current(request)
@@ -154,12 +171,12 @@ class ReviewOperations:
             return "numpy"
         return resolve_compute_backend(self.window.preferences.compute_backend, n_points=look.found.n_overlap)
 
-    def _versions(self, look, index, placement, rules):
+    def _versions(self, look, index, placement, rules, sources=None):
         view = self.window.project_state.view
-        paths = [transforms_path(view.root), covariance_path(view.root)]
-        paths.extend(resolve_cloud_path(view.root, view.scans.get(name)) for name in (look.source, look.target))
-        files = ((path.resolve(), FileVersion.at_path(path)) for path in paths)
-        inputs = {"adjustment": view.adjustment_id, "read_files": overlap_file_digest(files),
+        paths = (transforms_path(view.root), covariance_path(view.root))
+        files = tuple((path.resolve(), FileVersion.at_path(path)) for path in paths)
+        sources = _cloud_sources(view.root, look) if sources is None else sources
+        inputs = {"adjustment": view.adjustment_id, "read_files": overlap_file_digest(files + sources),
                   "surface": look.source_version}
         return review_result_key(look, (index, placement), rules, self._compute_backend(look, index), inputs)
 

@@ -467,8 +467,14 @@ def test_return_shows_completed_faces(qtbot, adjusted, qapp, monkeypatch):
 
 
 @pytest.mark.rendering
-@pytest.mark.parametrize("changes,count", [({"suspect_p": 0.02}, 0), ({"review_band_mm": 2.0}, 1)])
-def test_only_fit_settings_expire_result(reviewed_overlap, qtbot, monkeypatch, changes, count):
+@pytest.mark.parametrize("section,changes,count", [
+    ("rules", {"suspect_p": 0.02}, 0),
+    ("rules", {"review_band_mm": 2.0}, 1),
+    ("registration", {"face_gap_surface_sigma_mm": 1.0}, 1),
+    ("registration", {"face_gap_block_mm": 25.0}, 1),
+    ("detection", {"final_refit_tolerance": 0.02}, 1),
+])
+def test_only_fit_settings_expire_result(reviewed_overlap, qtbot, monkeypatch, section, changes, count):
     window, _ = reviewed_overlap
     root = window.project_state.view.root
     settings = load_settings(root)
@@ -480,7 +486,7 @@ def test_only_fit_settings_expire_result(reviewed_overlap, qtbot, monkeypatch, c
         return calculate(*args, **kwargs)
 
     monkeypatch.setattr(overlap_review, "face_review", watched)
-    save_settings(root, replace(settings, rules=replace(settings.rules, **changes)))
+    save_settings(root, replace(settings, **{section: replace(getattr(settings, section), **changes)}))
     window.files.refresh_from_disk()
     window.register_panes.scans_tab.review_face(0, "joint")
     wait_for_result(qtbot, lambda: not window.job_queue.active, timeout=60_000)

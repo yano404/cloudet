@@ -65,6 +65,16 @@ def test_missing_blocks_use_read_only_path(cloud, placement):
     assert {path.relative_to(root): path.stat().st_mtime_ns for path in root.rglob("*")} == before
 
 
+def test_crop_uses_captured_path(cloud, placement):
+    root = cloud.parent
+    replacement = root / "replacement.ply"
+    write_ply_xyz(replacement, np.array([[1000., 1000., 1000.]]))
+    save_scans(root, ScanSet([Scan("side", replacement.name, fixed=True)]))
+    cache = CropCache(cloud_paths={"side": cloud})
+
+    assert len(cache.get(root, "side", placement, [0., 0., 0.]).points) > 0
+
+
 def test_large_working_crop_is_not_retained(cloud, placement):
     build_blocks(cloud.parent, "side", cloud)
     cache = CropCache(exact_blocks=True, max_block_points=100)
