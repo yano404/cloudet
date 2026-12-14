@@ -26,7 +26,8 @@ from cloudet.data.solutions import (
     solutions_dir,
 )
 from cloudet.data.osfiles import glob_files
-from cloudet.data.operations.operation_updates import publish_authored_operation, record_operation
+from cloudet.data.operations.operation_updates import record_operation
+from cloudet.data.operations.project_seed import publish_project_actions
 from cloudet.data.formats import SOLUTION_NAMES, load_payload, store_payload
 
 __all__ = ["check_solution_name", "keep_in_use", "measure_solution", "next_solution_id",
@@ -89,7 +90,7 @@ def rename_solution(root: str | Path, sid: str, name: str, *, at: str | None = N
         names[sid] = name
         if authored:
             action = record_operation("register.solution.rename", targets=(f"solution:{sid}",), values={"name": name})
-            with publish_authored_operation(root, action, (p,)) as provenance:
+            with publish_project_actions(root, (action,), (p,)) as provenance:
                 store_payload(p, SOLUTION_NAMES, doc, root=root, inputs=(provenance,))
         else:
             store_payload(p, SOLUTION_NAMES, doc, root=root)

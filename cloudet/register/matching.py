@@ -12,7 +12,8 @@ import numpy as np
 
 from cloudet.data.files import project_writer
 from cloudet.data.operations.operation_history import read_operation_history
-from cloudet.data.operations.operation_updates import publish_authored_operation, record_operation
+from cloudet.data.operations.operation_updates import record_operation
+from cloudet.data.operations.project_seed import publish_project_actions
 from cloudet.data.markers import load_markers
 from cloudet.data.photo_edits import set_point_use
 from cloudet.data.photo_matches import MatchPair, MatchResult, load_matches, matches_path, pair_input_problem, save_matches
@@ -136,7 +137,7 @@ def publish_pair_edit(root, change, *, photo_use=None, expected_photo_version=No
         if operation is not None:
             if operation.kind.startswith("register.match."):
                 operation = matching_action(operation, previous_matches, matches)
-            transaction = publish_authored_operation(root, operation, paths)
+            transaction = publish_project_actions(root, (operation,), paths)
         else:
             transaction = project_update(root, paths) if len(paths) > 1 else nullcontext()
         with transaction:

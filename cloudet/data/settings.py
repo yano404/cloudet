@@ -7,7 +7,8 @@ from dataclasses import asdict, dataclass, field
 from typing import ClassVar
 from pathlib import Path
 from cloudet.data.files import project_writer
-from cloudet.data.operations.operation_updates import publish_authored_operation, record_operation
+from cloudet.data.operations.operation_updates import record_operation
+from cloudet.data.operations.project_seed import publish_project_actions
 from cloudet.data.record_validation import require_current_setting_fields, validate_settings_values
 from cloudet.data.constants import (
     FACE_GAP_BLOCK_MM,
@@ -237,7 +238,7 @@ def save_settings_changes(project_dir: str | Path, before: CloudetSettings, afte
         transaction = nullcontext()
         if authored and edits:
             action = record_operation("register.settings.apply", values={"settings": edits})
-            transaction = publish_authored_operation(project_dir, action, (path,))
+            transaction = publish_project_actions(project_dir, (action,), (path,))
         with transaction:
             if document is None:
                 save_settings(project_dir, merged)

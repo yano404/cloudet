@@ -9,7 +9,8 @@ from cloudet.data.device_positions import position_record_paths, position_update
 from cloudet.data.files import file_digest, project_writer
 from cloudet.data.markers import load_markers
 from cloudet.data.records import edit_timestamp
-from cloudet.data.operations.operation_updates import publish_authored_operation, record_operation
+from cloudet.data.operations.operation_updates import record_operation
+from cloudet.data.operations.project_seed import publish_project_actions
 from cloudet.data.scans import ScanSet, load_scans, save_scans
 from cloudet.register.polyworks_cones import apply_mappings, propose_polyworks_mappings
 from cloudet.register.reference_points import apply_polyworks_cones, load_reference_points, save_reference_points
@@ -59,7 +60,7 @@ def save_polyworks_import(root: str | Path, preview: PolyWorksPreview, mappings,
         operation = record_operation("register.position.import_cones", values={"files": imports, "readings": edits},
                                      creates=tuple(f"position:{position.id}" for position in scans.positions
                                                    if position.id not in known))
-        with publish_authored_operation(root, operation, position_update_paths(root)):
+        with publish_project_actions(root, (operation,), position_update_paths(root)):
             timestamp = edit_timestamp()
             for proposal, mapping, position, decision in zip(preview.proposals, mappings, bound, decisions):
                 refs.edits.append({"at": timestamp, "op": "assign PolyWorks file", "target": mapping.path.name,

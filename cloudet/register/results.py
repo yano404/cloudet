@@ -15,7 +15,7 @@ from cloudet.data.project_updates import (
 from cloudet.data.checks import archived_check_target, retain_check
 from cloudet.data.settings import RegistrationParams, load_settings
 from cloudet.data.input_versions import InputSnapshot
-from cloudet.data.operations.operation_updates import publish_authored_operation, record_operation
+from cloudet.data.operations.operation_updates import record_operation
 from cloudet.data.operations.project_seed import publish_project_actions
 from cloudet.data.overlap_exclusions import exclusions_doc
 from cloudet.data.pose_files import read_pose_snapshot
@@ -135,7 +135,7 @@ def adjustment_with_inputs(root: str | Path, params: RegistrationParams, *, auth
         if authored:
             snapshot.require_current()
             operation = _adjustment_action(result)
-            with publish_authored_operation(root, operation, ()) as provenance:
+            with publish_project_actions(root, (operation,), ()) as provenance:
                 result.inputs = (*result.inputs, provenance)
         return result, snapshot.versions()
 
@@ -242,7 +242,7 @@ def use_kept(root: str | Path, name: str, *, retain_in_use: bool = False, operat
         reserved = next_solution_id(root) if retain_in_use and active and measure_solution(root) == ACTIVE_SOLUTION else None
         targets = _switch_targets(root, active, reserved)
         transaction = (project_update(root, targets) if operation is None else
-                       publish_authored_operation(root, operation, targets))
+                       publish_project_actions(root, (operation,), targets))
         with transaction:
             if active:
                 _retain_current_adjustment(root)

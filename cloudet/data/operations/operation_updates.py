@@ -43,11 +43,3 @@ def publish_operations(root, previous, operations, targets):
                 provenance = record_input("operations", path.name, read_bytes(path))
             yield {**provenance, "history_version": history.history_version,
                    "operation": history.operations[-1].identity}
-
-
-@contextmanager
-def publish_authored_operation(root, operation, targets):
-    """Commit one action based on the history held by the project writer."""
-    with project_writer(root):
-        with publish_operations(root, read_operation_history(root), (operation,), targets) as provenance:
-            yield provenance

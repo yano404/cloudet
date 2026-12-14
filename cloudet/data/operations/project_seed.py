@@ -6,7 +6,7 @@ from pathlib import Path
 from cloudet.data.exports import read_export_or_record
 from cloudet.data.face_acquisition import cached_face_acquisition_path, load_face_acquisition
 from cloudet.data.files import project_reader, project_writer
-from cloudet.data.formats import MARKERS, MATCHES, PHOTOGRAMMETRY, REFERENCES, RECIPE, SCANS, SETTINGS, load_payload
+from cloudet.data.formats import EXCLUSIONS, MARKERS, MATCHES, PHOTOGRAMMETRY, REFERENCES, RECIPE, SCANS, SETTINGS, load_payload
 from cloudet.data.input_versions import input_versions
 from cloudet.data.markers import markers_path
 from cloudet.data.object_storage import load_objects, object_catalogue_payload, objects_path
@@ -16,6 +16,7 @@ from cloudet.data.operations.operation_history import (
 )
 from cloudet.data.operations.operation_updates import publish_operations, record_operation
 from cloudet.data.osfiles import glob_files
+from cloudet.data.overlap_exclusions import exclusions_path
 from cloudet.data.photo_matches import matches_path
 from cloudet.data.photogrammetry import photogrammetry_path
 from cloudet.data.pose_files import active_adjustment_id
@@ -47,6 +48,7 @@ def publish_project_actions(root, actions, targets):
     """Save actions and their records, including the starting state on a first write."""
     root = Path(root)
     with project_writer(root):
+        require_committed_update(root)
         previous = read_operation_history(root)
         additions = tuple(actions)
         if previous is None:
@@ -75,7 +77,8 @@ def _project_seed(root):
 
 def _register_baseline(root):
     records = ((scans_path(root), SCANS), (markers_path(root), MARKERS), (references_path(root), REFERENCES),
-               (root / "settings.json", SETTINGS), (photogrammetry_path(root), PHOTOGRAMMETRY), (matches_path(root), MATCHES))
+               (root / "settings.json", SETTINGS), (photogrammetry_path(root), PHOTOGRAMMETRY),
+               (matches_path(root), MATCHES), (exclusions_path(root), EXCLUSIONS))
     return {kind.name: load_payload(path, kind) for path, kind in records if path.is_file()}
 
 

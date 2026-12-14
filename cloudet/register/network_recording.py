@@ -8,7 +8,8 @@ import numpy as np
 
 from cloudet.data.files import capture_reads, project_writer
 from cloudet.data.input_versions import InputSnapshot
-from cloudet.data.operations.operation_updates import publish_authored_operation, record_operation
+from cloudet.data.operations.operation_updates import record_operation
+from cloudet.data.operations.project_seed import publish_project_actions
 from cloudet.data.records import record_inputs
 from cloudet.register.precheck import precheck
 
@@ -39,5 +40,5 @@ def run_recorded_precheck(root, params, *, face_cache=None, cancelled=None):
             "settings": asdict(params), "inputs": record_inputs(root, records),
             "result": _precheck_record_values(asdict(result)),
         })
-        with publish_authored_operation(root, operation, ()):
+        with publish_project_actions(root, (operation,), ()):
             return result

@@ -6,15 +6,17 @@ from math import hypot
 import pytest
 
 from cloudet.data import project_updates
-from cloudet.data.formats import SOLUTION, TRANSFORMS
+from cloudet.data.formats import SCANS, SOLUTION, TRANSFORMS
 from cloudet.data.operations.operation_history import PROJECT_SEED, operation_history_path, read_operation_history
 from cloudet.data.records import read_record
 from cloudet.data.registration_files import registration_dir, transforms_path
+from cloudet.data.scans import ScanSet, save_scans
 from cloudet.data.settings import load_settings, save_settings, save_settings_changes
 from cloudet.data.solutions import solutions_dir
 from cloudet.register.matching import rematch_project
 from cloudet.register.network_recording import run_recorded_precheck
 from cloudet.register.photo_matching import LLP_POINT_SIGMA_MM, match_project
+from cloudet.register.position_edits import edit_position
 from cloudet.register.precheck import precheck
 from cloudet.register.results import adjust_project, adjustment_with_inputs
 from cloudet.register.solution_commands import keep_solution, use_in_measure
@@ -22,8 +24,15 @@ from tests.support.reference_testbed import HELD, saved_reference_project
 
 
 @pytest.fixture
-def placed_network(tmp_path):
-    root = saved_reference_project(tmp_path)
+def project_folder(tmp_path):
+    folder = tmp_path / "project"
+    folder.mkdir()
+    return folder
+
+
+@pytest.fixture
+def placed_network(project_folder):
+    root = saved_reference_project(project_folder)
     settings = load_settings(root)
     save_settings(root, replace(settings, registration=HELD))
     return root
@@ -45,6 +54,16 @@ def test_only_explicit_precheck_is_recorded(placed_network, added_actions):
     assert action.kind == "register.precheck"
     assert action.values["result"]["ok"] == computed.ok
     assert action.values["inputs"]
+
+
+def test_first_position_preserves_its_seed(project_folder):
+    save_scans(project_folder, ScanSet())
+    position = edit_position(project_folder, None, "West")
+
+    seed, action = read_operation_history(project_folder).operations
+    assert seed.kind == PROJECT_SEED
+    assert not seed.values["register"][SCANS.name].get("positions")
+    assert action.creates == (f"position:{position}",)
 
 
 def test_kept_solution_cites_its_adjustment(placed_network, added_actions):

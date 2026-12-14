@@ -34,8 +34,7 @@ from cloudet.data.table_input import named_cells, text_table_rows
 from cloudet.data.marker_checks import check_manual_markers
 from cloudet.data.markers import ChangedMeanwhile, MarkerSet, Observation, load_markers, manual_digest
 from cloudet.data.records import edit_entry
-from cloudet.data.operations.operation_history import read_operation_history
-from cloudet.data.operations.operation_updates import publish_operations
+from cloudet.data.operations.project_seed import publish_project_actions
 from cloudet.data.project_updates import project_update, recover_project_update
 from cloudet.data.references import (
     RefObservation,
@@ -451,7 +450,7 @@ def save_reference_points(root: str | Path, refs: References, *,
                                    "nothing was written; read them again and make the change again")
         targets = cone_update_paths(root)
         update = (project_update(root, targets) if operation is None else
-                  publish_operations(root, read_operation_history(root), (operation,), targets))
+                  publish_project_actions(root, (operation,), targets))
         with update:
             references = save_references(root, refs)
             marker_file = marker_records.save_markers(root, MarkerSet(manual + stickers, sigma_mm=saved.sigma_mm))

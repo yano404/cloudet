@@ -11,7 +11,7 @@ pytest.importorskip("open3d")
 from cloudet.cli import main
 from cloudet.data.formats import EXCLUSIONS, store_payload
 from cloudet.data.markers import load_markers, save_markers
-from cloudet.data.operations.operation_history import read_operation_history
+from cloudet.data.operations.operation_history import PROJECT_SEED, read_operation_history
 from cloudet.data.overlap_exclusions import (
     add_edge_exclusion, exclusions_path, load_edge_exclusions, parse_pair, remove_edge_exclusion,
     save_edge_exclusions, temporary_exclusions,
@@ -197,6 +197,15 @@ def cli_excluded_overlap(cli_exclusion_project, capsys):
 def test_cli_lists_recorded_exclusions(cli_excluded_overlap, capsys):
     assert main(["edge-exclusions", cli_excluded_overlap, "list"]) == 0
     assert "a–b  2026-11-28  flat" in capsys.readouterr().out
+
+
+def test_cli_records_use(cli_excluded_overlap):
+    seed = read_operation_history(cli_excluded_overlap).operations[0]
+    action = read_operation_history(cli_excluded_overlap).operations[-1]
+    assert seed.kind == PROJECT_SEED
+    assert action.kind == "register.overlap.use"
+    stored, = load_edge_exclusions(cli_excluded_overlap)
+    assert action.values == {"date": stored.date, "note": stored.reason, "use": False}
 
 
 def test_cli_supports_one_run_exclusion(cli_excluded_overlap, capsys):

@@ -50,7 +50,11 @@ class InterruptedProjectUpdate(CalculationRefused):
 
 def require_committed_update(root: str | Path) -> None:
     """Refuse to read a project with an unfinished publication."""
-    journal = Path(root) / _UPDATE_DIR
+    root = Path(root).resolve()
+    active = _active_update.get()
+    if active is not None and active[0] == root:
+        return
+    journal = root / _UPDATE_DIR
     if not journal.exists():
         return
     try:

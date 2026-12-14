@@ -14,6 +14,7 @@ from cloudet.data.exports import identified_export, json_export, publish_exports
 from cloudet.data.files import capture_reads
 from cloudet.data.records import record_inputs
 from cloudet.mark.sticker_table import unexported_stickers
+from cloudet.register.use_switch import set_overlap_use
 
 
 def build_register_parser() -> argparse.ArgumentParser:
@@ -314,12 +315,10 @@ def run_edge_exclusions(args) -> int:
     from datetime import date as _date
 
     from cloudet.data.overlap_exclusions import (
-        add_edge_exclusion,
         exclusions_path,
         load_edge_exclusions,
         overlap_pair_label,
         parse_pair,
-        remove_edge_exclusion,
     )
     from cloudet.register.adjustment_inputs import edge_exclusions_in_use
     from cloudet.data.scans import load_scans
@@ -347,12 +346,12 @@ def run_edge_exclusions(args) -> int:
         if args.action == "add":
             if args.date is not None:
                 _date.fromisoformat(args.date)
-            e = add_edge_exclusion(project, a, b, args.reason, date=args.date)
+            e = set_overlap_use(project, (a, b), use=False, note=args.reason, date=args.date, reason_required=True)
             _warn_no_edge(project, scans, [e.pair])
             print(f"recorded {overlap_pair_label(e.pair)} as left out ({e.date}: {e.reason}) in {exclusions_path(project)}; "
                   "it applies at the next Adjust")
         else:
-            e = remove_edge_exclusion(project, a, b)
+            e = set_overlap_use(project, (a, b), use=True)
             print(f"{overlap_pair_label(e.pair)} is used again (was: {e.reason}); it applies at the next Adjust")
     except (OSError, ValueError) as e:
         print(f"error: {e}", file=sys.stderr)

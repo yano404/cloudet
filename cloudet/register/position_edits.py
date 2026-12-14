@@ -5,7 +5,8 @@ from dataclasses import replace
 from cloudet.data.device_positions import position_update_paths
 from cloudet.data.files import project_writer
 from cloudet.data.observation_ownership import observation_owner
-from cloudet.data.operations.operation_updates import publish_authored_operation, record_operation
+from cloudet.data.operations.operation_updates import record_operation
+from cloudet.data.operations.project_seed import publish_project_actions
 from cloudet.register.reference_points import load_reference_points, save_reference_points
 from cloudet.data.cone_sources import source_file
 from cloudet.data.scans import DevicePosition, ScanSet, load_scans, position_event, save_scans, scans_path
@@ -52,7 +53,7 @@ def _edit_position(root, pid, name):
         renamed = replace(position, name=name, history=(*position.history, event))
         catalog = tuple(renamed if entry.id == pid else entry for entry in scans.positions)
         operation = record_operation("register.position.rename", targets=(f"position:{pid}",), values={"name": name})
-    with publish_authored_operation(root, operation, (scans_path(root),)):
+    with publish_project_actions(root, (operation,), (scans_path(root),)):
         save_scans(root, replace(scans, positions=catalog))
     return pid
 
@@ -80,7 +81,7 @@ def _move_scans(root, pid, ids, *, replace_members=False):
     operation = record_operation("register.position.scans", targets=tuple(f"scan:{scan_id}" for scan_id in sorted(members)),
                                  values={"memberships": members})
     updated = [replace(scan, position_id=members[scan.id]) if scan.id in members else scan for scan in scans]
-    with publish_authored_operation(root, operation, (scans_path(root),)):
+    with publish_project_actions(root, (operation,), (scans_path(root),)):
         save_scans(root, replace(scans, positions=positions, scans=updated))
 
 
@@ -97,7 +98,7 @@ def move_cone_file(root, old, filename, pid):
                                          targets=tuple(f"cone:{row.reading_id}" for row in changes.values()),
                                          values={"filename": filename, "before": old, "position": pid,
                                                  "scans": {row.reading_id: row.scan for row in changes.values()}})
-            with publish_authored_operation(root, operation, position_update_paths(root)):
+            with publish_project_actions(root, (operation,), position_update_paths(root)):
                 _save_cone_move(root, old, filename, pid, changes)
 
 
