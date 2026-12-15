@@ -1,7 +1,4 @@
-"""Compare two stored adjustments and describe their observations and weights.
-
-Load the input readers and statistical routines only for the comparison that uses them.
-"""
+"""Compare two stored adjustments and describe their observations and weights."""
 from __future__ import annotations
 
 from dataclasses import replace
@@ -12,10 +9,11 @@ import numpy as np
 from cloudet.data.files import capture_reads
 from cloudet.data.input_versions import InputSnapshot
 from cloudet.data.solutions import SavedSolution, load_solutions
-from cloudet.register.observation_prediction import ObservationPrediction
-from cloudet.register.adjustment_inputs import inputs_in_use
-from cloudet.register.solution_align import aligned_moves
 from cloudet.data.solution_catalogue import solution_doc
+from cloudet.register.adjustment_inputs import inputs_in_use, kinds_text, reference_text
+from cloudet.register.adjustment_observations import MarkerObservation, marker_observations
+from cloudet.register.observation_prediction import ObservationPrediction
+from cloudet.register.solution_align import aligned_moves, scan_box_points
 
 
 KIND_WORDS = {"use_cones": "cones", "use_stickers": "stickers", "use_edges": "ICP overlaps",
@@ -29,8 +27,6 @@ CLASS_SIGMA = {"markers": ("cones", None), "markers:sticker:normal": ("stickers 
 
 def uses_text(doc: dict) -> str:
     """The observations used in the adjustment and whether it allowed cone shifts."""
-    from cloudet.register.adjustment_inputs import kinds_text
-
     observations = kinds_text(doc)
     if (doc.get("params") or {}).get("cone_position_shifts"):
         return observations + " · cone shift"
@@ -63,8 +59,6 @@ def _used_markers(doc: dict) -> dict:
 
 
 def _frame_text(doc: dict) -> str:
-    from cloudet.register.adjustment_inputs import reference_text
-
     return reference_text(doc) if doc else "—"
 
 
@@ -187,17 +181,12 @@ def _predict_left_out(root, params, keeper: str, leaver: str, dk: dict, dl: dict
     weights = {kind: float(stats["weight_scale"]) for kind, stats in (dk.get("classes") or {}).items()}
     prediction = ObservationPrediction(b, weights)
     rows = []
-    from cloudet.register.adjustment_observations import MarkerObservation
-
     by_obs = {(k.scan, k.marker): k for k in b.kinds if isinstance(k, MarkerObservation)}
     for scan, marker in marks:  # a cone / sticker it left out: against its prediction (Check's test)
         ob = next((o for o in (inp_k.markers.observations if inp_k.markers is not None else ())
                    if (o.scan, o.marker) == (scan, marker)), None)
         t = None
         if ob is not None and (scan, marker) not in by_obs:
-
-            from cloudet.register.adjustment_observations import marker_observations
-
             obs = marker_observations(replace(inp_k.markers, observations=[replace(ob, use=True)]),
                                       {s.id for s in inp_k.scans.scans}, {s.id for s in inp_k.scans.enabled()}, None)
             if obs:
@@ -225,8 +214,6 @@ def _predict_left_out(root, params, keeper: str, leaver: str, dk: dict, dl: dict
 def _alignment_inputs(root, da: dict, db: dict) -> dict:
     """What :func:`cloudet.register.solution_align.aligned_moves` needs of two solutions' documents: their poses, the
     scans' box points and centres, the scan "the fixed scan" aligns by (a's reference scan, else b's)."""
-    from cloudet.register.solution_align import scan_box_points
-
     Ta = {s: np.asarray(T, float) for s, T in (da.get("transforms") or {}).items()}
     Tb = {s: np.asarray(T, float) for s, T in (db.get("transforms") or {}).items()}
     centres = {s: (da.get("scans") or {}).get(s, {}).get("center") or (db.get("scans") or {}).get(s, {}).get("center")

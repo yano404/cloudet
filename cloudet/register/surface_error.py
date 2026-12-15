@@ -1,7 +1,4 @@
-"""Estimate surface error from overlapping faces and from single-scan regions.
-
-Load the adjustment inputs only when estimating error from selected observations.
-"""
+"""Estimate surface error from overlapping faces and from single-scan regions."""
 
 from __future__ import annotations
 
@@ -14,6 +11,7 @@ from cloudet.core.plane_uncertainty import delta_from_gaps, region_offsets
 from cloudet.core.se3 import rotate_vector, transform_point, transform_rows
 from cloudet.core.pose_uncertainty import PlaneObservation, PoseCovariance, plane_pair_gap
 from cloudet.data.pose_files import load_pose_covariance
+from cloudet.register.adjustment_inputs import edge_pairs_in_use, inputs_in_use
 from cloudet.register.fitted_face_inputs import face_planes
 
 
@@ -58,8 +56,6 @@ def pose_without_overlap(root: Path, params, pair: frozenset) -> PoseCovariance:
     """The registration's pose covariance with the accepted edge between the two scans of ``pair``
     left out, everything else as the adjustment in use has it (its kinds of observation, its scans
     left out: :func:`cloudet.register.adjustment_inputs.in_use`)."""
-    from cloudet.register.adjustment_inputs import inputs_in_use
-
     used, inp = inputs_in_use(root, params)
     inp.edges = [e for e in inp.edges if frozenset((e.source, e.target)) != pair]
     a = inp.adjust(used)
@@ -68,8 +64,6 @@ def pose_without_overlap(root: Path, params, pair: frozenset) -> PoseCovariance:
 
 def accepted_overlap_pairs(root: Path, params) -> set[frozenset]:
     """The scan pairs whose ICP edge the adjustment in use used."""
-    from cloudet.register.adjustment_inputs import edge_pairs_in_use
-
     return edge_pairs_in_use(root, params)
 
 

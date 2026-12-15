@@ -25,8 +25,6 @@ The matches are checked against the points and stickers as Adjust checks
 them (:func:`cloudet.register.photo_matching.checked_pairs`).
 
 Read only; nothing is saved.
-
-Load the solver and matching routines only when comparing the two sticker centres.
 """
 
 from __future__ import annotations
@@ -43,6 +41,11 @@ from cloudet.data.scans import load_scans
 from cloudet.data.settings import load_settings
 from cloudet.core.plane_geometry import split_normal_component
 from cloudet.core.se3 import rotate_vector, transform_point
+from cloudet.register import adjust as adjustment_solver
+from cloudet.register.adjustment_inputs import accepted_edges, exclusions_for, held_classes
+from cloudet.register.adjustment_types import AdjustOptions
+from cloudet.register.overlaps import load_edges
+from cloudet.register.photo_matching import fit_similarity
 
 __all__ = ["METHODS", "CentreComparison", "compare_centres", "format_comparison"]
 
@@ -77,24 +80,21 @@ def _rms(v) -> float | None:
 def _cones_edges(root: Path, params, markers):
     """Transforms and per-scan pose 1σ (µm) of the adjustment from cones and
     accepted edges only."""
-    from cloudet.register.adjust import AdjustOptions, adjust
-    from cloudet.register.adjustment_inputs import accepted_edges, exclusions_for, held_classes
-    from cloudet.register.overlaps import load_edges
-
     scans = load_scans(root)
     edges = load_edges(root, scans)
     use, _status = accepted_edges(edges, params, exclusions=exclusions_for(root))
     cones = MarkerSet([o for o in markers.observations if o.kind != "sticker"], sigma_mm=markers.sigma_mm)
-    a = adjust(scans, resolve_position_cones(cones, scans), use, options=AdjustOptions(centers=(edges.centers if edges else None) or None,
-               variance_components=params.variance_components, fixed_variance=held_classes(params)))
+    a = adjustment_solver.adjust(
+        scans, resolve_position_cones(cones, scans), use,
+        options=AdjustOptions(centers=(edges.centers if edges else None) or None,
+                              variance_components=params.variance_components, fixed_variance=held_classes(params)),
+    )
     return a.transforms, {s: d.translation_std_max_mm * 1e3 for s, d in a.scans.items()}
 
 
 def compare_centres(root: str | Path, params=None) -> CentreComparison:
     """See the module docstring. Needs ``photogrammetry.json`` and its
     matches, and markers.json written with Detect's centres."""
-    from cloudet.register.photo_matching import fit_similarity
-
     root = Path(root)
     params = params or load_settings(root).registration
     markers = load_markers(root)
@@ -176,8 +176,6 @@ def _compare_per_scan(report, observations, photo_of, fit_similarity):
 
 def _common_frame(out, oo, T, pose_sigma, photo_of, pts, params) -> None:
     """The common-frame part of :func:`compare_centres` (into ``out``)."""
-    from cloudet.register.photo_matching import fit_similarity
-
     if len({o.marker for o in oo}) >= 3:
         P = np.array([photo_of[o.marker] for o in oo])
         nrm = np.array([rotate_vector(T[o.scan], np.asarray(o.normal)) for o in oo])

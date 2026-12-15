@@ -16,8 +16,6 @@ nothing is saved. Sections:
    Detect's independent one (``xyz_detect``), their in-face distance per
    scan (median, and the length of the mean vector: the part common to the
    scan) and every observation farther apart than 0.3 mm.
-
-Load the adjustment input and solver routines only for the diagnostics that use them.
 """
 
 from __future__ import annotations
@@ -38,6 +36,10 @@ from cloudet.data.settings import load_settings
 from cloudet.data.constants import STICKER_CENTRE_WARNING_MM
 from cloudet.core.plane_geometry import split_normal_component
 from cloudet.core.se3 import apply, rotate_vector
+from cloudet.register import adjust as adjustment_solver
+from cloudet.register.adjustment_inputs import accepted_edges, exclusions_for, held_classes, in_use, with_sticker_sigmas
+from cloudet.register.adjustment_types import AdjustOptions
+from cloudet.register.overlaps import load_edges
 
 __all__ = ["centre_differences", "format_report", "registration_report"]
 
@@ -85,9 +87,6 @@ def _reported_variances(document):
 
 def registration_report(root: str | Path, params=None, *, previous: dict | None = None, sticker_inspection=None) -> dict:
     """Report the saved registration, adding the supplied sticker inspection when available."""
-    from cloudet.register.adjustment_inputs import accepted_edges, exclusions_for, in_use, with_sticker_sigmas
-    from cloudet.register.overlaps import load_edges
-
     root = Path(root)
     scans = load_scans(root)
     if scans is None:
@@ -156,17 +155,17 @@ def _sticker_residual_summary(observations, shared):
 
 def _leave_out_stickers(scans, markers, edges, centers, params, common):
     """Leave out each shared sticker and report its observations' residuals."""
-    from cloudet.register.adjust import AdjustOptions, adjust
-    from cloudet.register.adjustment_inputs import held_classes
-
     loo = []
     resolved = resolve_position_cones(markers, scans)
     for m in sorted(common):
         obs_m = [o for o in markers.observations if o.kind == "sticker" and o.use and o.marker == m and o.normal is not None]
         rest = [o for o in resolved.observations if not (o.kind == "sticker" and o.marker == m)]
         try:
-            a = adjust(scans, MarkerSet(rest, sigma_mm=markers.sigma_mm), edges, options=AdjustOptions(centers=centers,
-                       variance_components=params.variance_components, fixed_variance=held_classes(params)))
+            a = adjustment_solver.adjust(
+                scans, MarkerSet(rest, sigma_mm=markers.sigma_mm), edges,
+                options=AdjustOptions(centers=centers, variance_components=params.variance_components,
+                                      fixed_variance=held_classes(params)),
+            )
         except ValueError as e:
             loo.append({"marker": m, "error": str(e)})
             continue
@@ -189,8 +188,6 @@ def _leave_out_stickers(scans, markers, edges, centers, params, common):
 
 def _sticker_only_pairs(reference, scans, markers, edges, common, seen):
     """Compare sticker-only adjustments of each pair with the saved reference."""
-    from cloudet.register.adjust import adjust
-
     pp = []
     if reference is not None:
         T_ce = {s: np.asarray(T) for s, T in reference["transforms"].items()}
@@ -204,7 +201,7 @@ def _sticker_only_pairs(reference, scans, markers, edges, common, seen):
             sub = ScanSet([replace(scans.get(sa), fixed=True, enabled=True), replace(scans.get(sb), fixed=False, enabled=True)])
             obs = [o for o in markers.observations if o.kind == "sticker" and o.use and o.marker in mm and o.scan in (sa, sb)]
             try:
-                r = adjust(sub, MarkerSet(obs))
+                r = adjustment_solver.adjust(sub, MarkerSet(obs))
             except ValueError as e:
                 pp.append({"pair": f"{sa}-{sb}", "n_stickers": len(mm), "error": str(e)})
                 continue
