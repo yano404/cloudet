@@ -6,12 +6,12 @@ from functools import partial
 
 from cloudet.gui.common.commands import command
 from cloudet.gui.common.frame import WorkspaceEntry, WorkspaceNavigation
-from cloudet.gui.project_selection import PlaneKey, ScanKey
-
-
+from cloudet.gui.mark.page import MarkPage
 from cloudet.gui.mark.panes import MARK_LAYOUT, mark_file_actions
-from cloudet.gui.register.panes import REGISTER_LAYOUT, register_file_actions
+from cloudet.gui.measure.page import MeasurePage
 from cloudet.gui.measure.panes import MEASURE_LAYOUT
+from cloudet.gui.project_selection import PlaneKey, ScanKey
+from cloudet.gui.register.panes import REGISTER_LAYOUT, register_file_actions
 
 
 PROJECT_LAYOUTS = (MARK_LAYOUT, REGISTER_LAYOUT, MEASURE_LAYOUT)
@@ -149,9 +149,6 @@ class ProjectWorkspaces:
         self.window.register_panes.enter()
 
     def _build_measure_page(self):
-        # Load the survey operations and plots when the workspace is first opened.
-        from cloudet.gui.measure.page import MeasurePage
-
         with self._preparing_workspace() as resources:
             placed = self._bind_placed("measure", cache=False)
             resources.callback(self.window.view_sessions.discard_unmounted_scene, placed)
@@ -189,9 +186,6 @@ class ProjectWorkspaces:
         page.show_workspace_caption()
 
     def _build_mark_page(self):
-        # Load Mark's editing controls when the workspace is first opened.
-        from cloudet.gui.mark.page import MarkPage
-
         with self._preparing_workspace() as resources:
             page = MarkPage(self.window)
             resources.callback(page.deleteLater)
