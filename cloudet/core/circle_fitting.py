@@ -8,7 +8,7 @@ import numpy as np
 from scipy.spatial import cKDTree
 
 from cloudet.core.circle import Circle
-from cloudet.core.constants import ANNULUS_RADIAL_CELLS, ANNULUS_SECTORS
+from cloudet.core.constants import ANNULUS_RADIAL_CELLS, ANNULUS_SECTORS, GAUSSIAN_MAD_SCALE
 
 
 SIGMA_FLOOR_MM = 0.01
@@ -156,13 +156,13 @@ def fit_ring_plane(uvh: np.ndarray, center, r_in: float, r_out: float):
         A = np.c_[ring[keep, 0], ring[keep, 1], np.ones(int(keep.sum()))]
         co, *_ = np.linalg.lstsq(A, ring[keep, 2], rcond=None)
         res = ring[:, 2] - (co[0] * ring[:, 0] + co[1] * ring[:, 1] + co[2])
-        mad = 1.4826 * float(np.median(np.abs(res[keep] - np.median(res[keep]))))
+        mad = GAUSSIAN_MAD_SCALE * float(np.median(np.abs(res[keep] - np.median(res[keep]))))
         new = np.abs(res) <= max(4.0 * mad, 0.02)
         if new.sum() < 20 or np.array_equal(new, keep):
             break
         keep = new
     res = ring[:, 2] - (co[0] * ring[:, 0] + co[1] * ring[:, 1] + co[2])
-    mad = 1.4826 * float(np.median(np.abs(res[keep] - np.median(res[keep]))))
+    mad = GAUSSIAN_MAD_SCALE * float(np.median(np.abs(res[keep] - np.median(res[keep]))))
     return co, ring, res, keep, mad
 
 

@@ -4,11 +4,11 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from cloudet.core.constants import GAUSSIAN_MAD_SCALE
 from cloudet.core.pose_uncertainty import scan_block
 
 MAX_REJECTIONS = 3  # Limit the rounds of outlying-bin rejection.
 OUTLIER_SIGMAS = 3.0  # Reject bins above this multiple of the robust residual spread.
-ROBUST_SPREAD = 1.4826  # Convert median absolute deviation to Gaussian spread.
 RESIDUAL_FLOOR_MM = 1e-6  # Keep numerically exact residuals in the fitted set.
 
 
@@ -34,7 +34,7 @@ def fit_gap_tilt(uv, heights):
         coefficients = np.linalg.lstsq(design[kept], heights[kept], rcond=None)[0]
         residuals = heights - design @ coefficients
         typical = np.median(residuals[kept])
-        spread = ROBUST_SPREAD * float(np.median(np.abs(residuals[kept] - typical)))
+        spread = GAUSSIAN_MAD_SCALE * float(np.median(np.abs(residuals[kept] - typical)))
         next_kept = np.abs(residuals) <= max(OUTLIER_SIGMAS * spread, RESIDUAL_FLOOR_MM)
         if np.array_equal(next_kept, kept) or next_kept.sum() < 3 or np.linalg.matrix_rank(design[next_kept]) < 3:
             break

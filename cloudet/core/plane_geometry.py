@@ -6,7 +6,7 @@ from dataclasses import dataclass
 import numpy as np
 from cloudet.core.calculation_errors import DegenerateGeometry
 from cloudet.core.array_backend import ArrayContext, get_context
-from cloudet.core.constants import PLANE_BASIS_SWITCH_COSINE, PLANE_SCATTER_CHUNK_POINTS
+from cloudet.core.constants import GAUSSIAN_MAD_SCALE, PLANE_BASIS_SWITCH_COSINE, PLANE_SCATTER_CHUNK_POINTS
 
 
 _X_AXIS = np.array([1.0, 0.0, 0.0])
@@ -129,7 +129,7 @@ def mad_sigma(
             idx = rng.choice(int(r.size), size=int(max_samples), replace=False)
             r = r[idx]
         med = xp.median(r)
-        return float(1.4826 * xp.median(xp.abs(r - med)))
+        return float(GAUSSIAN_MAD_SCALE * xp.median(xp.abs(r - med)))
 
     r = np.asarray(signed_residuals, dtype=np.float64)
     if r.size == 0:
@@ -143,7 +143,7 @@ def mad_sigma(
 def median_and_mad_sigma(residuals: np.ndarray) -> tuple[float, float]:
     """Return the median and robust standard deviation of nonempty residuals."""
     median = np.median(residuals)
-    return float(median), float(1.4826 * np.median(np.abs(residuals - median)))
+    return float(median), float(GAUSSIAN_MAD_SCALE * np.median(np.abs(residuals - median)))
 
 
 def residual_stats(

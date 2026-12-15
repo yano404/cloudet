@@ -9,6 +9,9 @@ FIT_MAX_THRESHOLD_MM = 0.5
 # Default surface uncertainty (mm).
 DEFAULT_SURFACE_SIGMA_MM = 0.05
 
+# Convert a median absolute deviation to standard deviation for Gaussian errors.
+GAUSSIAN_MAD_SCALE = 1.4826
+
 # Maximum working rows of coordinates in a plane scatter calculation.
 PLANE_SCATTER_CHUNK_POINTS = 262_144
 
