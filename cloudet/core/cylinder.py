@@ -10,6 +10,28 @@ from cloudet.core.plane_geometry import plane_uv_basis
 
 __all__ = ["Cylinder", "distances_to_axis", "refine_cylinder_geometric"]
 
+# Bound each dimensionless tangent component of a proposed direction change.
+_MAX_TANGENT_COMPONENT = 0.4
+
+# Reject an axis estimate too short to normalize reliably.
+_MIN_AXIS_NORM = 1e-12
+
+# Keep an estimated radius positive (mm).
+_MIN_RADIUS_MM = 1e-6
+
+# Stop when the norm of the parameter update is negligible.
+_MIN_PARAMETER_STEP = 1e-10
+
+# Require this relative improvement in the sum of squared radial residuals.
+_MIN_COST_IMPROVEMENT = 1e-12
+
+# Adjust the damping weight after accepting or rejecting a trial.
+_ACCEPTED_DAMPING_FACTOR = 0.4
+_REJECTED_DAMPING_FACTOR = 2.5
+_MIN_DAMPING = 1e-8
+_MAX_DAMPING = 1e6
+_STOP_DAMPING = 1e5
+
 
 def distances_to_axis(
     points: np.ndarray,
@@ -21,18 +43,18 @@ def distances_to_axis(
     Uses ``sqrt(|w|^2 - (w·u)^2)`` instead of ``np.cross`` to avoid a
     temporary ``(N, 3)`` allocation.
     """
-    pts = np.asarray(points, dtype=np.float64, order="C")
-    p = np.asarray(axis_point, dtype=np.float64).reshape(3)
-    u = np.asarray(axis_dir, dtype=np.float64).reshape(3)
-    nu = np.linalg.norm(u)
-    if not np.isfinite(nu) or nu == 0.0:
+    points = np.asarray(points, dtype=np.float64, order="C")
+    axis_point = np.asarray(axis_point, dtype=np.float64).reshape(3)
+    direction = np.asarray(axis_dir, dtype=np.float64).reshape(3)
+    direction_norm = np.linalg.norm(direction)
+    if not np.isfinite(direction_norm) or direction_norm == 0.0:
         raise ValueError("axis direction must be finite and non-zero")
-    u = u / nu
-    w = pts - p
+    direction = direction / direction_norm
+    offsets = points - axis_point
     # |w × u|^2 = |w|^2 |u|^2 - (w·u)^2 with |u|=1
-    w2 = np.einsum("ij,ij->i", w, w)
-    wu = w @ u
-    return np.sqrt(np.maximum(w2 - wu * wu, 0.0))
+    offset_squared = np.einsum("ij,ij->i", offsets, offsets)
+    axial_offset = offsets @ direction
+    return np.sqrt(np.maximum(offset_squared - axial_offset * axial_offset, 0.0))
 
 
 @dataclass(frozen=True)
@@ -45,29 +67,31 @@ class Cylinder:
     diameter_fixed: bool = False
 
     def __post_init__(self):
-        p = np.asarray(self.point, dtype=np.float64).reshape(3)
-        u = np.asarray(self.direction, dtype=np.float64).reshape(3)
-        nu = np.linalg.norm(u)
-        if not np.isfinite(nu) or nu == 0.0:
+        point = np.asarray(self.point, dtype=np.float64).reshape(3)
+        direction = np.asarray(self.direction, dtype=np.float64).reshape(3)
+        direction_norm = np.linalg.norm(direction)
+        if not np.isfinite(direction_norm) or direction_norm == 0.0:
             raise ValueError("cylinder direction must be finite and non-zero")
-        u = u / nu
+        direction = direction / direction_norm
         # Sign: largest-magnitude component of direction is non-negative.
-        k = int(np.argmax(np.abs(u)))
-        if u[k] < 0:
-            u = -u
-        diam = float(self.diameter_mm)
-        if not np.isfinite(diam) or diam <= 0.0:
+        leading_axis = int(np.argmax(np.abs(direction)))
+        if direction[leading_axis] < 0:
+            direction = -direction
+        diameter = float(self.diameter_mm)
+        if not np.isfinite(diameter) or diameter <= 0.0:
             raise ValueError("diameter_mm must be finite and > 0")
-        object.__setattr__(self, "point", p)
-        object.__setattr__(self, "direction", u)
-        object.__setattr__(self, "diameter_mm", diam)
+        object.__setattr__(self, "point", point)
+        object.__setattr__(self, "direction", direction)
+        object.__setattr__(self, "diameter_mm", diameter)
         object.__setattr__(self, "diameter_fixed", bool(self.diameter_fixed))
 
     @property
     def radius_mm(self) -> float:
+        """Return the radius in millimetres."""
         return 0.5 * self.diameter_mm
 
     def radial_distances(self, points: np.ndarray) -> np.ndarray:
+        """Return the distance from each point to the cylinder's axis."""
         return distances_to_axis(points, self.point, self.direction)
 
     def residuals(self, points: np.ndarray) -> np.ndarray:
@@ -75,6 +99,7 @@ class Cylinder:
         return self.radial_distances(points) - self.radius_mm
 
     def distances(self, points: np.ndarray) -> np.ndarray:
+        """Return unsigned distances from the cylindrical surface."""
         return np.abs(self.residuals(points))
 
 
@@ -99,14 +124,14 @@ def _axis_trial(parameters, residual, evaluate, damping, lock_direction, fixed):
         delta = -np.linalg.solve(curvature, gradient)
     except np.linalg.LinAlgError:
         return None
-    if not np.all(np.isfinite(delta)) or float(np.linalg.norm(delta)) < 1e-10:
+    if not np.all(np.isfinite(delta)) or float(np.linalg.norm(delta)) < _MIN_PARAMETER_STEP:
         return None
     trial = parameters + delta
     if not lock_direction:
-        trial[2] = float(np.clip(trial[2], -0.4, 0.4))
-        trial[3] = float(np.clip(trial[3], -0.4, 0.4))
+        trial[2] = float(np.clip(trial[2], -_MAX_TANGENT_COMPONENT, _MAX_TANGENT_COMPONENT))
+        trial[3] = float(np.clip(trial[3], -_MAX_TANGENT_COMPONENT, _MAX_TANGENT_COMPONENT))
     if not fixed:
-        trial[-1] = max(float(trial[-1]), 1e-6)
+        trial[-1] = max(float(trial[-1]), _MIN_RADIUS_MM)
     return trial
 
 
@@ -133,7 +158,7 @@ def refine_cylinder_geometric(
     axis_point = np.asarray(init.point, dtype=np.float64).reshape(3).copy()
     centroid = samples.mean(axis=0)
     axis_point = axis_point + float((centroid - axis_point) @ direction) * direction
-    radius = max(0.5 * initial_diameter, 1e-6)
+    radius = max(0.5 * initial_diameter, _MIN_RADIUS_MM)
     damping = float(damping)
 
     def residual_vec(parameters):
@@ -150,15 +175,15 @@ def refine_cylinder_geometric(
         if trial is None:
             break
         cost = float(np.dot(residual_vec(trial), residual_vec(trial)))
-        if cost < previous_cost * (1.0 - 1e-12):
+        if cost < previous_cost * (1.0 - _MIN_COST_IMPROVEMENT):
             axis_point, direction, radius = _decode_axis(trial, direction, radius, centroid, lock_direction, fixed)
             previous_cost = cost
-            damping = max(damping * 0.4, 1e-8)
+            damping = max(damping * _ACCEPTED_DAMPING_FACTOR, _MIN_DAMPING)
             # Use the accepted direction as the reference for the next tangent step.
             parameters = _pack_axis(direction, axis_point, radius, centroid, lock_direction, fixed)
         else:
-            damping = min(damping * 2.5, 1e6)
-            if damping >= 1e5:
+            damping = min(damping * _REJECTED_DAMPING_FACTOR, _MAX_DAMPING)
+            if damping >= _STOP_DAMPING:
                 break
 
     return Cylinder(
@@ -169,53 +194,52 @@ def refine_cylinder_geometric(
     )
 
 
-def _pack_axis(u, p, r, centroid, lock_direction, fixed) -> np.ndarray:
-    e1, e2 = plane_uv_basis(u, normalized=True)
-    a = float((p - centroid) @ e1)
-    b = float((p - centroid) @ e2)
+def _pack_axis(direction, point, radius, centroid, lock_direction, fixed) -> np.ndarray:
+    axis_u, axis_v = plane_uv_basis(direction, normalized=True)
+    offset_u = float((point - centroid) @ axis_u)
+    offset_v = float((point - centroid) @ axis_v)
     if lock_direction:
         return (
-            np.array([a, b], dtype=np.float64)
+            np.array([offset_u, offset_v], dtype=np.float64)
             if fixed
-            else np.array([a, b, r], dtype=np.float64)
+            else np.array([offset_u, offset_v, radius], dtype=np.float64)
         )
-    # Direction as small offsets in the current tangent frame (always ~0
-    # after each successful step that reabsorbs into u).
+    # An accepted direction defines the tangent frame for the next trial.
     if fixed:
-        return np.array([a, b, 0.0, 0.0], dtype=np.float64)
-    return np.array([a, b, 0.0, 0.0, r], dtype=np.float64)
+        return np.array([offset_u, offset_v, 0.0, 0.0], dtype=np.float64)
+    return np.array([offset_u, offset_v, 0.0, 0.0, radius], dtype=np.float64)
 
 
-def _decode_axis(x, u, r, centroid, lock_direction, fixed) -> tuple[np.ndarray, np.ndarray, float]:
-    e1, e2 = plane_uv_basis(u, normalized=True)
-    uu = u
+def _decode_axis(parameters, direction, radius, centroid, lock_direction, fixed) -> tuple[np.ndarray, np.ndarray, float]:
+    axis_u, axis_v = plane_uv_basis(direction, normalized=True)
+    trial_direction = direction
     if not lock_direction:
-        uu = u + float(x[2]) * e1 + float(x[3]) * e2
-        nu = float(np.linalg.norm(uu))
-        if nu < 1e-12:
-            uu = u
+        trial_direction = direction + float(parameters[2]) * axis_u + float(parameters[3]) * axis_v
+        direction_norm = float(np.linalg.norm(trial_direction))
+        if direction_norm < _MIN_AXIS_NORM:
+            trial_direction = direction
         else:
-            uu = uu / nu
-        if float(uu @ u) < 0.0:
-            uu = -uu
-        e1, e2 = plane_uv_basis(uu, normalized=True)
-    pp = centroid + float(x[0]) * e1 + float(x[1]) * e2
-    pp = pp + float((centroid - pp) @ uu) * uu
-    rr = r if fixed else max(float(x[-1]), 1e-6)
-    return pp, uu, rr
+            trial_direction = trial_direction / direction_norm
+        if float(trial_direction @ direction) < 0.0:
+            trial_direction = -trial_direction
+        axis_u, axis_v = plane_uv_basis(trial_direction, normalized=True)
+    trial_point = centroid + float(parameters[0]) * axis_u + float(parameters[1]) * axis_v
+    trial_point = trial_point + float((centroid - trial_point) @ trial_direction) * trial_direction
+    trial_radius = radius if fixed else max(float(parameters[-1]), _MIN_RADIUS_MM)
+    return trial_point, trial_direction, trial_radius
 
 
 # Relative step for finite differences in the geometric fit.
 _AXIS_DIFFERENCE_STEP = 1e-7
 
 
-def _axis_jacobian(x, res, residual_vec):
+def _axis_jacobian(parameters, residuals, residual_vec):
     """Differentiate the radial residuals in the current tangent frame."""
-    pdim = len(x)
-    J = np.empty((len(res), pdim), dtype=np.float64)
-    for j in range(pdim):
-        x2 = x.copy()
-        step = _AXIS_DIFFERENCE_STEP * max(1.0, abs(float(x[j])))
-        x2[j] += step
-        J[:, j] = (residual_vec(x2) - res) / step
-    return J
+    parameter_count = len(parameters)
+    jacobian = np.empty((len(residuals), parameter_count), dtype=np.float64)
+    for column in range(parameter_count):
+        perturbed = parameters.copy()
+        step = _AXIS_DIFFERENCE_STEP * max(1.0, abs(float(parameters[column])))
+        perturbed[column] += step
+        jacobian[:, column] = (residual_vec(perturbed) - residuals) / step
+    return jacobian
