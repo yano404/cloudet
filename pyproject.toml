@@ -16,7 +16,6 @@ dependencies = [
     "pyvista>=0.43",
     "pyvistaqt>=0.11",
     "pyqtgraph>=0.13",
-    "pyobjc-framework-Cocoa>=11; sys_platform == 'darwin'",
 ]
 
 [project.optional-dependencies]
