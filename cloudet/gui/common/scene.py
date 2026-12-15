@@ -240,11 +240,11 @@ class Scene:
         if (prior is not None
                 and (prior.colour, prior.label, prior.symbol, prior.point_size, prior.label_offset)
                 == (point.colour, point.label, point.symbol, point.point_size, point.label_offset)
+                and prior.avoid_symbols == point.avoid_symbols
                 and np.array_equal(prior.position, point.position)):
             return
         self._remove(key)
-        self.foreground.labelled_mark(name, point.position, point.colour, point.label, point.symbol,
-                                      point.point_size, point.label_offset)
+        self.foreground.labelled_mark(name, point)
         self._register(key, (name, f"{name}-outline", f"{name}-label"), point)
 
     def _spatial_point(self, point, key, name):

@@ -6,10 +6,14 @@ import numpy as np
 from pyvista import Color, PolyData, lines_from_points
 from vtkmodules.vtkRenderingCore import vtkActor2D, vtkBillboardTextActor3D, vtkPolyDataMapper2D, vtkRenderer
 
+from .foreground_label_layout import ForegroundLabelLayout
+
 # Number of straight segments in a round screen glyph.
 GLYPH_SEGMENTS = 24
 # Screen radius in pixels at which the marker outline gets wider.
 LARGE_GLYPH_RADIUS = 7
+# Extra clearance past the outline to keep label backgrounds off the symbol.
+GLYPH_LABEL_CLEARANCE = 2
 
 
 class Foreground:
@@ -19,6 +23,7 @@ class Foreground:
         self.plotter = plotter
         self.renderer = None
         self.actors = {}
+        self._label_layout = ForegroundLabelLayout()
 
     def put(self, name, actor):
         """Transfer an actor into the foreground layer."""
@@ -27,6 +32,7 @@ class Foreground:
             self.renderer.SetLayer(1)
             self.renderer.InteractiveOff()
             self.renderer.SetPreserveDepthBuffer(False)
+            self.renderer.AddObserver("StartEvent", self._label_layout.place_on_render)
             window = self.plotter.ren_win
             window.SetNumberOfLayers(max(2, window.GetNumberOfLayers()))
             window.AddRenderer(self.renderer)
@@ -37,19 +43,27 @@ class Foreground:
 
     def remove(self, name):
         """Remove an actor from whichever scene layer owns it."""
+        self._label_layout.forget_actor(name)
         actor = self.actors.pop(name, None)
         if actor is not None:
             self.renderer.RemoveViewProp(actor)
         else:
             self.plotter.remove_actor(name, render=False)
 
-    def labelled_mark(self, name, point, colour, label, symbol, radius, offset=None):
+    def labelled_mark(self, name, mark):
         """Draw a label and its optional fixed-size glyph."""
+        point, label, symbol = mark.position, mark.label, mark.symbol
+        offset = mark.label_offset
+        label_name = f"{name}-label"
         if symbol == "label":
-            self.label(f"{name}-label", point, label, offset or (0, 0))
+            preferred = offset or (0, 0)
+            actor = self.label(label_name, point, label, preferred)
+            if mark.avoid_symbols:
+                self._label_layout.track_label(label_name, actor, preferred)
             return
         white = (1., 1., 1.)
-        rgb = Color(colour).float_rgb
+        rgb = Color(mark.colour).float_rgb
+        radius = mark.point_size
         width = 3 if radius >= LARGE_GLYPH_RADIUS else 2
         if symbol == "cross":
             path = radius * np.array([[-1., -1., 0.], [1., 1., 0.], [-1., 1., 0.], [1., -1., 0.]])
@@ -70,7 +84,12 @@ class Foreground:
             shape = (PolyData(radius * ring, faces=face) if symbol == "filled_circle"
                      else lines_from_points(radius * ring, close=True))
         self._glyph(shape, point, name, rgb, width)
-        self.label(f"{name}-label", point, label, offset or (int(radius) + 3, int(radius) // 2))
+        outline = radius + (width + 3) / 2
+        self._label_layout.track_symbol(name, point, outline + GLYPH_LABEL_CLEARANCE)
+        preferred = offset or (int(radius) + 3, int(radius) // 2)
+        actor = self.label(label_name, point, label, preferred)
+        if mark.avoid_symbols:
+            self._label_layout.track_label(label_name, actor, preferred)
 
     def _glyph(self, shape, point, name, colour, width):
         mapper = vtkPolyDataMapper2D()
@@ -100,6 +119,7 @@ class Foreground:
             style.SetBackgroundOpacity(0.95)
         text.PickableOff()
         self.put(name, text)
+        return text
 
     def reset_clipping(self):
         """Include the foreground's bounds when setting the clipping planes."""

@@ -74,9 +74,10 @@ class BuildScene:
             _, anchor = width_label
             offset = (WIDTH_LABEL_RIGHT, WIDTH_LABEL_ROWS[width_axis])
             self.points.append(LabelledPoint(("width value", identity), self.display(anchor), colour, label,
-                                             symbol="label", front=True, label_offset=offset))
+                                             symbol="label", front=True, label_offset=offset, avoid_symbols=True))
             label = ""
-        self.points.append(LabelledPoint(key, self.display(centre), colour, label, size=7, symbol="circle", front=True))
+        self.points.append(LabelledPoint(key, self.display(centre), colour, label, size=7, symbol="circle", front=True,
+                                         avoid_symbols=bool(label and not preview)))
         if key is not None and selectable:
             selection = SceneItem(SceneItemKind.QUANTITY, identity)
             self.targets.append(PickTarget(selection, target, connected=kind != "point", filled=kind == "plane",

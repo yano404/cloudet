@@ -83,6 +83,7 @@ class LabelledPoint:
     front: bool = False
     bare_label: bool = False
     label_offset: tuple[int, int] | None = None
+    avoid_symbols: bool = False
 
     @property
     def point_size(self):
