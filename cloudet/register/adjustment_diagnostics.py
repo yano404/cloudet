@@ -3,13 +3,15 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+
 import numpy as np
-from cloudet.data.rules import RuleValues
-from cloudet.data.photo_matches import Similarity
-from cloudet.register.adjustment_types import SolverState
+
 from cloudet.core.plane_geometry import normal_component, split_normal_component
 from cloudet.core.pose_uncertainty import point_covariance
 from cloudet.core.se3 import transform_point
+from cloudet.data.photo_matches import Similarity
+from cloudet.data.rules import RuleValues
+from cloudet.register.adjustment_types import SolverState
 
 
 @dataclass(frozen=True)
@@ -66,6 +68,7 @@ class PhotoResidual(_OrientedResidual):
 
     @property
     def normalized(self) -> float:
+        """Return the residual length weighted by the full point covariance."""
         return float(np.sqrt(self.residual_mm @ np.linalg.solve(self.covariance, self.residual_mm)))
 
 
@@ -83,10 +86,12 @@ class PhotoResult:
 
     @property
     def rotation_std_rad(self) -> float:
+        """Return the largest principal rotation uncertainty in radians."""
         return float(np.sqrt(max(np.linalg.eigvalsh(self.covariance[:3, :3])[-1], 0.0)))
 
     @property
     def translation_std_mm(self) -> float:
+        """Return the largest principal translation uncertainty at the centroid in mm."""
         return float(np.sqrt(max(np.linalg.eigvalsh(self.covariance[3:6, 3:6])[-1], 0.0)))
 
     @property
@@ -129,6 +134,8 @@ class ScanDiagnostics:
 
 @dataclass(frozen=True)
 class EdgeResidual:
+    """Disagreement between a fitted overlap and the adjusted scan poses."""
+
     source: str
     target: str
     residual: np.ndarray  # (omega, t) about the adjustment origin
@@ -156,6 +163,7 @@ class ObservationResidual(_OrientedResidual):
 
     @property
     def normalized(self) -> float:
+        """Return residual length in units of the observation's weighted noise."""
         if self.sigma_normal_mm is not None:
             return float(np.hypot(self.residual_normal_mm / self.sigma_normal_mm,
                                   self.residual_tangent_mm / self.sigma_tangent_mm))
@@ -198,8 +206,9 @@ class Adjustment:
         """6×6 covariance of the scan's correction twist about :attr:`origin`."""
         if scan not in self.scan_columns:
             return np.zeros((6, 6))
-        k = self.scan_columns[scan]
-        return self.covariance[k : k + 6, k : k + 6].copy()
+        first_column = self.scan_columns[scan]
+        columns = slice(first_column, first_column + 6)
+        return self.covariance[columns, columns].copy()
 
     def point_covariance(self, scan: str, xyz) -> np.ndarray:
         """3×3 covariance of ``transforms[scan] @ xyz`` (``xyz`` in the scan's exported frame).
