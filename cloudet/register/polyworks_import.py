@@ -13,6 +13,7 @@ from cloudet.data.operations.operation_history import read_operation_history
 from cloudet.data.operations.operation_updates import publish_operations, undo_operation
 from cloudet.data.records import edit_timestamp
 from cloudet.data.operations.project_seed import publish_project_actions
+from cloudet.data.operations.register_inputs import RegisterInput, register_input_action
 from cloudet.data.scans import ScanSet, load_scans, save_scans, scans_path
 from cloudet.register.polyworks_cones import apply_mappings, propose_polyworks_mappings
 from cloudet.register.position_history import (
@@ -66,9 +67,11 @@ def save_polyworks_import(root: str | Path, preview: PolyWorksPreview, mappings,
         refs = apply_polyworks_cones(state.references, observations, scans, probe_edits=edits)
         history = read_operation_history(root)
         created = tuple(f"position:{position.id}" for position in scans.positions if position.id not in known)
-        values = {"files": imports, **cone_import_positions(before, scans), **probe_action_values(history, edits)}
-        operation, _ = prepare_position_edit(history, before, IMPORT_CONES, values=values, creates=created)
-        with publish_project_actions(root, (operation,), position_update_paths(root)):
+        probes, probe_inputs = probe_action_values(history, edits)
+        values = {"files": imports, **cone_import_positions(before, scans), **probes}
+        operation, _, inputs = prepare_position_edit(history, before, IMPORT_CONES, values=values, creates=created)
+        additions = register_input_action({**inputs, RegisterInput.PROBES: probe_inputs})
+        with publish_project_actions(root, (*additions, operation), position_update_paths(root)):
             timestamp = edit_timestamp()
             for proposal, mapping, position, decision in zip(preview.proposals, mappings, bound, decisions):
                 refs.edits.append({"at": timestamp, "op": "assign PolyWorks file", "target": mapping.path.name,
@@ -83,18 +86,25 @@ def save_polyworks_import(root: str | Path, preview: PolyWorksPreview, mappings,
 def undo_polyworks_import(root, identity):
     """Restore the recorded positions and readings without reading the export again."""
     with undo_operation(root, identity, is_cone_file_import) as undo:
-        scans = load_scans(root)
-        restored = restore_position_assignments(undo, scans)
-        updated = restored.with_scans(scans)
-        state = load_reference_points(root)
-        references = restore_probe_readings(undo, state.references)
-        _require_positions_unused(root, scans, updated, references)
+        restored, updated, references, version = polyworks_undo_values(
+            root, undo.history, undo.original, restored_at=undo.reversal.created)
         with publish_operations(root, undo.history, (undo.reversal,), position_update_paths(root)):
-            save_reference_points(root, references, based_on=state.based_on)
+            save_reference_points(root, references, based_on=version)
             if restored.exists or updated.scans or updated.positions:
                 save_scans(root, updated)
             else:
                 remove_file(scans_path(root))
+
+
+def polyworks_undo_values(root, history, action, *, restored_at=None):
+    """Check whether the imported positions and readings can still be restored together."""
+    scans = load_scans(root)
+    restored = restore_position_assignments(history, action, scans)
+    updated = restored.with_scans(scans)
+    state = load_reference_points(root)
+    references = restore_probe_readings(history, action, state.references, restored_at=restored_at)
+    _require_positions_unused(root, scans, updated, references)
+    return restored, updated, references, state.based_on
 
 
 def _require_positions_unused(root, scans, updated, references):

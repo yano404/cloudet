@@ -13,6 +13,7 @@ from cloudet.data.operations.operation_history import (
     RECIPE_UPDATE_RECORD, OperationHistory, read_operation_history, save_operation_history,
 )
 from cloudet.data.operations.operation_updates import record_operation
+from cloudet.data.operations.register_inputs import RegisterInput, register_input_values
 from cloudet.data.photo_edits import save_imported_points
 from cloudet.data.photo_matches import matches_path
 from cloudet.data.photogrammetry import PhotoPoint, PhotoSet, load_photogrammetry, save_photogrammetry
@@ -20,12 +21,14 @@ from cloudet.register.photo_history import undo_photo_registration
 from tests.support.reference_testbed import HELD, saved_reference_project
 from cloudet.register.photo_matching import match_project
 from cloudet.data.records import conversion_backup_path, record_input, write_record
+from cloudet.data.scans import ScanSet, save_scans
 from cloudet.data.survey.measurement_errors import InvalidMeasurement
 from cloudet.data.survey.recipe_operations import replay_recipe
 from cloudet.measure.timeline import measure_timeline
 from cloudet.measure.timeline_retarget import require_timeline_action
 from cloudet.migrate.conversion_notice import project_conversion_notice
 from cloudet.migrate.project_formats import migrate_project
+from cloudet.register.position_history import CREATE_POSITION, replay_position_edits
 from tests.support.survey_testbed import opposing_faces_project
 
 
@@ -89,6 +92,24 @@ def test_keeps_the_original_bytes(recorded_project):
     migrate_project(root)
 
     assert conversion_backup_path(path, original).read_bytes() == original
+
+
+def test_converts_position_baseline(project_root):
+    save_scans(project_root, ScanSet())
+    seed = record_operation(PROJECT_SEED, values={"catalogue": {}, "recipe": {}})
+    action = record_operation(CREATE_POSITION, creates=("position:near",), values={
+        "position_edit_version": 1, "name": "Near", "events": {"near": {"event": "position created"}},
+        "input_positions": {"exists": True, "positions": [], "memberships": {}},
+    })
+    save_operation_history(project_root, OperationHistory((seed, action)), expected_version=None)
+
+    migrate_project(project_root)
+
+    history = read_operation_history(project_root)
+    _, imported, converted = history.operations
+    assert register_input_values(imported, RegisterInput.POSITIONS)["exists"]
+    assert converted.identity == action.identity and "input_positions" not in converted.values
+    assert replay_position_edits(history).state.positions[0].id == "near"
 
 
 def test_keeps_imported_recipe_in_place(project_root):

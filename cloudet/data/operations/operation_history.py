@@ -23,11 +23,19 @@ RECIPE_UPDATE_RECORD = "measure.recipe.input"
 _INPUT_KINDS_REQUIRING_CONVERSION = (
     CATALOGUE_START_RECORD, CATALOGUE_UPDATE_RECORD, RECIPE_START_RECORD, RECIPE_UPDATE_RECORD, "measure.recipe.edit",
 )
+REGISTER_INPUT_FIELDS_REQUIRING_CONVERSION = frozenset({
+    "input_positions", "input_probe_readings", "input_cone_placements", "input_world_positions", "input_choice",
+})
 
 
 def is_project_input(operation):
     """Tell whether the recorded event imported an input instead of editing it."""
     return operation.kind == PROJECT_INPUT
+
+
+def is_register_input(operation):
+    """Recognize an import of Register inputs within the saved operation order."""
+    return is_project_input(operation) and "register_inputs" in operation.values
 
 
 def _required_operation_identity(value, field_name):
@@ -156,7 +164,8 @@ class OperationHistory:
 
     def latest_undo_candidate(self):
         """Identify the last action before checking whether it supports Undo."""
-        return self.latest_action(lambda operation: operation.kind not in (PROJECT_SEED, UNDO_OPERATION))
+        return self.latest_action(lambda operation: operation.kind not in (PROJECT_SEED, UNDO_OPERATION)
+                                  and not is_register_input(operation))
 
     @property
     def history_version(self):
@@ -214,7 +223,11 @@ def _action_needs_conversion(row):
     kind = row.get("kind")
     values = row.get("values")
     return kind in _INPUT_KINDS_REQUIRING_CONVERSION or (
-        kind == PROJECT_INPUT and isinstance(values, dict) and "recipe_changes" in values)
+        isinstance(values, dict) and (
+            (kind == PROJECT_INPUT and "recipe_changes" in values)
+            or (isinstance(kind, str) and kind.startswith("register.")
+                and bool(REGISTER_INPUT_FIELDS_REQUIRING_CONVERSION & values.keys()))
+        ))
 
 
 def read_operation_history(root) -> OperationHistory | None:

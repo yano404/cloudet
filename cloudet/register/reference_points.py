@@ -450,7 +450,7 @@ def _manual_markers(root, references):
 
 
 def save_reference_points(root: str | Path, refs: References, *,
-                          based_on: ReferenceVersion | None = None, operation=None) -> tuple[Path, Path]:
+                          based_on: ReferenceVersion | None = None, operations=()) -> tuple[Path, Path]:
     """Save cones and reference details together, preserving exported stickers."""
     with project_writer(root):
         recover_project_update(root)
@@ -465,8 +465,7 @@ def save_reference_points(root: str | Path, refs: References, *,
             raise ChangedMeanwhile("references.json changed since the reference points were read; "
                                    "nothing was written; read them again and make the change again")
         targets = cone_update_paths(root)
-        update = (project_update(root, targets) if operation is None else
-                  publish_project_actions(root, (operation,), targets))
+        update = publish_project_actions(root, operations, targets) if operations else project_update(root, targets)
         with update:
             references = save_references(root, refs)
             stored = MarkerSet(manual + stickers, sigma_mm=saved.sigma_mm, retired_stickers=saved.retired_stickers)

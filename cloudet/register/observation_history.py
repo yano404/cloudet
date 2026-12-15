@@ -5,9 +5,12 @@ from dataclasses import asdict, dataclass, field
 from cloudet.core.calculation_errors import CalculationRefused
 from cloudet.data.formats import EXCLUSIONS, MARKERS
 from cloudet.data.markers import markers_from_payload
-from cloudet.data.operations.operation_history import PROJECT_SEED
+from cloudet.data.operations.operation_history import PROJECT_INPUT, PROJECT_SEED
 from cloudet.data.operations.operation_replay import OperationUnavailable, replay_operations
 from cloudet.data.operations.operation_updates import record_operation
+from cloudet.data.operations.register_inputs import (
+    RegisterInput, recorded_observation_key, register_input_action, register_input_values, register_undo_prefixes,
+)
 
 
 @dataclass(frozen=True)
@@ -35,26 +38,13 @@ def observation_action_label(operation):
     return f"{_LABELS[kind]} {field}"
 
 
-def decision_key(operation):
-    """Read the stable observation target, including a cone's reading ID."""
-    if "key" in operation.values:
-        return tuple(operation.values["key"])
-    _, kind, _ = operation.kind.split(".")
-    if kind == "overlap":
-        return (kind, *(target.removeprefix("scan:") for target in operation.targets))
-    if kind == "cone":
-        return (kind, operation.values["scan"], operation.values["marker"],
-                operation.targets[0].removeprefix("cone:"))
-    scan, marker = operation.targets[0].removeprefix("sticker:").split(":", 1)
-    return (kind, scan, marker)
-
-
 def record_observation_choice(history, key, field, before, after, *, source_version):
     """Record a decision, adding a starting value when its source is newly read."""
     kind = key[0]
     values = {"use": after.use, "note": after.note}
-    if history is not None and replay_observation_choice(history, key) != before:
-        values["input_choice"] = asdict(before)
+    records = {}
+    if history is not None and _choice_inputs_changed(history, key, before, source_version):
+        records[RegisterInput.CHOICES] = [{"key": key, "choice": asdict(before), "source_version": source_version}]
     if kind == "overlap":
         values["date"] = after.date or None
         if after.extra:
@@ -63,30 +53,37 @@ def record_observation_choice(history, key, field, before, after, *, source_vers
     else:
         values.update({"key": key, "source_version": source_version})
         targets = (f"cone:{key[-1]}",) if kind == "cone" else (f"sticker:{key[1]}:{key[2]}",)
-        if history is None:
-            values["input_choice"] = asdict(before)
-    return record_operation(f"register.{kind}.{field}", targets=targets, values=values)
+    change = record_operation(f"register.{kind}.{field}", targets=targets, values=values)
+    return (*register_input_action(records), change)
 
 
-def replay_observation_choice(history, key, *, through=None):
+def _choice_inputs_changed(history, key, before, source_version):
+    if replay_observation_choice(history, key) != before:
+        return True
+    previous = history.latest_action(lambda action: is_observation_decision(action)
+                                     and recorded_observation_key(action) == key and "source_version" in action.values)
+    if previous is None or previous.values["source_version"] == source_version:
+        return False
+    if key[0] != "cone":
+        return True
+    later = history.operations[len(history.through(previous.identity).operations):]
+    return not any(key[-1] in (action.values.get("probe_readings", {}) or action.values.get("cone_placements", {}))
+                   for action in later if action.identity not in history.undone_ids and not action.suppressed)
+
+
+def replay_observation_choice(history, key):
     """Apply the recorded decisions to the last observed initial value."""
-    candidates = _decisions_for(history, key, through)
-    baseline, operations = _starting_choice(history, key, candidates)
-    identities = {operation.identity for operation in operations}
+    relevant_actions = [action for action in history.operations if _input_choice(action, key) is not None
+                        or (is_observation_decision(action) and recorded_observation_key(action) == key)]
+    identities = {operation.identity for operation in relevant_actions}
     relevant = history.for_replay(lambda operation: operation.identity in identities)
-    return replay_operations(baseline, relevant, _APPLICATORS).state
+    return replay_operations(_seed_choice(history, key), relevant,
+                             {**_APPLICATORS, PROJECT_INPUT: lambda _previous, action: _input_choice(action, key)}).state
 
 
-def _decisions_for(history, key, through):
-    actions = history.operations if through is None else history.through(through).operations
-    return [operation for operation in actions if is_observation_decision(operation) and decision_key(operation) == key]
-
-
-def _starting_choice(history, key, candidates):
-    for index in range(len(candidates) - 1, -1, -1):
-        if baseline := candidates[index].values.get("input_choice"):
-            return ObservationChoice(**baseline), candidates[index:]
-    return _seed_choice(history, key), candidates
+def _input_choice(action, key):
+    records = register_input_values(action, RegisterInput.CHOICES) or ()
+    return next((ObservationChoice(**entry["choice"]) for entry in records if tuple(entry["key"]) == key), None)
 
 
 def _seed_choice(history, key):
@@ -139,17 +136,15 @@ def _apply_choice(previous, operation):
 _APPLICATORS = dict.fromkeys(_DECISIONS, _apply_choice)
 
 
-def restore_observation_choice(undo, key, current, source_version):
+def restore_observation_choice(history, action, key, current, source_version):
     """Find the previous choice if the latest edit still applies to this reading."""
-    latest = undo.history.latest_undo_candidate()
-    if latest is None or latest.identity != undo.original.identity:
-        raise CalculationRefused("The latest recorded action changed. Choose Undo again.")
-    saved_version = undo.original.values.get("source_version")
+    after, before = register_undo_prefixes(history, action)
+    saved_version = action.values.get("source_version")
     if saved_version is not None and saved_version != source_version:
         raise CalculationRefused("The measurement changed after this decision.")
-    if replay_observation_choice(undo.history, key, through=latest.identity) != current:
+    if replay_observation_choice(after, key) != current:
         raise CalculationRefused("The observation decision changed outside the recorded operations.")
-    previous = replay_observation_choice(undo.revised, key, through=latest.identity)
+    previous = replay_observation_choice(before, key)
     if previous is None:
         raise CalculationRefused("The earlier observation decision could not be verified.")
     return previous

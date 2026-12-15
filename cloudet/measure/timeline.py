@@ -9,7 +9,9 @@ from cloudet.data.operations.catalogue_operations import (
     catalogue_action_label, catalogue_seed_document, is_measure_catalogue_action, replay_catalogue_operations,
 )
 from cloudet.data.operations.operation_controls import deleted_actions, effective_actions
-from cloudet.data.operations.operation_history import Operation, OperationHistory, is_project_input, read_operation_history
+from cloudet.data.operations.operation_history import (
+    Operation, OperationHistory, is_project_input, is_register_input, read_operation_history,
+)
 from cloudet.data.operations.operation_replay import OperationStatus
 from cloudet.data.pose_files import active_adjustment_id, read_project_pose_snapshot
 from cloudet.data.registration_files import load_registration
@@ -85,7 +87,8 @@ def timeline_rows(history, objects, adjustment, catalogue, record):
                 outcomes[identity] = outcome
                 unavailable.add(identity)
     actions = [operation for operation in effective_actions(history).values()
-               if is_measure_action(operation) or (is_project_input(operation) and not operation.values.get("automatic_recipe"))]
+               if is_measure_action(operation) or (is_project_input(operation) and not is_register_input(operation)
+                                                    and not operation.values.get("automatic_recipe"))]
     return tuple(_timeline_row(operation, number, placements[operation.identity], _row_words(operation, objects, recipe.state),
                                outcomes.get(operation.identity), operation.identity in unavailable)
                  for number, operation in enumerate(actions, 1) if operation.identity not in deleted)

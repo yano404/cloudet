@@ -7,7 +7,9 @@ from pathlib import Path
 
 from PySide6.QtGui import QKeySequence
 
+from cloudet.data.files import project_reader
 from cloudet.data.operations.operation_history import read_operation_history
+from cloudet.data.operations.register_inputs import register_input_notice, register_input_undo_problem
 from cloudet.gui.common.work_sequence import CancellableStep
 
 
@@ -35,6 +37,15 @@ class UndoRecord:
         return self.unavailable_reason() if self.unavailable_reason is not None else None
 
 
+@dataclass(frozen=True)
+class SavedUndoAction:
+    """The Undo entry and optional input check for one class of saved actions."""
+
+    accepts: Callable
+    entry: Callable
+    check: Callable | None = None
+
+
 class EditHistory:
     """Store undo commands for the project currently open in this window."""
 
@@ -45,6 +56,7 @@ class EditHistory:
         self.entries: list[UndoRecord] = []
         self._entry_heads = {}
         menu = window.menuBar().addMenu("Edit")
+        menu.setToolTipsVisible(True)
         menu.aboutToShow.connect(self.refresh_undo)
         self.action = menu.addAction("Undo", lambda: window.guard(self.undo, workspace=window.workspace))
         self.action.setShortcut(QKeySequence.Undo)
@@ -120,16 +132,17 @@ class EditHistory:
             self.entries = [entry for entry in self.entries if entry.root == root]
             self._entry_heads = {entry: point for entry, point in self._entry_heads.items() if entry.root == root}
         if fields.intersection(("project", "mark", "input_revision", "registration", "settings",
-                                "catalogue_objects", "catalogue_matches", "catalogue_photo")):
+                                "catalogue_objects", "catalogue_matches", "catalogue_photo", "catalogue_markers",
+                                "catalogue_references", "scans")):
             self.refresh_undo()
 
     def refresh_undo(self):
         """Keep the menu and keyboard action synchronized with the stored edits."""
-        entry, unavailable = self._undo_choice()
+        entry, tooltip = self._undo_choice()
         self.action.setEnabled(entry is not None and not self.window.files.read_only)
         name = f"Undo {entry.label}" if entry is not None and entry.problem() is None else "Undo"
         self.action.setText(name)
-        self.action.setToolTip("The latest saved action cannot be undone." if unavailable else name)
+        self.action.setToolTip(tooltip or name)
 
     @staticmethod
     def _saved_history(root):
@@ -146,11 +159,24 @@ class EditHistory:
         memory = self.entries[-1] if self.entries else None
         action = None if history is None else history.latest_undo_candidate()
         if action is None:
-            return memory, False
+            return memory, None
         if memory is not None:
             head = self._entry_heads.get(memory)
             sequence = {operation.identity: number for number, operation in enumerate(history.operations)}
             if sequence.get(head, -1) >= sequence[action.identity]:
-                return memory, False
-        entry = next((make_entry(root, action) for accepts, make_entry in self.saved_actions if accepts(action)), None)
-        return entry, entry is None
+                return memory, None
+        handler = next((item for item in self.saved_actions if item.accepts(action)), None)
+        if handler is None:
+            return None, "The latest saved action cannot be undone."
+        if reason := register_input_undo_problem(history, action):
+            return None, reason
+        if handler.check is not None:
+            try:
+                with project_reader(root):
+                    handler.check(root, history, action)
+            except (OSError, ValueError, KeyError) as error:
+                return None, str(error)
+        entry = handler.entry(root, action)
+        if entry is None:
+            return None, "The latest saved action cannot be undone."
+        return entry, register_input_notice(history, action)

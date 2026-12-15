@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import shutil
+from dataclasses import replace
 
 import numpy as np
 import pytest
@@ -159,6 +160,23 @@ def test_objects_refresh_keeps_save_notice(window, qtbot):
 
     message = window.status_message(workspace="register")
     assert "T1" in message and "next Adjust" in message
+
+
+def test_undo_explains_replaced_cone(window):
+    pane = window.register_panes.table
+    pane.set_kind("cone")
+    _tick(window, ("cone", "a", "T1"), False)
+    root = window.project_state.view.root
+    current = load_markers(root)
+    rows = [replace(row, xyz=(2100.0, -400.0, 1101.0)) if (row.scan, row.marker) == ("a", "T1") else row
+            for row in current]
+    save_markers(root, replace(current, observations=rows))
+
+    window.edit_history.refresh_undo()
+
+    action = window.edit_history.action
+    assert not action.isEnabled()
+    assert "measurement changed" in action.toolTip()
 
 
 def test_sticker_needs_silver_dot_for_use(window):

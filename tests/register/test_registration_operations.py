@@ -145,22 +145,21 @@ def test_undo_keeps_later_membership(named_scan, existing):
                                        replace(position, history=position.history[:-1]) for position in positions)
 
 
-def test_undo_crosses_a_later_seed(named_scan):
+def test_new_scan_bounds_position_undo(named_scan):
     target = edit_position(named_scan, None, "Other")
     move_scans(named_scan, target, ("left",))
     current = load_scans(named_scan)
     extra_position = DevicePosition("new", "Extra")
     extra = Scan("right", "right.ply", position_id=extra_position.id)
-    save_scans(named_scan, replace(current, scans=[*current.scans, extra], positions=(*current.positions, extra_position)))
+    imported = replace(current, scans=[*current.scans, extra], positions=(*current.positions, extra_position))
+    save_scans(named_scan, imported)
     edit_position(named_scan, target, "Renamed")
 
     undo_latest_position(named_scan)
-    undo_latest_position(named_scan)
+    with pytest.raises(CalculationRefused, match="Recorded inputs were replaced.*Device positions"):
+        undo_latest_position(named_scan)
 
-    restored = load_scans(named_scan)
-    assert restored.get("left").position_id == ""
-    assert restored.get("right") == extra
-    assert {position.name for position in restored.positions} == {"Other", "Extra"}
+    assert load_scans(named_scan) == imported
 
 
 def test_undo_refuses_changed_membership(named_scan):

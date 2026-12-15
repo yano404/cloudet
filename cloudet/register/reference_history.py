@@ -6,14 +6,17 @@ from uuid import uuid4
 from cloudet.core.calculation_errors import CalculationRefused
 from cloudet.data.formats import MARKERS, REFERENCES
 from cloudet.data.markers import markers_from_payload
-from cloudet.data.operations.operation_history import PROJECT_SEED, Operation, OperationHistory
+from cloudet.data.operations.operation_history import PROJECT_SEED, Operation
 from cloudet.data.operations.operation_replay import replay_operations
+from cloudet.data.operations.register_inputs import (
+    RegisterInput, recorded_observation_key, register_input_values, register_undo_prefixes,
+)
 from cloudet.data.records import edit_entry
 from cloudet.data.references import (
     RefPoint, reference_reading_from_payload, reference_reading_payload, references_from_payload, world_from_payload,
     world_payload,
 )
-from cloudet.register.observation_history import decision_key, is_observation_decision
+from cloudet.register.observation_history import is_observation_decision
 from cloudet.register.position_history import is_cone_file_move
 from cloudet.register.reference_points import reference_state_from_records
 
@@ -22,8 +25,6 @@ from cloudet.register.reference_points import reference_state_from_records
 class _ProbeStep:
     action: Operation
     value: dict | None
-    input_value: dict | None = None
-    input_known: bool = False
     partial: bool = False
 
 
@@ -42,11 +43,11 @@ def probe_action_values(history, edits):
         else:
             previous = known.get(identity)
         if before != previous:
-            inputs[identity] = before
+            inputs[identity] = {"value": before}
         changes[identity] = after
         if before is not None:
             order[identity] = [edit.previous_point_index, edit.previous_index]
-    return {"probe_readings": changes, "input_probe_readings": inputs, "prior_probe_order": order}
+    return {"probe_readings": changes, "prior_probe_order": order}, inputs or None
 
 
 def _reading_value(name, reading):
@@ -70,19 +71,21 @@ def _reading_values(references):
 
 def _probe_step(action, identity):
     if identity in action.values.get("probe_readings", ()):
-        inputs = action.values["input_probe_readings"]
-        return _ProbeStep(action, action.values["probe_readings"][identity], inputs.get(identity), identity in inputs)
+        return _ProbeStep(action, action.values["probe_readings"][identity])
     if identity in action.values.get("cone_placements", ()):
-        inputs = action.values["input_cone_placements"]
-        before = _placement_patch(inputs[identity]) if identity in inputs else None
-        return _ProbeStep(action, _placement_patch(action.values["cone_placements"][identity]), before,
-                          identity in inputs, partial=True)
-    if is_observation_decision(action):
-        key = decision_key(action)
+        return _ProbeStep(action, _placement_patch(action.values["cone_placements"][identity]), partial=True)
+    supplied = register_input_values(action, RegisterInput.PROBES) or {}
+    if identity in supplied:
+        values = supplied[identity]
+        return _ProbeStep(action, values["value"], partial=values.get("partial", False))
+    for entry in register_input_values(action, RegisterInput.CHOICES) or ():
+        key = entry["key"]
         if key[0] == "cone" and key[-1] == identity:
-            values = action.values
-            before = _choice_patch(key[2], values["input_choice"]) if "input_choice" in values else None
-            return _ProbeStep(action, _choice_patch(key[2], values), before, before is not None, partial=True)
+            return _ProbeStep(action, _choice_patch(key[2], entry["choice"]), partial=True)
+    if is_observation_decision(action):
+        key = recorded_observation_key(action)
+        if key[0] == "cone" and key[-1] == identity:
+            return _ProbeStep(action, _choice_patch(key[2], action.values), partial=True)
     return None
 
 
@@ -103,25 +106,8 @@ def _apply_probe_value(current, value, partial):
 
 
 def _replay_probe(history, identity, baseline):
+    # Field-only actions leave the coordinates and uncertainty already in the projection intact.
     steps = [step for action in history.operations if (step := _probe_step(action, identity)) is not None]
-    sections = []
-    start = 0
-    for index, step in enumerate(steps):
-        if not step.input_known:
-            continue
-        if not step.partial:
-            sections.clear()
-            baseline = step.input_value
-        else:
-            sections.append((steps[start:index], step.input_value))
-        start = index
-    for section, patch in sections:
-        baseline = _replay_probe_section(history, section, baseline)
-        baseline = _apply_probe_value(baseline, patch, partial=True)
-    return _replay_probe_section(history, steps[start:], baseline)
-
-
-def _replay_probe_section(history, steps, baseline):
     commands = {step.action.identity: step for step in steps}
     relevant = history.for_replay(lambda action: action.identity in commands)
 
@@ -138,42 +124,40 @@ def replay_probe_values(history, identities):
     return {identity: _replay_probe(history, identity, seed.get(identity)) for identity in identities}
 
 
-def _replay_reference_value(history, field, identity, baseline):
-    edits = [action for action in history.operations if identity in action.values.get(field, ())]
-    for index in range(len(edits) - 1, -1, -1):
-        inputs = edits[index].values[f"input_{field}"]
-        if identity in inputs:
-            baseline, edits = inputs[identity], edits[index:]
-            break
+def _replay_world_position(history, identity, baseline):
+    domain = RegisterInput.WORLD
+    edits = [action for action in history.operations if identity in action.values.get(domain.value, ())
+             or identity in (register_input_values(action, domain) or ())]
     included = {action.identity for action in edits}
     relevant = history.for_replay(lambda action: action.identity in included)
 
     def apply_value(_previous, action):
-        return action.values[field][identity]
+        supplied = register_input_values(action, domain)
+        return (supplied if supplied is not None else action.values[domain.value])[identity]
 
     return replay_operations(baseline, relevant, dict.fromkeys((action.kind for action in edits), apply_value)).state
 
 
-def _changes_after_undo(undo, field, seed):
-    before = undo.history.through(undo.original.identity)
-    after = OperationHistory((*before.operations, undo.reversal))
+def _world_changes_after_undo(history, action):
+    after, before = register_undo_prefixes(history, action)
     restored = {}
-    for identity in undo.original.values[field]:
-        current = _replay_reference_value(before, field, identity, seed.get(identity))
-        earlier = _replay_reference_value(after, field, identity, seed.get(identity))
+    seed = _world_values(_seed_references(before))
+    for identity in action.values["world_positions"]:
+        current = _replay_world_position(after, identity, seed.get(identity))
+        earlier = _replay_world_position(before, identity, seed.get(identity))
         if current != earlier:
             restored[identity] = current, earlier
     return restored
 
 
-def restore_probe_readings(undo, references):
+def restore_probe_readings(history, action, references, *, restored_at=None):
     """Restore the readings changed by the action, keeping independently edited fields."""
-    affected = undo.original.values.get("probe_readings", undo.original.values.get("cone_placements", ()))
+    affected = action.values.get("probe_readings", action.values.get("cone_placements", ()))
     if not affected:
         return references
-    changes = _probe_changes_after_undo(undo, affected)
+    changes = _probe_changes_after_undo(history, action, affected)
     points = [replace(point, observations=list(point.observations)) for point in references.points]
-    positions = undo.original.values.get("prior_probe_order", {})
+    positions = action.values.get("prior_probe_order", {})
     edits = list(references.edits)
     pending = []
     for identity, (expected, previous) in changes.items():
@@ -184,23 +168,23 @@ def restore_probe_readings(undo, references):
         restored = _restore_reading(matches, expected, previous, positions.get(identity))
         if restored is not None:
             pending.append(restored)
-        value = expected if expected is not None else previous
-        edits.append(edit_entry("undo probe edit", value["marker"], expected, previous, undo.reversal.created))
+        if restored_at is not None:
+            value = expected if expected is not None else previous
+            edits.append(edit_entry("undo probe edit", value["marker"], expected, previous, restored_at))
     _insert_readings(points, pending)
     return replace(references, edits=edits, points=[point for point in points if point.observations or point.world])
 
 
-def _probe_changes_after_undo(undo, affected):
-    before = undo.history.through(undo.original.identity)
-    after = OperationHistory((*before.operations, undo.reversal))
-    current_values = replay_probe_values(before, affected)
-    previous_values = replay_probe_values(after, affected)
+def _probe_changes_after_undo(history, action, affected):
+    after, before = register_undo_prefixes(history, action)
+    current_values = replay_probe_values(after, affected)
+    previous_values = replay_probe_values(before, affected)
     changes = {}
     for identity in affected:
         current = current_values[identity]
         earlier = previous_values[identity]
-        if is_cone_file_move(undo.original) and any(value is None or "scan" not in value["reading"]
-                                                  for value in (current, earlier)):
+        if is_cone_file_move(action) and any(value is None or "scan" not in value["reading"]
+                                            for value in (current, earlier)):
             raise CalculationRefused("The earlier cone-file placement could not be verified.")
         if current != earlier:
             changes[identity] = current, earlier
@@ -261,19 +245,18 @@ def world_action_values(history, before, after):
         previous, updated = current.get(name), accepted.get(name)
         if previous == updated:
             continue
-        recorded = seed.get(name) if history is None else _replay_reference_value(
-            history, "world_positions", name, seed.get(name))
+        recorded = seed.get(name) if history is None else _replay_world_position(history, name, seed.get(name))
         if recorded != previous:
             inputs[name] = previous
         changes[name] = updated
-    return {"world_positions": changes, "input_world_positions": inputs}
+    return {"world_positions": changes}, inputs or None
 
 
-def restore_world_positions(undo, references):
+def restore_world_positions(history, action, references, *, restored_at=None):
     """Restore the world positions changed by the action from the recorded history."""
-    if not undo.original.values["world_positions"]:
+    if not action.values["world_positions"]:
         return references
-    changes = _changes_after_undo(undo, "world_positions", _world_values(_seed_references(undo.history)))
+    changes = _world_changes_after_undo(history, action)
     current = _world_values(references)
     points = {point.name: point for point in references.points}
     edits = list(references.edits)
@@ -283,6 +266,7 @@ def restore_world_positions(undo, references):
         world = world_from_payload(previous) if previous is not None else None
         point = points.get(name, RefPoint(name))
         points[name] = replace(point, world=world)
-        edits.append(edit_entry("undo world position", name, expected, previous, undo.reversal.created))
+        if restored_at is not None:
+            edits.append(edit_entry("undo world position", name, expected, previous, restored_at))
     return replace(references, edits=edits, points=[point for point in points.values()
                                                   if point.observations or point.world])
