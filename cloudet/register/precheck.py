@@ -1,13 +1,4 @@
-"""Check whether the network holds together and every
-unknown determined? Computed from the very inputs and settings Adjust uses (:func:`adjustment_inputs`), by
-solving them as Adjust would without saving anything: so what it says cannot differ from what Adjust then does
-(an undetermined scan here is the :class:`UndeterminedScans` Adjust would raise; the 1σ are that solution's).
-
-Per scan: how it is tied to the world (directly: its stickers carry photogrammetry points, or the fixed scan; or
-through other scans, the hops), what links it to other scans (cones, stickers, ICP overlaps, photogrammetry), and
-its weakest translation and rotation (1σ, the solution's covariance). Per ICP overlap used: which translation
-directions its information holds (as weighted in the solution: including the shared overlap error, the overlaps' weight scale applied).
-"""
+"""Check what the next adjustment can determine without saving a solution."""
 
 from __future__ import annotations
 
@@ -31,17 +22,17 @@ MIN_SHARE_TEXT = f"{100 * OVERLAP_MIN_SHARE:g} %"
 
 __all__ = ["OverlapHold", "PreCheck", "ScanTies", "axis_text", "changes", "cone_text", "precheck"]
 
-def axis_text(v) -> str:
+def axis_text(direction) -> str:
     """A direction as its axis when it is near one (X, -Y, …), else its components."""
-    v = np.asarray(v, float)
-    n = float(np.linalg.norm(v))
-    if n == 0:
+    direction = np.asarray(direction, float)
+    length = float(np.linalg.norm(direction))
+    if length == 0:
         return "—"
-    v = v / n
-    i = int(np.argmax(np.abs(v)))
-    if abs(v[i]) > 0.9:
-        return "XYZ"[i]
-    return "(" + ", ".join(f"{x:+.2f}" for x in v) + ")"
+    unit_direction = direction / length
+    dominant_axis = int(np.argmax(np.abs(unit_direction)))
+    if abs(unit_direction[dominant_axis]) > 0.9:
+        return "XYZ"[dominant_axis]
+    return "(" + ", ".join(f"{value:+.2f}" for value in unit_direction) + ")"
 
 
 @dataclass
@@ -182,65 +173,66 @@ class PreCheck:
                 + (f" · largest 1σ {top[0].position or top[0].scan} {top[0].t_std_um:.0f} µm" if top else ""))
 
 
-def _links(inp) -> dict:
+def _links(inputs) -> dict:
     """scan -> kind -> the other scans it shares an observation of that kind with."""
-    reps = inp.scans.position_representatives()
+    representatives = inputs.scans.position_representatives()
     by_kind: dict[str, dict[str, set]] = {"cones": {}, "stickers": {}}
-    for o in inp.markers.observations if inp.markers is not None else ():
-        if not o.use or o.scan not in reps:
+    for observation in inputs.markers.observations if inputs.markers is not None else ():
+        if not observation.use or observation.scan not in representatives:
             continue
-        kind = "stickers" if o.kind == STICKER_CLASS else "cones"
-        by_kind[kind].setdefault(o.marker, set()).add(reps[o.scan])
-    enabled = set(reps.values())
-    out: dict[str, dict[str, set]] = {s: {} for s in enabled}
+        kind = "stickers" if observation.kind == STICKER_CLASS else "cones"
+        by_kind[kind].setdefault(observation.marker, set()).add(representatives[observation.scan])
+    enabled = set(representatives.values())
+    links: dict[str, dict[str, set]] = {scan: {} for scan in enabled}
     for kind, groups in by_kind.items():
         for scans in groups.values():
             scans = scans & enabled
-            for s in scans:
-                if scans - {s}:
-                    out[s].setdefault(kind, set()).update(scans - {s})
-    for e in inp.edges:
-        source, target = reps.get(e.source), reps.get(e.target)
-        if source in out and target in out and source != target:
-            out[source].setdefault("overlaps", set()).add(target)
-            out[target].setdefault("overlaps", set()).add(source)
-    photo = inp.photogrammetry
-    if photo is not None:
+            for scan in scans:
+                if peers := scans - {scan}:
+                    links[scan].setdefault(kind, set()).update(peers)
+    for overlap in inputs.edges:
+        source, target = representatives.get(overlap.source), representatives.get(overlap.target)
+        if source in links and target in links and source != target:
+            links[source].setdefault("overlaps", set()).add(target)
+            links[target].setdefault("overlaps", set()).add(source)
+    photo = inputs.photogrammetry
+    if photo is not None and photo.markers:
         sticker_scans = by_kind["stickers"]
-        tied = set().union(*(sticker_scans.get(m, set()) for m in photo.markers)) & enabled if photo.markers else set()
-        for s in tied:
-            if tied - {s}:
-                out[s].setdefault("photogrammetry", set()).update(tied - {s})
-    return out
+        tied = set().union(*(sticker_scans.get(marker, set()) for marker in photo.markers)) & enabled
+        for scan in tied:
+            if peers := tied - {scan}:
+                links[scan].setdefault("photogrammetry", set()).update(peers)
+    return links
 
 
-def _photo_stickers(inp) -> dict:
+def _photo_stickers(inputs) -> dict:
     """scan -> how many of its stickers carry a photogrammetry point in use."""
-    photo = inp.photogrammetry
-    if photo is None or inp.markers is None:
+    photo = inputs.photogrammetry
+    if photo is None or inputs.markers is None:
         return {}
     marks = set(photo.markers)
-    out: dict[str, set] = {}
-    reps = inp.scans.position_representatives()
-    for o in inp.markers.observations:
-        if o.use and o.kind == STICKER_CLASS and o.marker in marks and o.scan in reps:
-            out.setdefault(reps[o.scan], set()).add(o.marker)
-    return {s: len(m) for s, m in out.items()}
+    stickers: dict[str, set] = {}
+    representatives = inputs.scans.position_representatives()
+    for observation in inputs.markers.observations:
+        if (observation.use and observation.kind == STICKER_CLASS
+                and observation.marker in marks and observation.scan in representatives):
+            stickers.setdefault(representatives[observation.scan], set()).add(observation.marker)
+    return {scan: len(markers) for scan, markers in stickers.items()}
 
 
-def _cones_of(inp) -> dict:
+def _cones_of(inputs) -> dict:
     """scan -> [(cone, the other enabled scans observing it)]."""
-    reps = inp.scans.position_representatives()
+    representatives = inputs.scans.position_representatives()
     seen: dict[str, set] = {}
-    for o in inp.markers.observations if inp.markers is not None else ():
-        if o.use and o.kind != STICKER_CLASS and o.scan in reps:
-            seen.setdefault(o.marker, set()).add(reps[o.scan])
-    out: dict[str, list] = {}
+    for observation in inputs.markers.observations if inputs.markers is not None else ():
+        if observation.use and observation.kind != STICKER_CLASS and observation.scan in representatives:
+            seen.setdefault(observation.marker, set()).add(representatives[observation.scan])
+    cones: dict[str, list] = {}
     for name, scans in seen.items():
-        for s in scans:
-            if scans - {s}:
-                out.setdefault(s, []).append((name, sorted(scans - {s}, key=scan_order)))
-    return out
+        for scan in scans:
+            if peers := scans - {scan}:
+                cones.setdefault(scan, []).append((name, sorted(peers, key=scan_order)))
+    return cones
 
 
 def _faces_for(root, inp, params, face_cache, cancelled=None):
@@ -277,55 +269,68 @@ def precheck(root: str | Path, params: RegistrationParams, *, exclude_edges=None
     Reuse overlap surfaces from ``face_cache`` when the ICP result is unchanged.
     """
     try:
-        inp = adjustment_inputs(root, params, exclude_edges=exclude_edges, require_overlaps=True)
-    except (OSError, ValueError) as e:
-        return PreCheck(False, str(e))
-    links = _links(inp)
-    stickers = _photo_stickers(inp)
-    cones = _cones_of(inp)
-    reps = inp.scans.position_representatives()
-    used, left = _overlap_ties(inp, reps)
-    datum = inp.photogrammetry_datum
-    ref = "photogrammetry (world)" if datum else next((f"{s.id} fixed" for s in inp.scans.enabled() if s.fixed), "?")
+        inputs = adjustment_inputs(root, params, exclude_edges=exclude_edges, require_overlaps=True)
+    except (OSError, ValueError) as error:
+        return PreCheck(False, str(error))
+    links = _links(inputs)
+    photo_sticker_counts = _photo_stickers(inputs)
+    cones = _cones_of(inputs)
+    representatives = inputs.scans.position_representatives()
+    used_overlaps, excluded_overlaps = _overlap_ties(inputs, representatives)
+    photo_datum = inputs.photogrammetry_datum
+    reference = ("photogrammetry (world)" if photo_datum
+                 else next((f"{scan.id} fixed" for scan in inputs.scans.enabled() if scan.fixed), "?"))
 
-    def ties(s, world, **kw):
-        return ScanTies(s, world, {k: sorted(v) for k, v in links.get(s, {}).items()}, cones=cones.get(s, []),
-                        overlaps=sorted(used.get(s, []), key=scan_order),
-                        left_out=sorted(left.get(s, []), key=scan_order), position=inp.scans.position_name(inp.scans.get(s).position_key),
-                        members=tuple(q for q, p in reps.items() if p == s), **kw)
+    def describe_ties(scan, world, **uncertainty):
+        return ScanTies(
+            scan, world, {kind: sorted(others) for kind, others in links.get(scan, {}).items()},
+            cones=cones.get(scan, []),
+            overlaps=sorted(used_overlaps.get(scan, []), key=scan_order),
+            left_out=sorted(excluded_overlaps.get(scan, []), key=scan_order),
+            position=inputs.scans.position_name(inputs.scans.get(scan).position_key),
+            members=tuple(member for member, representative in representatives.items() if representative == scan),
+            **uncertainty,
+        )
 
     try:
-        # the prior σ (every weight scale 1, no VCE): the same whatever solution is in use, and leaving an
-        # observation out never makes a 1σ smaller (with VCE the others' weights rise and every 1σ shrank)
-        a = inp.adjust(params, options=replace(inp.options(params), variance_components=False))
-    except UndeterminedScans as e:
-        rows = [ties(s, "not tied" if s in e.scans else "?") for s in dict.fromkeys(reps.values())]
-        return PreCheck(False, str(e), rows, [], tuple(e.scans), ref)
-    except ValueError as e:
-        return PreCheck(False, str(e), reference=ref)
-    hops = {s: d.hops for s, d in a.scans.items()}
+        # Prior weights let the check show lost support without reweighting the other observations.
+        adjustment = inputs.adjust(params, options=replace(inputs.options(params), variance_components=False))
+    except UndeterminedScans as error:
+        rows = [describe_ties(scan, "not tied" if scan in error.scans else "?")
+                for scan in dict.fromkeys(representatives.values())]
+        return PreCheck(False, str(error), rows, [], tuple(error.scans), reference)
+    except ValueError as error:
+        return PreCheck(False, str(error), reference=reference)
+    hops = {scan: result.hops for scan, result in adjustment.scans.items()}
     rows = []
-    base = 1 if datum else 0  # the hops of a scan tied to the reference itself
-    for s, d in a.scans.items():
-        if reps[s] != s:
+    reference_hops = 1 if photo_datum else 0
+    for scan, result in adjustment.scans.items():
+        if representatives[scan] != scan:
             continue
-        if d.fixed and not datum:
+        if result.fixed and not photo_datum:
             world = "the reference (fixed)"
-        elif datum and hops[s] == base:
-            world = f"directly · photogrammetry ({counted(stickers.get(s, 0), 'sticker')})"
+        elif photo_datum and hops[scan] == reference_hops:
+            world = f"directly · photogrammetry ({counted(photo_sticker_counts.get(scan, 0), 'sticker')})"
         else:
-            # a scan one hop nearer the reference that it is linked to: the way it is tied
-            near = sorted(o for kind in links.get(s, {}).values() for o in kind if hops.get(o) == hops[s] - 1)
-            k = hops[s] - base
-            world = (f"via {near[0]}" if near else "via other scans") + (f" ({k} hops)" if k > 1 else "")
-        rows.append(ties(s, world, hops=hops[s], t_std_um=None if d.fixed and not datum else d.translation_std_max_mm * 1e3,
-                         t_dir=axis_text(d.translation_weak_direction), r_std_urad=d.rotation_std_max_rad * 1e6))
-    rows.sort(key=lambda r: (r.t_std_um is None, -(r.t_std_um or 0.0)))  # largest 1σ first, the fixed scan last
-    w = {k: c.weight_scale for k, c in a.classes.items()}
-    faces = _faces_for(root, inp, params, face_cache, cancelled)
-    holds = _describe_overlap_holds(inp.edges, faces, w.get("edges", 1.0), a.transforms)
-    return PreCheck(True, "", rows, holds, (), ref, w, tuple(b["position"] for b in a.cone_shifts.values()),
-                    scan_centres=inp.centers or {}, transforms=a.transforms)
+            nearer_scans = sorted(other for peers in links.get(scan, {}).values() for other in peers
+                                  if hops.get(other) == hops[scan] - 1)
+            hops_to_reference = hops[scan] - reference_hops
+            world = f"via {nearer_scans[0]}" if nearer_scans else "via other scans"
+            if hops_to_reference > 1:
+                world += f" ({hops_to_reference} hops)"
+        rows.append(describe_ties(
+            scan, world, hops=hops[scan],
+            t_std_um=None if result.fixed and not photo_datum else result.translation_std_max_mm * 1e3,
+            t_dir=axis_text(result.translation_weak_direction),
+            r_std_urad=result.rotation_std_max_rad * 1e6,
+        ))
+    rows.sort(key=lambda row: (row.t_std_um is None, -(row.t_std_um or 0.0)))
+    weights = {kind: stats.weight_scale for kind, stats in adjustment.classes.items()}
+    faces = _faces_for(root, inputs, params, face_cache, cancelled)
+    holds = _describe_overlap_holds(inputs.edges, faces, weights.get("edges", 1.0), adjustment.transforms)
+    cone_shift_positions = tuple(shift["position"] for shift in adjustment.cone_shifts.values())
+    return PreCheck(True, "", rows, holds, (), reference, weights, cone_shift_positions,
+                    scan_centres=inputs.centers or {}, transforms=adjustment.transforms)
 
 
 def _overlap_ties(inputs, representatives):

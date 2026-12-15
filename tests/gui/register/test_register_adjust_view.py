@@ -248,8 +248,9 @@ def test_card_explains_missing_icp_points(qtbot, project):
         panes.select_overlap(("a", "b"))
         wait_for_result(qtbot, lambda: not window.job_queue.active, timeout=60_000)
 
-        assert "Compute overlaps" in panes.card.text()
-        assert "0 of 0" not in panes.card.text()
+        text = panes.scans_tab.overlap_card.details.summary.text()
+        assert "Compute overlaps" in text
+        assert "0 of 0" not in text
     finally:
         window.close()
 
@@ -269,7 +270,7 @@ def test_card_prefers_unreadable_scan(qtbot, project):
         wait_for_result(qtbot, lambda: not window.job_queue.active)
 
         message = "The point cloud for b could not be read."
-        assert message in panes.card.text()
+        assert message in panes.scans_tab.overlap_card.details.summary.text()
         assert message in window.status_message(workspace="register")
 
 
