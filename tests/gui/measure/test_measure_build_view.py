@@ -6,6 +6,7 @@ import pytest
 import numpy as np
 
 from PySide6.QtCore import Qt
+from PySide6.QtGui import QColor, QPalette
 from PySide6.QtWidgets import QApplication, QToolButton
 
 from cloudet.cli import main
@@ -17,6 +18,7 @@ from cloudet.gui.common.viewport import PointerRay
 from cloudet.gui.common.preferences import MacPreferences
 from cloudet.gui.measure import build_results_view
 from cloudet.gui.measure.build_actions import BuildActions
+from cloudet.gui.measure.construct_icons import construct_icon
 from cloudet.gui.measure.stages import MeasureStage
 from cloudet.measure.measure_records import load_active_survey
 from cloudet.data.survey.editable_recipe import add_operation, available_geometry, recipe_from_result
@@ -294,6 +296,24 @@ def test_recipe_operations_have_buttons(assembly):
         definition.recipe_op: definition.menu_label for definition in CONSTRUCTION_OPS
     }
     assert all(not button.icon().isNull() for button in actions.constructions.values())
+
+
+def test_icons_follow_the_pane_palette(assembly):
+    window, _ = assembly
+    actions = window.measure_page.assembly.actions
+    button = actions.constructions["offset"]
+    light = QPalette(button.palette())
+    light.setColor(QPalette.Base, QColor("white"))
+    button.setPalette(light)
+    dark = QPalette(actions.palette())
+    dark.setColor(QPalette.Base, QColor("#1f2026"))
+
+    actions.setPalette(dark)
+
+    size = button.iconSize()
+    ratio = button.devicePixelRatioF()
+    expected = construct_icon("offset", dark, ratio)
+    assert button.icon().pixmap(size, ratio).toImage() == expected.pixmap(size, ratio).toImage()
 
 
 @pytest.mark.parametrize("name", ["MAKE AN AXIS", "MAKE A POINT"])

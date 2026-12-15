@@ -191,8 +191,9 @@ class BuildActions(QWidget):
         return button
 
     def _refresh_icons(self):
+        palette = self.palette()
         for key, button in (*self.constructions.items(), *self.commands.items()):
-            button.setIcon(construct_icon(key, button.palette(), button.devicePixelRatioF()))
+            button.setIcon(construct_icon(key, palette, button.devicePixelRatioF()))
 
     def changeEvent(self, event):
         """Redraw the small diagrams with the current widget palette."""
