@@ -6,7 +6,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from cloudet.core.plane_geometry import plane_uv_basis
+from cloudet.core.plane_geometry import dominant_axis_sign, plane_uv_basis, unit_direction_and_norm
 
 __all__ = ["Cylinder", "distances_to_axis", "refine_cylinder_geometric"]
 
@@ -46,10 +46,7 @@ def distances_to_axis(
     points = np.asarray(points, dtype=np.float64, order="C")
     axis_point = np.asarray(axis_point, dtype=np.float64).reshape(3)
     direction = np.asarray(axis_dir, dtype=np.float64).reshape(3)
-    direction_norm = np.linalg.norm(direction)
-    if not np.isfinite(direction_norm) or direction_norm == 0.0:
-        raise ValueError("axis direction must be finite and non-zero")
-    direction = direction / direction_norm
+    direction, _ = unit_direction_and_norm(direction, "axis direction")
     offsets = points - axis_point
     # |w × u|^2 = |w|^2 |u|^2 - (w·u)^2 with |u|=1
     offset_squared = np.einsum("ij,ij->i", offsets, offsets)
@@ -69,13 +66,8 @@ class Cylinder:
     def __post_init__(self):
         point = np.asarray(self.point, dtype=np.float64).reshape(3)
         direction = np.asarray(self.direction, dtype=np.float64).reshape(3)
-        direction_norm = np.linalg.norm(direction)
-        if not np.isfinite(direction_norm) or direction_norm == 0.0:
-            raise ValueError("cylinder direction must be finite and non-zero")
-        direction = direction / direction_norm
-        # Sign: largest-magnitude component of direction is non-negative.
-        leading_axis = int(np.argmax(np.abs(direction)))
-        if direction[leading_axis] < 0:
+        direction, _ = unit_direction_and_norm(direction, "cylinder direction")
+        if dominant_axis_sign(direction) < 0:
             direction = -direction
         diameter = float(self.diameter_mm)
         if not np.isfinite(diameter) or diameter <= 0.0:

@@ -5,7 +5,9 @@ from __future__ import annotations
 from dataclasses import dataclass
 import numpy as np
 from cloudet.core.circle_geometry import circle_from_three_points
-from cloudet.core.plane_geometry import plane_uv_basis, project_plane_coordinates
+from cloudet.core.plane_geometry import (
+    dominant_axis_sign, plane_uv_basis, project_plane_coordinates, unit_direction_and_norm,
+)
 from cloudet.core.plane import PlaneFitOptions, Plane, fit_plane_lsq, mad_sigma, residual_stats, robust_fit_plane
 from cloudet.core.sampling import sample_indices
 
@@ -68,12 +70,8 @@ class Circle:
     def __post_init__(self):
         center = np.asarray(self.center, dtype=np.float64).reshape(3)
         normal = np.asarray(self.normal, dtype=np.float64).reshape(3)
-        normal_length = np.linalg.norm(normal)
-        if not np.isfinite(normal_length) or normal_length == 0.0:
-            raise ValueError("circle normal must be finite and non-zero")
-        normal = normal / normal_length
-        dominant_axis = int(np.argmax(np.abs(normal)))
-        if normal[dominant_axis] < 0:
+        normal, _ = unit_direction_and_norm(normal, "circle normal")
+        if dominant_axis_sign(normal) < 0:
             normal = -normal
         diameter = float(self.diameter_mm)
         if not np.isfinite(diameter) or diameter <= 0.0:

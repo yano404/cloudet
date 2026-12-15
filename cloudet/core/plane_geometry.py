@@ -13,6 +13,20 @@ _X_AXIS = np.array([1.0, 0.0, 0.0])
 _Y_AXIS = np.array([0.0, 1.0, 0.0])
 
 
+def unit_direction_and_norm(direction: np.ndarray, name: str) -> tuple[np.ndarray, float]:
+    """Normalize a finite, nonzero direction and return its original length."""
+    norm = np.linalg.norm(direction)
+    if not np.isfinite(norm) or norm == 0.0:
+        raise ValueError(f"{name} must be finite and non-zero")
+    return direction / norm, norm
+
+
+def dominant_axis_sign(direction: np.ndarray) -> float:
+    """Choose the sign that makes the first largest component nonnegative."""
+    dominant_component = direction[int(np.argmax(np.abs(direction)))]
+    return 1.0 if dominant_component >= 0.0 else -1.0
+
+
 def project_plane_coordinates(points: np.ndarray, origin: np.ndarray,
                               u: np.ndarray, v: np.ndarray) -> np.ndarray:
     """Project points onto the two axes of a plane."""
@@ -65,15 +79,8 @@ class Plane:
 
     def __post_init__(self):
         normal = np.asarray(self.normal, dtype=np.float64)
-        norm = np.linalg.norm(normal)
-        if not np.isfinite(norm) or norm == 0.0:
-            raise ValueError("plane normal must be finite and non-zero")
-        normal = normal / norm
-        # Sign convention: largest-magnitude component of the normal is
-        # positive, so that the same physical plane always gets the same
-        # representation.
-        dominant_axis = int(np.argmax(np.abs(normal)))
-        sign = 1.0 if normal[dominant_axis] >= 0 else -1.0
+        normal, norm = unit_direction_and_norm(normal, "plane normal")
+        sign = dominant_axis_sign(normal)
         object.__setattr__(self, "normal", sign * normal)
         object.__setattr__(self, "d", float(sign * self.d / norm))
 
