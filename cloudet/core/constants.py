@@ -18,6 +18,9 @@ PLANE_SCATTER_CHUNK_POINTS = 262_144
 # Cosine at which a plane basis uses y in place of x as its reference axis.
 PLANE_BASIS_SWITCH_COSINE = 0.9
 
+# Minimum inliers for projecting the connectivity grid on the GPU.
+GPU_CONNECTIVITY_MIN_POINTS = 1_000
+
 # Use integer draws when a plane fit needs less than one eighth of its candidates.
 SPARSE_SAMPLE_RATIO = 8
 
