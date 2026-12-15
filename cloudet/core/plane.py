@@ -59,17 +59,10 @@ _LSQ_MAX_POINTS = 300_000
 _MAD_MAX_SAMPLES = 100_000
 
 
-# Plane model
-
-
-# Statistics
-
-
-# Fitting
-
-
 @dataclass
 class FitResult:
+    """A fitted plane and residual statistics on and off the inlier set."""
+
     plane: Plane
     inlier_mask: np.ndarray  # bool, shape (N,) on the input points
     n_iterations: int
@@ -80,6 +73,7 @@ class FitResult:
 
     @property
     def n_inliers(self) -> int:
+        """Count the selected input points included in the returned fit."""
         return int(np.count_nonzero(self.inlier_mask))
 
 
@@ -133,17 +127,17 @@ def robust_fit_plane(
             seed=seed,
         )
     points = np.asarray(points, dtype=np.float64)
-    n = len(points)
-    if n < 3:
+    point_count = len(points)
+    if point_count < 3:
         raise ValueError("need at least 3 points")
     if fit_mask is not None:
         fit_mask = np.asarray(fit_mask, dtype=bool)
-        if fit_mask.shape != (n,):
+        if fit_mask.shape != (point_count,):
             raise ValueError("fit_mask must have shape (N,)")
         if np.count_nonzero(fit_mask) < 3:
             raise ValueError("need at least 3 points in fit_mask")
 
-    context = device_points.ctx if device_points is not None else get_context(compute_backend, n_points=n)
+    context = device_points.ctx if device_points is not None else get_context(compute_backend, n_points=point_count)
     if context.name == "numpy":
         return _robust_fit_plane_cpu(points, options, init, fit_mask)
     return _robust_fit_plane_cupy(
@@ -160,161 +154,170 @@ def _adaptive_plane_threshold(residuals, options, *, ctx=None):
 
 
 def _robust_fit_iterate_cpu(
-    host: np.ndarray,
+    fit_points: np.ndarray,
     options: PlaneFitOptions,
     init: Plane | None,
 ) -> tuple[Plane, float, bool, int]:
-    n_fit = len(host)
-    plane = init if init is not None else fit_plane_lsq(host, compute_backend="numpy")
-    r = plane.signed_distances(host)
-    mask = np.ones(n_fit, dtype=bool)
-    rng = np.random.default_rng(int(options.seed))
+    point_count = len(fit_points)
+    plane = init if init is not None else fit_plane_lsq(fit_points, compute_backend="numpy")
+    distances = plane.signed_distances(fit_points)
+    inlier_mask = np.ones(point_count, dtype=bool)
+    random = np.random.default_rng(int(options.seed))
     converged = False
-    thr = options.threshold if options.threshold is not None else float("nan")
+    threshold = options.threshold if options.threshold is not None else float("nan")
 
-    for it in range(1, options.max_iterations + 1):
+    for iteration in range(1, options.max_iterations + 1):
         if options.threshold is None:
-            thr = _adaptive_plane_threshold(r[mask], options)
-        new_mask = np.abs(r) <= thr
-        if np.count_nonzero(new_mask) < max(3, int(options.min_inlier_fraction * n_fit)):
+            threshold = _adaptive_plane_threshold(distances[inlier_mask], options)
+        next_mask = np.abs(distances) <= threshold
+        if np.count_nonzero(next_mask) < max(3, int(options.min_inlier_fraction * point_count)):
             raise ValueError(
-                f"too few inliers ({int(np.count_nonzero(new_mask))}) "
-                f"at threshold {thr:.6g}"
+                f"too few inliers ({int(np.count_nonzero(next_mask))}) "
+                f"at threshold {threshold:.6g}"
             )
-        if np.array_equal(new_mask, mask) and it > 1:
+        if np.array_equal(next_mask, inlier_mask) and iteration > 1:
             converged = True
             break
-        mask = new_mask
-        in_idx = np.flatnonzero(mask)
-        if options.max_fit_points is not None and len(in_idx) > options.max_fit_points:
-            in_idx = in_idx[sample_indices(len(in_idx), options.max_fit_points, rng, sparse_draws=True)]
-        plane = fit_plane_lsq(host[in_idx], compute_backend="numpy")
-        r = plane.signed_distances(host)
-    return plane, float(thr), converged, it
+        inlier_mask = next_mask
+        inlier_indices = np.flatnonzero(inlier_mask)
+        if options.max_fit_points is not None and len(inlier_indices) > options.max_fit_points:
+            sampled_indices = sample_indices(
+                len(inlier_indices), options.max_fit_points, random, sparse_draws=True,
+            )
+            inlier_indices = inlier_indices[sampled_indices]
+        plane = fit_plane_lsq(fit_points[inlier_indices], compute_backend="numpy")
+        distances = plane.signed_distances(fit_points)
+    return plane, float(threshold), converged, iteration
 
 
 def _robust_fit_plane_cpu(points, options, init, fit_mask) -> FitResult:
     points = np.asarray(points, dtype=np.float64)
-    n = len(points)
     if fit_mask is not None:
-        fit_idx = np.flatnonzero(np.asarray(fit_mask, dtype=bool))
-        host = points[fit_idx]
-        n_fit = len(host)
+        fit_indices = np.flatnonzero(np.asarray(fit_mask, dtype=bool))
+        eligible_points = points[fit_indices]
     else:
-        fit_idx = None
-        host = points
-        n_fit = n
+        eligible_points = points
 
-    work = host
-    if options.max_fit_points is not None and n_fit > int(options.max_fit_points):
-        rng = np.random.default_rng(int(options.seed))
-        work = host[sample_indices(n_fit, int(options.max_fit_points), rng, sparse_draws=True)]
+    fit_point_count = len(eligible_points)
+    fit_points = eligible_points
+    if options.max_fit_points is not None and fit_point_count > int(options.max_fit_points):
+        random = np.random.default_rng(int(options.seed))
+        sampled_indices = sample_indices(
+            fit_point_count, int(options.max_fit_points), random, sparse_draws=True,
+        )
+        fit_points = eligible_points[sampled_indices]
 
-    plane, thr, converged, it = _robust_fit_iterate_cpu(work, options, init)
+    plane, threshold, converged, iteration = _robust_fit_iterate_cpu(fit_points, options, init)
 
-    eval_r = plane.signed_distances(points)
-    inlier = np.abs(eval_r) <= thr
+    distances = plane.signed_distances(points)
+    inlier_mask = np.abs(distances) <= threshold
     if fit_mask is not None:
-        inlier &= np.asarray(fit_mask, dtype=bool)
-        stats_all = residual_stats(eval_r[fit_mask])
+        inlier_mask &= np.asarray(fit_mask, dtype=bool)
+        stats_all = residual_stats(distances[fit_mask])
     else:
-        stats_all = residual_stats(eval_r)
+        stats_all = residual_stats(distances)
     return FitResult(
         plane=plane,
-        inlier_mask=inlier,
-        n_iterations=it,
+        inlier_mask=inlier_mask,
+        n_iterations=iteration,
         converged=converged,
-        threshold=float(thr),
-        stats_inliers=residual_stats(eval_r[inlier]),
+        threshold=float(threshold),
+        stats_inliers=residual_stats(distances[inlier_mask]),
         stats_all=stats_all,
     )
 
 
 def _robust_fit_iterate_cupy(
-    work_pts,
-    ctx: ArrayContext,
+    fit_points,
+    context: ArrayContext,
     options: PlaneFitOptions,
     init: Plane | None,
 ) -> tuple[Plane, float, bool, int]:
-    xp = ctx.xp
-    n_fit = int(work_pts.shape[0])
+    arrays = context.xp
+    point_count = int(fit_points.shape[0])
     if init is not None:
         plane = init
     else:
-        plane = fit_plane_lsq_device(work_pts, ctx)
-    normal = ctx.to_device(plane.normal)
-    d = float(plane.d)
-    mask = xp.ones(n_fit, dtype=bool)
-    rng = np.random.default_rng(int(options.seed))
+        plane = fit_plane_lsq_device(fit_points, context)
+    normal = context.to_device(plane.normal)
+    offset = float(plane.d)
+    inlier_mask = arrays.ones(point_count, dtype=bool)
+    random = np.random.default_rng(int(options.seed))
     converged = False
-    thr = options.threshold if options.threshold is not None else float("nan")
-    r = work_pts @ normal + d
+    threshold = options.threshold if options.threshold is not None else float("nan")
+    distances = fit_points @ normal + offset
 
-    for it in range(1, options.max_iterations + 1):
+    for iteration in range(1, options.max_iterations + 1):
         if options.threshold is None:
-            thr = _adaptive_plane_threshold(r[mask], options, ctx=ctx)
-        new_mask = xp.abs(r) <= thr
-        n_in = int(xp.count_nonzero(new_mask).item())
-        if n_in < max(3, int(options.min_inlier_fraction * n_fit)):
+            threshold = _adaptive_plane_threshold(distances[inlier_mask], options, ctx=context)
+        next_mask = arrays.abs(distances) <= threshold
+        inlier_count = int(arrays.count_nonzero(next_mask).item())
+        if inlier_count < max(3, int(options.min_inlier_fraction * point_count)):
             raise ValueError(
-                f"too few inliers ({n_in}) at threshold {thr:.6g}"
+                f"too few inliers ({inlier_count}) at threshold {threshold:.6g}"
             )
-        if xp.array_equal(new_mask, mask) and it > 1:
+        if arrays.array_equal(next_mask, inlier_mask) and iteration > 1:
             converged = True
             break
-        mask = new_mask
-        n_lsq = int(xp.count_nonzero(mask).item())
-        if options.max_fit_points is not None and n_lsq > int(options.max_fit_points):
-            idx = xp.flatnonzero(mask)
-            sel = xp.asarray(
-                sample_indices(n_lsq, int(options.max_fit_points), rng, sparse_draws=True), dtype=xp.int64
+        inlier_mask = next_mask
+        sample_count = int(arrays.count_nonzero(inlier_mask).item())
+        if options.max_fit_points is not None and sample_count > int(options.max_fit_points):
+            inlier_indices = arrays.flatnonzero(inlier_mask)
+            sample_indices_on_device = arrays.asarray(
+                sample_indices(sample_count, int(options.max_fit_points), random, sparse_draws=True),
+                dtype=arrays.int64,
             )
-            plane = fit_plane_lsq_device(work_pts[idx[sel]], ctx)
+            plane = fit_plane_lsq_device(fit_points[inlier_indices[sample_indices_on_device]], context)
         else:
-            plane = fit_plane_lsq_device(work_pts, ctx, mask=mask)
-        normal = ctx.to_device(plane.normal)
-        d = float(plane.d)
-        r = work_pts @ normal + d
-    return plane, float(thr), converged, it
+            plane = fit_plane_lsq_device(fit_points, context, mask=inlier_mask)
+        normal = context.to_device(plane.normal)
+        offset = float(plane.d)
+        distances = fit_points @ normal + offset
+    return plane, float(threshold), converged, iteration
 
 
-def _robust_fit_plane_cupy(points, options, init, ctx, *, pts_dev=None, fit_mask=None) -> FitResult:
-    xp = ctx.xp
-    pts = pts_dev if pts_dev is not None else ctx.to_device(points)
-    fit_mask_g = ctx.to_device_bool(fit_mask) if fit_mask is not None else None
-    work_pts = _plane_fit_samples_device(pts, len(points), fit_mask_g, options.max_fit_points, options.seed, xp)
+def _robust_fit_plane_cupy(points, options, init, context, *, pts_dev=None, fit_mask=None) -> FitResult:
+    arrays = context.xp
+    device_points = pts_dev if pts_dev is not None else context.to_device(points)
+    device_fit_mask = context.to_device_bool(fit_mask) if fit_mask is not None else None
+    fit_points = _plane_fit_samples_device(
+        device_points, len(points), device_fit_mask, options.max_fit_points, options.seed, arrays,
+    )
 
-    plane, thr, converged, it = _robust_fit_iterate_cupy(work_pts, ctx, options, init)
+    plane, threshold, converged, iteration = _robust_fit_iterate_cupy(fit_points, context, options, init)
 
-    normal = ctx.to_device(plane.normal)
-    r = pts @ normal + plane.d
-    inlier = xp.abs(r) <= thr
-    if fit_mask_g is not None:
-        inlier = inlier & fit_mask_g
-    inlier_np = ctx.asbool(inlier)
-    r_np = ctx.asnumpy(r)
+    normal = context.to_device(plane.normal)
+    device_distances = device_points @ normal + plane.d
+    device_inlier_mask = arrays.abs(device_distances) <= threshold
+    if device_fit_mask is not None:
+        device_inlier_mask = device_inlier_mask & device_fit_mask
+    inlier_mask = context.asbool(device_inlier_mask)
+    distances = context.asnumpy(device_distances)
     if fit_mask is not None:
-        fit_mask_np = np.asarray(fit_mask, dtype=bool)
-        stats_all = residual_stats(r_np[fit_mask_np])
+        host_fit_mask = np.asarray(fit_mask, dtype=bool)
+        stats_all = residual_stats(distances[host_fit_mask])
     else:
-        stats_all = residual_stats(r_np)
+        stats_all = residual_stats(distances)
     return FitResult(
         plane=plane,
-        inlier_mask=inlier_np,
-        n_iterations=it,
+        inlier_mask=inlier_mask,
+        n_iterations=iteration,
         converged=converged,
-        threshold=float(thr),
-        stats_inliers=residual_stats(r_np[inlier_np]),
+        threshold=float(threshold),
+        stats_inliers=residual_stats(distances[inlier_mask]),
         stats_all=stats_all,
     )
 
 
-def _plane_fit_samples_device(points, count, mask, max_points, seed, xp):
+def _plane_fit_samples_device(points, count, mask, max_points, seed, arrays):
     """Sample the selected points while leaving their coordinates on the device."""
-    selected_count = int(xp.count_nonzero(mask).item()) if mask is not None else count
-    eligible = xp.flatnonzero(mask) if mask is not None else None
+    selected_count = int(arrays.count_nonzero(mask).item()) if mask is not None else count
+    eligible = arrays.flatnonzero(mask) if mask is not None else None
     if max_points is not None and selected_count > int(max_points):
-        rng = np.random.default_rng(int(seed))
-        sample = xp.asarray(sample_indices(selected_count, int(max_points), rng, sparse_draws=True), dtype=xp.int64)
+        random = np.random.default_rng(int(seed))
+        sample = arrays.asarray(
+            sample_indices(selected_count, int(max_points), random, sparse_draws=True),
+            dtype=arrays.int64,
+        )
         return points[eligible[sample] if eligible is not None else sample]
     return points[eligible] if eligible is not None else points
