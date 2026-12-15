@@ -31,27 +31,27 @@ INPUTS = {
 }
 
 
-def _semantic_payload(doc):
-    if isinstance(doc, dict) and "format" in doc:
-        return {**doc["body"], "version": doc["version"], "units": doc["units"]}
-    return doc
+def _semantic_payload(document):
+    if isinstance(document, dict) and "format" in document:
+        return {**document["body"], "version": document["version"], "units": document["units"]}
+    return document
 
 
 def _digest(path: Path, kind: str, recorded=None) -> str:
     recorded = {} if recorded is None else recorded
     if path.is_dir():
-        h = hashlib.sha256()
-        files = sorted(f for f, data in recorded.items() if data is not None and f.parent == path.resolve())
-        files = sorted(set(files) | {f.resolve() for f in glob_files(path, "*")})
-        for f in files:
-            if not f.name.endswith(".bak.json"):
-                data = recorded.get(f)
-                if data is not None or (f not in recorded and f.is_file()):
-                    h.update(f.name.encode("utf-8") + b"\0" + bytes.fromhex(
-                        content_digest(data if data is not None else f.read_bytes())))
-        return h.hexdigest()
-    key = path.resolve()
-    data = recorded[key] if key in recorded else path.read_bytes()
+        digest = hashlib.sha256()
+        files = sorted(entry for entry, data in recorded.items() if data is not None and entry.parent == path.resolve())
+        files = sorted(set(files) | {entry.resolve() for entry in glob_files(path, "*")})
+        for entry in files:
+            if not entry.name.endswith(".bak.json"):
+                data = recorded.get(entry)
+                if data is not None or (entry not in recorded and entry.is_file()):
+                    digest.update(entry.name.encode("utf-8") + b"\0" + bytes.fromhex(
+                        content_digest(data if data is not None else entry.read_bytes())))
+        return digest.hexdigest()
+    record_path = path.resolve()
+    data = recorded[record_path] if record_path in recorded else path.read_bytes()
     return record_input_fingerprint(data, kind)
 
 
@@ -63,18 +63,20 @@ def file_states_version(files):
 def record_input_fingerprint(data: bytes, kind: str) -> str:
     """Identify the content of a record in the file versions kept with a solution."""
     if kind == "scans":
-        doc = _semantic_payload(json.loads(data))
-        if "positions" in doc:
-            doc["positions"] = sorted(p["id"] for p in doc["positions"]
-                                      if any(s.get("position_id") == p["id"] for s in doc["scans"]))
-            data = json_bytes(doc, separators=(",", ":"), ensure_ascii=False)
+        document = _semantic_payload(json.loads(data))
+        if "positions" in document:
+            document["positions"] = sorted(
+                position["id"] for position in document["positions"]
+                if any(scan.get("position_id") == position["id"] for scan in document["scans"])
+            )
+            data = json_bytes(document, separators=(",", ":"), ensure_ascii=False)
     if kind == "photo_objects":
         objects = photo_objects_from_document(_semantic_payload(json.loads(data)))
-        data = json_bytes(sorted((obj.id, sorted(obj.points)) for obj in objects), separators=(",", ":"),
-                          ensure_ascii=False)
+        assignments = sorted((object_group.id, sorted(object_group.points)) for object_group in objects)
+        data = json_bytes(assignments, separators=(",", ":"), ensure_ascii=False)
     if kind == "settings":
-        doc = registration_settings_values(_semantic_payload(json.loads(data.decode("utf-8"))))
-        data = json_bytes(doc, separators=(",", ":"), ensure_ascii=False)
+        document = registration_settings_values(_semantic_payload(json.loads(data.decode("utf-8"))))
+        data = json_bytes(document, separators=(",", ":"), ensure_ascii=False)
     return content_digest(data)
 
 
@@ -86,18 +88,18 @@ def input_versions(root: str | Path, *, recorded=None, index_only: bool = False,
     versions = {}
     for kind, name in INPUTS.items():
         input_path = root / name
-        key = input_path.resolve()
-        if kind == "photo_objects" and not (photo_objects or key in recorded):
+        record_path = input_path.resolve()
+        if kind == "photo_objects" and not (photo_objects or record_path in recorded):
             continue
-        if (key in recorded and recorded[key] is None) or (key not in recorded and not input_path.exists()):
+        if (record_path in recorded and recorded[record_path] is None) or (record_path not in recorded and not input_path.exists()):
             versions[kind] = {"path": None}
             continue
         try:
             if kind == "overlaps":
-                index = input_path / "index.json"
-                key = index.resolve()
-                if (key in recorded and recorded[key] is not None) or (key not in recorded and index.is_file()):
-                    data = recorded[key] if key in recorded else read_bytes(index)
+                index_path = input_path / "index.json"
+                record_path = index_path.resolve()
+                if (record_path in recorded and recorded[record_path] is not None) or (record_path not in recorded and index_path.is_file()):
+                    data = recorded[record_path] if record_path in recorded else read_bytes(index_path)
                     document = json.loads(data.decode("utf-8-sig"))
                     generation = document.get("body", document).get("generation")
                     if index_only:

@@ -50,47 +50,50 @@ class _Folder:
 
     @classmethod
     def list(cls, gdir: Path, plane_ids: set[int] | None = None) -> _Folder:
-        out = cls(gdir)
+        """Index the plane filenames once, optionally for a subset of plane IDs."""
+        folder = cls(gdir)
         if plane_ids is not None:
             for plane_id in plane_ids:
                 if (gdir / plane_record_name(plane_id)).is_file():
-                    out.names[plane_id] = [Name(plane_id, 0, "json")]
-            plane_ids = plane_ids - out.names.keys()
+                    folder.names[plane_id] = [Name(plane_id, 0, "json")]
+            plane_ids = plane_ids - folder.names.keys()
         if (plane_ids is None or plane_ids) and gdir.is_dir():
-            for p in list_dir(gdir):
-                n = parse_name(p.name)
-                if n is not None and (plane_ids is None or n.plane_id in plane_ids) and p.is_file():
-                    out.names.setdefault(n.plane_id, []).append(n)
-        return out
+            for path in list_dir(gdir):
+                name = parse_name(path.name)
+                if name is not None and (plane_ids is None or name.plane_id in plane_ids) and path.is_file():
+                    folder.names.setdefault(name.plane_id, []).append(name)
+        return folder
 
     def has(self, plane_id: int, role: str) -> bool:
-        return any(n.role == role for n in self.names.get(plane_id, ()))
+        """Test whether the listing contains the plane's requested file role."""
+        return any(name.role == role for name in self.names.get(plane_id, ()))
 
     def next_gen(self, plane_id: int) -> int:
-        return max((n.gen for n in self.names.get(plane_id, ())), default=0) + 1
+        """Choose a generation beyond the current and leftover files."""
+        return max((name.gen for name in self.names.get(plane_id, ())), default=0) + 1
 
     def without_json(self, plane_id: int) -> tuple[str, PlaneFiles | None]:
         """State of a plane with no json and no .deleted: ``("pending", tmp)`` (a commit stopped
         half way: read the tmp), ``("garbage", None)`` (what writing a save left: removable) or
         ``("unknown", None)`` (keep everything; report it unreadable)."""
         names = self.names.get(plane_id, [])
-        tmps = [n for n in names if n.role == "tmp"]
-        if not tmps:
+        pending_files = [name for name in names if name.role == "tmp"]
+        if not pending_files:
             return "garbage", None
-        top = max(n.gen for n in tmps)
+        newest_generation = max(name.gen for name in pending_files)
         try:
-            g = read_plane_record(self.gdir, plane_id, self.gdir / file_name(plane_id, top, "tmp"))
-            with open(g.source, encoding="utf-8") as f:
-                replaces = load_payload(Path(f.name), MARK_PLANE).get("replaces")
+            plane = read_plane_record(self.gdir, plane_id, self.gdir / file_name(plane_id, newest_generation, "tmp"))
+            with open(plane.source, encoding="utf-8") as stream:
+                replaces = load_payload(Path(stream.name), MARK_PLANE).get("replaces")
         except (OSError, ValueError):
-            g, replaces = None, "incomplete"
-        if g is not None and replaces is None:
+            plane, replaces = None, "incomplete"
+        if plane is not None and replaces is None:
             return "garbage", None  # a new plane's tmp: its rename cannot stop half way
-        older = [n for n in names if n.gen != top]
-        if g is None:
+        older = [name for name in names if name.gen != newest_generation]
+        if plane is None:
             return ("unknown", None) if older else ("garbage", None)
-        if isinstance(replaces, int) and any(n.gen == replaces and n.role != "tmp" for n in older):
-            return "pending", g
+        if isinstance(replaces, int) and any(name.gen == replaces and name.role != "tmp" for name in older):
+            return "pending", plane
         return "unknown", None
 
 
@@ -106,27 +109,27 @@ def scan_planes_folder(gdir: Path, *, editable: bool = False, plane_ids: set[int
     root = scan.parent.parent if scan.parent.name == SCANS_SUBDIR else scan
     require_mark_planes(root, scan=scan)
     folder = _Folder.list(gdir, plane_ids)
-    planes, bad = [], {}
+    planes, unreadable = [], {}
     for plane_id in sorted(folder.names):
         if folder.has(plane_id, "json"):
             try:
                 planes.append(read_plane_record(gdir, plane_id, editable=editable))
-            except Exception as e:  # one broken plane never hides the others
-                bad[plane_id] = f"{plane_record_name(plane_id)}: {type(e).__name__}: {e}"
+            except Exception as error:  # Keep other planes readable when one is broken.
+                unreadable[plane_id] = f"{plane_record_name(plane_id)}: {type(error).__name__}: {error}"
         elif not folder.has(plane_id, "deleted"):
-            state, g = folder.without_json(plane_id)
+            state, plane = folder.without_json(plane_id)
             if state == "pending":
                 if editable:
                     try:
-                        g = read_plane_record(gdir, plane_id, g.source, editable=True)
-                    except Exception as e:
-                        bad[plane_id] = f"{g.source.name}: {type(e).__name__}: {e}"
+                        plane = read_plane_record(gdir, plane_id, plane.source, editable=True)
+                    except Exception as error:
+                        unreadable[plane_id] = f"{plane.source.name}: {type(error).__name__}: {error}"
                         continue
-                planes.append(g)
+                planes.append(plane)
             elif state == "unknown":
-                bad[plane_id] = (f"plane_{plane_id:03d}: no json, and the files left do not show a save that stopped "
+                unreadable[plane_id] = (f"plane_{plane_id:03d}: no json, and the files left do not show a save that stopped "
                             "half way (kept as they are)")
-    return planes, bad
+    return planes, unreadable
 
 
 def scan_plane_docs(d: Path, *, editable: bool = False) -> tuple[list[dict], dict[int, str]]:
@@ -134,11 +137,12 @@ def scan_plane_docs(d: Path, *, editable: bool = False) -> tuple[list[dict], dic
 
     ``editable``: also require what the editor needs (see the module docstring).
     """
-    planes, bad = scan_plane_files(d, editable=editable)
-    return [g.doc for g in planes], bad
+    planes, unreadable = scan_plane_files(d, editable=editable)
+    return [plane.doc for plane in planes], unreadable
 
 
 def warn_unreadable(d: Path, bad: Mapping[int, str]) -> None:
+    """Report skipped planes and the reasons their files were preserved."""
     for plane_id, why in sorted(bad.items()):
         log.warning("%s: plane %d is not loaded and will be kept as is (%s)", d, plane_id, why)
 
@@ -252,6 +256,7 @@ class PlaneWriter:
         _sync_file(path)
 
     def write_json(self, doc: dict) -> None:
+        """Write and flush the record that will publish this generation."""
         path = self.create("tmp")
         with open(path, "w", encoding="utf-8") as f:
             payload = {**doc, "files": FILES_VERSION, "replaces": self.replaces}
@@ -274,6 +279,7 @@ class Stager:
         self.writers: dict[int, PlaneWriter] = {}
 
     def plane(self, plane_id: int) -> PlaneWriter:
+        """Allocate a writer and remember the generation it may replace."""
         plane_id = int(plane_id)
         if plane_id in self.writers:
             raise ValueError(f"plane {plane_id} written twice in one save")
@@ -282,14 +288,15 @@ class Stager:
         if self.folder.has(plane_id, "json"):
             try:
                 replaces = read_plane_record(self.gdir, plane_id).gen
-            except Exception as e:  # unreadable planes are kept as they are
-                raise ValueError(f"plane {plane_id} on disk cannot be read and is kept as is ({e})") from e
-        w = PlaneWriter(self.gdir, plane_id, self.folder.next_gen(plane_id), replaces)
-        self.writers[plane_id] = w
-        return w
+            except Exception as error:
+                raise ValueError(f"plane {plane_id} on disk cannot be read and is kept as is ({error})") from error
+        writer = PlaneWriter(self.gdir, plane_id, self.folder.next_gen(plane_id), replaces)
+        self.writers[plane_id] = writer
+        return writer
 
     def files(self) -> list[Path]:
-        return [p for w in self.writers.values() for p in w.files]
+        """List staged files that can be removed if publication fails."""
+        return [path for writer in self.writers.values() for path in writer.files]
 
 
 def _resume(gdir: Path) -> None:
@@ -299,15 +306,15 @@ def _resume(gdir: Path) -> None:
     for plane_id, names in folder.names.items():
         if folder.has(plane_id, "json"):
             if folder.has(plane_id, "deleted"):  # the deletion was not committed
-                for n in names:
-                    if n.role == "deleted":
-                        _unlink(gdir / n.file)
+                for name in names:
+                    if name.role == "deleted":
+                        _unlink(gdir / name.file)
         elif folder.has(plane_id, "deleted"):
             _remove_plane_files(gdir, names)
         else:
-            state, g = folder.without_json(plane_id)
+            state, plane = folder.without_json(plane_id)
             if state == "pending":
-                publish_generation(((g.source, gdir / plane_record_name(plane_id)),))
+                publish_generation(((plane.source, gdir / plane_record_name(plane_id)),))
                 moved = True
     if moved:
         _sync_dir(gdir)
@@ -319,12 +326,12 @@ def _clean(gdir: Path) -> None:
     for plane_id, names in folder.names.items():
         if folder.has(plane_id, "json"):
             try:
-                g = read_plane_record(gdir, plane_id, editable=True)
+                plane = read_plane_record(gdir, plane_id, editable=True)
             except Exception:  # unreadable (or not editable here): touch nothing
                 continue
-            _remove_plane_files(gdir, names, g.names)
+            _remove_plane_files(gdir, names, plane.names)
         elif not folder.has(plane_id, "deleted") and folder.without_json(plane_id)[0] == "garbage":
-            _remove_plane_files(gdir, [n for n in names if n.gen])
+            _remove_plane_files(gdir, [name for name in names if name.gen])
 
 
 def _remove_old_files(gdir: Path, writers: Mapping[int, PlaneWriter], deleted: set[int]) -> None:
@@ -332,8 +339,8 @@ def _remove_old_files(gdir: Path, writers: Mapping[int, PlaneWriter], deleted: s
     last. Never raises: what is left is removed by the next save."""
     try:
         folder = _Folder.list(gdir)
-        for plane_id, w in writers.items():
-            _remove_plane_files(gdir, folder.names.get(plane_id, ()), w.names)
+        for plane_id, writer in writers.items():
+            _remove_plane_files(gdir, folder.names.get(plane_id, ()), writer.names)
         for plane_id in deleted:
             _remove_plane_files(gdir, folder.names.get(plane_id, ()))
     except Exception as e:
@@ -343,10 +350,10 @@ def _remove_old_files(gdir: Path, writers: Mapping[int, PlaneWriter], deleted: s
 def _json_gen(path: Path) -> int | None:
     """The generation a json names files of (by their names only), or None when that cannot be told."""
     try:
-        doc = load_payload(path, MARK_PLANE)
-        names = [doc.get("ply_file"), doc.get("indices_file")]
-        gens = {parse_name(v).gen for v in names if isinstance(v, str) and parse_name(v) is not None}
-        return gens.pop() if len(gens) == 1 else None
+        document = load_payload(path, MARK_PLANE)
+        names = [document.get("ply_file"), document.get("indices_file")]
+        generations = {parse_name(filename).gen for filename in names if isinstance(filename, str) and parse_name(filename) is not None}
+        return generations.pop() if len(generations) == 1 else None
     except Exception:
         return None
 
@@ -361,37 +368,37 @@ class _DiskState:
 
 def _on_disk(gdir: Path, writers: Mapping[int, PlaneWriter], deleting: set[int]) -> _DiskState:
     """What the disk shows after an exception while committing (never raises)."""
-    out = _DiskState()
+    disk_state = _DiskState()
     try:
         folder = _Folder.list(gdir)
     except Exception:
-        out.unknown = set(writers) | set(deleting)
-        return out
-    for plane_id, w in writers.items():
+        disk_state.unknown = set(writers) | set(deleting)
+        return disk_state
+    for plane_id, writer in writers.items():
         try:
             if folder.has(plane_id, "json"):
-                gen = _json_gen(gdir / plane_record_name(plane_id))
-                if gen == w.gen:
-                    out.committed.add(plane_id)
-                elif gen is None or gen != w.replaces:
-                    out.unknown.add(plane_id)
+                generation = _json_gen(gdir / plane_record_name(plane_id))
+                if generation == writer.gen:
+                    disk_state.committed.add(plane_id)
+                elif generation is None or generation != writer.replaces:
+                    disk_state.unknown.add(plane_id)
             else:
                 state = folder.without_json(plane_id)[0]
                 if state == "pending":
-                    out.committed.add(plane_id)  # reads as the new state; the next save finishes the rename
-                    out.pending.add(plane_id)
-                elif w.replaces is not None or state == "unknown":
-                    out.unknown.add(plane_id)
+                    disk_state.committed.add(plane_id)  # reads as the new state; the next save finishes the rename
+                    disk_state.pending.add(plane_id)
+                elif writer.replaces is not None or state == "unknown":
+                    disk_state.unknown.add(plane_id)
         except Exception:
-            out.unknown.add(plane_id)
+            disk_state.unknown.add(plane_id)
     for plane_id in deleting:
         if folder.has(plane_id, "json"):
             continue
         if folder.has(plane_id, "deleted"):
-            out.deleted.add(plane_id)
+            disk_state.deleted.add(plane_id)
         else:
-            out.unknown.add(plane_id)
-    return out
+            disk_state.unknown.add(plane_id)
+    return disk_state
 
 
 def commit_planes(d: Path, stage: Callable[[Stager], None], replaced: Iterable[int]) -> None:
@@ -402,8 +409,8 @@ def commit_planes(d: Path, stage: Callable[[Stager], None], replaced: Iterable[i
     does). Groups in ``replaced`` that ``stage`` does not write are deleted.
     Every other file in ``planes/`` is kept. See the module docstring.
     """
-    d = Path(d)
-    gdir = planes_dir(d)
+    scan_path = Path(d)
+    gdir = planes_dir(scan_path)
     replaced = {int(i) for i in replaced}
     if gdir.is_dir():
         _resume(gdir)
@@ -411,7 +418,7 @@ def commit_planes(d: Path, stage: Callable[[Stager], None], replaced: Iterable[i
     stager = Stager(gdir)
     try:
         stage(stager)
-        unfinished = [plane_id for plane_id, w in stager.writers.items() if w.tmp_json is None]
+        unfinished = [plane_id for plane_id, writer in stager.writers.items() if writer.tmp_json is None]
         if unfinished:
             raise RuntimeError(f"planes {unfinished} were not written whole")
         if set(stager.writers) - replaced:
@@ -425,24 +432,31 @@ def commit_planes(d: Path, stage: Callable[[Stager], None], replaced: Iterable[i
     if not writers and not deleting:
         return
     try:
-        publish_generation((w.tmp_json, gdir / plane_record_name(plane_id)) for plane_id, w in writers.items())
-        publish_generation((gdir / plane_record_name(plane_id), gdir / file_name(plane_id, folder.next_gen(plane_id), "deleted"))
-                           for plane_id in sorted(deleting))
+        publish_generation((writer.tmp_json, gdir / plane_record_name(plane_id)) for plane_id, writer in writers.items())
+        publish_generation(
+            (gdir / plane_record_name(plane_id), gdir / file_name(plane_id, folder.next_gen(plane_id), "deleted"))
+            for plane_id in sorted(deleting)
+        )
         synced = _sync_dir(gdir)
-    except Exception as e:
-        st = _on_disk(gdir, writers, deleting)
+    except Exception as error:
+        disk_state = _on_disk(gdir, writers, deleting)
         # only what is known not committed is removed; what cannot be told stays
-        lost = {g for g in writers if g not in st.committed and g not in st.unknown}
-        _discard(p for g in lost for p in writers[g].files)
-        done = {g: w for g, w in writers.items() if g in st.committed and g not in st.pending}
-        if (st.committed or st.deleted) and _sync_dir(gdir):  # old files, as after a whole commit
-            _remove_old_files(gdir, done, st.deleted)
-        if st.committed == set(writers) and st.deleted == deleting:  # all of it reached the disk
-            log.warning("%s: saved, but %s: %s", gdir, type(e).__name__, e)
+        uncommitted = {
+            plane_id for plane_id in writers if plane_id not in disk_state.committed and plane_id not in disk_state.unknown
+        }
+        _discard(path for plane_id in uncommitted for path in writers[plane_id].files)
+        finished = {
+            plane_id: writer for plane_id, writer in writers.items()
+            if plane_id in disk_state.committed and plane_id not in disk_state.pending
+        }
+        if (disk_state.committed or disk_state.deleted) and _sync_dir(gdir):  # old files, as after a whole commit
+            _remove_old_files(gdir, finished, disk_state.deleted)
+        if disk_state.committed == set(writers) and disk_state.deleted == deleting:  # all of it reached the disk
+            log.warning("%s: saved, but %s: %s", gdir, type(error).__name__, error)
             return
-        if not st.committed and not st.deleted and not st.unknown:
+        if not disk_state.committed and not disk_state.deleted and not disk_state.unknown:
             raise  # nothing changed
-        raise PartialCommit(st.committed, st.deleted, e, unknown=st.unknown) from e
+        raise PartialCommit(disk_state.committed, disk_state.deleted, error, unknown=disk_state.unknown) from error
     if not synced:
         log.warning("%s: the folder could not be flushed to disk; old files are left for the next save", gdir)
         return
