@@ -12,7 +12,7 @@ from pyvista import Color, Line, line_segments_from_points, lines_from_points
 from cloudet.core.se3 import transform_rows
 
 from .foreground import Foreground
-from .scene_content import CameraFit, SceneContent, ScreenLabels
+from .scene_content import CameraFit, CloudMark, SceneContent, ScreenLabels
 
 # Half-width of the region displayed around a Registration marker (mm).
 FOCUS_HALF_MM = 80.0
@@ -126,11 +126,13 @@ class Scene:
         actor = self.foreground.actors.get(name)
         return actor if actor is not None else self.plotter.actors.get(name)
 
-    def _point_actor(self, name, points, colour, size, *, opacity=1.0, front=False, sphere=False, pickable=False):
-        actor = self.plotter.add_points(points, name=name, color=colour, point_size=size, opacity=opacity,
-                                        render_points_as_spheres=sphere, reset_camera=False,
-                                        pickable=pickable, render=False)
-        if front:
+    def _point_actor(self, name, cloud: CloudMark):
+        actor = self.plotter.add_points(
+            cloud.points, name=name, color=cloud.colour, point_size=cloud.size,
+            opacity=cloud.opacity, render_points_as_spheres=cloud.spheres,
+            reset_camera=False, pickable=cloud.pickable, render=False,
+        )
+        if cloud.front:
             self.foreground.put(name, actor)
 
     def _point_style(self, name, colour, size, opacity=None):
@@ -169,7 +171,7 @@ class Scene:
             else:
                 self._remove(key)
                 xyz = transform_rows(transform, points[::content.scan_stride])
-                self._point_actor(name, xyz, colour, size, opacity=content.scan_opacity)
+                self._point_actor(name, CloudMark(scan, xyz, colour, size, opacity=content.scan_opacity))
             self._register(key, (name,), (points, content.scan_stride, transform, colour, size, content.scan_opacity))
 
     def _draw_clouds(self, clouds, expected):
@@ -190,9 +192,7 @@ class Scene:
                     continue
             else:
                 self._remove(key)
-                self._point_actor(name, cloud.points, cloud.colour, cloud.size,
-                                  opacity=cloud.opacity, front=cloud.front, sphere=cloud.spheres,
-                                  pickable=cloud.pickable)
+                self._point_actor(name, cloud)
             self._register(key, (name,), cloud)
 
     def _draw_meshes(self, meshes, expected):
@@ -260,8 +260,11 @@ class Scene:
                 self.actors_for("point", point.key)[-1].GetTextProperty().SetColor(*Color(point.colour).float_rgb)
         else:
             self._remove(key)
-            self._point_actor(name, np.asarray(point.position, float)[None], point.colour, point.point_size,
-                              front=point.front, sphere=True)
+            point_cloud = CloudMark(
+                point.key, np.asarray(point.position, float)[None], point.colour, point.point_size,
+                front=point.front, spheres=True,
+            )
+            self._point_actor(name, point_cloud)
             if point.bare_label:
                 self.foreground.label(label_name, point.position, point.label, (6, 5), colour=Color(point.colour).float_rgb)
         self._register(key, (name, label_name) if point.bare_label else (name,), point)
