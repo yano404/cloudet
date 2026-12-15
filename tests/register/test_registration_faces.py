@@ -2,25 +2,31 @@
 
 from __future__ import annotations
 
+import importlib
 import json
 from dataclasses import replace
 
 import numpy as np
 import pytest
 
-from cloudet.data.formats import MARK_PLANE
-from tests.support.project_records import write_project_record
-from cloudet.data.formats import TRANSFORMS
-from cloudet.data.settings import RegistrationParams
-from tests.support.project_records import save_plane
-from tests.support.project_records import read_project_json
-from cloudet.register.fitted_face_inputs import load_face_planes
-from cloudet.register.saved_plane_review import evaluate_faces
+import cloudet.register.adjustment_inputs as inputs_mod
+import cloudet.register.surface_error as faces_mod
+from cloudet.cli import main
+from cloudet.core.plane_uncertainty import delta_from_gaps, region_offsets
+from cloudet.core.se3 import apply, make_transform, so3_exp
+from cloudet.data.formats import MARK_PLANE, TRANSFORMS
 from cloudet.data.layout import scan_dir
+from cloudet.data.overlap_files import IcpResult
+from cloudet.data.registration_files import load_registration, load_transforms, transforms_path
+from cloudet.data.settings import RegistrationParams
+from cloudet.register.fitted_face_inputs import FacePlane, load_face_planes
+from cloudet.register.overlaps import EdgeRecord, EdgeSet
 from cloudet.register.photo_matching import match_project
 from cloudet.register.results import adjust_project
-
+from cloudet.register.saved_plane_review import evaluate_faces
+from cloudet.register.surface_error import estimate_delta
 from tests.support.photo_network_testbed import TRUE_POSES, write_photo_network
+from tests.support.project_records import read_project_json, save_plane, write_project_record
 
 PARAMS = RegistrationParams(use_edges=False, variance_components=False)
 
@@ -137,8 +143,6 @@ def test_photo_share_of_connection_error(tmp_path):
 
 def test_checks_json_coordinate_convention(tmp_path):
     """Explicit coordinate convention is checked in plain json."""
-    from cloudet.data.registration_files import load_registration, transforms_path
-
     path = transforms_path(tmp_path)
     path.parent.mkdir()
     write_project_record(path, TRANSFORMS, {"transforms": {"a": np.eye(4).tolist()},
@@ -148,8 +152,6 @@ def test_checks_json_coordinate_convention(tmp_path):
 
 
 def test_cli_evaluates_the_faces(tmp_path, capsys):
-    from cloudet.cli import main
-
     root = _project(tmp_path)
     out = tmp_path / "faces.json"
     assert main(["evaluate-faces", str(root), "--limit-um", "1", "--json", str(out)]) == 0
@@ -167,8 +169,6 @@ def test_cli_evaluates_the_faces(tmp_path, capsys):
 
 def test_gap_delta_accounts_for_known_errors():
     """Delta from gaps recovers delta beside known variances."""
-    from cloudet.core.plane_uncertainty import delta_from_gaps
-
     rng = np.random.default_rng(0)
     v0 = rng.uniform(0.02, 0.08, 2000) ** 2                    # pose + noise, 20-80 um, known per pair
     for delta in (0.05, 0.1):
@@ -194,8 +194,6 @@ def _bumpy_face(rng, delta, *, grid=3, n=9000, noise=0.03, tilt=(0.0, 0.0), size
 
 
 def _face_plane_of(pts, noise=0.03):
-    from cloudet.register.fitted_face_inputs import FacePlane
-
     c = pts.mean(axis=0)
     _, _, vt = np.linalg.svd(pts - c, full_matrices=False)
     n = vt[2] * np.sign(vt[2][2])
@@ -209,8 +207,6 @@ def _face_plane_of(pts, noise=0.03):
 
 def test_offsets_measure_local_surface_error():
     """Region offsets measure the surface error at the region scale."""
-    from cloudet.core.plane_uncertainty import region_offsets
-
     rng = np.random.default_rng(1)
     scat, noise = [], []
     for _ in range(30):                                          # pooled: 30 faces × 6 degrees of freedom
@@ -231,7 +227,6 @@ def _delta_project(tmp_path, *, delta_faces, delta_regions, n_faces=40):
     scans a, b and c (each scan's fit of a face off by N(0, delta_faces)
     along the normal), and 20 faces seen by scan a only whose regions are
     off by N(0, delta_regions)."""
-    from cloudet.core.se3 import apply
 
     root, _truth = write_photo_network(tmp_path)
     adjust_project(root, PARAMS)
@@ -252,8 +247,6 @@ def _delta_project(tmp_path, *, delta_faces, delta_regions, n_faces=40):
         gid[sid] += 1
 
     def frame(rng):
-        from cloudet.core.se3 import so3_exp
-
         R = so3_exp(rng.normal(size=3))
         return R, rng.uniform(200, 1800, 3)
 
@@ -271,8 +264,6 @@ def _delta_project(tmp_path, *, delta_faces, delta_regions, n_faces=40):
 
 @pytest.fixture(scope="module")
 def surface_error_estimate(tmp_path_factory):
-    from cloudet.register.surface_error import estimate_delta
-
     root = _delta_project(tmp_path_factory.mktemp("surface-estimate"), delta_faces=0.3, delta_regions=0.08)
     return estimate_delta(root, max_gap_mm=3.0)
 
@@ -300,8 +291,6 @@ def test_delta_export_includes_sources(surface_error_estimate):
 
 
 def test_cli_estimates_delta(tmp_path, capsys):
-    from cloudet.cli import main
-
     root = _delta_project(tmp_path, delta_faces=0.3, delta_regions=0.08, n_faces=10)
     out = tmp_path / "delta.json"
     assert main(["evaluate-faces", str(root), "--estimate-delta", "--max-gap-mm", "3", "--json", str(out)]) == 0
@@ -319,13 +308,6 @@ def test_compare_omits_aligning_edge(tmp_path, monkeypatch):
 
     Faces an edge aligned are compared without that edge.
     """
-    import cloudet.register.surface_error as faces_mod
-    import cloudet.register.adjustment_inputs as inputs_mod
-    from cloudet.register.surface_error import estimate_delta
-    from cloudet.data.overlap_files import IcpResult
-    from cloudet.register.overlaps import EdgeRecord, EdgeSet
-    from cloudet.data.registration_files import load_transforms
-    from cloudet.core.se3 import make_transform, so3_exp
 
     root = _delta_project(tmp_path, delta_faces=0.3, delta_regions=0.0, n_faces=6)  # 6 faces: the edge's 6 dof
     params = replace(PARAMS, icp_shared_sigma_mm=0.0, use_edges=True)
@@ -364,8 +346,6 @@ def test_compare_omits_aligning_edge(tmp_path, monkeypatch):
 
 @pytest.fixture
 def estimate_missing_face_inliers(tmp_path):
-    from cloudet.register.surface_error import estimate_delta
-
     root = _delta_project(tmp_path, delta_faces=0.0, delta_regions=0.05, n_faces=2)
     face_file = next((scan_dir(root, "a") / "planes").glob("plane_*.json"))
     document = read_project_json(face_file)
@@ -393,9 +373,7 @@ def test_photo_share_uses_saved_covariance(tmp_path, monkeypatch):
 
     The photogrammetry share comes from the covariance saved with the adjustment.
     """
-    import importlib
 
-    import cloudet.register.adjustment_inputs as inputs_mod
 
     root = _project(tmp_path, photo=True)
     adjust_mod = importlib.import_module("cloudet.register.adjust")

@@ -7,20 +7,23 @@ from dataclasses import replace
 import numpy as np
 import pytest
 
+from cloudet.core import plyio
 from cloudet.core.calculation_errors import CalculationRefused
 from cloudet.core.plyio import read_ply_xyz, write_ply_xyz
 from cloudet.core.se3 import so3_exp
-from cloudet.data.block_cache import build_blocks, has_source_blocks
+from cloudet.data.block_cache import blocks_dir, build_blocks, has_source_blocks
+from cloudet.data.files import FileLock
 from cloudet.data.formats import cache_document, load_cache
 from cloudet.data.scans import Scan, ScanSet, save_scans
 from cloudet.data.settings import RegistrationParams
-from cloudet.surfaces import face_crops
-from cloudet.surfaces.face_crops import CropCache, read_crop, read_slab
 from cloudet.register import overlap_residuals
 from cloudet.register.overlap_cache import capture_overlap_cloud, prepare_overlap_points
 from cloudet.register.overlap_faces import FacesFound, OverlapFace
 from cloudet.register.overlap_residuals import face_residual_key
 from cloudet.register.overlap_review import OverlapGeometry, OverlapLook, review_start_message, shared_overlap_faces
+from cloudet.register.review_blocks import ReviewBlocks
+from cloudet.surfaces import face_crops
+from cloudet.surfaces.face_crops import CropCache, read_crop, read_slab
 
 
 @pytest.fixture
@@ -135,8 +138,6 @@ def test_rebuild_keeps_plane_crop(cloud, placement):
 
 def test_first_review_keeps_precision(cloud, placement):
     """The first review keeps source precision."""
-    from cloudet.register.review_blocks import ReviewBlocks
-
     root = cloud.parent
     centre = [22., -50., 1.]
     source = read_crop(cloud, "side", placement, centre, 175.)
@@ -149,9 +150,6 @@ def test_first_review_keeps_precision(cloud, placement):
 
 def test_later_review_avoids_ply_decode(cloud, placement, monkeypatch):
     """A later review reads blocks without decoding the ply."""
-    from cloudet.core import plyio
-    from cloudet.register.review_blocks import ReviewBlocks
-
     root = cloud.parent
     first = CropCache(exact_blocks=True, prepare_blocks=ReviewBlocks(True).prepare)
     first.get(root, "side", placement, [0., 0., 0.])
@@ -167,8 +165,6 @@ def test_later_review_avoids_ply_decode(cloud, placement, monkeypatch):
 
 def test_read_only_creates_no_blocks(cloud, placement):
     """Read only review does not create blocks."""
-    from cloudet.register.review_blocks import ReviewBlocks
-
     root = cloud.parent
     before = set(root.rglob("*"))
     cache = CropCache(exact_blocks=True, prepare_blocks=ReviewBlocks(False).prepare)
@@ -179,10 +175,6 @@ def test_read_only_creates_no_blocks(cloud, placement):
 
 def test_active_writer_blocks_cache_creation(cloud, placement):
     """A busy writer leaves review blocks unwritten."""
-    from cloudet.data.block_cache import blocks_dir, has_source_blocks
-    from cloudet.data.files import FileLock
-    from cloudet.register.review_blocks import ReviewBlocks
-
     root = cloud.parent
     writer = FileLock(root / ".cloudet-write.lock")
     assert writer.acquire(wait=False)
