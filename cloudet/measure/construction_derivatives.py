@@ -14,27 +14,35 @@ from cloudet.measure.geometry import PARALLEL_EPS
 
 @dataclass(frozen=True)
 class PlaneDerivative:
+    """Derivatives of the unit normal and signed offset of a plane."""
+
     normal: Differential
     offset: Differential
 
     def aligned(self, plane):
+        """Match the orientation of the nominal plane."""
         normal, sign = self.normal.aligned(plane.normal)
         return PlaneDerivative(normal, Differential(np.asarray(plane.d), sign * self.offset.jacobian))
 
     def matrix(self):
+        """Stack the normal derivatives above the offset derivative."""
         return np.vstack((self.normal.jacobian, self.offset.jacobian))
 
 
 @dataclass(frozen=True)
 class LineDerivative:
+    """Derivatives of a point on a line and of its unit direction."""
+
     point: Differential
     direction: Differential
 
     def aligned(self, line):
+        """Use the nominal line's point and direction convention."""
         direction, _ = self.direction.aligned(line.direction)
         return LineDerivative(Differential(line.point, self.point.jacobian), direction)
 
     def matrix(self):
+        """Stack the point derivatives above the direction derivatives."""
         return np.vstack((self.point.jacobian, self.direction.jacobian))
 
 
@@ -59,9 +67,11 @@ def line_plane_intersection_derivative(line, plane):
 def plane_intersection_derivative(planes, point):
     """Differentiate the constraints at the nominal intersection from geometry."""
     normals = [plane.normal.value for plane in planes]
-    right = [-plane.normal.jacobian.T @ point - plane.offset.jacobian for plane in planes]
+    constraint_derivatives = [
+        -plane.normal.jacobian.T @ point - plane.offset.jacobian for plane in planes
+    ]
     try:
-        jacobian = np.linalg.solve(np.vstack(normals), np.vstack(right))
+        jacobian = np.linalg.solve(np.vstack(normals), np.vstack(constraint_derivatives))
     except np.linalg.LinAlgError as error:
         raise UndefinedDerivative(str(error)) from error
     return Differential(point, jacobian)
@@ -95,23 +105,25 @@ def rotate_point_derivative(point, axis, angle):
 
 def measurement_derivative(spec, get, nominal):
     """Differentiate the distance or acute angle in its reported units."""
-    op = spec["op"]
-    if op == "distance_points":
+    operation = spec["op"]
+    if operation == "distance_points":
         return vector_length(get(spec["point_b"]) - get(spec["point_a"]))
-    if op == "distance_point_plane":
+    if operation == "distance_point_plane":
         point, plane = get(spec["point"]), get(spec["plane"])
         return scalar_magnitude(vector_dot(plane.normal, point) + plane.offset)
-    if op == "distance_point_line":
+    if operation == "distance_point_line":
         point, line = get(spec["point"]), get(spec["line"])
         return vector_length(vector_cross(point - line.point, line.direction))
-    if op == "angle_planes":
+    if operation == "angle_planes":
         left, right = get(spec["plane_a"]).normal, get(spec["plane_b"]).normal
-    elif op == "angle_lines":
+    elif operation == "angle_lines":
         left, right = get(spec["line_a"]).direction, get(spec["line_b"]).direction
-    elif op == "angle_line_plane":
+    elif operation == "angle_line_plane":
         left, right = get(spec["line"]).direction, get(spec["plane"]).normal
     else:
-        raise ValueError(f"unknown measurement {op!r}")
+        raise ValueError(f"unknown measurement {operation!r}")
     sine = vector_length(vector_cross(left, right))
     cosine = scalar_magnitude(vector_dot(left, right))
-    return angle_differential(cosine, sine, nominal) if op == "angle_line_plane" else angle_differential(sine, cosine, nominal)
+    if operation == "angle_line_plane":
+        return angle_differential(cosine, sine, nominal)
+    return angle_differential(sine, cosine, nominal)

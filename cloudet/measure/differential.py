@@ -11,11 +11,14 @@ DIFFERENTIAL_TOLERANCE = 1e-10  # Rounding allowance when a derivative is identi
 
 @dataclass(frozen=True)
 class Differential:
+    """A value and its derivative with respect to each input parameter."""
+
     value: np.ndarray
     jacobian: np.ndarray  # value.shape followed by one input-parameter axis
 
     @classmethod
     def constant(cls, value, width):
+        """Give a fixed value a zero derivative for each input parameter."""
         value = np.asarray(value, dtype=float)
         return cls(value, np.zeros((*value.shape, width)))
 
@@ -55,15 +58,18 @@ class Differential:
 
 
 def vector_dot(left, right):
+    """Differentiate the inner product of two vectors."""
     return Differential(left.value @ right.value, left.value @ right.jacobian + right.value @ left.jacobian)
 
 
 def vector_cross(left, right):
+    """Differentiate the cross product of two three-dimensional vectors."""
     return Differential(np.cross(left.value, right.value),
                         (np.cross(left.jacobian.T, right.value) + np.cross(left.value, right.jacobian.T)).T)
 
 
 def vector_length(vector):
+    """Differentiate the Euclidean length where it has a unique derivative."""
     length = np.linalg.norm(vector.value)
     if length > DIFFERENTIAL_TOLERANCE:
         return Differential(length, vector.value @ vector.jacobian / length)
@@ -73,6 +79,7 @@ def vector_length(vector):
 
 
 def scalar_magnitude(scalar):
+    """Differentiate the absolute value where it has a unique derivative."""
     sign = np.sign(scalar.value)
     if abs(scalar.value) < DIFFERENTIAL_TOLERANCE:
         if np.max(np.abs(scalar.jacobian), initial=0) > DIFFERENTIAL_TOLERANCE:
@@ -82,6 +89,7 @@ def scalar_magnitude(scalar):
 
 
 def angle_differential(sine, cosine, nominal_degrees):
+    """Differentiate atan2 in degrees at the nominal angle."""
     denominator = sine.value ** 2 + cosine.value ** 2
     gradient = (cosine.value * sine.jacobian - sine.value * cosine.jacobian) / denominator
     return Differential(np.asarray(nominal_degrees), np.rad2deg(gradient))
