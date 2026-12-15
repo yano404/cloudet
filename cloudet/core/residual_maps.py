@@ -243,29 +243,23 @@ def _map_grid(uu, vv, bins, bin_size_mm):
     return grid, nu, nv
 
 
-def _residual_histograms(ctx, pts, plane, uu, vv, grid):
+def _residual_histograms(context, points, plane, uu, vv, grid):
     """Accumulate residuals in the same bins used to count the points."""
-    if ctx.name == "cupy":
-        xp = ctx.xp
-        pts_dev = ctx.to_device(pts)
-        normal_dev = ctx.to_device(plane.normal)
-        r_g = pts_dev @ normal_dev + plane.d
-    else:
-        r_g = None
-        r = plane.signed_distances(pts)
+    if context.name != "cupy":
+        residuals = plane.signed_distances(points)
+        return (*_bin_residuals(np, uu, vv, grid, residuals), residuals)
 
-    if ctx.name == "cupy":
-        xp = ctx.xp
-        uu_g = xp.asarray(uu)
-        vv_g = xp.asarray(vv)
-        counts, ue, ve = xp.histogram2d(uu_g, vv_g, bins=grid)
-        sums, _, _ = xp.histogram2d(uu_g, vv_g, bins=[ue, ve], weights=r_g)
-        counts = ctx.asnumpy(counts)
-        ue = ctx.asnumpy(ue)
-        ve = ctx.asnumpy(ve)
-        sums = ctx.asnumpy(sums)
-        r = ctx.asnumpy(r_g)
-    else:
-        counts, ue, ve = np.histogram2d(uu, vv, bins=grid)
-        sums, _, _ = np.histogram2d(uu, vv, bins=[ue, ve], weights=r)
-    return counts, sums, ue, ve, r
+    device_points = context.to_device(points)
+    device_normal = context.to_device(plane.normal)
+    residuals = device_points @ device_normal + plane.d
+    arrays = context.xp
+    counts, sums, u_edges, v_edges = _bin_residuals(arrays, arrays.asarray(uu), arrays.asarray(vv), grid, residuals)
+    counts, u_edges, v_edges, sums, residuals = map(context.asnumpy, (counts, u_edges, v_edges, sums, residuals))
+    return counts, sums, u_edges, v_edges, residuals
+
+
+def _bin_residuals(arrays, uu, vv, grid, residuals):
+    """Count points and sum residuals using one set of bin edges."""
+    counts, u_edges, v_edges = arrays.histogram2d(uu, vv, bins=grid)
+    sums, _, _ = arrays.histogram2d(uu, vv, bins=[u_edges, v_edges], weights=residuals)
+    return counts, sums, u_edges, v_edges
