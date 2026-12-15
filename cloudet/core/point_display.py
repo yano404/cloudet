@@ -7,29 +7,32 @@ from cloudet.core.array_backend import cupy_available, get_context
 from cloudet.core.open3d_backend import load_open3d
 
 
-_DISPLAY_WORK_CAP = 8_000_000
+_DISPLAY_WORK_CAP = 8_000_000  # Limit the number of points considered for display.
 
 
-def _precap_points(points: np.ndarray, cap: int, seed: int) -> np.ndarray:
+def _precap_points(points: np.ndarray, cap: int) -> np.ndarray:
     """Subset so display downsample never walks the full cloud.
 
     Uses a strided sample rather than ``choice(..., replace=False)``, which
     can permute all N indices in RAM.
     """
-    n = len(points)
-    cap = int(cap)
-    if n <= cap:
+    point_count = len(points)
+    if point_count <= cap:
         return points
-    idx = np.linspace(0, n - 1, cap, dtype=np.int64)
-    return points[idx]
+    indices = np.linspace(0, point_count - 1, cap, dtype=np.int64)
+    return points[indices]
 
 
-def _voxel_downsample_indices_numpy(points: np.ndarray, voxel_size: float) -> np.ndarray:
-    ijk = np.floor((points - points.min(axis=0)) / voxel_size).astype(np.int64)
-    dims = ijk.max(axis=0) + 1
-    keys = (ijk[:, 0] * dims[1] + ijk[:, 1]) * dims[2] + ijk[:, 2]
-    _, first = np.unique(keys, return_index=True)
-    return np.sort(first)
+def _display_voxel_keys(points, voxel_size, backend):
+    cells = backend.floor((points - points.min(axis=0)) / voxel_size).astype(backend.int64)
+    dimensions = cells.max(axis=0) + 1
+    return (cells[:, 0] * dimensions[1] + cells[:, 1]) * dimensions[2] + cells[:, 2]
+
+
+def _first_points_in_voxels(keys):
+    """Select the first point in each voxel, preserving source point order."""
+    _, first_indices = np.unique(keys, return_index=True)
+    return np.sort(first_indices)
 
 
 def voxel_downsample_indices(
@@ -42,27 +45,15 @@ def voxel_downsample_indices(
     points = np.asarray(points, dtype=np.float64)
     if voxel_size <= 0:
         return np.arange(len(points))
-    ctx = get_context(compute_backend, n_points=len(points))
-    if ctx.name == "cupy":
+    context = get_context(compute_backend, n_points=len(points))
+    if context.name == "cupy":
         try:
-            return _voxel_downsample_indices_cupy(points, voxel_size, ctx)
+            device_keys = _display_voxel_keys(context.to_device(points), voxel_size, context.xp)
+            return _first_points_in_voxels(context.asnumpy(device_keys))
         except RuntimeError:
-            return _voxel_downsample_indices_numpy(points, voxel_size)
-    return _voxel_downsample_indices_numpy(points, voxel_size)
-
-
-def _voxel_downsample_indices_cupy(
-    points: np.ndarray, voxel_size: float, ctx
-) -> np.ndarray:
-    xp = ctx.xp
-    pts = ctx.to_device(points)
-    origin = pts.min(axis=0)
-    ijk = xp.floor((pts - origin) / voxel_size).astype(xp.int64)
-    dims = ijk.max(axis=0) + 1
-    keys = (ijk[:, 0] * dims[1] + ijk[:, 1]) * dims[2] + ijk[:, 2]
-    keys_np = ctx.asnumpy(keys)
-    _, first = np.unique(keys_np, return_index=True)
-    return np.sort(first)
+            # Display can still load if the device cannot allocate or run the reduction.
+            pass
+    return _first_points_in_voxels(_display_voxel_keys(points, voxel_size, np))
 
 
 def display_indices(
@@ -74,13 +65,13 @@ def display_indices(
     compute_backend: str = "auto",
 ) -> np.ndarray:
     """Indices for display: optional voxel filter then a hard random cap."""
-    idx = voxel_downsample_indices(
+    indices = voxel_downsample_indices(
         points, voxel_size, compute_backend=compute_backend
     )
-    if len(idx) > max_points:
+    if len(indices) > max_points:
         rng = np.random.default_rng(seed)
-        idx = np.sort(rng.choice(idx, size=max_points, replace=False))
-    return idx
+        indices = np.sort(rng.choice(indices, size=max_points, replace=False))
+    return indices
 
 
 def resolve_display_backend(backend: str = "auto") -> str:
@@ -159,16 +150,15 @@ def display_xyz(
     points = np.asarray(points, dtype=np.float64)
     resolved = resolve_display_backend(backend)
     work_cap = min(_DISPLAY_WORK_CAP, max(int(max_points) * 4, int(max_points)))
-    if len(points) > work_cap:
-        points = _precap_points(points, work_cap, seed)
+    points = _precap_points(points, work_cap)
     if resolved == "open3d":
         return _display_xyz_open3d(points, voxel_size, max_points, seed)
     compute = "cupy" if resolved == "cupy" else "numpy"
-    idx = display_indices(
+    indices = display_indices(
         points,
         voxel_size,
         max_points,
         seed=seed,
         compute_backend=compute,
     )
-    return points[idx]
+    return points[indices]
