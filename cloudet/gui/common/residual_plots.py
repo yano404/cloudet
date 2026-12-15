@@ -16,12 +16,25 @@ REGION_TIP = f"{REGION_GESTURE} on the map"
 STACKED_PLOT_HEIGHT_PX = 220  # Room for the two separately labelled plots.
 SIDE_BY_SIDE_HEIGHT_PX = 144  # Room for the plot axes in a short dock.
 COMPACT_COUNT_AXIS_PX = 34  # Leave room for the histogram bars alongside the map.
+MIN_TICK_LABEL_GAP_PX = 4  # Keep neighboring horizontal tick labels distinct.
 
 
 def _compact_title(plot):
     plot.titleLabel.item.document().setDocumentMargin(0)
     plot.titleLabel.setText(plot.titleLabel.text, size="9pt")
     plot.layout.setRowFixedHeight(0, 18)
+
+
+class _SpacedResidualAxis(pg.AxisItem):
+    """Keep the horizontal tick labels from colliding in a narrow panel."""
+
+    def drawPicture(self, painter, axis, ticks, labels):
+        visible = []
+        for label in labels:
+            bounds = label[0].adjusted(-MIN_TICK_LABEL_GAP_PX, 0, MIN_TICK_LABEL_GAP_PX, 0)
+            if not any(bounds.intersects(previous[0]) for previous in visible):
+                visible.append(label)
+        super().drawPicture(painter, axis, ticks, visible)
 
 
 class ResidualPlots(QObject):
@@ -37,7 +50,8 @@ class ResidualPlots(QObject):
         self.widget.setBackground("#f7f7f5")
         self.widget.setMinimumHeight(SIDE_BY_SIDE_HEIGHT_PX if histogram_beside else STACKED_PLOT_HEIGHT_PX)
         view = UVSelectViewBox.create(apply_region, click_map)
-        self.map = self.widget.addPlot(row=0, col=0, viewBox=view, title="u–v map")
+        map_axes = {"bottom": _SpacedResidualAxis("bottom")} if histogram_beside else None
+        self.map = self.widget.addPlot(row=0, col=0, viewBox=view, axisItems=map_axes, title="u–v map")
         self.map.setLabel("bottom", "u (mm)")
         self.map.setLabel("left", "v (mm)")
         self.map.showGrid(x=True, y=True, alpha=0.15)
@@ -51,7 +65,7 @@ class ResidualPlots(QObject):
         self.widget.addItem(self._scale, row=0, col=1)
         self._scale.setImageItem(self._image)
         if histogram_beside:
-            self.histogram = self.widget.addPlot(row=0, col=2)
+            self.histogram = self.widget.addPlot(row=0, col=2, axisItems={"bottom": _SpacedResidualAxis("bottom")})
             self.histogram.getAxis("left").setWidth(COMPACT_COUNT_AXIS_PX)
             self.widget.ci.layout.setColumnStretchFactor(2, 8)
         else:
