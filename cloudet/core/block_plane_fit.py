@@ -28,9 +28,11 @@ class FaceChart:
 
     @classmethod
     def at(cls, center, normal):
+        """Build a chart at the given point with axes tangent to the plane."""
         return cls(center, normal, np.column_stack(inplane_basis(normal)))
 
     def plane(self, value):
+        """Convert a height and two slopes in the chart into a plane."""
         normal = self.normal - self.axes @ value[1:]
         return Plane(normal, -normal @ (self.origin + value[0] * self.normal))
 
@@ -39,11 +41,11 @@ class FaceChart:
         denominator = float(normal @ self.normal)
         if abs(denominator) < MIN_NORMAL_PROJECTION:
             raise DegenerateGeometry("source plane has no well-defined height in the face chart")
-        relative = center - self.origin
-        height = (normal @ relative) / denominator
+        displacement = center - self.origin
+        height = (normal @ displacement) / denominator
         slopes = -(normal @ self.axes) / denominator
         by_center = np.vstack((normal / denominator, np.zeros((2, 3))))
-        by_normal = np.vstack((relative - height * self.normal,
+        by_normal = np.vstack((displacement - height * self.normal,
                                -self.axes.T - slopes[:, None] * self.normal)) / denominator
         return np.r_[height, slopes], by_center, by_normal
 
@@ -56,6 +58,8 @@ class FaceChart:
 
 @dataclass(frozen=True)
 class BlockPlane:
+    """A fitted face chart and the covariance estimated from its residual blocks."""
+
     chart: FaceChart
     covariance: np.ndarray | None
     blocks: int
@@ -66,30 +70,31 @@ def fit_block_plane(points) -> BlockPlane:
     """Fit all points, then use independent block means to estimate height and tilt covariance."""
     plane = fit_plane_lsq(points)
     centroid = points.mean(axis=0)
-    center = centroid - (centroid @ plane.normal + plane.d) * plane.normal
-    chart = FaceChart.at(center, plane.normal)
-    relative = points - center
-    coordinates = relative @ chart.axes
-    low, high = coordinates.min(axis=0), coordinates.max(axis=0)
-    corners = np.array((low, (high[0], low[1]), high, (low[0], high[1])))
+    plane_center = centroid - (centroid @ plane.normal + plane.d) * plane.normal
+    chart = FaceChart.at(plane_center, plane.normal)
+    displacements = points - plane_center
+    face_coordinates = displacements @ chart.axes
+    lower, upper = face_coordinates.min(axis=0), face_coordinates.max(axis=0)
+    corners = np.array((lower, (upper[0], lower[1]), upper, (lower[0], upper[1])))
     outline = chart.origin + corners @ chart.axes.T
-    residuals = relative @ chart.normal
-    index = planar_cell_indices(coordinates, BLOCK_WIDTH_MM)
-    means, _ = cell_means(index, (*coordinates.T, residuals), minimum_count=MIN_POINTS_PER_BLOCK)
-    num_blocks = len(means)
-    if num_blocks <= PLANE_PARAMETERS:
-        return BlockPlane(chart, None, num_blocks, outline)
+    residuals = displacements @ chart.normal
+    cell_indices = planar_cell_indices(face_coordinates, BLOCK_WIDTH_MM)
+    block_means, _ = cell_means(cell_indices, (*face_coordinates.T, residuals), minimum_count=MIN_POINTS_PER_BLOCK)
+    block_count = len(block_means)
+    if block_count <= PLANE_PARAMETERS:
+        return BlockPlane(chart, None, block_count, outline)
 
     # Residuals are from one LS plane. Fit their block means about the mean block
     # position, then carry the intercept covariance back to the reported center.
-    pivot = means[:, :2].mean(axis=0)
-    design = np.column_stack((np.ones(num_blocks), means[:, :2] - pivot))
+    block_center = block_means[:, :2].mean(axis=0)
+    design = np.column_stack((np.ones(block_count), block_means[:, :2] - block_center))
     if np.linalg.matrix_rank(design) != PLANE_PARAMETERS:
-        return BlockPlane(chart, None, num_blocks, outline)
+        return BlockPlane(chart, None, block_count, outline)
     orthogonal, triangular = np.linalg.qr(design)
-    error = means[:, 2] - orthogonal @ (orthogonal.T @ means[:, 2])
-    variance = float(error @ error) / (num_blocks - PLANE_PARAMETERS)
-    transport = np.eye(PLANE_PARAMETERS)
-    transport[0, 1:] = -pivot
-    gain = np.linalg.solve(triangular.T, transport.T).T
-    return BlockPlane(chart, variance * (gain @ gain.T), num_blocks, outline)
+    block_heights = block_means[:, 2]
+    errors = block_heights - orthogonal @ (orthogonal.T @ block_heights)
+    variance = float(errors @ errors) / (block_count - PLANE_PARAMETERS)
+    shift_to_chart_center = np.eye(PLANE_PARAMETERS)
+    shift_to_chart_center[0, 1:] = -block_center
+    gain = np.linalg.solve(triangular.T, shift_to_chart_center.T).T
+    return BlockPlane(chart, variance * (gain @ gain.T), block_count, outline)
