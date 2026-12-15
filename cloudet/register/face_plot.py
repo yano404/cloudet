@@ -21,17 +21,26 @@ def legend_rows(face: OverlapFaceSamples, gaps) -> list[tuple[str, str, bool]]:
     median of the others' in each bin), its bins, the predicted 1σ and how many of it; "does not see
     this face"; "few bins"."""
     rows = []
-    for g in gaps:
-        s = g.summary
-        if "median_um" not in s:
-            rows.append((g.scan, f"{g.scan}: {s.get('note', 'no bin it shares with another scan')}", True))
+    for gap in gaps:
+        summary = gap.summary
+        if "median_um" not in summary:
+            rows.append((gap.scan, f"{gap.scan}: {summary.get('note', 'no bin it shares with another scan')}", True))
             continue
-        sig = (f", predicted 1σ {s['sigma_with_surface_um']:.0f} µm (including surface error), {s['times_sigma']:.1f}σ"
-               if "times_sigma" in s else "")
-        pairs = "; ".join(f"vs {t} {q['median_um']:+.0f} µm ({q['n_bins']} bins)" for t, q in s.get("pairs", {}).items())
-        rows.append((g.scan, f"{g.scan}: {s['median_um']:+.0f} µm {s['words']} — median of its gaps to the other scans "
-                             f"({s['n_bins']:,} bins{sig}){'  few bins' if s['few_bins'] else ''}"
-                             + (f" [{pairs}]" if pairs else ""), bool(s["few_bins"])))
+        uncertainty = (
+            f", predicted 1σ {summary['sigma_with_surface_um']:.0f} µm (including surface error), "
+            f"{summary['times_sigma']:.1f}σ" if "times_sigma" in summary else ""
+        )
+        pairs = "; ".join(
+            f"vs {other_scan} {pair['median_um']:+.0f} µm ({pair['n_bins']} bins)"
+            for other_scan, pair in summary.get("pairs", {}).items()
+        )
+        few_bins = bool(summary["few_bins"])
+        text = (
+            f"{gap.scan}: {summary['median_um']:+.0f} µm {summary['words']} — median of its gaps to the other scans "
+            f"({summary['n_bins']:,} bins{uncertainty})" + ("  few bins" if few_bins else "")
+            + (f" [{pairs}]" if pairs else "")
+        )
+        rows.append((gap.scan, text, few_bins))
     return rows
 
 
@@ -41,60 +50,68 @@ def legend_entries(face: OverlapFaceSamples, gaps) -> tuple[list[ReviewLegendEnt
     1σ and how many of it; the detail: what the points are, its pick, and its one-to-one gaps to each
     other scan. Returns (rows, the scans that do not see the face or share no bin)."""
     rows, unseen = [], []
-    for g in gaps:
-        s = g.summary
-        if "median_um" not in s:
-            unseen.append(g.scan)
+    is_cylinder = face.surface == "cylinder"
+    negative_side, positive_side = ("inside", "outside") if is_cylinder else ("behind", "in front")
+    for gap in gaps:
+        summary = gap.summary
+        if "median_um" not in summary:
+            unseen.append(gap.scan)
             continue
-        cyl = face.surface == "cylinder"
-        side = ("inside" if s["median_um"] < 0 else "outside") if cyl else ("behind" if s["median_um"] < 0 else "in front")
-        short = f"{s['median_um']:+.0f} µm {side} · {s['n_bins']:,} bins"
-        if "times_sigma" in s:
-            short += f" · 1σ {s['sigma_with_surface_um']:.0f} µm ({s['times_sigma']:.1f}σ)"
-        pts = (f"its own pick of the face ({s['region']['bins']:,} bins, {s['n_points']:,} points, mad "
-               f"{s['region']['mad_um']:.0f} µm about its own plane)" if s.get("points") == "pick" else
-               (f"its {s['n_points']:,} points within ±3 mm of the cylinder whose local surface faces out from its axis"
-                if cyl else
-                f"its {s['n_points']:,} points within ±3 mm of P passing the local plane test (no pick of its own"
-                + (f": {s['region_note']}" if "region_note" in s else "") + ")"))
-        sig = (f" Predicted 1σ from the poses of {g.scan} and the scans it is compared with: {s['sigma_um']:.0f} µm, "
-               f"{s['sigma_with_surface_um']:.0f} µm including surface error; the median is {s['times_sigma']:.1f} times that."
-               if "times_sigma" in s else "")
-        pairs = "".join(f"\n  vs {t}: {q['median_um']:+.0f} µm in {q['n_bins']:,} common bins"
-                        + (f", 1σ {q['sigma_with_surface_um']:.0f} µm" if "sigma_with_surface_um" in q else "")
-                        for t, q in s.get("pairs", {}).items())
-        few = " Few bins: the number is not reliable." if s["few_bins"] else ""
-        if g.scan in face.plane_tilts:
-            tu, tv = face.plane_tilts[g.scan]
-            few += (f" Its own plane against P: {tu:+.2f} mrad about u, {tv:+.2f} mrad about v (P is the mean of the "
+        side = negative_side if summary["median_um"] < 0 else positive_side
+        short = f"{summary['median_um']:+.0f} µm {side} · {summary['n_bins']:,} bins"
+        if "times_sigma" in summary:
+            short += f" · 1σ {summary['sigma_with_surface_um']:.0f} µm ({summary['times_sigma']:.1f}σ)"
+        if summary.get("points") == "pick":
+            region = summary["region"]
+            point_source = (f"its own pick of the face ({region['bins']:,} bins, {summary['n_points']:,} points, mad "
+                            f"{region['mad_um']:.0f} µm about its own plane)")
+        elif is_cylinder:
+            point_source = (f"its {summary['n_points']:,} points within ±3 mm of the cylinder "
+                            "whose local surface faces out from its axis")
+        else:
+            note = f": {summary['region_note']}" if "region_note" in summary else ""
+            point_source = (f"its {summary['n_points']:,} points within ±3 mm of P passing the local plane test "
+                            f"(no pick of its own{note})")
+        uncertainty = (
+            f" Predicted 1σ from the poses of {gap.scan} and the scans it is compared with: "
+            f"{summary['sigma_um']:.0f} µm, {summary['sigma_with_surface_um']:.0f} µm including surface error; "
+            f"the median is {summary['times_sigma']:.1f} times that." if "times_sigma" in summary else ""
+        )
+        pairs = "".join(f"\n  vs {other_scan}: {pair['median_um']:+.0f} µm in {pair['n_bins']:,} common bins"
+                        + (f", 1σ {pair['sigma_with_surface_um']:.0f} µm" if "sigma_with_surface_um" in pair else "")
+                        for other_scan, pair in summary.get("pairs", {}).items())
+        few = " Few bins: the number is not reliable." if summary["few_bins"] else ""
+        if gap.scan in face.plane_tilts:
+            tilt_u, tilt_v = face.plane_tilts[gap.scan]
+            few += (f" Its own plane against P: {tilt_u:+.2f} mrad about u, {tilt_v:+.2f} mrad about v (P is the mean of the "
                     f"scans' planes; × k in the zoomed view, 1 mrad looks like {np.degrees(np.arctan(0.1)):.0f}° at ×100).")
-        brief = " · ".join(f"vs {t} {q['median_um']:+.0f}" for t, q in s.get("pairs", {}).items())
+        brief = " · ".join(f"vs {other_scan} {pair['median_um']:+.0f}" for other_scan, pair in summary.get("pairs", {}).items())
         rows.append(ReviewLegendEntry(
-            g.scan, short,
-            (f"{g.scan}: {s['median_um']:+.0f} µm {s['words']}: the median over {s['n_bins']:,} bins of its radial "
+            gap.scan, short,
+            (f"{gap.scan}: {summary['median_um']:+.0f} µm {summary['words']}: the median over {summary['n_bins']:,} bins of its radial "
              f"difference minus the median of the other scans' in the same {face.bin_mm:g} mm bin. Its radial "
-             f"differences: {pts}." if cyl else
-             f"{g.scan}: {s['median_um']:+.0f} µm {s['words']}: the median over {s['n_bins']:,} bins of its height "
-             f"minus the median of the other scans' heights in the same {face.bin_mm:g} mm bin. Its heights: {pts}.")
-            + f"{sig}{few}\nOne to one (its height minus the other's, the median over their common bins):{pairs}",
-            warn=bool(s["few_bins"]), pairs=brief))
+             f"differences: {point_source}." if is_cylinder else
+             f"{gap.scan}: {summary['median_um']:+.0f} µm {summary['words']}: the median over {summary['n_bins']:,} bins of its height "
+             f"minus the median of the other scans' heights in the same {face.bin_mm:g} mm bin. Its heights: {point_source}.")
+            + f"{uncertainty}{few}\nOne to one (its height minus the other's, the median over their common bins):{pairs}",
+            warn=bool(summary["few_bins"]), pairs=brief))
     return rows, unseen
 
 
-def _draw_section(ax, sec: PointSection, colours: dict, order, *, rotated: bool, cap: int = 20_000) -> None:
+def _draw_section(axes, section: PointSection, colours: dict, order, *, rotated: bool, cap: int = 20_000) -> None:
     """The section's points (thinned to ``cap`` per scan for drawing) and each scan's moving median."""
     for name in order:
-        if name not in sec.points:
+        if name not in section.points:
             continue
-        ss, hh = sec.points[name]
-        k = thin(len(ss), cap, name)
-        gs, gm = sec.smooth[name]
+        distances, heights = section.points[name]
+        shown = thin(len(distances), cap, name)
+        grid, median = section.smooth[name]
         if rotated:
-            ax.scatter(hh[k], ss[k], s=1.5, c=colours[name], alpha=0.3, lw=0, rasterized=True)
-            ax.plot(gm, gs, "-", color=colours[name], lw=1.8, label=name)
+            axes.scatter(heights[shown], distances[shown], s=1.5, c=colours[name], alpha=0.3, lw=0, rasterized=True)
+            axes.plot(median, grid, "-", color=colours[name], lw=1.8, label=name)
         else:
-            ax.scatter(ss[k], hh[k], s=1.5, c=colours[name], alpha=0.3, lw=0, rasterized=True)
-            ax.plot(gs, gm, "-", color=colours[name], lw=1.8, label=name)
+            axes.scatter(distances[shown], heights[shown], s=1.5, c=colours[name], alpha=0.3, lw=0, rasterized=True)
+            axes.plot(grid, median, "-", color=colours[name], lw=1.8, label=name)
 
 
 def save_pictures(face: OverlapFaceSamples, gaps, out_dir: str | Path, *, project, colours: dict, along: str = "u", at_mm: float | None = None,
@@ -108,9 +125,9 @@ def save_pictures(face: OverlapFaceSamples, gaps, out_dir: str | Path, *, projec
     stem = stem or f"face_{face.scan}"
     gaps = list(gaps)
     if at_mm is None:
-        r = face.seed - face.origin
-        at_mm = float(r @ (face.v if along == "u" else face.u))
-    sec = face_gap_section(face, gaps, along=along, at_mm=at_mm, band_mm=band_mm, smooth_mm=smooth_mm)
+        displacement = face.seed - face.origin
+        at_mm = float(displacement @ (face.v if along == "u" else face.u))
+    section = face_gap_section(face, gaps, along=along, at_mm=at_mm, band_mm=band_mm, smooth_mm=smooth_mm)
     seeing = [g for g in gaps if "median_um" in g.summary]
     legend = legend_rows(face, seeing)  # the scans that do not see the face: counted, not listed
     n_unseen = len(gaps) - len(seeing)
@@ -129,17 +146,19 @@ def save_pictures(face: OverlapFaceSamples, gaps, out_dir: str | Path, *, projec
         "beyond_the_range_read": face.beyond, "n_range_bins": int(len(face.bins_i)),
         "scans": {g.scan: g.summary for g in gaps},
         "section": {"along": along, "at_mm": at_mm, "band_mm": band_mm, "smooth_mm": smooth_mm,
-                    "n_points": {s: int(len(v[0])) for s, v in sec.points.items()},
-                    "moving_median_um": {s: {"s_mm": v[0].tolist(), "h_um": [None if not np.isfinite(x) else float(x)
-                                                                             for x in v[1]]}
-                                         for s, v in sec.smooth.items()}},
+                    "n_points": {scan: int(len(distances)) for scan, (distances, _) in section.points.items()},
+                    "moving_median_um": {
+                        scan: {"s_mm": grid.tolist(), "h_um": [None if not np.isfinite(value) else float(value)
+                                                               for value in median]}
+                        for scan, (grid, median) in section.smooth.items()
+                    }},
     }, inputs=inputs)
     png_header = b"\x89PNG\r\n\x1a\n"
     zoom = identified_export(zoom_path, lambda path: _save_zoom(
-        path, gaps, order, sec.extent, along, at_mm, limits, colours, k, shown_points, legend,
+        path, gaps, order, section.extent, along, at_mm, limits, colours, k, shown_points, legend,
     ), prefix=png_header, companion=document)
     projection = identified_export(projection_path, lambda path: _save_projection(
-        path, face, gaps, order, sec, along, at_mm, limits, colours, band_mm, smooth_mm, legend,
+        path, face, gaps, order, section, along, at_mm, limits, colours, band_mm, smooth_mm, legend,
     ), prefix=png_header, companion=document)
     return list(publish_exports((zoom, projection, document), project=project, inputs=inputs))
 
