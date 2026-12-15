@@ -132,6 +132,7 @@ class TreeColumnWidths(QObject):
         self._applying_widths = False
         self._header.sectionResized.connect(self._remember_widths)
         self._header.geometriesChanged.connect(self.fit_default_widths)
+        tree.expanded.connect(self.fit_default_widths)
 
     def use_interactive_columns(self, defaults):
         """Enable interactive sizing using a function of the available width."""
