@@ -1,25 +1,33 @@
 from __future__ import annotations
 
+from dataclasses import replace
+from types import SimpleNamespace
+
 import numpy as np
 import pytest
 
 pytest.importorskip("PySide6")
 
-from cloudet.data.settings import load_settings
+from PySide6.QtCore import QPoint, QRect
+
+from cloudet.data import object_storage, photo_matches
+from cloudet.data.scans import ScanSet
+from cloudet.data.settings import CloudetSettings, load_settings
+from cloudet.gui.register import observation_rows, overlap_rows
+from cloudet.gui.register.settings import settings_effects
+from cloudet.register import photo_matching
 from cloudet.register.overlap_faces import FacesFound, OverlapFace
 from cloudet.register.overlap_review import OverlapLook
+from cloudet.surfaces import level_proposals, mark_surfaces
 from cloudet.surfaces.face_sampling import OverlapFaceSamples
-from tests.support.photo_testbed import qapp
-from tests.support.window_actions import wait_for_result
-from tests.support.photo_testbed import make_photo_window
+from tests.support.photo_testbed import make_photo_window, qapp
 from tests.support.register_view_testbed import window
+from tests.support.window_actions import wait_for_result
 
 
 @pytest.mark.rendering
 def test_controls_fit_or_scroll(qtbot, window, qapp):
     """Register settings controls fit or scroll at the users window size."""
-    from PySide6.QtCore import QPoint, QRect
-
     window.resize(1240, 700)
     window.show()
     qtbot.waitUntil(lambda: window.windowHandle().isExposed())
@@ -42,44 +50,30 @@ def test_controls_fit_or_scroll(qtbot, window, qapp):
 
 def test_apply_reports_each_changed_value(monkeypatch, tmp_path):
     """Register apply reports one actual effect per changed value."""
-    from dataclasses import replace
-    from types import SimpleNamespace
-
-    import cloudet.gui.register.observation_rows as observations
-    import cloudet.gui.register.overlap_rows as overlaps
-    import cloudet.surfaces.level_proposals as levels
-    import cloudet.surfaces.mark_surfaces as project
-    from cloudet.data import object_storage
-    from cloudet.data import photo_matches
-    from cloudet.register import photo_matching as photo
-    from cloudet.gui.register.settings import settings_effects
-    from cloudet.data.settings import CloudetSettings
-    from cloudet.data.scans import ScanSet
-
     before = CloudetSettings()
-    r, v = before.registration, before.rules
+    registration, rules = before.registration, before.rules
     after = replace(before,
-        registration=replace(r, photogrammetry_match_mm=2.5, min_blocks=11, min_inliers=4000),
-        rules=replace(v, photo_near_mm=1.7, circle_plane_mm=4., circle_plane_deg=11., step_gap_mm=4.,
+        registration=replace(registration, photogrammetry_match_mm=2.5, min_blocks=11, min_inliers=4000),
+        rules=replace(rules, photo_near_mm=1.7, circle_plane_mm=4., circle_plane_deg=11., step_gap_mm=4.,
                       step_plane_mm=2., step_parallel_deg=2., step_line_mm=3., suspect_p=.02, strong_p=.002,
                       same_plane_mm=4., same_plane_deg=11.))
     pairs = [SimpleNamespace(photo="P", marker="S", distance_mm=1.6)]
     monkeypatch.setattr(photo_matches, "load_matches", lambda *_: SimpleNamespace(used_pairs=lambda: pairs))
-    monkeypatch.setattr(photo, "match_project", lambda root, params, *, near_mm, save: (
+    monkeypatch.setattr(photo_matching, "match_project", lambda root, params, *, near_mm, save: (
         SimpleNamespace(used_pairs=lambda: [SimpleNamespace(photo="P", marker=str(params.photogrammetry_match_mm))])
         if not save else pytest.fail("a count must not save matches")))
-    monkeypatch.setattr(project, "mark_planes", lambda root, *, values: [
+    monkeypatch.setattr(mark_surfaces, "mark_planes", lambda root, *, values: [
         SimpleNamespace(key="face", circle_indices=(values.circle_plane_mm, values.circle_plane_deg))])
     monkeypatch.setattr(object_storage, "load_objects", lambda *_: object())
-    monkeypatch.setattr(levels, "level_proposals", lambda objects, photo, rules: {
+    monkeypatch.setattr(level_proposals, "level_proposals", lambda objects, photo, rules: {
         "spacing": {"parallel": True, "levels_without_plane": []} if rules.step_gap_mm == 3 else None,
         "thickness": {"parallel": True, "levels_without_plane": []} if rules.step_plane_mm == 1 else None,
         "classified": {"parallel": rules.step_parallel_deg == 1, "levels_without_plane": [rules.step_line_mm]},
     })
-    monkeypatch.setattr(overlaps, "overlap_rows", lambda edges, params, *a, **kw: [
+    monkeypatch.setattr(overlap_rows, "overlap_rows", lambda edges, params, *a, **kw: [
         SimpleNamespace(pair="blocks", used_next=params.min_blocks <= 10),
         SimpleNamespace(pair="inliers", used_next=params.min_inliers <= 3000)])
-    monkeypatch.setattr(observations, "load_observation_rows", lambda *a, **kw: [
+    monkeypatch.setattr(observation_rows, "load_observation_rows", lambda *a, **kw: [
         SimpleNamespace(key="suspect", p=.015, status="use", approximate_check=False),
         SimpleNamespace(key="strong", p=.0015, status="use", approximate_check=False),
         SimpleNamespace(key="approximate", p=.015, status="use", approximate_check=True)])

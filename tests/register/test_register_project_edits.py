@@ -1,31 +1,38 @@
 from __future__ import annotations
 
 import json
+from dataclasses import replace
+from threading import Event
+
 import pytest
 
 pytest.importorskip("PySide6")
 
+from cloudet.core.plyio import write_ply_xyz
 from cloudet.data.formats import TRANSFORMS, store_payload
-from tests.support.photo_testbed import project_walls, qapp, sample_edges, write_photo_project
+from cloudet.data.markers import ChangedMeanwhile, MarkerSet, Observation, load_markers, save_markers
+from cloudet.data.settings import load_settings, save_settings
+from cloudet.gui.common.errors import UserError
+from cloudet.gui.common.workers import ComputeWorker
+from cloudet.gui.register.table_dialog import TableDialog
+from cloudet.gui.window import ProjectWindow
+from cloudet.register import overlaps
+from cloudet.register.reference_points import load_reference_points, save_reference_points
+from tests.support.photo_testbed import make_photo_window, project_walls, qapp, sample_edges, write_photo_project
 from tests.support.project_records import read_project_json
-from tests.support.window_actions import wait_for_result
-from tests.support.photo_testbed import make_photo_window
 from tests.support.register_view_testbed import window
+from tests.support.window_actions import wait_for_result
 
 
 def test_reference_save_keeps_new_cones(tmp_path):
     """A save of the reference points never drops cones another window saved meanwhile."""
-    from cloudet.data.markers import ChangedMeanwhile
-    from cloudet.register.reference_points import load_reference_points, save_reference_points
-    from cloudet.data.markers import MarkerSet, Observation, load_markers, save_markers
-
     write_photo_project(tmp_path)
-    st = load_reference_points(tmp_path)  # this window reads
-    ms = load_markers(tmp_path)  # another window saves a cone meanwhile
-    save_markers(tmp_path, MarkerSet(ms.observations + [Observation("scan_1", "T2", (5.0, 5.0, 5.0))],
-                                     sigma_mm=ms.sigma_mm))
+    initial = load_reference_points(tmp_path)  # this window reads
+    markers = load_markers(tmp_path)  # another window saves a cone meanwhile
+    save_markers(tmp_path, MarkerSet(markers.observations + [Observation("scan_1", "T2", (5.0, 5.0, 5.0))],
+                                     sigma_mm=markers.sigma_mm))
     with pytest.raises(ChangedMeanwhile):
-        save_reference_points(tmp_path, st.references, based_on=st.based_on)
+        save_reference_points(tmp_path, initial.references, based_on=initial.based_on)
     assert "T2" in {o.marker for o in load_markers(tmp_path).observations}  # nothing written
     again = load_reference_points(tmp_path)
     save_reference_points(tmp_path, again.references, based_on=again.based_on)  # read again: saved
@@ -35,21 +42,16 @@ def test_reference_save_keeps_new_cones(tmp_path):
 @pytest.mark.rendering
 def test_reference_save_rejects_stale_read(window):
     """The window saves reference points only over what it read."""
-    from cloudet.gui.register.table_dialog import TableDialog
-    from cloudet.data.markers import MarkerSet, Observation, load_markers, save_markers
-    from cloudet.gui.common.errors import UserError
-
-    w = window
-    dlg = TableDialog(w, w.register_panes.inputs, "cones")
-    rows = dlg.cones.rows()
+    dialog = TableDialog(window, window.register_panes.inputs, "cones")
+    rows = dialog.cones.rows()
     rows[0]["x"] = "1.5"
-    dlg.cones.set_rows(rows)
-    ms = load_markers(w.project_state.view.root)
-    save_markers(w.project_state.view.root, MarkerSet(ms.observations + [Observation("scan_2", "T2", (5.0, 5.0, 5.0))],
-                                           sigma_mm=ms.sigma_mm))
+    dialog.cones.set_rows(rows)
+    markers = load_markers(window.project_state.view.root)
+    save_markers(window.project_state.view.root, MarkerSet(markers.observations + [Observation("scan_2", "T2", (5.0, 5.0, 5.0))],
+                                           sigma_mm=markers.sigma_mm))
     with pytest.raises(UserError, match="changed since"):
-        dlg.save()
-    assert "T2" in {o.marker for o in load_markers(w.project_state.view.root).observations}  # the other window's cone kept
+        dialog.save()
+    assert "T2" in {o.marker for o in load_markers(window.project_state.view.root).observations}  # the other window's cone kept
 
 
 @pytest.fixture
@@ -71,7 +73,7 @@ def positions_with_an_external_adjustment(window):
 def test_keeps_solution_until_reopen(window, positions_with_an_external_adjustment, make_photo_window):
     """Changing tabs preserves the open adjustment until the project is opened again."""
     position_key = ("scan_1", ("scan_1", "scan_2"))
-    assert positions_with_an_external_adjustment.items[position_key].siblingAtColumn(1).data() == "✓ · 0.3"
+    assert positions_with_an_external_adjustment.items[position_key].siblingAtColumn(1).data() == "✓ · p 0.3"
     assert window.project_state.view.registration["edges"][0]["used"]
     assert window.close()
 
@@ -88,11 +90,6 @@ def test_keeps_solution_until_reopen(window, positions_with_an_external_adjustme
 def test_overlap_compute_reads_settings(qtbot, window, monkeypatch,
                                                       positions_with_an_external_adjustment):
     """Computing overlaps reads current project settings."""
-    from dataclasses import replace
-
-    from cloudet.data.settings import load_settings, save_settings
-    from cloudet.register import overlaps
-
     root = window.project_state.view.root
     settings = load_settings(root)
     save_settings(root, replace(settings, registration=replace(settings.registration, voxel_mm=4.0)))
@@ -112,25 +109,20 @@ def test_overlap_compute_reads_settings(qtbot, window, monkeypatch,
 @pytest.mark.rendering
 def test_close_waits_for_workers(qapp, tmp_path, qtbot):
     """Closing the window waits for its workers."""
-    from threading import Event
-
-    from cloudet.gui.window import ProjectWindow
-    from cloudet.gui.common.workers import ComputeWorker
-
     write_photo_project(tmp_path)
-    w = ProjectWindow(tmp_path)
+    window = ProjectWindow(tmp_path)
     reading, stopped = Event(), Event()
 
     def work_until_stopped():
         reading.set()
         assert stopped.wait(15), "the window did not stop its worker"
 
-    worker = ComputeWorker(work_until_stopped, w.register_panes.objects_tab.page)
+    worker = ComputeWorker(work_until_stopped, window.register_panes.objects_tab.page)
     worker.stop = stopped.set
     worker.start()
     try:
         qtbot.waitUntil(reading.is_set)
-        assert w.close()
+        assert window.close()
         assert stopped.is_set()
         assert worker.isFinished()
         assert worker.error is None
@@ -141,9 +133,6 @@ def test_close_waits_for_workers(qapp, tmp_path, qtbot):
 @pytest.mark.rendering
 def test_refused_open_keeps_records(qapp, tmp_path):
     """A project that needs conversion stays closed and keeps its records."""
-    from cloudet.gui.window import ProjectWindow
-    from cloudet.core.plyio import write_ply_xyz
-
     project = tmp_path / "project"
     project.mkdir()
     write_ply_xyz(project / "a.ply", project_walls(40, 5.0))
@@ -161,7 +150,9 @@ def test_refused_open_keeps_records(qapp, tmp_path):
     try:
         assert window.project_state.view.root is None
         assert "cloudet migrate" in window.statusBar().currentMessage()
-        assert set(window.statusBar().toolTip().splitlines()) == {"scans.json", "settings.json"}
+        command, *details = window.statusBar().toolTip().splitlines()
+        assert command == f"cloudet migrate {project}"
+        assert {line for line in details if line} == {"scans.json", "settings.json"}
         assert not window.actions.errors
     finally:
         window.close()
