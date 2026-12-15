@@ -1,9 +1,13 @@
 from __future__ import annotations
 
+import numpy as np
 import pytest
-from tests.support.photo_testbed import make_photo_window, qapp
-from tests.support.photo_testbed import mark_window
-from tests.support.mark_export_testbed import close_without_retry, save_sticker, mark_export_window
+
+from cloudet.core.plyio import write_ply_xyz
+from tests.support.mark_export_testbed import close_without_retry, mark_export_window, save_sticker
+from tests.support.photo_testbed import make_photo_window, mark_window, project_walls, qapp, write_photo_project
+from tests.support.project_records import load_plane_doc
+from tests.support.register_testbed import project_window
 
 
 pytestmark = pytest.mark.rendering
@@ -11,8 +15,6 @@ pytestmark = pytest.mark.rendering
 
 def test_save_all_keeps_empty_scan(mark_export_window):
     """Save all saves the deletion of the last group."""
-    from tests.support.project_records import load_plane_doc
-
     window = mark_export_window
     plane_id = save_sticker(window)
     browser = window.mark_page.browser
@@ -29,12 +31,6 @@ def test_save_all_keeps_empty_scan(mark_export_window):
 @pytest.fixture
 def picked_in_first_scan(qapp, qtbot, tmp_path):
     """Pick a plane in a dense cloud, then open a scan without groups."""
-    import numpy as np
-
-    from cloudet.core.plyio import write_ply_xyz
-    from tests.support.photo_testbed import project_walls, write_photo_project
-    from tests.support.register_testbed import project_window
-
     project = write_photo_project(tmp_path)
     points = project_walls(110, 2.0)
     points += np.random.default_rng(34).normal(0, 0.02, points.shape)

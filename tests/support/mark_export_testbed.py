@@ -3,12 +3,12 @@
 from __future__ import annotations
 
 import pytest
+
+from cloudet.data.markers import load_markers
 from tests.support.photo_testbed import mark_window
 
 
 def save_sticker(window):
-    from cloudet.data.markers import load_markers
-
     host = window.mark_page
     circle = {"circle_index": 0, "name": "SAVED_MARK", "center": [20, 20, 0], "normal": [0, 0, 1],
               "diameter_mm": 20.32, "status": "ok", "reasons": ["circular_feature"],

@@ -12,6 +12,7 @@ from cloudet.data.markers import MarkerSet, Observation, load_markers, save_mark
 from cloudet.data.scans import Scan, ScanSet, save_scans
 from cloudet.data.settings import CloudetSettings, load_settings
 from cloudet.data.sticker_export_status import pending_export_message
+from cloudet.mark import sticker_export
 from tests.support.mark_project import (
     BACK_Z, FRONT_Z, add_surface_group, front_indices, mark, pick_back, project,
     put_sticker, wait_for_mark, window,
@@ -79,8 +80,6 @@ def test_save_retries_sticker_export(mark, project, monkeypatch):
 
     Save retries an unwritten sticker export.
     """
-    from cloudet.mark import sticker_export
-
     root, points = project
     group = put_sticker(mark, points, name="RETRY_ME")
     mark.browser.save_all_btn.click()

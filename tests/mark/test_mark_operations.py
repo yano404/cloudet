@@ -12,6 +12,7 @@ from PySide6.QtWidgets import QPushButton, QWidget
 from cloudet.gui.project_state import ProjectState
 from cloudet.gui.common.job_queue import JobQueue
 from cloudet.gui.common.jobs import JobPurpose
+from cloudet.gui.mark import cloud_access
 from cloudet.gui.mark.job_inputs import MarkInputs
 from tests.support.mark_project import project, window
 from tests.support.window_actions import tree_row
@@ -110,8 +111,6 @@ def test_double_click_keeps_the_open_cloud(multi_scan_mark):
 @pytest.mark.rendering
 def test_index_cache_write_runs_in_worker(multi_scan_mark, qtbot, monkeypatch):
     """Spatial index cache is written off the ui thread."""
-    from cloudet.gui.mark import cloud_access
-
     host = multi_scan_mark
     ui_thread = get_ident()
     writes = []

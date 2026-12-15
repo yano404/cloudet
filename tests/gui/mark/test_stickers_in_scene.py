@@ -7,6 +7,7 @@ from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QDialog, QToolButton
 
 from cloudet.data.scans import Scan, ScanSet, save_scans
+from cloudet.gui.common.scene_content import sticker_symbol
 from cloudet.gui.mark.duplicate_stickers import DUPLICATE_COLOUR
 from cloudet.gui.project_selection import CircleKey
 from tests.support.register_testbed import open_window
@@ -148,8 +149,6 @@ def test_browser_renames_marker(qtbot, sticker_rows):
 
 
 def test_sticker_uses_shared_centre(sticker_rows):
-    from cloudet.gui.common.scene_content import sticker_symbol
-
     page, _, _ = sticker_rows
     _, _, _, centres = page.scan_markers.scene_geometry()
     expected = sticker_symbol("test", CENTRES[0])

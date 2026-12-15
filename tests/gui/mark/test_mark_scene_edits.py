@@ -19,7 +19,9 @@ from cloudet.data.scans import Scan, ScanSet, save_scans
 from cloudet.data.objects import Objects
 from cloudet.data.settings import load_settings
 from cloudet.gui.common.mark_assignment import mark_assignment_commands
+from cloudet.gui.mark import merge_preview
 from cloudet.gui.project_selection import PlaneKey
+from cloudet.mark import merge_fit
 from cloudet.mark.plane_repository import DiskPlaneRepository
 from cloudet.mark.sticker_measurements import measure_marker_point
 from cloudet.mark.sticker_table import sticker_table
@@ -147,8 +149,6 @@ def merge_with_stickers(tmp_path, qtbot, monkeypatch, request):
                                             sigma_mm=0.12, note="Hand reviewed"))
         save_markers(tmp_path, MarkerSet(observations))
         if getattr(request, "param", False):
-            from cloudet.mark import merge_fit
-
             remeasure = merge_fit.measure_scan_markers
 
             def shifted(planes, *args, **kwargs):
@@ -338,8 +338,6 @@ def test_undo_refuses_an_external_save(saved_mark_scene, qtbot):
 
 @pytest.fixture
 def failed_opening(qtbot, mark_scene, monkeypatch):
-    from cloudet.gui.mark import merge_preview
-
     measure = merge_preview.measure_openings
 
     def fail(*_args):
@@ -373,8 +371,6 @@ def test_a_failed_opening_can_be_retried(qtbot, failed_opening):
 @pytest.mark.parametrize("mark_scene", [(*CENTRES, (0., 72., 13.5))], indirect=True)
 def test_late_preview_keeps_latest_selection(qtbot, mark_scene, monkeypatch):
     """Merge uses the replacement selection after a late opening."""
-    from cloudet.gui.mark import merge_preview
-
     calculate = merge_preview.measure_openings
     ready, release = Event(), Event()
 

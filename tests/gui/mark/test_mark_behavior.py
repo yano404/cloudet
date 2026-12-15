@@ -5,9 +5,11 @@ import pytest
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QDialog, QFileDialog, QPlainTextEdit, QPushButton
 
+from cloudet.core.plane_geometry import Plane
 from cloudet.core.plyio import write_ply_xyz
 from cloudet.data.markers import load_markers, markers_path
 from cloudet.data.scans import load_scans
+from cloudet.gui.mark import plane_actions
 from tests.support.mark_project import (
     BACK_Z, FRONT_Z, add_surface_group, front_indices, mark, pick_back, project, put_sticker, wait_for_mark, window,
 )
@@ -127,9 +129,6 @@ def test_no_points_ready_to_measure(mark, qtbot):
 
 def test_separation_makes_one_row_per_plane(mark, project, qtbot, monkeypatch):
     """Separating a pick creates one coloured row per plane."""
-    from cloudet.core.plane_geometry import Plane
-    from cloudet.gui.mark import plane_actions
-
     points = project[1]
     geometry = Plane((0.0, 0.0, 1.0), -FRONT_Z)
 
