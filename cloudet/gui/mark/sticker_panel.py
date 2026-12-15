@@ -124,13 +124,13 @@ class StickerPanel:
         self.page.browser.plane_tree.refresh_sticker_rows()
 
     def _refresh_rows(self):
-        self.overlays.use_saved_observations()
-        if self.overlays.error is not None:  # nothing to build the table from: say why
+        read_problem = self.page.window().files.marker_read_problem()
+        if read_problem is not None:
             self._rows, self._warnings = None, []
             self.page.duplicate_stickers.refresh(())
             if self.table is not None:
                 self.table.records.present_records(())
-                self.summary.setText(f"Cannot read saved marker observations. {self.overlays.error}")
+                self.summary.setText(f"Cannot read saved marker observations. {read_problem}")
                 self.warnings_button.setText("Warnings…")
                 self.warnings_button.setEnabled(False)
             self.overlays.observations_changed()

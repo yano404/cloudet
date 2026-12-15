@@ -78,8 +78,6 @@ class ScanMarkers:
     def __init__(self, page):
         self.page = page
         self._geometry = ((), (), (), ())
-        self._markers = None
-        self.error = None
         self._marker_view_inputs = None
 
     def _sticker_circles(self, sid: str) -> list:
@@ -87,20 +85,13 @@ class ScanMarkers:
         summaries = self.page.window().project_state.mark.summaries(sid)
         return [(plane.id, circle) for plane in summaries for circle in plane.entities("circle")]
 
-    def use_saved_observations(self) -> None:
-        """Adopt the visible marker observations from the project's shared records."""
-        window = self.page.window()
-        self._markers = window.project_state.view.catalogue.markers
-        self.error = window.files.marker_read_problem()
-
-    def _cone_observations(self, sid: str) -> list:
-        """Cone (contact) marker observations for ``sid`` from markers.json."""
-        self.use_saved_observations()
-        markers = self._markers
+    def _cone_observations(self, scan_id: str) -> list:
+        """Cone observations of one scan from the shared catalogue."""
+        markers = self.page.window().project_state.view.catalogue.markers
         if markers is None:
             return []
         return [observation for observation in markers.observations
-                if observation.scan == sid and observation.kind == "cone"]
+                if observation.scan == scan_id and observation.kind == "cone"]
 
     def count(self, sid: str) -> int:
         """Count circles fitted to planes and cone observations of the scan."""
