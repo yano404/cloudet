@@ -62,17 +62,10 @@ def time_call(timings, name, call, *args, **options):
         timings[name] = perf_counter() - start
 
 
-def _seed_face(root, scan, position, direction, up, transform, detection, cache, cube_mm,
-               readings, timings, progress):
-    progress(f"reading {scan} around the pick ...")
-    crop = time_call(timings, f"read {scan}", cache.get, root, scan, transform, position, cube_mm)
-    readings[scan] = crop.via
-    progress(f"picking the face on {scan} ...")
-    def pick():
-        return pick_face(crop.registered(transform), crop.index, position, direction, up, detection, scan=scan,
-                         crop_centre=crop.centre, cube_mm=cube_mm)
-
-    return replace(time_call(timings, "face", pick), cube_mm=float(cube_mm))
+def _seed_face(crop, seed: FaceSeed, transform, detection: PickParams, cube_mm):
+    """Pick the first face from the seed's crop in its registered placement."""
+    return pick_face(crop.registered(transform), crop.index, seed.point, seed.direction, seed.up, detection,
+                     scan=seed.scan, crop_centre=crop.centre, cube_mm=cube_mm)
 
 
 def _pick_region(face, crop, transform, seed, detection, scan, tolerance):
@@ -84,61 +77,68 @@ def collect_face_regions(root, seed: FaceSeed, scans, *, transforms, detection: 
                          options: RegionOptions = RegionOptions(), previous: OverlapFaceSamples | None = None, progress=None):
     """Pick the seed scan, then add every visible scan supporting that region."""
     say = progress or (lambda _text: None)
-    scan, x, view_dir, view_up = seed.scan, seed.point, seed.direction, seed.up
+    seed_scan = seed.scan
     cube_mm = options.cube_mm
-    det, T = detection, transforms
-    skipped, screen, read, secs = {}, {}, {}, {}
-    others = [name for name in scans if name != scan]
+    skipped, shown_counts, readings, timings = {}, {}, {}, {}
+    other_scans = [name for name in scans if name != seed_scan]
     if previous is None:
-        base = _seed_face(root, scan, x, view_dir, view_up, T[scan], det, cache, cube_mm, read, secs, say)
+        seed_transform = transforms[seed_scan]
+        say(f"reading {seed_scan} around the pick ...")
+        crop = time_call(timings, f"read {seed_scan}", cache.get, root, seed_scan, seed_transform, seed.point, cube_mm)
+        readings[seed_scan] = crop.via
+        say(f"picking the face on {seed_scan} ...")
+        base = replace(time_call(timings, "face", _seed_face, crop, seed, seed_transform, detection, cube_mm),
+                       cube_mm=float(cube_mm))
         regions, refused = {}, {}
     else:
         base = previous.base if previous.base is not None else previous
         regions = {s: region_in_face_frame(r, previous, base) for s, r in previous.regions.items()}  # kept in base's u, v, h
         refused = dict(previous.refused)
-    shown = set(others)
+    shown = set(other_scans)
     regions = {s: r for s, r in regions.items() if s in shown}  # a scan no longer shown leaves the range
     refused = {s: why for s, why in refused.items() if s in shown}
     tried = {s: len(regions) for s in refused}  # how many picks the face had when the scan was last tried
 
-    consensus = CommonFace(base, view_dir, view_up)
+    consensus = CommonFace(base, seed.direction, seed.up)
     with ThreadPoolExecutor(max_workers=WORKERS) as pool:
         # A scan may join in a later round once an intervening scan extends the region.
-        cur = consensus.build(regions, refused) if regions else base
-        slabs, todo, rounds = {}, [], 0
-        for s in others:
-            if s not in T:
-                skipped[s] = "not registered"
-        for rounds in range(1, len(others) + 2):
+        current_face = consensus.build(regions, refused) if regions else base
+        slabs, attempted, rounds = {}, [], 0
+        for scan in other_scans:
+            if scan not in transforms:
+                skipped[scan] = "not registered"
+        for rounds in range(1, len(other_scans) + 2):
             pending = []
-            for s in others:
-                if s not in T or s in regions or tried.get(s, -1) >= len(regions):
+            for scan in other_scans:
+                if scan not in transforms or scan in regions or tried.get(scan, -1) >= len(regions):
                     continue
-                if options.display is not None and s in options.display:
-                    screen[s] = seen_count(cur, options.display[s], band_mm=options.band_mm)
-                    if screen[s] < options.screen_min:
+                if options.display is not None and scan in options.display:
+                    shown_counts[scan] = seen_count(current_face, options.display[scan], band_mm=options.band_mm)
+                    if shown_counts[scan] < options.screen_min:
                         continue  # not read (yet): its shown points miss the range so far
-                if s not in todo:
-                    todo.append(s)
-                tried[s] = len(regions)
-                pending.append(s)
-                if s not in slabs:
-                    say(f"reading {s} near the face (round {rounds}) ...")
-                    prepare = prepare_pick_slab(root, s, T[s], cur, x, cube_mm=cube_mm, cache=cache)
-                    slabs[s] = pool.submit(time_call, secs, f"read {s}", prepare)
+                if scan not in attempted:
+                    attempted.append(scan)
+                tried[scan] = len(regions)
+                pending.append(scan)
+                if scan not in slabs:
+                    say(f"reading {scan} near the face (round {rounds}) ...")
+                    prepare = prepare_pick_slab(root, scan, transforms[scan], current_face, seed.point,
+                                                cube_mm=cube_mm, cache=cache)
+                    slabs[scan] = pool.submit(time_call, timings, f"read {scan}", prepare)
             picks = {
-                s: pool.submit(_pick_from_slab, slabs[s], cur, T[s], x, det, s, options.same_face, secs)
-                for s in pending
+                scan: pool.submit(_pick_from_slab, slabs[scan], current_face, transforms[scan], seed.point,
+                                  detection, scan, options.same_face, timings)
+                for scan in pending
             }
-            if not _adopt_regions(picks, cur, base, regions, refused, rounds, say):
+            if not _adopt_regions(picks, current_face, base, regions, refused, rounds, say):
                 break
-            cur = consensus.build(regions, refused)
+            current_face = consensus.build(regions, refused)
 
-    read.update((scan, slab.result().via) for scan, slab in slabs.items())
-    selected = {name: regions[name] for name in others if name in regions}
-    new = consensus.build(selected, refused)
-    examined = tuple(name for name in others if name in todo or name in refused and name in T)
-    return FaceCollection(new, examined, read, screen, secs, skipped, rounds)
+    readings.update((scan, slab.result().via) for scan, slab in slabs.items())
+    selected = {name: regions[name] for name in other_scans if name in regions}
+    face = consensus.build(selected, refused)
+    examined = tuple(name for name in other_scans if name in attempted or name in refused and name in transforms)
+    return FaceCollection(face, examined, readings, shown_counts, timings, skipped, rounds)
 
 
 def _pick_from_slab(slab, face, transform, seed, detection, scan, tolerance, timings):
