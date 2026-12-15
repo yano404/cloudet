@@ -131,10 +131,6 @@ class MarkScans:
     def has_dirty_planes(self) -> bool:
         return bool(self.dirty_scan_ids())
 
-    def discard_dirty_planes(self) -> None:
-        """Drop the edits of every dirty scan (the open scan reloads)."""
-        self.page.window().project_state.mark.discard_all()
-
     def _cloud_cache_budget(self) -> int:
         return int(self.page.state.view_settings.cloud_cache_max_points)
 

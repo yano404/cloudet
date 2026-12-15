@@ -1,20 +1,26 @@
 """Select planes and resolve duplicate sticker names in the scan view."""
 
+from dataclasses import replace
 from threading import Event
 
 import numpy as np
 import pytest
 from PySide6.QtCore import Qt
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QDialog, QLabel
+from PySide6.QtWidgets import QDialog, QLabel, QMessageBox
 
 from cloudet.core.plyio import write_ply_xyz
+from cloudet.data.files import project_writer
+from cloudet.data.layout import scan_dir
+from cloudet.data.mark_planes.paths import plane_record_name, planes_dir
 from cloudet.data.marker_types import marker_point
 from cloudet.data.markers import MarkerSet, Observation, load_markers, save_markers
 from cloudet.data.scans import Scan, ScanSet, save_scans
 from cloudet.data.objects import Objects
+from cloudet.data.settings import load_settings
 from cloudet.gui.common.mark_assignment import mark_assignment_commands
 from cloudet.gui.project_selection import PlaneKey
+from cloudet.mark.plane_repository import DiskPlaneRepository
 from cloudet.mark.sticker_measurements import measure_marker_point
 from cloudet.mark.sticker_table import sticker_table
 from cloudet.surfaces.mark_guides import read_mark_guides
@@ -226,6 +232,108 @@ def test_undo_restores_sticker_review(tmp_path, qtbot, merge_with_stickers, rena
     assert not restored.use
     assert restored.note == "Hand reviewed"
     assert restored.sigma_mm == 0.12
+
+
+def _save_mark_planes(page, qtbot):
+    page.browser.save_all_btn.click()
+    wait_for_result(qtbot, lambda: not page.scans.has_dirty_planes() and not page.window().job_queue.sequence.busy)
+
+
+@pytest.fixture
+def saved_mark_scene(mark_scene, qtbot):
+    _save_mark_planes(mark_scene, qtbot)
+    return mark_scene
+
+
+def _rename_plane(page, identity, name):
+    row = tree_row(page.browser.tree, ("plane", identity))
+    assert row.model().setData(row, name, Qt.EditRole)
+
+
+def _leave_after_discard(page, monkeypatch):
+    window = page.window()
+    monkeypatch.setattr(window.dialogs, "run", lambda _dialog: QMessageBox.Discard)
+    window.toolbar.commands["register"].trigger()
+    assert window.workspace == "register"
+
+
+def test_discard_preserves_registration_undo(saved_mark_scene, qtbot, monkeypatch):
+    page = saved_mark_scene
+    window = page.window()
+    root = window.project_state.view.root
+    window.set_workspace("register")
+    cones = load_settings(root).registration.use_cones
+    window.register_panes.summary.boxes["use_cones"].click()
+    wait_for_result(qtbot, lambda: not window.job_queue.active)
+    assert load_settings(root).registration.use_cones is not cones
+
+    window.set_workspace("mark")
+    plane_path = planes_dir(scan_dir(root, "sample")) / plane_record_name(0)
+    saved_bytes = plane_path.read_bytes()
+    _rename_plane(page, 0, "Discard this name")
+    _leave_after_discard(page, monkeypatch)
+    assert window.edit_history.action.text() == "Undo Register settings"
+
+    window.edit_history.action.trigger()
+    wait_for_result(qtbot, lambda: not window.job_queue.sequence.busy)
+    assert load_settings(root).registration.use_cones is cones
+    assert plane_path.read_bytes() == saved_bytes
+
+
+@pytest.fixture
+def discarded_redo(saved_mark_scene, qtbot, monkeypatch):
+    page = saved_mark_scene
+    window = page.window()
+    model = window.project_state.mark
+    name = model.plane(0).name
+    _rename_plane(page, 0, "Keep this saved name")
+    _save_mark_planes(page, qtbot)
+    _rename_plane(page, 0, "Discard this name")
+    _rename_plane(page, 1, "Discard this redo")
+    window.edit_history.action.trigger()
+    assert window.edit_history.redo_action.isEnabled()
+
+    _leave_after_discard(page, monkeypatch)
+    return window, model, name
+
+
+def test_discard_removes_the_affected_redo(discarded_redo):
+    window, _, _ = discarded_redo
+    assert not window.edit_history.redo_action.isEnabled()
+
+
+def test_discard_keeps_saved_plane_undo(discarded_redo, qtbot):
+    window, model, name = discarded_redo
+    assert model.plane(0).name == "Keep this saved name"
+    assert window.edit_history.action.text() == "Undo Rename plane"
+    notices = []
+    window.edit_history.refused.connect(notices.append)
+    window.edit_history.action.trigger()
+    wait_for_result(qtbot, lambda: model.plane(0).name == name or notices, timeout=5_000)
+    assert model.plane(0).name == name, notices
+
+
+def test_undo_refuses_an_external_save(saved_mark_scene, qtbot):
+    page = saved_mark_scene
+    window = page.window()
+    root = window.project_state.view.root
+    _rename_plane(page, 0, "Saved by this window")
+    _save_mark_planes(page, qtbot)
+    window.set_workspace("register")
+    assert window.edit_history.action.isEnabled()
+
+    repository = DiskPlaneRepository(root, points_for=lambda _scan: page.state.full_points)
+    with project_writer(root):
+        plane = next(plane for plane in repository.load("sample").planes if plane.id == 0)
+        repository.save("sample", (replace(plane, name="Saved by another writer"),))
+    path = planes_dir(scan_dir(root, "sample")) / plane_record_name(0)
+    saved_bytes = path.read_bytes()
+
+    window.edit_history.action.trigger()
+    wait_for_result(qtbot, lambda: not window.edit_history.redo_action.isEnabled())
+    assert not window.edit_history.action.isEnabled()
+    assert path.read_bytes() == saved_bytes
+    assert f"{path.name} changed outside this window." in window.status_message(workspace="register")
 
 
 @pytest.fixture

@@ -113,7 +113,7 @@ class StickerPanel:
                 for row in rows}
 
     def discard_pending_marker_edits(self):
-        self.scans.discard_dirty_planes()
+        self.page.window().edit_history.discard_mark_edits()
         self.refresh_marker_rows(reload_disk=True)
 
     def _refresh(self, *, reload_disk: bool = False) -> None:

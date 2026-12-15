@@ -8,8 +8,7 @@ from contextlib import nullcontext
 from PySide6.QtCore import QObject, Qt, Signal
 from PySide6.QtGui import QKeySequence, QUndoCommand, QUndoStack
 
-from cloudet.data.edit_versions import EditVersions
-from cloudet.data.files import InterruptedProjectUpdate
+from cloudet.data.files import InterruptedProjectUpdate, project_writer
 from cloudet.data.project_updates import ProjectEdit, capture_project_edit
 from cloudet.gui.common.work_sequence import CancellableStep
 
@@ -17,26 +16,27 @@ from cloudet.gui.common.work_sequence import CancellableStep
 class _EditCommand(QUndoCommand):
     """Ask the project to restore one side of a completed edit."""
 
-    def __init__(self, label, reverse):
+    def __init__(self, label, reverse, revisions=()):
         super().__init__(label)
         self.reverse = reverse
+        self.revisions = revisions
         self.recorded = False
 
     def undo(self):
-        self.reverse(True)
+        if self.reverse is not None:
+            self.reverse(True)
 
     def redo(self):
-        if self.recorded:
+        if self.recorded and self.reverse is not None:
             self.reverse(False)
-        else:
-            self.recorded = True
+        self.recorded = True
 
 
 @dataclass(frozen=True)
 class UndoProject:
     """Connect the window's commands to editable records and their views."""
 
-    records: object
+    open_versions: object
     describe: object
     refresh: object
     exclusions: object
@@ -87,15 +87,15 @@ class WindowUndo(QObject):
 
     def _reset(self):
         self.stack.clear()
-        self.versions = None if self.root is None else EditVersions(self.project.records(self.root))
+        self.versions = None if self.root is None else self.project.open_versions(self.root)
 
     def _observe(self):
         return nullcontext() if self.versions is None else self.versions.observe()
 
-    def _check_externals(self):
+    def _check_externals(self, *, include_related=False):
         if self.versions is not None:
             try:
-                self.versions.require_unchanged_records()
+                self.versions.require_unchanged_records(include_related=include_related)
             except InterruptedProjectUpdate as error:
                 self._discard_commands(str(error))
 
@@ -149,10 +149,32 @@ class WindowUndo(QObject):
         finally:
             self.project.mark.record_plane_edit(before)
 
-    def record_memory(self, label, reverse):
+    def record_memory(self, label, reverse, revisions):
         """Record one confirmed change of Mark's editable model."""
         if not self.restoring:
-            self.stack.push(_EditCommand(label, partial(self._restore_memory, label, reverse)))
+            self.stack.push(_EditCommand(label, partial(self._restore_memory, label, reverse), revisions))
+
+    def discard_mark_edits(self):
+        """Restore the saved planes without losing earlier independent commands."""
+        with project_writer(self.root):
+            self._check_externals(include_related=True)
+            discarded = self.project.mark.discard_edits()
+            commands = tuple(self.stack.command(index) for index in range(self.stack.count()))
+            cursor = self.stack.index()
+            applied = [command for command in reversed(commands[:cursor]) if discarded.keeps(command.revisions, applied=True)]
+            future = [command for command in commands[cursor:] if discarded.keeps(command.revisions, applied=False)]
+            if len(applied) + len(future) != len(commands):
+                self._install_surviving_commands((*reversed(applied), *future), len(applied))
+
+    def _install_surviving_commands(self, commands, cursor):
+        # QUndoStack has no middle removal. Restore its cursor before reconnecting edit callbacks.
+        entries = [(_EditCommand(command.text(), None, command.revisions), command.reverse) for command in commands]
+        self.stack.clear()
+        for command, _ in entries:
+            self.stack.push(command)
+        self.stack.setIndex(cursor)
+        for command, reverse in entries:
+            command.reverse = reverse
 
     def _restore_memory(self, title, reverse, undo):
         if self.window.closed or self.window.job_queue.sequence.busy:
@@ -161,9 +183,8 @@ class WindowUndo(QObject):
         self.restoring = True
         try:
             self.window.files.require_writable()
-            if self.versions is not None:
+            with project_writer(self.root), self._observe():
                 self.versions.require_unchanged_records()
-            with self._observe():
                 reverse(undo=undo)
         except (OSError, ValueError) as error:
             self.refused.emit(f"Could not restore {title}: {error}")
@@ -177,23 +198,23 @@ class WindowUndo(QObject):
         self.window.status(message, workspace=self.window.workspace)
 
     def _collect_work(self, steps, edit):
-        pending = next(steps, None)
+        pending = self._run_edit_part(edit, next, steps, None)
         while pending is not None:
             if isinstance(pending, Future):
                 task = pending
             elif isinstance(pending, CancellableStep):
-                task = replace(pending, calculate=partial(self._run_worker, edit, pending.calculate))
+                task = replace(pending, calculate=partial(self._run_edit_part, edit, pending.calculate))
             else:
-                task = partial(self._run_worker, edit, pending)
+                task = partial(self._run_edit_part, edit, pending)
             try:
                 result = yield task
             except Exception as error:
                 try:
-                    pending = steps.throw(error)
+                    pending = self._run_edit_part(edit, steps.throw, error)
                 except StopIteration:
                     return
             else:
-                pending = next(steps, None) if result is None else self._resume_with(steps, result)
+                pending = self._run_edit_part(edit, self._resume_with, steps, result)
 
     @staticmethod
     def _resume_with(steps, result):
@@ -202,7 +223,7 @@ class WindowUndo(QObject):
         except StopIteration:
             return None
 
-    def _run_worker(self, edit, run, *args):
+    def _run_edit_part(self, edit, run, *args):
         with self._observe():
             if edit is None:
                 return run(*args)

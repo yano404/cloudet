@@ -165,6 +165,11 @@ class ProjectModel:
             self._open = sid
             self._touch("opened", sid)
 
+    def load_planes_for_edit(self, scan_id: str) -> tuple[PlaneRegion, ...]:
+        """Read a scan's editable planes without making it active."""
+        with self._command():
+            return self._require(scan_id).planes
+
     def use_point_source(self, source: CloudSource) -> None:
         """Bind the open scan's vertex indices to the file that was read."""
         with self._command():

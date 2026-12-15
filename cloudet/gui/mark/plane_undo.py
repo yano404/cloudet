@@ -1,9 +1,17 @@
 """Adopt Mark plane changes into the project's Undo stack."""
 
+from dataclasses import dataclass
 from functools import partial
 
 from cloudet.core.calculation_errors import CalculationRefused
-from cloudet.mark.plane_revision import plane_revisions
+from cloudet.mark.plane_revision import DiscardedPlaneEdits, plane_revisions
+
+
+@dataclass(frozen=True)
+class _MarkEditStart:
+    model: object
+    scans: dict
+    boundary: object
 
 
 class MarkUndo:
@@ -11,6 +19,7 @@ class MarkUndo:
 
     def __init__(self, window):
         self.window = window
+        self._boundary = object()
 
     @property
     def model(self):
@@ -20,18 +29,27 @@ class MarkUndo:
     def before(self):
         """Read the current edit state without copying point arrays."""
         model = self.model
-        return None if model is None else (model, model.edited_scans())
+        return None if model is None else _MarkEditStart(model, model.edited_scans(), self._boundary)
+
+    def discard_edits(self):
+        """Restore saved planes and invalidate the edit currently being collected."""
+        self._boundary = object()
+        model = self.model
+        saved = {scan: dict(model.doc(scan).disk) for scan in model.dirty_sids()}
+        model.discard_all()
+        return DiscardedPlaneEdits(saved, model.load_planes_for_edit)
 
     def record_plane_edit(self, start, *, title=None):
         """Record only geometry changes within the same open Mark session."""
-        if start is None or self.model is not start[0] or self.window.mark_page is None:
+        if (start is None or self.model is not start.model or start.boundary is not self._boundary
+                or self.window.mark_page is None):
             return
-        revisions = plane_revisions(start[1], self.model.edited_scans())
+        revisions = plane_revisions(start.scans, self.model.edited_scans())
         if revisions:
             page = self.window.mark_page
             changes = {revision.scan: page.sticker_recording.undo.track(revision.scan, revision.plane_ids) for revision in revisions}
             action = partial(self._restore_plane_edit, self.model, page, revisions, changes)
-            self.window.edit_history.record_memory(title or _edit_label(revisions), action)
+            self.window.edit_history.record_memory(title or _edit_label(revisions), action, revisions)
 
     def _restore_plane_edit(self, model, page, revisions, changes, *, undo):
         if self.model is not model:

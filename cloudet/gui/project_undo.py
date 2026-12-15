@@ -2,7 +2,11 @@
 
 from functools import partial
 
+from cloudet.data.edit_versions import EditVersions
 from cloudet.data.input_versions import INPUTS
+from cloudet.data.layout import SCANS_SUBDIR
+from cloudet.data.mark_planes.paths import is_saved_plane_record, planes_dir
+from cloudet.data.osfiles import glob_files
 from cloudet.data.registration_files import covariance_path, transforms_path
 from cloudet.data.operations.catalogue_inspection import APPROVAL
 from cloudet.data.operations.catalogue_operations import catalogue_action_label, is_catalogue_edit
@@ -45,14 +49,21 @@ _NAMES = {
 
 def new_project_undo(window):
     """Connect the window stack to the common project records."""
-    project = UndoProject(_observed_records, _recorded_edit_label, partial(_refresh_restored_views, window),
+    project = UndoProject(_open_undo_versions, _recorded_edit_label, partial(_refresh_restored_views, window),
                           lambda root: (export_preferences_path(root),), MarkUndo(window))
     return WindowUndo(window, project)
 
 
-def _observed_records(root):
+def _open_undo_versions(root):
     inputs = tuple(root / name for kind, name in INPUTS.items() if kind != "overlaps")
-    return (*inputs, operation_history_path(root), transforms_path(root), covariance_path(root))
+    paths = (*inputs, operation_history_path(root), transforms_path(root), covariance_path(root))
+    return EditVersions(paths, related_records=partial(_saved_plane_records, root),
+                        is_related_record=is_saved_plane_record)
+
+
+def _saved_plane_records(root):
+    return tuple(path for scan in glob_files(root / SCANS_SUBDIR, "*")
+                 for path in glob_files(planes_dir(scan), "plane_*.json") if is_saved_plane_record(path))
 
 
 def _step_map(path, contents):
