@@ -104,10 +104,12 @@ QSplitter#reviewSplitter::handle:hover {{ background: palette(midlight); }}
 
 
 def install_appearance():
-    """Apply common window roles without styling ordinary push buttons."""
+    """Apply common window roles and keep them in step with the system palette."""
     app = QApplication.instance()
     if not app.property("cloudetAppearance"):
         app.setStyleSheet(_appearance(app.palette()))
+        # Reapply the sheet so styled children release the previous palette.
+        app.paletteChanged.connect(lambda palette: app.setStyleSheet(_appearance(palette)))
         app.setProperty("cloudetAppearance", True)
 
 
