@@ -19,6 +19,8 @@ __all__ = ["ResidualMapFrame", "ResidualMapOptions", "residual_uv_map", "grid_bi
 
 # Residual-map grid limits when resolving ``bin_size_mm`` → bin counts.
 _MAP_MIN_BINS = 8
+# Bin count on each axis when the grid resolution is unspecified.
+_MAP_DEFAULT_BINS = 400
 
 
 def grid_bins_for_span(
@@ -29,63 +31,61 @@ def grid_bins_for_span(
     max_bins: int = MAX_SURFACE_MAP_BINS,
 ) -> int:
     """Number of bins covering ``span_mm`` at about ``bin_size_mm`` per bin."""
-    bs = max(float(bin_size_mm), 1e-9)
+    pitch = max(float(bin_size_mm), 1e-9)
     if not np.isfinite(span_mm) or span_mm <= 0.0:
         return int(min_bins)
-    return int(np.clip(int(np.ceil(float(span_mm) / bs)), min_bins, max_bins))
+    return int(np.clip(int(np.ceil(float(span_mm) / pitch)), min_bins, max_bins))
 
 
 def _aligned_inplane_basis(
-    pts: np.ndarray,
+    points: np.ndarray,
     normal: np.ndarray,
     *,
     return_coords: bool = False,
 ):
     """In-plane basis aligned to the face's minimum-area bounding rectangle.
 
-    Returns ``(u, v, center)``. If ``return_coords`` is True, also returns
-    ``(uu, vv)`` — the already-projected in-plane coordinates, avoiding a
-    second full ``(pts-center)@axis`` pass in callers.
+    Return both axes and the centre. Optionally retain the projected coordinates
+    to avoid projecting the same points again after alignment.
     """
-    pts = np.asarray(pts, dtype=np.float64)
-    center = pts.mean(axis=0)
-    u0, v0 = inplane_basis(np.asarray(normal, dtype=np.float64))
-    if len(pts) < 3:
+    points = np.asarray(points, dtype=np.float64)
+    center = points.mean(axis=0)
+    seed_u, seed_v = inplane_basis(np.asarray(normal, dtype=np.float64))
+    if len(points) < 3:
         if return_coords:
-            zeros = np.zeros(len(pts), dtype=np.float64)
-            return u0, v0, center, zeros, zeros
-        return u0, v0, center
+            zeros = np.zeros(len(points), dtype=np.float64)
+            return seed_u, seed_v, center, zeros, zeros
+        return seed_u, seed_v, center
 
-    xy = np.column_stack([(pts - center) @ u0, (pts - center) @ v0])
+    xy = np.column_stack([(points - center) @ seed_u, (points - center) @ seed_v])
     xy -= xy.mean(axis=0)
-    R = minimum_area_rotation(xy)
-    if np.linalg.det(R) < 0:
-        R = R.copy()
-        R[:, 1] *= -1
-    uv = xy @ R.T
+    rotation = minimum_area_rotation(xy)
+    if np.linalg.det(rotation) < 0:
+        rotation = rotation.copy()
+        rotation[:, 1] *= -1
+    uv = xy @ rotation.T
     # Put the longer side on u, with deterministic signs.
     if (uv[:, 0].max() - uv[:, 0].min()) < (uv[:, 1].max() - uv[:, 1].min()):
-        # Swap axes: [[0,1],[-1,0]] @ R, applied as row: xy @ (S @ R).T
-        S = np.array([[0.0, 1.0], [-1.0, 0.0]])
-        R = S @ R
-        uv = xy @ R.T
+        # Rotate by a quarter turn so the longer side follows u.
+        quarter_turn = np.array([[0.0, 1.0], [-1.0, 0.0]])
+        rotation = quarter_turn @ rotation
+        uv = xy @ rotation.T
     if abs(float(uv[:, 0].min())) > abs(float(uv[:, 0].max())):
-        R = R.copy()
-        R[0, :] *= -1
+        rotation = rotation.copy()
+        rotation[0, :] *= -1
         uv[:, 0] *= -1
     if abs(float(uv[:, 1].min())) > abs(float(uv[:, 1].max())):
-        R = R.copy()
-        R[1, :] *= -1
+        rotation = rotation.copy()
+        rotation[1, :] *= -1
         uv[:, 1] *= -1
-    if np.linalg.det(R) < 0:
-        R = R.copy()
-        R[1, :] *= -1
+    if np.linalg.det(rotation) < 0:
+        rotation = rotation.copy()
+        rotation[1, :] *= -1
         uv[:, 1] *= -1
 
-    # R maps seed-frame coords → aligned coords: [u_seed, v_seed] @ R.T
-    # so aligned axes expressed in 3D are rows of R in the (u0, v0) basis.
-    u = R[0, 0] * u0 + R[0, 1] * v0
-    v = R[1, 0] * u0 + R[1, 1] * v0
+    # The rotation rows express the aligned axes in the seed basis.
+    u = rotation[0, 0] * seed_u + rotation[0, 1] * seed_v
+    v = rotation[1, 0] * seed_u + rotation[1, 1] * seed_v
     u = u / np.linalg.norm(u)
     v = v / np.linalg.norm(v)
     if np.dot(np.cross(u, v), normal) < 0:
@@ -106,16 +106,16 @@ def align_inplane_frame(
     Chooses 0° vs 180° about the normal so ``u``/``v`` stay closest to the
     source axes. Does not swap axes (a subset min-rect can do that).
     """
-    n = np.asarray(normal, dtype=np.float64)
-    n = n / np.linalg.norm(n)
+    unit_normal = np.asarray(normal, dtype=np.float64)
+    unit_normal = unit_normal / np.linalg.norm(unit_normal)
     u_src = np.asarray(u_src, dtype=np.float64)
     v_src = np.asarray(v_src, dtype=np.float64)
-    u = u_src - (u_src @ n) * n
-    un = float(np.linalg.norm(u))
-    if un < 1e-12:
-        return inplane_basis(np.asarray(n, dtype=np.float64))
-    u = u / un
-    v = np.cross(n, u)
+    u = u_src - (u_src @ unit_normal) * unit_normal
+    projected_length = float(np.linalg.norm(u))
+    if projected_length < 1e-12:
+        return inplane_basis(np.asarray(unit_normal, dtype=np.float64))
+    u = u / projected_length
+    v = np.cross(unit_normal, u)
     v = v / np.linalg.norm(v)
     if (u @ u_src) + (v @ v_src) < 0.0:
         u = -u
@@ -171,95 +171,99 @@ def residual_uv_map(
         )
     if frame is not None:
         u_axis, v_axis, center = frame.u_axis, frame.v_axis, frame.center
-    pts = np.asarray(points if mask is None else points[mask], dtype=np.float64)
-    ctx = get_context(compute_backend, n_points=len(pts))
-    u, v, center, uu, vv = _map_coordinates(pts, plane, u_axis, v_axis, center)
+    selected_points = np.asarray(points if mask is None else points[mask], dtype=np.float64)
+    context = get_context(compute_backend, n_points=len(selected_points))
+    u, v, center, u_coordinates, v_coordinates = _map_coordinates(selected_points, plane, u_axis, v_axis, center)
     normal = np.asarray(plane.normal, dtype=np.float64)
-    nn = (pts - center) @ normal
-    grid, nu, nv = _map_grid(uu, vv, options.bins, options.bin_size_mm)
-    counts, sums, ue, ve, r = _residual_histograms(ctx, pts, plane, uu, vv, grid)
+    normal_coordinates = (selected_points - center) @ normal
+    grid, u_bins, v_bins = _map_grid(u_coordinates, v_coordinates, options.bins, options.bin_size_mm)
+    counts, sums, u_edges, v_edges, residuals = _residual_histograms(
+        context, selected_points, plane, u_coordinates, v_coordinates, grid,
+    )
     with np.errstate(invalid="ignore"):
         mean_map = np.where(counts > 0, sums / np.maximum(counts, 1), np.nan)
 
-    lo = np.array([uu.min(), vv.min(), nn.min()], dtype=np.float64)
-    hi = np.array([uu.max(), vv.max(), nn.max()], dtype=np.float64)
+    lower = np.array([u_coordinates.min(), v_coordinates.min(), normal_coordinates.min()], dtype=np.float64)
+    upper = np.array([u_coordinates.max(), v_coordinates.max(), normal_coordinates.max()], dtype=np.float64)
 
-    out = {
+    result = {
         "mean": mean_map,
         "counts": counts,
-        "u_edges": ue,
-        "v_edges": ve,
-        "r": r,
+        "u_edges": u_edges,
+        "v_edges": v_edges,
+        "r": residuals,
         "u_axis": u,
         "v_axis": v,
         "center": center,
-        "extents_uvn": (lo, hi),
-        "n_used": int(len(r)),
-        "bins_uv": (int(nu), int(nv)),
+        "extents_uvn": (lower, upper),
+        "n_used": int(len(residuals)),
+        "bins_uv": (int(u_bins), int(v_bins)),
         "bin_size_mm": None if options.bin_size_mm is None else float(options.bin_size_mm),
     }
     if options.return_points:
-        out["u"] = uu
-        out["v"] = vv
-    return out
+        result["u"] = u_coordinates
+        result["v"] = v_coordinates
+    return result
 
 
-def _map_coordinates(pts, plane, u_axis, v_axis, center):
+def _map_coordinates(selected_points, plane, u_axis, v_axis, center):
     """Reuse the requested frame or align a frame to the planar patch."""
     if u_axis is not None and v_axis is not None:
         u, v = align_inplane_frame(u_axis, v_axis, plane.normal)
         if center is None:
-            center = pts.mean(axis=0)
+            center = selected_points.mean(axis=0)
         else:
             center = np.asarray(center, dtype=np.float64)
-        uu = (pts - center) @ u
-        vv = (pts - center) @ v
+        u_coordinates = (selected_points - center) @ u
+        v_coordinates = (selected_points - center) @ v
     else:
-        u, v, center, uu, vv = _aligned_inplane_basis(
-            pts, plane.normal, return_coords=True
+        u, v, center, u_coordinates, v_coordinates = _aligned_inplane_basis(
+            selected_points, plane.normal, return_coords=True
         )
 
-    return u, v, center, uu, vv
+    return u, v, center, u_coordinates, v_coordinates
 
 
-def _map_grid(uu, vv, bins, bin_size_mm):
+def _map_grid(u_coordinates, v_coordinates, bins, bin_size_mm):
     """Resolve explicit bin counts or calculate them from the requested pitch."""
-    u_span = float(uu.max() - uu.min()) if len(uu) else 0.0
-    v_span = float(vv.max() - vv.min()) if len(vv) else 0.0
+    u_span = float(u_coordinates.max() - u_coordinates.min()) if len(u_coordinates) else 0.0
+    v_span = float(v_coordinates.max() - v_coordinates.min()) if len(v_coordinates) else 0.0
     if bin_size_mm is not None:
-        nu = grid_bins_for_span(u_span, bin_size_mm)
-        nv = grid_bins_for_span(v_span, bin_size_mm)
-        grid = (nu, nv)
+        u_bins = grid_bins_for_span(u_span, bin_size_mm)
+        v_bins = grid_bins_for_span(v_span, bin_size_mm)
+        grid = (u_bins, v_bins)
     elif bins is None:
-        grid = 400
-        nu = nv = 400
+        grid = _MAP_DEFAULT_BINS
+        u_bins = v_bins = _MAP_DEFAULT_BINS
     elif isinstance(bins, tuple):
         grid = (int(bins[0]), int(bins[1]))
-        nu, nv = grid
+        u_bins, v_bins = grid
     else:
         grid = int(bins)
-        nu = nv = grid
+        u_bins = v_bins = grid
 
-    return grid, nu, nv
+    return grid, u_bins, v_bins
 
 
-def _residual_histograms(context, points, plane, uu, vv, grid):
+def _residual_histograms(context, points, plane, u_coordinates, v_coordinates, grid):
     """Accumulate residuals in the same bins used to count the points."""
     if context.name != "cupy":
         residuals = plane.signed_distances(points)
-        return (*_bin_residuals(np, uu, vv, grid, residuals), residuals)
+        return (*_bin_residuals(np, u_coordinates, v_coordinates, grid, residuals), residuals)
 
     device_points = context.to_device(points)
     device_normal = context.to_device(plane.normal)
     residuals = device_points @ device_normal + plane.d
     arrays = context.xp
-    counts, sums, u_edges, v_edges = _bin_residuals(arrays, arrays.asarray(uu), arrays.asarray(vv), grid, residuals)
+    counts, sums, u_edges, v_edges = _bin_residuals(
+        arrays, arrays.asarray(u_coordinates), arrays.asarray(v_coordinates), grid, residuals,
+    )
     counts, u_edges, v_edges, sums, residuals = map(context.asnumpy, (counts, u_edges, v_edges, sums, residuals))
     return counts, sums, u_edges, v_edges, residuals
 
 
-def _bin_residuals(arrays, uu, vv, grid, residuals):
+def _bin_residuals(arrays, u_coordinates, v_coordinates, grid, residuals):
     """Count points and sum residuals using one set of bin edges."""
-    counts, u_edges, v_edges = arrays.histogram2d(uu, vv, bins=grid)
-    sums, _, _ = arrays.histogram2d(uu, vv, bins=[u_edges, v_edges], weights=residuals)
+    counts, u_edges, v_edges = arrays.histogram2d(u_coordinates, v_coordinates, bins=grid)
+    sums, _, _ = arrays.histogram2d(u_coordinates, v_coordinates, bins=[u_edges, v_edges], weights=residuals)
     return counts, sums, u_edges, v_edges
