@@ -58,6 +58,8 @@ class SlabBlockRead:
 
 @dataclass(frozen=True)
 class Crop:
+    """A local copy of scan points with their original vertex indices and offset."""
+
     scan: str
     centre: np.ndarray  # registered frame
     cube_mm: float
@@ -70,14 +72,15 @@ class Crop:
 
     def exported(self) -> np.ndarray:
         """The points in the cloud's own frame (float64)."""
-        P = self.points.astype(np.float64)
-        P += self.offset
-        return P
+        exported_points = self.points.astype(np.float64)
+        exported_points += self.offset
+        return exported_points
 
     def registered(self, T: np.ndarray) -> np.ndarray:
-        P = self.exported() @ T[:3, :3].T
-        P += T[:3, 3]
-        return P
+        """Return the scan points in the registered frame for the given pose."""
+        registered_points = self.exported() @ T[:3, :3].T
+        registered_points += T[:3, 3]
+        return registered_points
 
     def holds(self, x) -> bool:
         """Whether a pick at x keeps its face well inside: within the cube's central half."""
@@ -130,35 +133,43 @@ def read_crop(path: str | Path, scan: str, T: np.ndarray, centre, cube_mm: float
     offset = np.round(exported_centre)
     exported_radius = half * np.sqrt(3.0)
 
-    def inside(xyz):  # xyz in the cloud's frame (float64)
-        near = np.all(np.abs(xyz - exported_centre) <= exported_radius, axis=1)  # cheap prefilter in the file's frame
+    def inside(exported_points):  # xyz in the cloud's frame (float64)
+        # Prefilter in the exported frame before applying the registration.
+        near = np.all(np.abs(exported_points - exported_centre) <= exported_radius, axis=1)
         if near.any():
-            placed = xyz[near] @ rotation.T + translation
+            placed = exported_points[near] @ rotation.T + translation
             near[near] = np.all(np.abs(placed - registered_centre) <= half, axis=1)
         return near
 
     if blocks is not None and exact_blocks:
-        pts, idx = _exact_cube(blocks, rotation, translation, registered_centre, exported_centre, half, inside, offset)
+        relative_points, vertex_indices = _exact_cube(
+            blocks, rotation, translation, registered_centre, exported_centre, half, inside, offset,
+        )
         via = "blocks"
     elif blocks is not None:
-        ext = np.abs(rotation).T @ np.full(3, half)  # the turned cube's box in the cloud's frame
-        rel, idx = blocks.read(exported_centre - ext, exported_centre + ext, offset)
+        exported_extent = np.abs(rotation).T @ np.full(3, half)  # the turned cube's box in the cloud's frame
+        block_points, vertex_indices = blocks.read(
+            exported_centre - exported_extent, exported_centre + exported_extent, offset,
+        )
         # the cube test in float32 about the cube's centre (it only decides in or out: 0.1 µm does not matter)
-        Rt = rotation.T.astype(np.float32)
-        d0 = (exported_centre - offset).astype(np.float32)
-        keep = np.zeros(len(rel), dtype=bool)
-        for a in range(0, len(rel), CROP_CHUNK_POINTS):
-            placed = (rel[a:a + CROP_CHUNK_POINTS] - d0) @ Rt
+        row_rotation = rotation.T.astype(np.float32)
+        centre_from_offset = (exported_centre - offset).astype(np.float32)
+        keep = np.zeros(len(block_points), dtype=bool)
+        for start in range(0, len(block_points), CROP_CHUNK_POINTS):
+            placed = (block_points[start:start + CROP_CHUNK_POINTS] - centre_from_offset) @ row_rotation
             np.abs(placed, out=placed)
-            keep[a:a + CROP_CHUNK_POINTS] = placed.max(axis=1) <= half
-        pts, idx, via = rel[keep], idx[keep], "blocks"
+            keep[start:start + CROP_CHUNK_POINTS] = placed.max(axis=1) <= half
+        relative_points, vertex_indices, via = block_points[keep], vertex_indices[keep], "blocks"
     else:
-        xyz, idx = read_ply_xyz_in_box(source.path, inside)
-        pts, via = (xyz - offset).astype(np.float32), "file"
+        exported_points, vertex_indices = read_ply_xyz_in_box(source.path, inside)
+        relative_points, via = (exported_points - offset).astype(np.float32), "file"
     _require_same_source(source, _identity(path))
-    idx = np.asarray(idx)
-    return Crop(scan, registered_centre, float(cube_mm), pts, idx.astype(np.int32 if len(idx) and idx.max() < 2**31 else np.int64),
-                source, transform.copy(), offset, via)
+    vertex_indices = np.asarray(vertex_indices)
+    index_type = np.int32 if len(vertex_indices) and vertex_indices.max() < 2**31 else np.int64
+    return Crop(
+        scan, registered_centre, float(cube_mm), relative_points, vertex_indices.astype(index_type),
+        source, transform.copy(), offset, via,
+    )
 
 
 def read_slab(path: str | Path, scan: str, transform: np.ndarray, slab: FaceSlab, *,
@@ -177,8 +188,8 @@ def read_slab(path: str | Path, scan: str, transform: np.ndarray, slab: FaceSlab
     exact_blocks = block_read is not None and block_read.exact
     sample_step = None if block_read is None else block_read.sample_step
     corners = np.array([
-        origin + u * axis_u + v * axis_v + h * normal
-        for u in u_bounds for v in v_bounds for h in (-band_mm, band_mm)
+        origin + along_u * axis_u + along_v * axis_v + height * normal
+        for along_u in u_bounds for along_v in v_bounds for height in (-band_mm, band_mm)
     ])
     exported_normal, exported_origin = rotation.T @ normal, rotation.T @ (origin - translation)
     exported_u, exported_v = rotation.T @ axis_u, rotation.T @ axis_v
@@ -187,8 +198,12 @@ def read_slab(path: str | Path, scan: str, transform: np.ndarray, slab: FaceSlab
     exported_basis = np.c_[exported_u, exported_v, exported_normal].astype(np.float32)
 
     def inside(relative_points):
-        u, v, h = ((np.asarray(relative_points, dtype=np.float32) - relative_origin) @ exported_basis).T
-        return (np.abs(h) <= band_mm) & (u >= u_bounds[0]) & (u <= u_bounds[1]) & (v >= v_bounds[0]) & (v <= v_bounds[1])
+        along_u, along_v, height = ((np.asarray(relative_points, dtype=np.float32) - relative_origin) @ exported_basis).T
+        return (
+            (np.abs(height) <= band_mm)
+            & (along_u >= u_bounds[0]) & (along_u <= u_bounds[1])
+            & (along_v >= v_bounds[0]) & (along_v <= v_bounds[1])
+        )
 
     if blocks is not None:
         exported_corners = untransform_rows(transform, corners)  # the cloud's frame
@@ -201,9 +216,9 @@ def read_slab(path: str | Path, scan: str, transform: np.ndarray, slab: FaceSlab
             reach = half * np.abs(exported_normal).sum() + band_mm + pad
             block_positions = block_positions[np.abs((centre - exported_origin) @ exported_normal) <= reach]
     if sample_step is not None:
-        vertices, rows = blocks.sample_points(block_positions, sample_step)
+        vertices, sampled_indices = blocks.sample_points(block_positions, sample_step)
         keep = inside(vertices - offset)
-        points, vertex_indices, offset, via = vertices[keep], rows[keep], np.zeros(3), "blocks"
+        points, vertex_indices, offset, via = vertices[keep], sampled_indices[keep], np.zeros(3), "blocks"
     elif blocks is not None and exact_blocks:
         points, vertex_indices = blocks.source_points(
             block_positions, lambda xyz: inside(xyz - offset), offset, chunk=CROP_CHUNK_POINTS,
@@ -212,8 +227,8 @@ def read_slab(path: str | Path, scan: str, transform: np.ndarray, slab: FaceSlab
     elif blocks is not None:
         relative_points, vertex_indices = blocks.read_positions(block_positions, offset)
         keep = np.zeros(len(relative_points), dtype=bool)
-        for k in range(0, len(relative_points), CROP_CHUNK_POINTS):
-            keep[k:k + CROP_CHUNK_POINTS] = inside(relative_points[k:k + CROP_CHUNK_POINTS])
+        for start in range(0, len(relative_points), CROP_CHUNK_POINTS):
+            keep[start:start + CROP_CHUNK_POINTS] = inside(relative_points[start:start + CROP_CHUNK_POINTS])
         points, vertex_indices, via = relative_points[keep], np.asarray(vertex_indices[keep]), "blocks"
     else:
         xyz, vertex_indices = read_ply_xyz_in_box(source.path, lambda xyz: inside(xyz - offset))
@@ -230,10 +245,10 @@ def read_face_slab(path: str | Path, scan: str, T: np.ndarray, face, blocks, *, 
     """From a scan's block cache, only its points that may be on the face: in the blocks the face's plane
     passes through, within ±(band + 0.5 mm) of P and over the range's box (widened by a bin). What
     :func:`band_points` takes from them is what it takes from a whole crop."""
-    b = face.bin_mm
-    us = (face.bins_i.min() * b - b, (face.bins_i.max() + 1) * b + b)
-    vs = (face.bins_j.min() * b - b, (face.bins_j.max() + 1) * b + b)
-    slab = FaceSlab(face.origin, face.n, (face.u, face.v), (us, vs), band_mm + 0.5)
+    bin_mm = face.bin_mm
+    span_u = (face.bins_i.min() * bin_mm - bin_mm, (face.bins_i.max() + 1) * bin_mm + bin_mm)
+    span_v = (face.bins_j.min() * bin_mm - bin_mm, (face.bins_j.max() + 1) * bin_mm + bin_mm)
+    slab = FaceSlab(face.origin, face.n, (face.u, face.v), (span_u, span_v), band_mm + 0.5)
     return read_slab(path, scan, T, slab, block_read=SlabBlockRead(blocks))
 
 
@@ -323,30 +338,32 @@ class CropCache:
 
         self.require_active_point_request()
         path = self.crop_source(root, scan)
-        ident = _identity(path)
-        T = np.asarray(T, dtype=np.float64)
-        for key, c in self._crops.items():
-            if (c.scan == scan and c.source == ident and c.T is not None and np.allclose(c.T, T, atol=1e-12, rtol=0)
-                    and (c.covers(*need) if need is not None else (c.cube_mm >= cube_mm and c.holds(x)))):
+        source = _identity(path)
+        transform = np.asarray(T, dtype=np.float64)
+        for key, cached_crop in self._crops.items():
+            if (cached_crop.scan == scan and cached_crop.source == source and cached_crop.T is not None
+                    and np.allclose(cached_crop.T, transform, atol=1e-12, rtol=0)
+                    and (cached_crop.covers(*need) if need is not None
+                         else cached_crop.cube_mm >= cube_mm and cached_crop.holds(x))):
                 self._crops.move_to_end(key)
                 self._in_use.add(key)
-                return c
+                return cached_crop
         blocks = self.blocks_for(root, scan, path)
         exact = self._uses_source_crops(blocks)
         if need is not None:  # the box (with blocks: only it, they are cheap to read again; else a cube to reuse)
-            lo, hi = (np.asarray(v, dtype=np.float64) for v in need)
-            span = float(np.max(hi - lo)) + 10.0
+            lower, upper = (np.asarray(v, dtype=np.float64) for v in need)
+            span = float(np.max(upper - lower)) + 10.0
             narrow = blocks is not None and not exact
-            centre, size = (lo + hi) / 2.0, (span if narrow else max(cube_mm, span))
+            centre, size = (lower + upper) / 2.0, (span if narrow else max(cube_mm, span))
         else:
             centre, size = np.asarray(x, dtype=np.float64), cube_mm
         self.require_active_point_request()
-        crop = read_crop(path, scan, T, centre, size, blocks=blocks, exact_blocks=exact)
-        _require_same_source(ident, crop.source)
+        crop = read_crop(path, scan, transform, centre, size, blocks=blocks, exact_blocks=exact)
+        _require_same_source(source, crop.source)
         self.require_active_point_request()
         if exact and len(crop.points) > self.max_block_points:
             return crop
-        key = _CropKey(scan, ident, tuple(np.round(crop.centre, 3)), size, T.tobytes())
+        key = _CropKey(scan, source, tuple(np.round(crop.centre, 3)), size, transform.tobytes())
         self._crops[key] = crop
         self._in_use.add(key)
         self._evict()
@@ -355,18 +372,18 @@ class CropCache:
     def _evict(self) -> None:
         """Keep recent crops within their point budgets, retaining in-use approximate crops."""
         def total(via=None):
-            return sum(len(c.points) for c in self._crops.values() if via is None or c.via == via)
+            return sum(len(crop.points) for crop in self._crops.values() if via is None or crop.via == via)
 
         # Exact readers keep their own working crop while the reusable copies are bounded.
-        for old in [k for k, c in self._crops.items() if c.via == "blocks"
-                    and (self.exact_blocks or k not in self._in_use)]:
+        for oldest in [key for key, crop in self._crops.items() if crop.via == "blocks"
+                    and (self.exact_blocks or key not in self._in_use)]:
             if total("blocks") <= self.max_block_points:
                 break
-            del self._crops[old]
-        for old in [k for k in self._crops if k not in self._in_use]:
+            del self._crops[oldest]
+        for oldest in [key for key in self._crops if key not in self._in_use]:
             if total() <= self.max_points:
                 break
-            del self._crops[old]
+            del self._crops[oldest]
 
     def get_face(self, root: str | Path, scan: str, T: np.ndarray, face, cube_mm: float = CUBE_MM, *,
                  band_mm: float = BAND_MM) -> Crop:
@@ -384,15 +401,22 @@ class CropCache:
         return crop
 
     def sizes(self) -> dict:
-        return {f"{c.scan}@{np.round(c.centre).astype(int).tolist()}": int(len(c.points)) for c in self._crops.values()}
+        """Return point counts by scan and approximate centre for diagnostics."""
+        return {
+            f"{crop.scan}@{np.round(crop.centre).astype(int).tolist()}": int(len(crop.points))
+            for crop in self._crops.values()
+        }
 
     def points(self) -> int:
-        return int(sum(len(c.points) for c in self._crops.values()))
+        """Count points retained in reusable crops."""
+        return int(sum(len(crop.points) for crop in self._crops.values()))
 
     def nbytes(self) -> int:
-        return int(sum(c.points.nbytes + c.index.nbytes for c in self._crops.values()))
+        """Count bytes used by retained coordinates and vertex indices."""
+        return int(sum(crop.points.nbytes + crop.index.nbytes for crop in self._crops.values()))
 
     def clear(self) -> None:
+        """Release cached crops and mapped blocks."""
         self._crops.clear()
         self._mapped_blocks.clear()
         self._in_use = set()
