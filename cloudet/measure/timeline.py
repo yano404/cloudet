@@ -16,13 +16,11 @@ from cloudet.data.registration_files import load_registration
 from cloudet.measure.face_inputs import FitCatalogue
 from cloudet.data.operations.find_history import FIND_LABEL, is_find_action, timeline_find_key
 from cloudet.measure.measure_records import RecordedSurvey, load_active_survey, survey_record_values
-from cloudet.measure.measure_survey import measure_survey
 from cloudet.measure.recipe_operations import (
     build_action_label, build_action_step, evaluated_build_outcomes, is_build_edit, is_recipe_input, replay_recipe,
     unavailable_recipe_edits,
 )
-from cloudet.measure.source_comparison import compare_survey
-from cloudet.measure.survey_assembly import build_survey
+from cloudet.measure.survey_calculation import SurveyPlan, calculate_survey
 from cloudet.measure.survey_solution import resolve_survey_solution
 from cloudet.measure.timeline_placements import timeline_adjustments, timeline_clouds_recorded
 
@@ -114,16 +112,15 @@ def preview_measure_action(root, history_version, operation_id, *, cancelled=Non
         if not objects.faces():
             return TimelineState(objects, None, poses, identity)
         by_face = FitCatalogue(objects, timeline_find_key(prefix, identity))
-        measured = measure_survey(root, solution=solution, catalogue=by_face, cancelled=cancelled)
-        if measured is None:
-            return None
         available = {face.id for _, face in objects.faces()}
         recipe = replay_recipe(prefix, available)
-        assembly = build_survey(measured, recipe.state if recipe.state.get("faces") else None)
-        values = survey_record_values(measured, compare_survey(measured), assembly)
-        notices = list(unavailable_recipe_edits(prefix, recipe))
-        values["assembly"]["warnings"] = [*values["assembly"]["warnings"], *notices]
-        return TimelineState(objects, RecordedSurvey(measured.solution, values, ()), poses, identity)
+        plan = SurveyPlan(solution=solution, catalogue=by_face, recipe=recipe.state if recipe.state.get("faces") else None,
+                          build_notices=tuple(unavailable_recipe_edits(prefix, recipe)))
+        calculation = calculate_survey(root, plan, cancelled=cancelled)
+        if calculation is None:
+            return None
+        values = survey_record_values(calculation.measurement, calculation.comparisons, calculation.assembly)
+        return TimelineState(objects, RecordedSurvey(calculation.measurement.solution, values, ()), poses, identity)
 
 
 def _catalogue_at(root, document, history, regions):

@@ -5,7 +5,7 @@ import numpy as np
 import pytest
 
 from cloudet.data.face_acquisition import face_acquisition_path, load_face_acquisition
-from cloudet.data.files import read_bytes
+from cloudet.data.files import read_bytes, track_publications
 from cloudet.data.formats import RECIPE, TRANSFORMS, store_payload
 from cloudet.data.input_versions import InputSnapshot
 from cloudet.data.photogrammetry import PhotoPoint, PhotoSet, photogrammetry_path, save_photogrammetry
@@ -15,6 +15,7 @@ from cloudet.core.plyio import read_ply_xyz, write_ply_xyz
 from cloudet.measure.assembly_rows import assembly_rows
 from cloudet.measure.find_faces import find_faces
 from cloudet.measure.measure_records import compare_measure_results, load_active_survey
+from cloudet.measure.survey_calculation import SurveyPlan, calculate_survey
 from cloudet.measure.survey_workflow import refit_after_switch, run_survey
 from cloudet.register.results import use_in_measure
 from tests.support.survey_testbed import fixed_adjustment, opposing_scans_project, photogrammetry_search_project, picked_project
@@ -27,6 +28,14 @@ def opposing_project(tmp_path):
     opposing_scans_project(project)
     use_in_measure(project, "s0001")
     return project
+
+
+def test_calculation_writes_no_results(opposing_project):
+    published = []
+    with track_publications(lambda _source, path: published.append(path)):
+        calculate_survey(opposing_project, SurveyPlan())
+
+    assert published == []
 
 
 def test_switch_back_reuses_recipe(opposing_project):

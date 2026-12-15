@@ -1,6 +1,6 @@
 """Calculate and publish a complete survey result for a project."""
 
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from copy import deepcopy
 from pathlib import Path
 
@@ -20,24 +20,18 @@ from cloudet.measure.recipe_files import load_recipe, require_recipe_projection,
 from cloudet.measure.measure_records import has_recorded_survey, load_active_survey, read_recorded_survey, save_measure_results
 from cloudet.measure.find_faces import find_faces
 from cloudet.measure.find_recording import restore_edited_find
-from cloudet.measure.measure_survey import SurveyMeasurement, measure_survey
 from cloudet.measure.measurement_errors import InvalidMeasurement
 from cloudet.measure.recipe_checks import CheckedRecipe, check_recipe
 from cloudet.measure.recipe_operations import is_build_edit, prepare_recipe_edit, replay_recipe, unavailable_recipe_edits
-from cloudet.measure.source_comparison import compare_survey
-from cloudet.measure.survey_assembly import SurveyAssembly, build_survey
+from cloudet.measure.survey_calculation import SurveyCalculation, SurveyPlan, calculate_survey
 from cloudet.measure.survey_reads import RecipeLocation, SurveyReadSet
 from cloudet.measure.survey_solution import resolve_survey_solution
 
 
 
 @dataclass(frozen=True)
-class SurveyRun:
-    """The measured geometry, source diagnostics and the path to their record."""
-
-    measurement: SurveyMeasurement
-    comparisons: list
-    assembly: SurveyAssembly
+class SurveyRun(SurveyCalculation):
+    """A calculated survey and the records published with it."""
     saved: Path
     reads: SurveyReadSet
 
@@ -94,20 +88,18 @@ def run_survey(project, *, solution=ACTIVE_SOLUTION, recipe_path=None, required_
                 if objects is None:
                     raise InvalidMeasurement("Create objects and faces before loading this recipe.")
                 recipe = scoped_face_recipe(recipe, objects)
-            measured = measure_survey(root, solution=selection, cancelled=cancelled, progress=progress)
-            if measured is None or (cancelled is not None and cancelled()):
+            plan = SurveyPlan(solution=selection, recipe=recipe, required_face=required_face, build_notices=build_notices)
+            calculation = calculate_survey(root, plan, cancelled=cancelled, progress=progress)
+            if calculation is None or (cancelled is not None and cancelled()):
                 return None
-            comparisons = compare_survey(measured)
-            if required_face is not None and not any(face.face_id == required_face for face, _ in comparisons):
-                raise InvalidMeasurement(f"no face {required_face!r}")
-            assembly = build_survey(measured, recipe)
-            if build_notices:
-                assembly = replace(assembly, warnings=(*assembly.warnings, *build_notices))
-            reads = SurveyReadSet(root, records, location, measured.reads.cloud_files)
-            if cancelled is not None and cancelled():
-                return None
-            saved = save_measure_results(root, measured, comparisons, assembly, reads)
-    return SurveyRun(measured, comparisons, assembly, saved, reads)
+            return _save_calculation(root, calculation, records, location)
+
+
+def _save_calculation(root, calculation, records, location):
+    measured = calculation.measurement
+    reads = SurveyReadSet(root, records, location, measured.reads.cloud_files)
+    path = save_measure_results(root, measured, calculation.comparisons, calculation.assembly, reads)
+    return SurveyRun(measured, calculation.comparisons, calculation.assembly, path, reads)
 
 
 def refit_after_edit(project):
@@ -206,35 +198,17 @@ def _publish_recipe(root, publication, history, operations):
     if publication.expected is not None:
         require_recipe_projection(destination, publication.expected, history)
     recipe = publication.recipe
+    plan = SurveyPlan(recipe=recipe if recipe.get("faces") else None,
+                      build_notices=publication.notices, checked_recipe=publication.checked)
     with capture_reads(include_missing=True) as records:
-        measured = measure_survey(root)
-        assembly = build_survey(measured, recipe if recipe.get("faces") else None)
-        comparisons = compare_survey(measured)
-    if publication.checked is not None:
-        _require_built_quantities(publication.checked, assembly)
-    if publication.notices:
-        assembly = replace(assembly, warnings=(*assembly.warnings, *publication.notices))
-    result = result_path(root, measured.solution.identity)
+        calculation = calculate_survey(root, plan)
+    result = result_path(root, calculation.measurement.solution.identity)
     location.require_current()
     targets = (destination, previous_record_path(destination), result)
     with publish_operations(root, history, operations, targets) as provenance:
         store_recipe_projection(root, destination, recipe, provenance)
-        reads = SurveyReadSet(root, {**records, destination: read_bytes(destination)}, location, measured.reads.cloud_files)
-        save_measure_results(root, measured, comparisons, assembly, reads)
+        _save_calculation(root, calculation, {**records, destination: read_bytes(destination)}, location)
     return destination
-
-
-def _require_built_quantities(checked, assembly):
-    expected = {step.recorded["id"] for step in checked.constructions}
-    expected.update(step["id"] for step in checked.measurements)
-    actual = set(assembly.planes) | set(assembly.lines) | set(assembly.points)
-    actual.update(row["id"] for row in assembly.measurements)
-    missing = sorted(expected - actual)
-    if checked.frame is not None and assembly.frame is None:
-        missing.append("the selected coordinate frame")
-    if missing:
-        detail = "; ".join(assembly.warnings)
-        raise InvalidMeasurement(f"Could not build {', '.join(missing)}." + (f" {detail}" if detail else ""))
 
 
 def _stored_recipe(project, record):
