@@ -152,18 +152,19 @@ class MeasureBrowser(QTabWidget):
 
     def _size_catalogue_columns(self, build):
         header = self.tree.header()
-        header.setSectionResizeMode(1, QHeaderView.ResizeToContents if build else QHeaderView.Interactive)
+        header.setSectionResizeMode(1, QHeaderView.Fixed if build else QHeaderView.Interactive)
         self.tree.setWordWrap(build)
         self.tree.setItemDelegateForColumn(0, self.wrapped_names if build else None)
         margins = self.catalogue_margins
         if build:
             self.objects_layout.setContentsMargins(0, margins.top(), 0, margins.bottom())
             self.tree.setIndentation(self.tree.fontMetrics().horizontalAdvance("M"))
-            header.setSectionResizeMode(2, QHeaderView.ResizeToContents)
+            header.setSectionResizeMode(2, QHeaderView.Fixed)
             header.setSectionResizeMode(3, QHeaderView.Fixed)
             padding = header.style().pixelMetric(QStyle.PM_HeaderMargin, None, header)
             title = self.proxy.headerData(3, Qt.Horizontal)
             header.resizeSection(3, header.fontMetrics().horizontalAdvance(title) + padding)
+            self._fit_build_values()
         else:
             self.objects_layout.setContentsMargins(margins)
             self.tree.setIndentation(self.catalogue_indentation)
@@ -174,11 +175,18 @@ class MeasureBrowser(QTabWidget):
         if column == 0 and self.tree.wordWrap():
             self.tree.scheduleDelayedItemsLayout()
 
+    def _fit_build_values(self):
+        # Resize only after the proxy has finished publishing the displayed rows.
+        for column in (1, 2):
+            self.tree.resizeColumnToContents(column)
+
     def show_constructions(self, rows, caption, warnings):
         """Set the Build columns and their coordinate frame on the existing tree."""
         self.model.show_build_rows(rows)
         self.construction_note.setText(caption)
         build = self.proxy.columnCount() == 4
+        if build:
+            self._fit_build_values()
         self.construction_note.setVisible(build and bool(caption))
         if len(warnings) > 1:
             warning = f"{len(warnings)} construction warnings (hover for details)"

@@ -6,7 +6,7 @@ import pytest
 import numpy as np
 
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QToolButton
+from PySide6.QtWidgets import QApplication, QToolButton
 
 from cloudet.cli import main
 from cloudet.data.formats import RECIPE, store_payload
@@ -14,6 +14,7 @@ from cloudet.data.object_storage import load_objects, save_objects
 from cloudet.gui.measure.scene import SceneItem, SceneItemKind
 from cloudet.gui.common.viewport import PointerRay
 from cloudet.gui.common.preferences import MacPreferences
+from cloudet.gui.measure import build_results_view
 from cloudet.gui.measure.build_actions import BuildActions
 from cloudet.gui.measure.stages import MeasureStage
 from cloudet.measure.measure_records import load_active_survey
@@ -322,6 +323,23 @@ def test_selection_highlights_its_step(recorded_steps):
     assert page.timeline.table.currentIndex().row() == 0
     assert not page.timeline.historical
 
+
+
+def test_renames_the_selected_result(recorded_steps, qtbot, monkeypatch):
+    window, _ = recorded_steps
+    page = window.measure_page
+    tree = page.browser.tree
+    index = _result(page, "Clearance")
+    tree.setCurrentIndex(index)
+    monkeypatch.setattr(build_results_view, "ask_text", lambda *_arguments: "Renamed clearance")
+
+    tree.customContextMenuRequested.emit(tree.visualRect(index).center())
+    menu = QApplication.activePopupWidget()
+    next(action for action in menu.actions() if action.text() == "Rename…").trigger()
+    menu.close()
+    qtbot.waitUntil(lambda: not window.job_queue.sequence.busy)
+
+    assert _result(page, "Renamed clearance").isValid()
 
 
 def test_edit_keeps_saved_results(recorded_steps, qtbot):
