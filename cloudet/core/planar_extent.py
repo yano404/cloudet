@@ -10,33 +10,33 @@ _INTERIOR_FILTER_MIN_POINTS = 64
 _ORIENTATION_SAMPLE_POINTS = 80_000
 
 
-def _drop_interior(pts: np.ndarray) -> np.ndarray:
+def _drop_interior(points: np.ndarray) -> np.ndarray:
     """Points not strictly inside the polygon of the 8 extreme points (Akl–Toussaint).
 
     A point strictly inside a polygon whose corners are points of the set is
     never a hull vertex, so the hull of what is left is the same; the Python
     loop of the monotone chain then runs on a few hundred points, not 80k.
     """
-    if len(pts) < _INTERIOR_FILTER_MIN_POINTS:
-        return pts
-    x, y = pts[:, 0], pts[:, 1]
+    if len(points) < _INTERIOR_FILTER_MIN_POINTS:
+        return points
+    x, y = points[:, 0], points[:, 1]
     keys = (x, y, x + y, x - y)
     corners = []
-    for k in keys:
-        corners.append(int(np.argmin(k)))
-        corners.append(int(np.argmax(k)))
-    poly = pts[np.unique(corners)]
-    center = poly.mean(axis=0)
-    angles = np.arctan2(poly[:, 1] - center[1], poly[:, 0] - center[0])
-    poly = poly[np.argsort(angles)]  # counter-clockwise
-    if len(poly) < 3:
-        return pts
-    inside = np.ones(len(pts), dtype=bool)
-    for i in range(len(poly)):
-        a, b = poly[i], poly[(i + 1) % len(poly)]
-        cross = (b[0] - a[0]) * (y - a[1]) - (b[1] - a[1]) * (x - a[0])
+    for projection in keys:
+        corners.append(int(np.argmin(projection)))
+        corners.append(int(np.argmax(projection)))
+    polygon = points[np.unique(corners)]
+    center = polygon.mean(axis=0)
+    angles = np.arctan2(polygon[:, 1] - center[1], polygon[:, 0] - center[0])
+    polygon = polygon[np.argsort(angles)]  # counter-clockwise
+    if len(polygon) < 3:
+        return points
+    inside = np.ones(len(points), dtype=bool)
+    for i in range(len(polygon)):
+        start, end = polygon[i], polygon[(i + 1) % len(polygon)]
+        cross = (end[0] - start[0]) * (y - start[1]) - (end[1] - start[1]) * (x - start[0])
         inside &= cross > 0  # strictly left of every edge
-    return pts[~inside]
+    return points[~inside]
 
 
 def convex_hull_2d(xy: np.ndarray) -> np.ndarray:
@@ -54,20 +54,23 @@ def convex_hull_2d(xy: np.ndarray) -> np.ndarray:
     if len(pts) <= 2:
         return pts
 
-    def cross(o, a, b):
-        return (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0])
-
-    lower: list[np.ndarray] = []
-    for p in pts:
-        while len(lower) >= 2 and cross(lower[-2], lower[-1], p) <= 0:
-            lower.pop()
-        lower.append(p)
-    upper: list[np.ndarray] = []
-    for p in pts[::-1]:
-        while len(upper) >= 2 and cross(upper[-2], upper[-1], p) <= 0:
-            upper.pop()
-        upper.append(p)
+    lower = _hull_chain(pts)
+    upper = _hull_chain(pts[::-1])
     return np.asarray(lower[:-1] + upper[:-1], dtype=np.float64)
+
+
+def _hull_chain(points):
+    """Build one half of the hull from points ordered along its traversal."""
+    def cross(origin, first, second):
+        return ((first[0] - origin[0]) * (second[1] - origin[1])
+                - (first[1] - origin[1]) * (second[0] - origin[0]))
+
+    chain = []
+    for point in points:
+        while len(chain) >= 2 and cross(chain[-2], chain[-1], point) <= 0:
+            chain.pop()
+        chain.append(point)
+    return chain
 
 
 def minimum_area_rotation(xy: np.ndarray) -> np.ndarray:
@@ -93,11 +96,11 @@ def minimum_area_rotation(xy: np.ndarray) -> np.ndarray:
     best_rotation = np.eye(2)
     for i in range(len(hull)):
         edge = hull[(i + 1) % len(hull)] - hull[i]
-        elen = float(np.linalg.norm(edge))
-        if elen < 1e-12:
+        length = float(np.linalg.norm(edge))
+        if length < 1e-12:
             continue
-        cosine = edge[0] / elen
-        sine = edge[1] / elen
+        cosine = edge[0] / length
+        sine = edge[1] / length
         # Rotate by -atan2 so this hull edge lies on +u.
         rotation = np.array([[cosine, sine], [-sine, cosine]], dtype=np.float64)
         aligned = hull @ rotation.T
