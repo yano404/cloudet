@@ -31,7 +31,7 @@ class PlaneRepository(Protocol):
         """Write ``planes`` (new or changed) and remove the planes ``delete``; leave every other plane alone."""
 
 
-def _dir_signature(directory: Path) -> tuple:
+def _dir_signature(directory: Path) -> tuple[tuple[str, int, int], ...]:
     """Detect changes to the entries used to show a scan's plane summaries."""
     try:
         return tuple(
@@ -40,6 +40,15 @@ def _dir_signature(directory: Path) -> tuple:
         )
     except OSError:
         return ()
+
+
+@dataclass(frozen=True)
+class _SavedPlanePreview:
+    """Keep the plane summaries and read failures from one directory state."""
+
+    signature: tuple[tuple[str, int, int], ...]
+    summaries: tuple[PlaneSummary, ...]
+    unreadable: dict[int, str]
 
 
 @dataclass
@@ -55,7 +64,7 @@ class DiskPlaneRepository:
     points_for: Callable[[str], np.ndarray] | None = None
     source_for: Callable[[str], SourceInfo | None] | None = None
     detection_for: Callable[[], Any] | None = None
-    _peek_cache: dict = field(default_factory=dict, repr=False)
+    _peek_cache: dict[Path, _SavedPlanePreview] = field(default_factory=dict, repr=False)
 
     def folder(self, sid: str) -> Path:
         """Return the folder holding this scan's planes."""
@@ -93,20 +102,22 @@ class DiskPlaneRepository:
 
     def peek(self, sid: str) -> list[PlaneSummary]:
         """Read plane summaries and reuse them while the directory signature agrees."""
-        folder = self.folder(sid)
-        signature = _dir_signature(folder / "planes")
-        cached = self._peek_cache.get(folder)
-        if cached is not None and cached[0] == signature:
-            return list(cached[1])
-        saved_planes, unreadable = scan_plane_files(folder, editable=True)
-        summaries = [PlaneSummary.from_doc(plane.doc) for plane in saved_planes]
-        self._peek_cache[folder] = (_dir_signature(folder / "planes"), tuple(summaries), dict(unreadable))
-        return summaries
+        return list(self._saved_plane_preview(self.folder(sid)).summaries)
 
     def peek_unreadable(self, sid: str) -> dict[int, str]:
-        """The planes of ``sid`` on disk that cannot be read (id -> why), as :meth:`peek` found them."""
-        self.peek(sid)
-        return dict(self._peek_cache[self.folder(sid)][2])
+        """List the saved planes that cannot be read, with the reason for each."""
+        return dict(self._saved_plane_preview(self.folder(sid)).unreadable)
+
+    def _saved_plane_preview(self, folder: Path) -> _SavedPlanePreview:
+        signature = _dir_signature(folder / "planes")
+        cached = self._peek_cache.get(folder)
+        if cached is not None and cached.signature == signature:
+            return cached
+        saved_planes, unreadable = scan_plane_files(folder, editable=True)
+        summaries = tuple(PlaneSummary.from_doc(plane.doc) for plane in saved_planes)
+        preview = _SavedPlanePreview(_dir_signature(folder / "planes"), summaries, dict(unreadable))
+        self._peek_cache[folder] = preview
+        return preview
 
     def save(self, sid: str, planes: Sequence[PlaneRegion], *, delete: Iterable[int] = ()) -> None:
         """Publish changed plane records, their point files and requested deletions."""
