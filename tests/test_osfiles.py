@@ -2,15 +2,20 @@
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 import numpy as np
 import pytest
 
-from cloudet.data.formats import MARK_PLANE
-from tests.support.project_records import write_project_record
 from cloudet.core.plyio import write_ply_xyz
+from cloudet.data.formats import MARK_PLANE
+from cloudet.data.mark_planes.files import parse_name, scan_plane_docs, scan_plane_files
+from cloudet.data.mark_planes.storage import load_plane_indices
 from cloudet.data.osfiles import glob_files, is_os_junk, list_dir
+from cloudet.data.scan_projects import ply_files_in
+from cloudet.data.spatial_cache import save_display_xyz
+from tests.support.project_records import save_plane, write_project_record
 from tests.support.source_files import python_sources
 
 APPLEDOUBLE = b"\x00\x05\x16\x07" + b"\x00" * 4092  # what macOS writes as ._<name> on exFAT
@@ -63,8 +68,6 @@ def test_globbing_skips_os_junk(files_with_os_junk):
 
 def test_folder_import_skips_appledouble(tmp_path):
     """Adding scans from a folder skips appledouble clouds."""
-    from cloudet.data.scan_projects import ply_files_in
-
     xyz = np.zeros((3, 3), dtype=np.float32)
     for k in (1, 2, 10):
         write_ply_xyz(tmp_path / f"scan_{k}.ply", xyz)
@@ -77,8 +80,6 @@ def _group_doc(gid: int) -> dict:
 
 
 def test_group_readers_ignore_junk(tmp_path):
-    from cloudet.data.mark_planes.files import scan_plane_docs
-
     g = tmp_path / "planes"
     g.mkdir()
     name = "plane_001_s1_indices.npy"
@@ -91,8 +92,6 @@ def test_group_readers_ignore_junk(tmp_path):
 
 @pytest.fixture
 def group_files_with_junk(tmp_path):
-    from tests.support.project_records import save_plane
-
     points = np.zeros((4, 3))
     save_plane(tmp_path, 1, "p1", points=points, indices=np.arange(4), coarse_plane=None, clicked=None)
     group_dir = tmp_path / "planes"
@@ -103,16 +102,11 @@ def group_files_with_junk(tmp_path):
 
 def test_group_names_reject_appledouble(group_files_with_junk):
     """Group names reject appledouble entries."""
-    from cloudet.data.mark_planes.files import parse_name
-
     _, names, _ = group_files_with_junk
     assert all(parse_name(f"._{name}") is None for name in names)
 
 
 def test_saving_a_group_ignores_os_junk(tmp_path, group_files_with_junk):
-    from cloudet.data.mark_planes.storage import load_plane_indices
-    from tests.support.project_records import save_plane
-
     group_dir, _, points = group_files_with_junk
     junk = {path.name: path.read_bytes() for path in group_dir.iterdir() if is_os_junk(path)}
     save_plane(tmp_path, 1, "p1", points=points[:2], indices=np.arange(2), coarse_plane=None, clicked=None)
@@ -122,8 +116,6 @@ def test_saving_a_group_ignores_os_junk(tmp_path, group_files_with_junk):
 
 
 def test_store_listings_ignore_junk(tmp_path):
-    from cloudet.data.mark_planes.files import scan_plane_files
-
     g = tmp_path / "planes"
     g.mkdir()
     for gid in (1, 2):
@@ -135,11 +127,6 @@ def test_store_listings_ignore_junk(tmp_path):
 
 def test_cache_save_keeps_other_files(tmp_path):
     """Display cache save preserves other files."""
-    import numpy as np
-
-    from cloudet.core.plyio import write_ply_xyz
-    from cloudet.data.spatial_cache import save_display_xyz
-
     cache = tmp_path / "cache"
     cache.mkdir()
     legacy = "display_v1_n100_numpy.npz"
@@ -161,8 +148,6 @@ def test_folder_listings_filter_os_files():
 
     No unfiltered folder listing in cloudet.
     """
-    import re
-
     root = Path(__file__).resolve().parents[1] / "cloudet"
     raw = re.compile(r"\.(glob|rglob|iterdir)\(|os\.(listdir|scandir|walk)\(|glob\.glob\(|copytree\(")
     hits = []
