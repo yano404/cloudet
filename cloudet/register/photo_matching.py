@@ -233,35 +233,21 @@ def _split_previous(previous: MatchResult | None, llp, photo):
 
 
 def match_auto(
-    llp: dict, photo: dict, *,
-    tolerance_mm: float = PhotoMatchOptions.tolerance_mm,
-    sigma_mm: float = PhotoMatchOptions.sigma_mm,
-    fixed_scale: bool = PhotoMatchOptions.fixed_scale,
-    previous: MatchResult | None = None,
-    neighbours: int = PhotoMatchOptions.neighbours,
-    max_hypotheses: int = PhotoMatchOptions.max_hypotheses,
-    seed: int = PhotoMatchOptions.seed,
-    near_mm: float | None = PhotoMatchOptions.near_mm,
-    options: PhotoMatchOptions | None = None,
+    llp: dict, photo: dict, *, previous: MatchResult | None = None, options: PhotoMatchOptions | None = None,
 ) -> MatchResult:
     """Match photogrammetry points to LLP stickers by their layout alone.
 
     ``llp``: ``{sticker: xyz}`` in the common frame (mm, see
     :func:`llp_sticker_points`); ``photo``: ``{point: xyz}`` in the
     photogrammetry frame. Triangles of near points whose side ratios agree
-    (within what ``sigma_mm`` per point on both sides allows) give
+    (within the configured noise per point) give
     similarity hypotheses; the one that brings most points within
-    ``tolerance_mm`` wins (RANSAC), is refitted on all of them, and every
-    point is paired one-to-one with the nearest sticker within
-    ``tolerance_mm``. ``fixed_scale``: scale 1 (the same units on both
-    sides). ``previous``: its ``fixed`` pairs are kept and its ``excluded``
-    ones stay out. A second overlay nearly as good is warned (symmetry).
+    the configured distance wins and is refitted on all its pairs.
+    Pairing is one-to-one. Fixed and excluded pairs from ``previous`` retain
+    those roles. A similar competing overlay is reported as a warning.
     """
     if options is None:
-        options = PhotoMatchOptions(
-            tolerance_mm=tolerance_mm, sigma_mm=sigma_mm, fixed_scale=fixed_scale, near_mm=near_mm,
-            neighbours=neighbours, max_hypotheses=max_hypotheses, seed=seed,
-        )
+        options = PhotoMatchOptions()
     fixed, retained = _split_previous(previous, llp, photo)
     data = _PairingData.index_readings(llp, photo, ((pair.marker, pair.photo) for pair in fixed), retained)
     scored = []
@@ -296,10 +282,7 @@ def _competing_overlay_size(best, alternatives):
 
 def match_from_pairs(
     llp: dict, photo: dict, pairs, *,
-    tolerance_mm: float = PhotoMatchOptions.tolerance_mm,
-    fixed_scale: bool = PhotoMatchOptions.fixed_scale,
     previous: MatchResult | None = None,
-    near_mm: float | None = PhotoMatchOptions.near_mm,
     options: PhotoMatchOptions | None = None,
     at: str | None = None,
 ) -> MatchResult:
@@ -307,7 +290,7 @@ def match_from_pairs(
     their similarity, then every other point paired as in :func:`match_auto`.
     The given pairs are ``fixed``."""
     if options is None:
-        options = PhotoMatchOptions(tolerance_mm=tolerance_mm, fixed_scale=fixed_scale, near_mm=near_mm)
+        options = PhotoMatchOptions()
     pairs = list(dict.fromkeys(tuple(p) for p in pairs))
     if len(pairs) < 3:
         raise ValueError("give at least 3 pairs (sticker, photogrammetry point)")
