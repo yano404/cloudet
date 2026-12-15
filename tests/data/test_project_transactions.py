@@ -1,6 +1,5 @@
 """Regression checks for durable project records and window state."""
 
-from cloudet.gui.common.jobs import JobName
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from dataclasses import replace
@@ -9,11 +8,16 @@ from threading import Barrier, Event
 import numpy as np
 import pytest
 from cloudet.data.files import FileLock, project_write_lock_path, track_publications
-from cloudet.data.markers import load_markers
+from cloudet.data.input_versions import input_versions
+from cloudet.data.markers import MarkerSet, Observation, load_markers, save_markers
 from cloudet.data.presence import ProjectPresence
 from cloudet.data.references import references_path
+from cloudet.data.settings import load_settings
+from cloudet.data.solutions import load_solutions
 from cloudet.gui.common.errors import UserError
+from cloudet.gui.common.jobs import JobName
 from cloudet.mark.plane_model import DiskPlaneRepository, ProjectModel
+from cloudet.register import results
 from cloudet.register.reference_points import load_reference_points, save_reference_points
 from cloudet.register.use_switch import set_use
 from tests.support.adjustment_window_testbed import project, qapp, walls, window  # noqa: F401
@@ -54,11 +58,6 @@ def test_pending_allocations_get_unique_ids(tmp_path):
 
 def test_adjust_versions_worker_marker_reads(project, monkeypatch):
     """Adjust versions describe the markers read by the worker."""
-    from cloudet.data.input_versions import input_versions
-    from cloudet.data.markers import MarkerSet, Observation, load_markers, save_markers
-    from cloudet.data.settings import load_settings
-    from cloudet.register import results
-
     save_markers(project, MarkerSet([Observation("a", "T1", (0, 0, 0))], sigma_mm=0.03))
     before = input_versions(project)["markers"]
     write_project = results.project_writer
@@ -180,10 +179,6 @@ def test_read_only_refuses_settings_write(read_only_registration):
 def test_saved_inputs_match_worker_reads(qtbot, window, monkeypatch):
     """Saving an adjustment keeps the inputs read by its worker."""
     from PySide6.QtWidgets import QDialog
-
-    from cloudet.data.input_versions import input_versions
-    from cloudet.data.markers import MarkerSet, Observation, save_markers
-    from cloudet.data.solutions import load_solutions
 
     root = window.project_state.view.root
     calculated_with = input_versions(root)
