@@ -85,6 +85,7 @@ class MarkPage(QWidget):
         self._update_pane_prompt()
 
     def build(self) -> None:
+        """Create the Mark controls and rendering surface after the page is sized."""
         # The stack has already allocated this page's geometry. In particular,
         # the VTK interactor creates its native surface in its constructor.
         window = self.window()
@@ -201,6 +202,7 @@ class MarkPage(QWidget):
 
 
     def start_project(self) -> None:
+        """Restore the project's cloud reference and open its initial scan."""
         self.window().status(self.feedback.ready_text(), workspace="mark")
         manifest = load_manifest(self.state.project_dir) or {}
         self.state.set_cloud_source(manifest.get("source", {}).get("path", ""))

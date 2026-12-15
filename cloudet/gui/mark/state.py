@@ -107,10 +107,12 @@ class MarkState:
 
     @property
     def full_points(self) -> np.ndarray:
+        """Return the open cloud's points in their original vertex order."""
         return self._cloud.points
 
     @property
     def cloud_path(self) -> str:
+        """Return the path associated with the open cloud."""
         return self._cloud.path
 
     @property

@@ -14,6 +14,7 @@ _LEGEND_BANDS = ((0,) * 6 + (2,) * 4 + (ANNULUS_RADIAL_CELLS,) * 14, (ANNULUS_RA
 
 class MarkerViewDelegate(QStyledItemDelegate):
     def paint(self, painter, option, index):
+        """Draw the standard item background and the available occupancy rings."""
         self.initStyleOption(option, index)
         style = option.widget.style()
         style.drawControl(QStyle.CE_ItemViewItem, option, painter, option.widget)

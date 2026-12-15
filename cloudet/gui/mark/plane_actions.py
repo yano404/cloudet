@@ -311,6 +311,7 @@ class PlaneActions:
         self.page.browser.sync_action_states()
 
     def fit_all(self):
+        """Schedule fitting for every plane in the open scan."""
         self.page.run_mark_operation(self._fit_all_steps())
 
     def _fit_all_steps(self):

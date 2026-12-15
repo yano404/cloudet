@@ -175,6 +175,7 @@ class PlaneTreeEdits:
         window.status(f"Sticker renamed to {new_name} · Undo", workspace="mark")
 
     def edit_plane_row(self, plane_id: int, visible: bool, new_name: str) -> None:
+        """Apply changes to a plane's visibility and name in one transaction."""
         plane = self.page.edits.get_plane(plane_id)
         if plane is None:
             return

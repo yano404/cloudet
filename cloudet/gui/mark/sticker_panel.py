@@ -91,6 +91,7 @@ class StickerPanel:
         )
 
     def refresh_marker_rows(self, *, reload_disk=False):
+        """Refresh the scan's marker table and the face's marker views."""
         self._refresh(reload_disk=reload_disk)
         self.page.face.refresh_markers()
 
@@ -113,6 +114,7 @@ class StickerPanel:
                 for row in rows}
 
     def discard_pending_marker_edits(self):
+        """Restore saved planes and refresh the marker preview from the project."""
         self.page.window().edit_history.discard_mark_edits()
         self.refresh_marker_rows(reload_disk=True)
 
