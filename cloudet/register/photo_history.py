@@ -112,7 +112,7 @@ def _restore_photo_table(root, undo, current, restored):
     values = undo.original.values
     points = _read_points(path, restored.table)
     order = values.get("previous_order")
-    if points is None and values.get("previous_order", ()) is not None:
+    if points is None and not _previous_photo_absence_known(undo.revised, values):
         raise CalculationRefused("The earlier photogrammetry table could not be verified. The table was kept.")
     if points is not None and not _table_order_known(undo.revised):
         predecessor = undo.revised.latest_action(_writes_photo_table)
@@ -120,6 +120,15 @@ def _restore_photo_table(root, undo, current, restored):
         restored = replace(restored, table=photogrammetry_payload(points, edits=restored.table.get("edits")))
     _require_previous_photo_values(points, values)
     return restored
+
+
+def _previous_photo_absence_known(history, values):
+    if "previous_order" in values:
+        return values["previous_order"] is None
+    if history.latest_action(_writes_photo_table) is not None:
+        return False
+    seed = next((operation for operation in history.operations if operation.kind == PROJECT_SEED), None)
+    return seed is not None and seed.values.get("input_versions", {}).get("photogrammetry") == {"path": None}
 
 
 def _require_previous_photo_values(points, values):

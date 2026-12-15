@@ -43,6 +43,17 @@ def test_first_import_can_be_reversed(tmp_path):
     assert load_photogrammetry(project) is None
 
 
+def test_recorded_absence_allows_first_undo(tmp_path):
+    seed = record_operation(PROJECT_SEED, values={"register": {}, "input_versions": {"photogrammetry": {"path": None}}})
+    save_operation_history(tmp_path, OperationHistory((seed,)), expected_version=None)
+    record_older_import(tmp_path, PhotoSet([PhotoPoint("P1", (1., 2., 3.))]))
+    history = read_operation_history(tmp_path)
+
+    undo_photo_registration(tmp_path, history.latest_undo_candidate().identity)
+
+    assert load_photogrammetry(tmp_path) is None
+
+
 def test_reimport_restores_both_ordered_points(tmp_path):
     project = tmp_path
     original = PhotoSet([PhotoPoint("P1", (1.0, 2.0, 3.0)), PhotoPoint("P2", (4.0, 5.0, 6.0))], sigma_mm=0.4)
