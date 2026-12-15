@@ -34,7 +34,8 @@ def renamed_faces(project_root):
     return project_root, (initial, first, second, undo), one_rename
 
 
-def _save_recorded_faces(root, actions, catalogue):
+def save_recorded_faces(root, actions, catalogue):
+    """Store the catalogue snapshot with its operation receipt."""
     history = OperationHistory(actions)
     path = save_operation_history(root, history, expected_version=None)
     receipt = {**record_input("operations", path.name, path.read_bytes()), "operation": actions[-1].identity,
@@ -45,7 +46,7 @@ def _save_recorded_faces(root, actions, catalogue):
 
 def test_preserves_the_saved_state(renamed_faces):
     root, actions, catalogue = renamed_faces
-    path = _save_recorded_faces(root, actions, catalogue)
+    path = save_recorded_faces(root, actions, catalogue)
     original = path.read_bytes()
 
     assert str(path) in migrate_project(root, dry_run=True)
@@ -64,7 +65,7 @@ def test_preserves_the_saved_state(renamed_faces):
 
 def test_offers_the_remaining_rename(renamed_faces):
     root, actions, catalogue = renamed_faces
-    _save_recorded_faces(root, actions, catalogue)
+    save_recorded_faces(root, actions, catalogue)
     migrate_project(root)
 
     next_action = read_operation_history(root).latest_undo_candidate()
@@ -77,7 +78,7 @@ def test_refuses_an_unmatched_delta(renamed_faces):
     root, actions, catalogue = renamed_faces
     change = deepcopy(actions[-1].values)
     change["faces"]["after"]["right"]["face"]["name"] = "Another right"
-    path = _save_recorded_faces(root, (*actions[:-1], replace(actions[-1], values=change)), catalogue)
+    path = save_recorded_faces(root, (*actions[:-1], replace(actions[-1], values=change)), catalogue)
     original = path.read_bytes()
 
     with pytest.raises(MigrationError, match="no matching earlier action"):

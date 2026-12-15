@@ -16,6 +16,7 @@ from cloudet.data.mark_planes.files import scan_plane_files
 from cloudet.data.markers import markers_path
 from cloudet.data.object_face_records import face_source_records, stored_object_faces
 from cloudet.data.object_storage import load_objects, objects_path
+from cloudet.data.operations.operation_controls import UNDO_OPERATION
 from cloudet.data.operations.operation_history import PROJECT_SEED, operation_history_path, read_operation_history
 from cloudet.data.mark_planes.availability import old_mark_work
 from cloudet.data.records import read_record
@@ -26,6 +27,7 @@ from cloudet.data.scans import Scan, ScanSet, save_scans
 from cloudet.measure.face_source_points import read_source_points
 from cloudet.data.survey.measurement_errors import InvalidMeasurement
 from cloudet.surfaces.mark_surfaces import mark_planes
+from tests.migrate.test_catalogue_undos import renamed_faces, save_recorded_faces
 from tests.migrate.test_history_inputs import recorded_project
 from tests.support.survey_testbed import fixed_adjustment, picked_project
 
@@ -440,6 +442,35 @@ def test_keeps_catalogue_evidence(recorded_project):
 
     assert catalogue.read_bytes() == verified
     assert project_conversion_notice(root) is None
+    assert migrate_project(root) == []
+
+
+@pytest.fixture
+def groups_with_saved_undo(renamed_faces):
+    root, actions, objects = renamed_faces
+    save_recorded_faces(root, actions, objects)
+    _old_group(scan_dir(root, "scan"), 8, [2.5, 3.0])
+    return root
+
+
+def test_previews_with_pending_undo(groups_with_saved_undo, capsys):
+    root = groups_with_saved_undo
+    before = {path.relative_to(root): path.read_bytes() for path in root.rglob("*") if path.is_file()}
+
+    assert main(["migrate", str(root), "--dry-run"]) == 0
+    assert "scan\tG8\t0\tp0" in capsys.readouterr().out
+    assert {path.relative_to(root): path.read_bytes() for path in root.rglob("*") if path.is_file()} == before
+
+
+def test_converts_with_pending_undo(groups_with_saved_undo):
+    root = groups_with_saved_undo
+
+    assert main(["migrate", str(root)]) == 0
+
+    assert not old_mark_work(root)
+    assert read_operation_history(root).operations[-1].kind == UNDO_OPERATION
+    objects = load_objects(root)
+    assert (objects.face("left").name, objects.face("right").name) == ("Edited left", "Right")
     assert migrate_project(root) == []
 
 

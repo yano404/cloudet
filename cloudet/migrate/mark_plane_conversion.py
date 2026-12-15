@@ -29,6 +29,7 @@ from cloudet.migrate.marker_records import migrate_markers_doc
 from cloudet.migrate.previous_mark_records import MARK_CONVERSION_INDEX, equivalent_group_version, previous_mark_records
 from cloudet.migrate.record_conversion import decode_conversion_record, load_conversion_payload, publish_conversion
 from cloudet.data.project_updates import project_update, recover_project_update
+from cloudet.migrate.history_records import history_conversion_path, migrate_operation_history
 
 
 _BACKUP = ".before-mark-plane-conversion"
@@ -161,9 +162,20 @@ def _require_catalogue_history(root):
     record, _ = decode_conversion_record(OBJECTS, read_bytes(path), path)
     if operation_history_path(root).is_file() or any(entry["role"] == "operations" for entry in record["inputs"]):
         try:
-            load_objects(root)
+            _check_catalogue_projection(root)
         except KeyError as error:
             raise ValueError("The saved object assignments cannot be verified before converting their Mark sources.") from error
+
+
+def _check_catalogue_projection(root):
+    """Verify the catalogue using the history that this migration will retain."""
+    if history_conversion_path(root) is None:
+        load_objects(root)
+        return
+    try:
+        migrate_operation_history(root, dry_run=True)
+    except (OSError, KeyError, TypeError, ValueError) as error:
+        raise ValueError(f"Cannot migrate the saved catalogue: {error}") from error
 
 
 def _conversion_report(root):
@@ -408,7 +420,7 @@ def _publish_conversion(root, sources, planes, mapping, archives, report):
         for path, (kind, document) in updated.items():
             _publish_reference(root, path, kind, document)
         if objects_path(root) in updated:
-            load_objects(root)
+            _check_catalogue_projection(root)
         earlier = [entry for entry in report.get("converted", ()) if entry["scan"] not in sources]
         unresolved[:0] = [entry for entry in report.get("unassigned_markers", ()) if entry["scan"] not in sources]
         store_payload(mapping_path, MARK_PLANE_CONVERSION,
