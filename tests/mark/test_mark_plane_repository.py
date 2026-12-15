@@ -2,12 +2,19 @@ from __future__ import annotations
 
 import numpy as np
 import pytest
+
+import cloudet.data.mark_planes.storage as store
+import cloudet.mark.plane_repository as repository
+from cloudet.core.picking import PickParams
 from cloudet.data.formats import MARK_PLANE
+from cloudet.data.manifest import SourceInfo
 from cloudet.data.mark_planes.fits import load_plane_fit
 from cloudet.mark.plane_model import DiskPlaneRepository, ProjectModel, ScanDoc, fingerprint
-from tests.support.project_records import InMemoryRepository
-from tests.support.project_records import read_project_json, write_project_record
+from cloudet.mark.sticker_table import sticker_table
 from tests.support.mark_model_testbed import fit_record, plane_region
+from tests.support.project_records import (
+    InMemoryRepository, load_plane_docs, load_scan_docs, read_project_json, save_plane, write_project_record,
+)
 
 
 def test_disk_repository_roundtrip(tmp_path):
@@ -120,8 +127,6 @@ def test_failed_save_keeps_files(tmp_path, monkeypatch):
     for gid in (0, 1, 2):
         m.update_plane(gid, indices=np.arange(gid, gid + 20))
     m.delete_planes([2])
-
-    import cloudet.data.mark_planes.storage as store
 
     real = store.write_ply_xyz
     n = {"calls": 0}
@@ -240,9 +245,6 @@ def test_readers_agree_on_group_ids(tmp_path, caplog):
     Every reader agrees on which groups exist.
     """
 
-    from tests.support.project_records import load_plane_docs
-    from tests.support.project_records import load_scan_docs
-
     points, gdir = write_saved_groups(tmp_path)
     (gdir / "plane_000.json").write_text("[]", encoding="utf-8")
     doc = read_project_json(gdir / "plane_001.json")
@@ -266,8 +268,6 @@ def test_inlier_positions_match_lookup(tmp_path):
 
     Inlier positions match the reference lookup.
     """
-    from tests.support.project_records import save_plane
-
     rng = np.random.default_rng(4)
 
     def reference(gidx, src):
@@ -363,8 +363,6 @@ def test_a_flat_fit_cannot_be_edited(project_with_a_flat_fit):
 
 def test_another_save_preserves_flat_fit(tmp_path, project_with_a_flat_fit):
     """Saving another group preserves the flat fit."""
-    from tests.support.project_records import load_scan_docs
-
     model, record, before = project_with_a_flat_fit
     model.update_plane(1, name="renamed")
     model.save()
@@ -413,10 +411,6 @@ def test_source_read_precedes_group_write(tmp_path):
 
 def test_late_manifest_failure_keeps_save(tmp_path, monkeypatch, caplog):
     """Manifest failure after the swap does not fail the save."""
-    import cloudet.mark.plane_repository as repository
-    from cloudet.core.picking import PickParams
-    from cloudet.data.manifest import SourceInfo
-
     points, gdir = write_saved_groups(tmp_path)
     repo = DiskPlaneRepository(tmp_path, points_for=lambda sid: points,
                                source_for=lambda sid: SourceInfo(path="x.ply", n_points=len(points)),
@@ -436,8 +430,6 @@ def test_late_manifest_failure_keeps_save(tmp_path, monkeypatch, caplog):
 
 def test_table_reports_unreadable_group(tmp_path):
     """Marker table reports groups it cannot read."""
-    from cloudet.mark.sticker_table import sticker_table
-
     points, gdir = write_saved_groups(tmp_path)
     (gdir / "plane_001.json").write_text("[]", encoding="utf-8")
     _rows, merged = sticker_table(tmp_path, ["s1"])

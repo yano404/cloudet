@@ -1,33 +1,36 @@
 """The one-time conversion retains Mark geometry, markers and object links."""
 
-
+from dataclasses import replace
 import json
+
 import numpy as np
 import pytest
 
-from tests.support.project_records import write_project_record
 from cloudet.cli import main
 from cloudet.core.plyio import write_ply_xyz
 from cloudet.data.files import capture_reads, file_digest
-from cloudet.data.formats import GROUP, MARKERS, MARK_PLANE_CONVERSION, OBJECTS, load_payload, store_payload
+from cloudet.data.formats import GROUP, MARKERS, MARK_PLANE, MARK_PLANE_CONVERSION, OBJECTS, load_payload, store_payload
 from cloudet.data.layout import scan_dir
-from cloudet.migrate.mark_plane_conversion import convert_mark_planes, unassigned_markers
-from cloudet.data.mark_planes.files import scan_plane_files
-from cloudet.data.markers import markers_path
+from cloudet.data.mark_planes.availability import old_mark_work
+from cloudet.data.mark_planes.files import commit_planes, scan_plane_files
+from cloudet.data.markers import load_markers, markers_path, save_markers
 from cloudet.data.object_face_records import face_source_records, stored_object_faces
 from cloudet.data.object_storage import load_objects, objects_path
 from cloudet.data.operations.operation_history import PROJECT_SEED, operation_history_path, read_operation_history
-from cloudet.data.mark_planes.availability import old_mark_work
+from cloudet.data.photo_matches import MatchPair, MatchResult, Similarity, save_matches
 from cloudet.data.records import read_record
+from cloudet.data.scans import Scan, ScanSet, save_scans, scans_path
+from cloudet.data.survey.measurement_errors import InvalidMeasurement
+from cloudet.mark.sticker_table import export_markers, sticker_table
+from cloudet.measure.face_source_points import read_source_points
 from cloudet.migrate.conversion_notice import project_conversion_notice
+from cloudet.migrate.mark_plane_conversion import convert_mark_planes, unassigned_markers
 from cloudet.migrate.previous_mark_records import MARK_CONVERSION_INDEX
 from cloudet.migrate.project_formats import migrate_project
-from cloudet.data.scans import Scan, ScanSet, save_scans
-from cloudet.measure.face_source_points import read_source_points
-from cloudet.data.survey.measurement_errors import InvalidMeasurement
 from cloudet.surfaces.mark_surfaces import mark_planes
 from tests.migrate.test_catalogue_undos import renamed_faces, save_recorded_faces
 from tests.migrate.test_history_inputs import recorded_project
+from tests.support.project_records import write_project_record
 from tests.support.survey_testbed import fixed_adjustment, picked_project
 
 
@@ -242,8 +245,6 @@ def test_converted_project_is_left_alone(previous_project):
 
 def test_converted_edit_keeps_name(named_groups):
     """A converted plane keeps its edited name."""
-    from cloudet.data.formats import MARK_PLANE
-
     root, scan = named_groups
     convert_mark_planes(root)
     plane = scan / "planes" / "plane_001.json"
@@ -256,9 +257,6 @@ def test_converted_edit_keeps_name(named_groups):
 
 def test_converted_edits_need_no_conversion(previous_project):
     """Editing converted planes does not require conversion."""
-    from cloudet.data.formats import MARK_PLANE
-    from cloudet.data.mark_planes.files import commit_planes
-
     root, scan = previous_project
     convert_mark_planes(root)
     plane = scan / "planes" / "plane_001.json"
@@ -380,8 +378,6 @@ def test_old_objects_trigger_conversion(previous_project, capsys):
 @pytest.mark.parametrize("flags", [(), ("--estimate-delta",)])
 def test_face_export_preserves_scan_records(tmp_path, capsys, flags):
     """Face export cannot replace scan records."""
-    from cloudet.data.scans import scans_path
-
     picked_project(tmp_path)
     fixed_adjustment(tmp_path, "empty")
     destination = scans_path(tmp_path)
@@ -394,12 +390,6 @@ def test_face_export_preserves_scan_records(tmp_path, capsys, flags):
 
 def test_reexport_keeps_rounded_decision(repeated_marker_names):
     """Reexport retains the rounded sticker decision."""
-    from dataclasses import replace
-
-    from cloudet.data.markers import load_markers, save_markers
-    from cloudet.data.photo_matches import MatchPair, MatchResult, Similarity, save_matches
-    from cloudet.mark.sticker_table import export_markers, sticker_table
-
     root = repeated_marker_names
     for number in (0, 1):
         legacy = scan_dir(root, "a") / "groups" / f"group_{number:03d}.json"

@@ -4,20 +4,23 @@ import pytest
 
 pytest.importorskip("PySide6")
 
+from PySide6.QtWidgets import QDialog, QInputDialog
+
 from cloudet.data.object_storage import load_objects, objects_path
 from cloudet.data.operations.operation_history import read_operation_history
+from cloudet.data.settings import CloudetSettings, load_settings
 from cloudet.gui.common.objects_model import ObjectsModel
 from cloudet.gui.project_selection import FaceKey, ObjectKey, PhotoPointKey, ReferenceConeKey
 from cloudet.gui.project_state import ProjectState
-from tests.support.project_records import sample_name_rules
-from tests.support.window_actions import table_rows, wait_for_result
+from cloudet.gui.register.name_rules_dialog import NameRulesDialog
 from tests.support.photo_testbed import make_photo_window
+from tests.support.project_records import sample_name_rules
 from tests.support.register_view_testbed import window
+from tests.support.window_actions import table_rows, wait_for_result
 
 
 def accept_dialog(**values):
     """A run_dialog that fills a dialog and accepts it (QInputDialog: text / item)."""
-    from PySide6.QtWidgets import QDialog, QInputDialog
 
     def run(dlg):
         if isinstance(dlg, QInputDialog):
@@ -89,8 +92,6 @@ def test_created_rail_replays(window, named_rail):
 
 @pytest.fixture
 def rail_in_the_name_rule_dialog(qtbot, window, named_rail):
-    from cloudet.gui.register.name_rules_dialog import NameRulesDialog
-
     window.name_rules.edit()
     dialog = window.name_rules.dialog
     assert isinstance(dialog, NameRulesDialog) and not dialog.isModal()
@@ -138,8 +139,6 @@ def test_preview_respects_manual_assignments(window, rail_with_manually_placed_p
 
 @pytest.fixture
 def objects_from_rules(qtbot, window, rail_with_manually_placed_photo_points):
-    from cloudet.data.settings import load_settings
-
     tab, dialog, photos, face_id = rail_with_manually_placed_photo_points
     root = window.project_state.view.root
     dialog.example_button.click()
@@ -179,10 +178,6 @@ def test_renamed_proposal_updates_project(window, objects_from_rules):
 
 @pytest.fixture
 def name_pattern_dialog(qapp):
-    from cloudet.gui.register.name_rules_dialog import NameRulesDialog
-    from tests.support.project_records import sample_name_rules
-    from cloudet.data.settings import CloudetSettings
-
     catalogue = ObjectsModel(ProjectState(), lambda _scan: "#000000")
     return NameRulesDialog(None, CloudetSettings(name_rules=sample_name_rules()), catalogue,
                            ["ZBL1D21", "ZBL1-D21"])
@@ -224,8 +219,6 @@ def pattern_with_a_repeated_symbol(pattern_with_an_inserted_symbol):
 
 
 def test_a_repeated_symbol_is_refused(pattern_with_a_repeated_symbol):
-    from PySide6.QtWidgets import QDialog
-
     dialog = pattern_with_a_repeated_symbol
     assert dialog.result() != QDialog.Accepted
     assert "more than once" in dialog.pattern_error.text()
@@ -233,8 +226,6 @@ def test_a_repeated_symbol_is_refused(pattern_with_a_repeated_symbol):
 
 @pytest.mark.parametrize(("pattern", "error"), [("Z{symbol}", "Unknown"), ("Z{face}{num}", "must include")])
 def test_a_bad_pattern_cannot_be_saved(pattern_with_a_repeated_symbol, pattern, error):
-    from PySide6.QtWidgets import QDialog
-
     dialog = pattern_with_a_repeated_symbol
     dialog.pattern.setPlainText(pattern)
     dialog.accept()
@@ -243,8 +234,6 @@ def test_a_bad_pattern_cannot_be_saved(pattern_with_a_repeated_symbol, pattern, 
 
 def test_pattern_save_keeps_measure_rules(pattern_with_a_repeated_symbol):
     """Corrected pattern saves without changing measure rules."""
-    from PySide6.QtWidgets import QDialog
-
     dialog = pattern_with_a_repeated_symbol
     dialog.pattern.setPlainText("Z{sym}-{face}{num}")
     dialog.accept()
