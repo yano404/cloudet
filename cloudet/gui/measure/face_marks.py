@@ -26,6 +26,16 @@ class FaceScene:
     targets: tuple = ()
 
 
+@dataclass(frozen=True)
+class _FacePresentation:
+    """Share the same name, colour and selection across a face's marks."""
+
+    identity: str
+    title: str
+    colour: str
+    active: bool
+
+
 def face_marks(objects, record, search, shown_scans, selected, to_display, *, only=None, selected_photos=None, historical=False):
     """Show fitted footprints in object colours and photo guides on unfitted faces."""
     outlines, points, meshes, targets = [], [], [], []
@@ -38,9 +48,12 @@ def face_marks(objects, record, search, shown_scans, selected, to_display, *, on
         if only is not None and identity != only:
             continue
         value = saved.get(identity, {})
-        active = identity == selected
-        title = qualified_face_name(None if owner is None else owner.name, face.name)
-        colour = object_colour(owner.id, object_ids) if owner is not None else UNASSIGNED_COLOUR
+        presentation = _FacePresentation(
+            identity,
+            qualified_face_name(None if owner is None else owner.name, face.name),
+            object_colour(owner.id, object_ids) if owner is not None else UNASSIGNED_COLOUR,
+            identity == selected,
+        )
         sources = [source for source in value.get("sources", ())
                    if source.get("scan") is None or source["scan"] in shown]
         polygons = [source["outline_xyz_mm"] for source in sources if "outline_xyz_mm" in source]
@@ -52,16 +65,20 @@ def face_marks(objects, record, search, shown_scans, selected, to_display, *, on
         if not polygons and len(photo) > 1:
             polygons = [outline(np.array(list(photo.values())))]
         target = SceneItem(SceneItemKind.FACE, identity)
-        stroke, fill, clicks = face_regions(identity, target, title, polygons, colour, active, to_display, fitted=fitted)
+        stroke, fill, clicks = face_regions(
+            identity, target, presentation.title, polygons, presentation.colour, presentation.active,
+            to_display, fitted=fitted,
+        )
         outlines.extend(stroke)
         meshes.extend(fill)
         targets.extend(clicks)
-        points.extend(_face_points(face, title, active, chart, value, polygons, photo, colour, to_display))
-        if selected_photos is not None and (active or chart is None):
-            _selectable_photos(photo, face.id, selected_photos, to_display, points, targets)
+        points.extend(_face_points(presentation, chart, value, polygons, photo, to_display))
+        if selected_photos is not None and (presentation.active or chart is None):
+            _selectable_photos(photo, identity, selected_photos, to_display, points, targets)
         if not polygons and chart is not None:
             target = SceneItem(SceneItemKind.FACE, identity)
-            targets.append(PickTarget(target, to_display(np.asarray(chart["origin_xyz_mm"]))[None], tooltip=title))
+            targets.append(PickTarget(target, to_display(np.asarray(chart["origin_xyz_mm"]))[None],
+                                      tooltip=presentation.title))
     if selected is not None and not historical:
         for guide in search.guides.marks:
             if guide.scan not in shown:
@@ -87,19 +104,23 @@ def _selectable_photos(photo, face, selected, to_display, points, targets):
                                         size=PHOTO_POINT_SIZE + 2, symbol="circle", front=True))
 
 
-def _face_points(face, title, active, chart, value, polygons, photo, colour, to_display):
+def _face_points(presentation, chart, value, polygons, photo, to_display):
     points = []
-    if photo and (active or chart is None):
+    if photo and (presentation.active or chart is None):
         for name, point in photo.items():
-            points.append(LabelledPoint(("face", face.id, name), to_display(point), colour, name if active else "",
-                                        size=PHOTO_POINT_SIZE, symbol="circle", front=True))
+            points.append(LabelledPoint(
+                ("face", presentation.identity, name), to_display(point), presentation.colour,
+                name if presentation.active else "", size=PHOTO_POINT_SIZE, symbol="circle", front=True,
+            ))
     if chart is not None:
         centre = np.asarray(value.get("anchor_xyz_mm", chart["origin_xyz_mm"]))
     elif polygons:
         centre = np.asarray(polygons[0]).mean(axis=0)
     else:
         return points
-    if active or not polygons:
-        points.append(LabelledPoint(("face", face.id), to_display(centre), colour, title if active else "",
-                                    size=FACE_ANCHOR_SIZE, symbol="circle", front=True))
+    if presentation.active or not polygons:
+        points.append(LabelledPoint(
+            ("face", presentation.identity), to_display(centre), presentation.colour,
+            presentation.title if presentation.active else "", size=FACE_ANCHOR_SIZE, symbol="circle", front=True,
+        ))
     return points
