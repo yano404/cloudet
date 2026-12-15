@@ -13,6 +13,7 @@ from cloudet.data.survey.paths import SURVEY_RECIPE, result_path
 from cloudet.data.survey.point_inputs import PROJECT_POINT_FILE_VERSION, point_files_version
 from cloudet.data.files import capture_reads, project_reader, track_publications
 from cloudet.data.input_versions import measurement_version_changes
+from cloudet.data.object_storage import load_object_listing
 from cloudet.data.pose_files import lone_scan, read_project_pose_snapshot
 from cloudet.data.records import InvalidRecord, read_record, write_record
 from cloudet.data.registration_files import load_registration
@@ -188,7 +189,11 @@ def _saved_build_recipe_changed(project, record):
     selected = next((version["recipe_selection"] for version in record.inputs if "recipe_selection" in version), None)
     if selected != SURVEY_RECIPE.as_posix():
         return False
-    _, replayed = replay_project_recipe(project)
+    try:
+        _, replayed = replay_project_recipe(project, read_catalogue=load_object_listing)
+    except (OSError, InvalidRecord):
+        # The recorded result is still readable; rebuilding must validate the operation log.
+        return False
     if replayed is None or not replayed.outcomes or not replayed.state.get("faces"):
         return False
     previous = record.body["assembly"]["recipe"]

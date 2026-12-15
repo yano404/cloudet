@@ -7,7 +7,10 @@ import pytest
 from cloudet.data.formats import RECIPE, store_payload
 from cloudet.surfaces.catalogue_edits import edit_objects
 from cloudet.data.object_storage import undo_catalogue_action
-from cloudet.data.operations.operation_history import PROJECT_INPUT, PROJECT_SEED, OperationHistory, read_operation_history
+from cloudet.data.operations.operation_history import (
+    PROJECT_INPUT, PROJECT_SEED, OperationHistory, operation_history_path, read_operation_history,
+)
+from cloudet.data.records import InvalidRecord
 from cloudet.data.operations.operation_replay import OperationStatus
 
 from cloudet.measure.assembly_rows import assembly_rows
@@ -333,3 +336,25 @@ def test_saved_recipe_before_replay_is_stale(fitted):
     assert "Right flange" not in saved.body["assembly"]["planes"]
     assert "Right flange" in with_both.body["assembly"]["planes"]
     assert len(read_operation_history(root).operations) == operation_count
+
+
+@pytest.fixture
+def bad_operation_log(fitted):
+    root, record, choices = fitted
+    _save_offset(root, record, choices["left"], "Clearance")
+    result = load_active_survey(root)
+    operation_history_path(root).write_text("{")
+    return root, result
+
+
+def test_reads_saved_values_with_a_bad_log(bad_operation_log):
+    root, saved = bad_operation_log
+
+    assert load_active_survey(root).body == saved.body
+
+
+def test_bad_log_refuses_recalculation(bad_operation_log):
+    root, _ = bad_operation_log
+
+    with pytest.raises(InvalidRecord):
+        run_survey(root)

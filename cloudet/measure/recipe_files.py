@@ -16,13 +16,13 @@ from cloudet.measure.measurement_errors import InvalidMeasurement
 from cloudet.measure.recipe_operations import replay_recipe
 
 
-def replay_project_recipe(root):
+def replay_project_recipe(root, *, read_catalogue=load_objects):
     """Resolve the recorded recipe against the project's current face IDs."""
     with capture_reads(isolated=True):
         history = read_operation_history(root)
     if history is None:
         return None, None
-    objects = load_objects(root)
+    objects = read_catalogue(root)
     faces = set() if objects is None else {face.id for _, face in objects.faces()}
     return history, replay_recipe(history, faces)
 
