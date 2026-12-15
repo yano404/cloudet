@@ -78,13 +78,7 @@ def _reported_poses(problem, covariance):
     """Move the solved poses out of the shifted frame before reporting their uncertainty."""
     solution = problem.solution
     transforms = {scan: pose_from_shifted_frames(solution.T[scan], solution.o) for scan in problem.scans}
-    diagnostics = {
-        scan: _scan_diagnostics(
-            scan, pose, problem.centers.get(scan), solution.o, solution.scan_col, covariance,
-            solution.position_of[scan] in problem.fixed_poses, problem.hops[scan],
-        )
-        for scan, pose in transforms.items()
-    }
+    diagnostics = {scan: _scan_diagnostics(scan, pose, problem, covariance) for scan, pose in transforms.items()}
     return transforms, diagnostics
 
 
@@ -149,19 +143,23 @@ def _turned_rows(X, Rg, scan_col, marker_col):
     return A @ X
 
 
-def _scan_diagnostics(scan, transform, centre, origin, scan_columns, covariance, fixed: bool, hops: int) -> ScanDiagnostics:
+def _scan_diagnostics(scan, transform, problem, covariance) -> ScanDiagnostics:
     """Summarize how far the scan moved and its weakest directions at the centre."""
+    solution = problem.solution
+    origin = solution.o
+    centre = problem.centers.get(scan)
     centre = np.asarray(origin if centre is None else centre, dtype=np.float64)
     placed_centre = transform_point(transform, centre)
     rotation = float(np.linalg.norm(so3_log(transform[:3, :3])))
     translation_sigma, direction, rotation_sigma = 0.0, np.zeros(3), 0.0
-    if scan in scan_columns:
-        column = scan_columns[scan]
+    if scan in solution.scan_col:
+        column = solution.scan_col[scan]
         block = covariance[column : column + 6, column : column + 6]
         translation_sigma, direction = largest_point_sigma(block, placed_centre, origin)
         rotation_variances = np.linalg.eigvalsh(block[:3, :3])
         rotation_sigma = float(np.sqrt(max(rotation_variances[-1], 0.0)))
-    return ScanDiagnostics(scan=scan, fixed=fixed, hops=hops, center=centre,
+    fixed = solution.position_of[scan] in problem.fixed_poses
+    return ScanDiagnostics(scan=scan, fixed=fixed, hops=problem.hops[scan], center=centre,
                            displacement=placed_centre - centre, rotation_rad=rotation,
                            translation_std_max_mm=translation_sigma, translation_weak_direction=direction,
                            rotation_std_max_rad=rotation_sigma)
