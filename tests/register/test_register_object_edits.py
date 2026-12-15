@@ -259,7 +259,7 @@ def test_rail_can_be_created_after_undo(qtbot, window, named_rail):
     root = window.project_state.view.root
     rail, = load_objects(root).objects
     window.edit_history.action.trigger()
-    wait_for_result(qtbot, lambda: load_objects(root) is None)
+    wait_for_result(qtbot, lambda: not window.job_queue.sequence.busy and load_objects(root) is None)
     named_rail.add_object_command.trigger()
 
     recreated, = load_objects(root).objects
