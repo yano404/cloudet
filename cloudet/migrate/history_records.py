@@ -20,6 +20,7 @@ from cloudet.data.records import RecordFormat, read_record, record_input
 from cloudet.data.survey.paths import SURVEY_RECIPE
 from cloudet.data.survey.result_format import MEASURE_RESULTS
 from cloudet.migrate.build_receipts import survey_recipe_publications
+from cloudet.migrate.catalogue_undos import convert_catalogue_undos
 from cloudet.migrate.record_conversion import preview_conversion, publish_conversion
 from cloudet.migrate.build_history import convert_build_history
 from cloudet.migrate.find_results import convert_find_results
@@ -67,7 +68,7 @@ def migrate_operation_history(root, *, dry_run, preview=None):
     known = _known_register_inputs(previous)
     converted_inputs = {path: record.converted for path, record in (preview or {}).items()}
     register = register_baseline(root, include=known, converted=converted_inputs)
-    imported = _converted_history(previous, projected, register)
+    imported = convert_catalogue_undos(_converted_history(previous, projected, register), base=catalogue_path.parent)
     with_find_results = convert_find_results(root, imported)
     revised = convert_register_history(convert_build_history(root, with_find_results))
     converted = {**document, "body": revised.record_values()}

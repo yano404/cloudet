@@ -19,10 +19,12 @@ PROJECT_INPUT = "project.input"
 FIND_ACTION = "measure.find"
 CATALOGUE_START_RECORD = "catalogue.seed"
 CATALOGUE_UPDATE_RECORD = "catalogue.input"
+CATALOGUE_UNDO_RECORD = "catalogue.undo"
 RECIPE_START_RECORD = "measure.recipe.seed"
 RECIPE_UPDATE_RECORD = "measure.recipe.input"
 _INPUT_KINDS_REQUIRING_CONVERSION = (
-    CATALOGUE_START_RECORD, CATALOGUE_UPDATE_RECORD, RECIPE_START_RECORD, RECIPE_UPDATE_RECORD, "measure.recipe.edit",
+    CATALOGUE_START_RECORD, CATALOGUE_UPDATE_RECORD, CATALOGUE_UNDO_RECORD,
+    RECIPE_START_RECORD, RECIPE_UPDATE_RECORD, "measure.recipe.edit",
 )
 REGISTER_INPUT_FIELDS_REQUIRING_CONVERSION = frozenset({
     "input_positions", "input_probe_readings", "input_cone_placements", "input_world_positions", "input_choice",

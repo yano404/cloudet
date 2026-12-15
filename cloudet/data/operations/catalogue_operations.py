@@ -233,7 +233,7 @@ def replay_catalogue_operations(history, *, base=None, regions=None, acquisition
 
 def is_catalogue_edit(operation):
     """Recognize a catalogue action that belongs in the operator's Undo list."""
-    return operation.kind.startswith(_CATALOGUE_ACTION) and operation.kind != "catalogue.undo"
+    return operation.kind.startswith(_CATALOGUE_ACTION)
 
 
 def has_catalogue_actions(history):
@@ -274,9 +274,6 @@ def _catalogue_operation(kind, before, after, context=None):
                 targets.append(qualified)
             elif rows["after"][identity] is not None:
                 names.append(qualified)
-    if kind == "catalogue.undo":
-        targets.extend(names)
-        names = []
     return record_operation(kind, targets=targets, values=changes, creates=names)
 
 
