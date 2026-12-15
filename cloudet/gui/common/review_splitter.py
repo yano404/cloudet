@@ -21,6 +21,7 @@ class ReviewSplitter(QSplitter):
             self.splitterMoved.connect(lambda *_: self._sync())
 
     def setSizes(self, sizes) -> None:  # noqa: N802 (Qt's name)
+        """Apply these sizes and synchronize the linked splitter."""
         super().setSizes(sizes)
         self._sync()
 

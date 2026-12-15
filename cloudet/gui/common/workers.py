@@ -34,6 +34,7 @@ class ComputeWorker(Worker):
         self._fn = self.result = self.error = None
 
     def run(self) -> None:
+        """Run the callable and retain its result or error for the UI thread."""
         try:
             self.result = self._fn()
         except BaseException as e:  # re-raised on the UI thread by the caller

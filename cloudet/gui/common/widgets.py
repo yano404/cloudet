@@ -28,4 +28,5 @@ GROUP_COLORS = [
 ]
 
 def plane_color(gid: int) -> np.ndarray:
+    """Choose a repeatable display colour from the plane's ID."""
     return np.asarray(GROUP_COLORS[gid % len(GROUP_COLORS)], dtype=np.float64)

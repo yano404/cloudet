@@ -156,7 +156,7 @@ class ReviewPlots(QObject):
         click(float(p.x()), float(p.y()))
 
     def draw_map(self) -> None:
-
+        """Replace the displayed face map using the selected scan or gap mode."""
         plot = self.proj_plot
         if plot is None:
             return

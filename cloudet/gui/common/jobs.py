@@ -101,4 +101,5 @@ class Job(ComputeWorker):
         super().__init__(lambda: fn(JobContext(lambda: self.cancel, self.progress.emit, retiring)), parent)
 
     def stop(self) -> None:
+        """Request cancellation the next time the computation checks its context."""
         self.cancel = True

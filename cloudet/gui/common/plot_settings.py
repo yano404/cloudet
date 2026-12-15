@@ -58,6 +58,7 @@ class PlotSettings(QToolButton):
             self._place()
 
     def toggle(self):
+        """Show or hide the settings, keeping the popup within the active screen."""
         if self.popup.isVisible():
             self.popup.hide()
             return
