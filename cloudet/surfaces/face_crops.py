@@ -17,7 +17,7 @@ from cloudet.surfaces.constants import (
     PICK_SLAB_MM,
 )
 from cloudet.data.constants import REVIEW_BAND_MM as BAND_MM
-from cloudet.data.block_cache import load_blocks
+from cloudet.data.block_cache import Blocks, load_blocks
 from cloudet.data.files import FileVersion
 from cloudet.data.scans import scan_cloud_path
 from cloudet.core.se3 import untransform_rows
@@ -34,6 +34,26 @@ class _CropKey(NamedTuple):
     centre: tuple[float, ...]
     size_mm: float
     placement: bytes
+
+
+@dataclass(frozen=True)
+class FaceSlab:
+    """A bounded band with two tangents and a normal in the registered frame."""
+
+    origin: np.ndarray | tuple[float, float, float]
+    normal: np.ndarray | tuple[float, float, float]
+    axes: np.ndarray | tuple[np.ndarray, np.ndarray]
+    spans: tuple[tuple[float, float], tuple[float, float]]
+    band_mm: float
+
+
+@dataclass(frozen=True)
+class SlabBlockRead:
+    """Read the band from cached blocks, optionally at source precision or a regular sample."""
+
+    blocks: Blocks
+    exact: bool = False
+    sample_step: int | None = None
 
 
 @dataclass(frozen=True)
@@ -141,58 +161,69 @@ def read_crop(path: str | Path, scan: str, T: np.ndarray, centre, cube_mm: float
                 source, transform.copy(), offset, via)
 
 
-def read_slab(path: str | Path, scan: str, T: np.ndarray, origin, n, u, v, us, vs, band_mm: float, blocks=None,
-              *, exact_blocks: bool = False, sample_step: int | None = None) -> Crop:
-    """A scan's points within ±``band_mm`` of the plane (``origin``, normal ``n``) over u in ``us`` and v
-    in ``vs`` (registered frame, mm): from its block cache, only the blocks the plane passes through;
-    without one, through the whole file in chunks (only the slab's points are kept).
-    A sample step limits a block read to regularly spaced original points."""
+def read_slab(path: str | Path, scan: str, transform: np.ndarray, slab: FaceSlab, *,
+              block_read: SlabBlockRead | None = None) -> Crop:
+    """Read points in the band from intersecting blocks or directly from the source file."""
 
     source = _identity(path)
-    T = np.asarray(T, dtype=np.float64)
-    R, t = T[:3, :3], T[:3, 3]
-    origin, n, u, v = (np.asarray(a, dtype=np.float64) for a in (origin, n, u, v))
-    corners = np.array([origin + a * u + b * v + h * n for a in us for b in vs for h in (-band_mm, band_mm)])
-    n_e, o_e = R.T @ n, R.T @ (origin - t)
-    u_e, v_e = R.T @ u, R.T @ v
-    offset = np.round(o_e)
-    d0 = (o_e - offset).astype(np.float32)
-    A = np.c_[u_e, v_e, n_e].astype(np.float32)
+    transform = np.asarray(transform, dtype=np.float64)
+    rotation, translation = transform[:3, :3], transform[:3, 3]
+    origin, normal, axis_u, axis_v = (
+        np.asarray(axis, dtype=np.float64) for axis in (slab.origin, slab.normal, *slab.axes)
+    )
+    u_bounds, v_bounds = slab.spans
+    band_mm = slab.band_mm
+    blocks = None if block_read is None else block_read.blocks
+    exact_blocks = block_read is not None and block_read.exact
+    sample_step = None if block_read is None else block_read.sample_step
+    corners = np.array([
+        origin + u * axis_u + v * axis_v + h * normal
+        for u in u_bounds for v in v_bounds for h in (-band_mm, band_mm)
+    ])
+    exported_normal, exported_origin = rotation.T @ normal, rotation.T @ (origin - translation)
+    exported_u, exported_v = rotation.T @ axis_u, rotation.T @ axis_v
+    offset = np.round(exported_origin)
+    relative_origin = (exported_origin - offset).astype(np.float32)
+    exported_basis = np.c_[exported_u, exported_v, exported_normal].astype(np.float32)
 
-    def inside(rel):  # points relative to ``offset`` in the cloud's frame (float32 is enough to decide)
-        q = (np.asarray(rel, dtype=np.float32) - d0) @ A  # u, v, h
-        return ((np.abs(q[:, 2]) <= band_mm) & (q[:, 0] >= us[0]) & (q[:, 0] <= us[1])
-                & (q[:, 1] >= vs[0]) & (q[:, 1] <= vs[1]))
+    def inside(relative_points):
+        u, v, h = ((np.asarray(relative_points, dtype=np.float32) - relative_origin) @ exported_basis).T
+        return (np.abs(h) <= band_mm) & (u >= u_bounds[0]) & (u <= u_bounds[1]) & (v >= v_bounds[0]) & (v <= v_bounds[1])
 
     if blocks is not None:
-        ce = untransform_rows(T, corners)  # the cloud's frame
+        exported_corners = untransform_rows(transform, corners)  # the cloud's frame
         # The slab test rounds the relative coordinates and does three float32 products.
-        pad = 8 * np.finfo(np.float32).eps * np.max(np.abs(ce - offset)) if exact_blocks else 0
-        pos = blocks.positions(ce.min(axis=0) - pad, ce.max(axis=0) + pad)
-        if len(pos):  # only the blocks the plane passes through
+        pad = 8 * np.finfo(np.float32).eps * np.max(np.abs(exported_corners - offset)) if exact_blocks else 0
+        block_positions = blocks.positions(exported_corners.min(axis=0) - pad, exported_corners.max(axis=0) + pad)
+        if len(block_positions):
             half = blocks.block_mm / 2.0
-            centre = blocks.corner(pos) + half
-            pos = pos[np.abs((centre - o_e) @ n_e) <= half * np.abs(n_e).sum() + band_mm + pad]
+            centre = blocks.corner(block_positions) + half
+            reach = half * np.abs(exported_normal).sum() + band_mm + pad
+            block_positions = block_positions[np.abs((centre - exported_origin) @ exported_normal) <= reach]
     if sample_step is not None:
-        vertices, rows = blocks.sample_points(pos, sample_step)
+        vertices, rows = blocks.sample_points(block_positions, sample_step)
         keep = inside(vertices - offset)
-        pts, idx, offset, via = vertices[keep], rows[keep], np.zeros(3), "blocks"
+        points, vertex_indices, offset, via = vertices[keep], rows[keep], np.zeros(3), "blocks"
     elif blocks is not None and exact_blocks:
-        pts, idx = blocks.source_points(pos, lambda xyz: inside(xyz - offset), offset, chunk=CROP_CHUNK_POINTS)
+        points, vertex_indices = blocks.source_points(
+            block_positions, lambda xyz: inside(xyz - offset), offset, chunk=CROP_CHUNK_POINTS,
+        )
         via = "blocks"
     elif blocks is not None:
-        rel, idx = blocks.read_positions(pos, offset)
-        keep = np.zeros(len(rel), dtype=bool)
-        for k in range(0, len(rel), CROP_CHUNK_POINTS):
-            keep[k:k + CROP_CHUNK_POINTS] = inside(rel[k:k + CROP_CHUNK_POINTS])
-        pts, idx, via = rel[keep], np.asarray(idx[keep]), "blocks"
+        relative_points, vertex_indices = blocks.read_positions(block_positions, offset)
+        keep = np.zeros(len(relative_points), dtype=bool)
+        for k in range(0, len(relative_points), CROP_CHUNK_POINTS):
+            keep[k:k + CROP_CHUNK_POINTS] = inside(relative_points[k:k + CROP_CHUNK_POINTS])
+        points, vertex_indices, via = relative_points[keep], np.asarray(vertex_indices[keep]), "blocks"
     else:
-        xyz, idx = read_ply_xyz_in_box(source.path, lambda xyz: inside(xyz - offset))
-        pts, idx, via = (xyz - offset).astype(np.float32), np.asarray(idx), "file"
+        xyz, vertex_indices = read_ply_xyz_in_box(source.path, lambda xyz: inside(xyz - offset))
+        points, vertex_indices, via = (xyz - offset).astype(np.float32), np.asarray(vertex_indices), "file"
     _require_same_source(source, _identity(path))
-    lo, hi = corners.min(axis=0), corners.max(axis=0)
-    return Crop(scan, (lo + hi) / 2.0, float(np.max(hi - lo)), pts, idx.astype(np.int64), source,
-                T.copy(), offset, via)
+    lower, upper = corners.min(axis=0), corners.max(axis=0)
+    return Crop(
+        scan, (lower + upper) / 2.0, float(np.max(upper - lower)), points, vertex_indices.astype(np.int64),
+        source, transform.copy(), offset, via,
+    )
 
 
 def read_face_slab(path: str | Path, scan: str, T: np.ndarray, face, blocks, *, band_mm: float = BAND_MM) -> Crop:
@@ -202,7 +233,8 @@ def read_face_slab(path: str | Path, scan: str, T: np.ndarray, face, blocks, *, 
     b = face.bin_mm
     us = (face.bins_i.min() * b - b, (face.bins_i.max() + 1) * b + b)
     vs = (face.bins_j.min() * b - b, (face.bins_j.max() + 1) * b + b)
-    return read_slab(path, scan, T, face.origin, face.n, face.u, face.v, us, vs, band_mm + 0.5, blocks)
+    slab = FaceSlab(face.origin, face.n, (face.u, face.v), (us, vs), band_mm + 0.5)
+    return read_slab(path, scan, T, slab, block_read=SlabBlockRead(blocks))
 
 
 def prepare_pick_slab(root, scan, transform, face, seed, *, cube_mm=CUBE_MM, band_mm=PICK_SLAB_MM, cache):
@@ -216,9 +248,11 @@ def prepare_pick_slab(root, scan, transform, face, seed, *, cube_mm=CUBE_MM, ban
     half = cube_mm / 2.0
     span_u = centre_u - half, centre_u + half
     span_v = centre_v - half, centre_v + half
+    geometry = FaceSlab(face.origin, face.n, (face.u, face.v), (span_u, span_v), band_mm)
+    block_read = None if blocks is None else SlabBlockRead(blocks, exact=exact)
+
     def slab():
-        crop = read_slab(path, scan, transform, face.origin, face.n, face.u, face.v,
-                         span_u, span_v, band_mm, blocks, exact_blocks=exact)
+        crop = read_slab(path, scan, transform, geometry, block_read=block_read)
         _require_same_source(source, crop.source)
         return crop
 

@@ -23,7 +23,7 @@ from cloudet.register.overlap_residuals import face_residual_key
 from cloudet.register.overlap_review import OverlapGeometry, OverlapLook, review_start_message, shared_overlap_faces
 from cloudet.register.review_blocks import ReviewBlocks
 from cloudet.surfaces import face_crops
-from cloudet.surfaces.face_crops import CropCache, read_crop, read_slab
+from cloudet.surfaces.face_crops import CropCache, FaceSlab, SlabBlockRead, read_crop, read_slab
 
 
 @pytest.fixture
@@ -67,10 +67,10 @@ def test_cube_keeps_source_precision(cloud, placement):
 def test_slab_keeps_acquisition_order(cloud, placement):
     """Slab matches file in acquisition order."""
     blocks = build_blocks(cloud.parent, "side", cloud, block_mm=40.0)
-    basis = ([0., 0., 0.], [0., 0., 1.], [1., 0., 0.], [0., 1., 0.])
-    args = (cloud, "side", placement, *basis, (-130., 180.), (-80., 95.), 7.)
+    slab = FaceSlab(np.zeros(3), np.array([0., 0., 1.]), np.eye(3)[:2], ((-130., 180.), (-80., 95.)), 7.)
+    args = cloud, "side", placement, slab
     source = read_slab(*args)
-    cached = read_slab(*args, blocks=blocks, exact_blocks=True)
+    cached = read_slab(*args, block_read=SlabBlockRead(blocks, exact=True))
     assert cached.via == "blocks"
     assert cached.index.size > 0
     np.testing.assert_array_equal(cached.index, source.index)
