@@ -2,6 +2,7 @@
 
 import json
 import os
+import shutil
 from pathlib import Path
 
 import numpy as np
@@ -10,6 +11,7 @@ import pytest
 from cloudet.core.neighbors import VoxelHashGrid, display_xyz
 from cloudet.core.plyio import write_ply_xyz, read_ply_xyz
 from cloudet.data import cloud_identity as hashing
+from cloudet.data import display_points
 from cloudet.data.cloud_identity import capture_cloud_source, cloud_identity
 from cloudet.data.files import track_publications
 from cloudet.data.layout import scan_dir
@@ -118,8 +120,6 @@ def test_stale_points_cannot_publish_display(replaced_cloud):
 
 @pytest.fixture
 def relocated_cloud(tmp_path):
-    import shutil
-
     points = np.random.default_rng(7).uniform(-10, 10, size=(2_000, 3))
     original = tmp_path / "a"
     original.mkdir()
@@ -304,24 +304,22 @@ def test_any_cloud_change_updates_identity(tmp_path):
 
 @pytest.fixture
 def cloud_identity_reads(tmp_path, monkeypatch):
-    from cloudet.data import cloud_identity
-
     points = np.random.default_rng(10).uniform(-10, 10, size=(5_000, 3))
     cloud = _write_cloud(tmp_path, points)
     past = cloud.stat().st_mtime_ns - 10 * 10**9
     os.utime(cloud, ns=(past, past))
-    stable_time = cloud.stat().st_ctime_ns + 2 * cloud_identity.RACY_NS
-    monkeypatch.setattr(cloud_identity.time, "time_ns", lambda: stable_time)
+    stable_time = cloud.stat().st_ctime_ns + 2 * hashing.RACY_NS
+    monkeypatch.setattr(hashing.time, "time_ns", lambda: stable_time)
     memo = tmp_path / "proj" / "cache"
     reads = []
-    digest = cloud_identity.file_digest
+    digest = hashing.file_digest
 
     def count_reads(path, **kwargs):
         reads.append(path)
         return digest(path, **kwargs)
 
-    monkeypatch.setattr(cloud_identity, "file_digest", count_reads)
-    return cloud, memo, reads, cloud_identity.cloud_identity
+    monkeypatch.setattr(hashing, "file_digest", count_reads)
+    return cloud, memo, reads, cloud_identity
 
 
 def test_unchanged_file_reuses_identity(cloud_identity_reads):
@@ -369,8 +367,6 @@ def test_changed_source_is_not_memoized(cloud_identity_reads, monkeypatch):
 
 def test_moved_file_rehashes_same_identity(cloud_identity_reads):
     """Moved file is hashed again for same identity."""
-    import shutil
-
     cloud, memo, reads, identity = cloud_identity_reads
     first = identity(cloud, memo_dir=memo)
     moved = cloud.with_name("moved.ply")
@@ -386,22 +382,18 @@ def test_coarse_mtime_forces_new_hash(tmp_path):
 
     A record made within the time resolution of the files mtime is not trusted.
     """
-    import cloudet.data.cloud_identity as ci
-
     pts = np.random.default_rng(12).uniform(-10, 10, size=(3_000, 3))
     ply = _write_cloud(tmp_path, pts)
     memo = tmp_path / "proj" / "cache"
-    first = ci.cloud_identity(ply, memo_dir=memo)  # just written: a racy record
-    st = ply.stat()
+    first = cloud_identity(ply, memo_dir=memo)  # just written: a racy record
+    original_times = ply.stat()
     write_ply_xyz(ply, pts[::-1].copy())
-    os.utime(ply, ns=(st.st_atime_ns, st.st_mtime_ns))
-    assert ci.cloud_identity(ply, memo_dir=memo) != first
+    os.utime(ply, ns=(original_times.st_atime_ns, original_times.st_mtime_ns))
+    assert cloud_identity(ply, memo_dir=memo) != first
 
 
 def test_cancel_after_thinning_blocks_cache(tmp_path, monkeypatch):
     """Cancelling after display decimation does not publish cache."""
-    from cloudet.data import display_points
-
     points = np.random.default_rng(7).uniform(-10., 10., (2_000, 3))
     cloud = _write_cloud(tmp_path, points)
     project = tmp_path / "project"
@@ -425,20 +417,18 @@ def test_cancel_after_thinning_blocks_cache(tmp_path, monkeypatch):
 
 def test_cancel_during_hash_blocks_cache(tmp_path, monkeypatch):
     """Cancelling during index fingerprint does not publish cache."""
-    from cloudet.data import cloud_identity
-
     points = np.random.default_rng(7).uniform(-10., 10., (2_000, 3))
     cloud = _write_cloud(tmp_path, points)
     project = tmp_path / "project"
     stopped = False
-    digest = cloud_identity.file_digest
+    digest = hashing.file_digest
 
     def stop_during_digest(path, **options):
         nonlocal stopped
         stopped = True
         return digest(path, **options)
 
-    monkeypatch.setattr(cloud_identity, "file_digest", stop_during_digest)
+    monkeypatch.setattr(hashing, "file_digest", stop_during_digest)
     result = save_voxel_grid(project, VoxelHashGrid(points, cell_size=8.0), cloud, should_stop=lambda: stopped)
 
     assert result is None

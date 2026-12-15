@@ -6,6 +6,7 @@ import pytest
 from cloudet.data.formats import MARK_PLANE
 from tests.support.project_records import write_project_record
 from cloudet.data.mark_planes import files as plane_files
+from cloudet.data.mark_planes.storage import stage_plane
 from tests.support.project_records import read_project_json
 from tests.support.plane_storage_testbed import (
     Crash,
@@ -109,8 +110,6 @@ def test_failed_first_save_stays_unpublished(tmp_path, monkeypatch):
 
     A new groups tmp left by a failed save never becomes the group.
     """
-    from cloudet.data.mark_planes.storage import stage_plane
-
     plane_directory = write_plane_records(tmp_path, plane_count=2)
     real = Path.unlink
     monkeypatch.setattr(Path, "unlink", lambda self, *a, **k: (_ for _ in ()).throw(PermissionError("open"))
