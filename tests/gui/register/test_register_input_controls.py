@@ -10,6 +10,7 @@ import pytest
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PySide6.QtCore import Qt
+from cloudet.data.markers import load_markers
 from tests.support.photo_testbed import make_photo_window, open_inputs, qapp, window, write_photo_project  # noqa: E402,F401
 
 VENDOR = ("Point Label,X,Y,Z,Sigma X,Sigma Y,Sigma Z\n"
@@ -36,7 +37,6 @@ def test_multi_file_import_previews_mapping(window, tmp_path):
     from PySide6.QtWidgets import QLabel
 
     from cloudet.data.references import load_references
-    from cloudet.data.markers import load_markers
     from cloudet.data.scans import load_scans
 
     files = [tmp_path / name for name in ("markers_位置1.txt", "markers_位置 2 (3).txt", "markers_位置 15.txt")]
@@ -84,6 +84,23 @@ def test_multi_file_import_previews_mapping(window, tmp_path):
     assert scans.position_name(scans.get("scan_2").position_id) == "arm north"
     assert {scans.position_name(o.position_id) for o in load_markers(window.project_state.view.root)
             if o.marker == "T12"} == {"arm north", "arm east", "位置 15"}
+
+
+@pytest.mark.rendering
+def test_edit_menu_undoes_probe_import(window, tmp_path):
+    export = tmp_path / "markers_位置 1.txt"
+    export.write_text("P1-T97,1,2,3\n", encoding="utf-8")
+    window.dialogs.open_files = lambda *_args: [str(export)]
+    window.dialogs.run = _accept()
+    window.register_panes.inputs.import_cones()
+    root = window.project_state.view.root
+    assert any(row.marker == "T97" for row in load_markers(root))
+
+    action = window.edit_history.action
+    assert action.isEnabled() and action.text() == "Undo Import cone files"
+    action.trigger()
+
+    assert all(row.marker != "T97" for row in load_markers(root))
 
 
 @pytest.mark.rendering

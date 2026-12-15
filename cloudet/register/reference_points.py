@@ -74,6 +74,16 @@ class ReferenceState:
     based_on: ReferenceVersion | None = None
 
 
+@dataclass(frozen=True)
+class ProbeEdit:
+    """One confirmed insertion, replacement or removal of a probe reading."""
+
+    previous_marker: str
+    previous: RefObservation | None
+    previous_point_index: int | None
+    previous_index: int | None
+    marker: str
+    reading: RefObservation | None
 
 
 def _cov_of_sigma(sigma_mm):
@@ -98,10 +108,11 @@ def read_reference_snapshot(root, markers, *, scans=None):
         saved = load_references(root, scans=scans)
     contents = reads.get(references_path(root).resolve())
     digest = content_digest(contents) if contents is not None else None
-    return saved, _merge_reference_observations(markers, saved, digest)
+    return saved, reference_state_from_records(markers, saved, digest)
 
 
-def _merge_reference_observations(ms, saved, digest):
+def reference_state_from_records(ms, saved, digest=None):
+    """Reconcile editable reference details with the observations that were published."""
     manual = [o for o in ms.observations if o.kind != STICKER] if ms is not None else []
     stickers = frozenset(o.marker for o in (ms.observations if ms else ()) if o.kind == STICKER)
     version = ReferenceVersion(manual_digest(manual), digest)
@@ -298,15 +309,15 @@ def validate_cone_rows(rows: list[dict], scans, *, world: References | None = No
 
 
 def apply_cone_rows(base: References, rows: list[dict], parsed: References, *, at: str | None = None,
-                    remove_missing: bool = True) -> References:
+                    remove_missing: bool = True, probe_edits=None) -> References:
     """Apply all the validated probe values, retaining each saved reading's own ID."""
     desired = [(point.name, reading) for point in parsed.points for reading in point.observations]
     if len(desired) != len(rows):
         raise ValueError("Rows that did not pass the checks cannot be saved.")
-    return _apply_probe_readings(base, desired, remove_missing=remove_missing, at=at)
+    return _apply_probe_readings(base, desired, remove_missing=remove_missing, at=at, probe_edits=probe_edits)
 
 
-def _apply_probe_readings(base, desired, *, remove_missing, at=None):
+def _apply_probe_readings(base, desired, *, remove_missing, at=None, probe_edits=None):
     previous = {(point.name, index): reading for point in base.points for index, reading in enumerate(point.observations)}
     memberships = defaultdict(list)
     identities = {}
@@ -316,6 +327,7 @@ def _apply_probe_readings(base, desired, *, remove_missing, at=None):
             identities[reading.reading_id] = location
 
     revised = defaultdict(list)
+    point_indices = {point.name: index for index, point in enumerate(base.points)}
     edits, assigned = list(base.edits), set()
     requested = Counter((name, reading.scan) for name, reading in desired)
     reserved = {reading.reading_id for _, reading in desired if reading.reading_id}
@@ -327,6 +339,10 @@ def _apply_probe_readings(base, desired, *, remove_missing, at=None):
         location = _find_previous_reading(reading, identities, candidates, replace_single=replaces_single)
         before = previous.get(location)
         updated = _edit_probe_reading(name, reading, location, before, edits, at)
+        if probe_edits is not None and before is not updated:
+            previous_name, previous_index = location if location is not None else (name, None)
+            probe_edits.append(ProbeEdit(previous_name, before, point_indices.get(previous_name),
+                                         previous_index, name, updated))
         if location is not None:
             assigned.add(location)
         revised[name].append(updated)
@@ -338,6 +354,8 @@ def _apply_probe_readings(base, desired, *, remove_missing, at=None):
         if remove_missing:
             edits.append(edit_entry("remove observation", f"{name}@{reading.scan}",
                                     reference_reading_payload(reading), None, at))
+            if probe_edits is not None:
+                probe_edits.append(ProbeEdit(name, reading, point_indices[name], location[1], name, None))
         else:
             revised[name].append(reading)
     worlds = {point.name: point.world for point in base.points}
@@ -397,7 +415,7 @@ def import_world(refs: References, parsed: References, *, at: str | None = None)
     return out
 
 
-def apply_polyworks_cones(base: References, imported, scans) -> References:
+def apply_polyworks_cones(base: References, imported, scans, *, probe_edits=None) -> References:
     """Update the reference table and its edit history from a position-based import."""
     existing = [Observation(row.scan, point.name, row.xyz, use=row.use, sigma_mm=_sigma_of(row.covariance),
                             note=row.note, kind=row.kind, position=row.position, position_id=row.position_id,
@@ -407,7 +425,7 @@ def apply_polyworks_cones(base: References, imported, scans) -> References:
     desired = [(row.marker, RefObservation(row.scan, row.xyz, _cov_of_sigma(row.sigma_mm), row.use, row.note,
                                           row.source, row.kind, row.position, row.position_id, row.reading_id))
                for row in merged]
-    return _apply_probe_readings(base, desired, remove_missing=True)
+    return _apply_probe_readings(base, desired, remove_missing=True, probe_edits=probe_edits)
 
 
 def _manual_markers(root, references):

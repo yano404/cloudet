@@ -18,6 +18,7 @@ CREATE_POSITION = "register.position.create"
 RENAME_POSITION = "register.position.rename"
 MOVE_SCANS = "register.position.scans"
 MOVE_CONE_FILE = "register.position.cone_file"
+IMPORT_CONES = "register.position.import_cones"
 
 _POSITION_EDIT_VERSION = 1
 _LABELS = {
@@ -25,6 +26,7 @@ _LABELS = {
     RENAME_POSITION: "Rename position",
     MOVE_SCANS: "Move scans",
     MOVE_CONE_FILE: "Move cone file",
+    IMPORT_CONES: "Import cone files",
 }
 
 
@@ -70,12 +72,17 @@ def _replays_position_edit(action):
 
 def is_position_edit(action):
     """Identify a position edit that only writes the scan catalogue."""
-    return _replays_position_edit(action) and action.kind != MOVE_CONE_FILE
+    return _replays_position_edit(action) and action.kind in (CREATE_POSITION, RENAME_POSITION, MOVE_SCANS)
 
 
 def is_cone_file_move(action):
     """Identify a cone-file move with recorded scan and observation assignments."""
     return action.kind == MOVE_CONE_FILE and _replays_position_edit(action)
+
+
+def is_cone_file_import(action):
+    """Identify a cone-file import with confirmed position and probe choices."""
+    return action.kind == IMPORT_CONES and _replays_position_edit(action)
 
 
 def position_action_label(action):
@@ -102,21 +109,52 @@ def _apply_position_name(assignment, action):
     return replace(assignment, positions=renamed)
 
 
-def _apply_scan_membership(assignment, action):
-    values = action.values
+def _updated_memberships(assignment, choices):
     memberships = {scan: position for scan, position in
-                   {**assignment.memberships, **values["memberships"]}.items() if position}
+                   {**assignment.memberships, **choices}.items() if position}
     known = {position.id for position in assignment.positions}
     if set(memberships.values()) - known:
         raise OperationUnavailable("A position needed for the scan membership is missing.")
-    events = values["events"]
+    return memberships
+
+
+def _apply_scan_membership(assignment, action):
+    memberships = _updated_memberships(assignment, action.values["memberships"])
+    events = action.values["events"]
     positions = tuple(replace(position, history=(*position.history, events[position.id]))
                       if position.id in events else position for position in assignment.positions)
     return replace(assignment, positions=positions, memberships=memberships)
 
 
+def _apply_cone_import(assignment, action):
+    values = action.values
+    new_positions = tuple(DevicePosition(**entry) for entry in values["new_positions"])
+    if {position.id for position in assignment.positions} & {position.id for position in new_positions}:
+        raise OperationUnavailable("A position from the import already exists.")
+    events = values["position_events"]
+    positions = tuple(replace(position, history=(*position.history, *events.get(position.id, ())))
+                      for position in assignment.positions)
+    choices = replace(assignment, exists=assignment.exists or bool(new_positions),
+                      positions=(*positions, *new_positions))
+    return replace(choices, memberships=_updated_memberships(choices, values["memberships"]))
+
+
 _APPLY = {CREATE_POSITION: _apply_position_creation, RENAME_POSITION: _apply_position_name,
-          MOVE_SCANS: _apply_scan_membership, MOVE_CONE_FILE: _apply_scan_membership}
+          MOVE_SCANS: _apply_scan_membership, MOVE_CONE_FILE: _apply_scan_membership,
+          IMPORT_CONES: _apply_cone_import}
+
+
+def cone_import_positions(before, confirmed):
+    """Store the scan choices and position events explicitly confirmed in the import."""
+    current = PositionAssignments.from_scans(before)
+    selected = PositionAssignments.from_scans(confirmed)
+    existing = {position.id: position for position in current.positions}
+    new_positions = [asdict(position) for position in selected.positions if position.id not in existing]
+    events = {position.id: position.history[len(existing[position.id].history):]
+              for position in selected.positions if position.id in existing and position != existing[position.id]}
+    memberships = {scan: selected.memberships.get(scan, "") for scan in confirmed.ids()
+                   if selected.memberships.get(scan) != current.memberships.get(scan)}
+    return {"new_positions": new_positions, "position_events": events, "memberships": memberships}
 
 
 def _seed_assignments(seed):

@@ -16,7 +16,7 @@ from cloudet.register.reference_points import (
 )
 from cloudet.register.position_edits import edit_position, move_cone_file, move_scans
 from cloudet.register.polyworks_cones import apply_mappings, read_polyworks_cones
-from cloudet.register.polyworks_import import preview_polyworks, save_polyworks_import
+from cloudet.register.polyworks_import import preview_polyworks, save_polyworks_import, undo_polyworks_import
 from cloudet.register.use_switch import set_note
 from tests.support.probe_testbed import reference_and_marker_exports
 
@@ -191,3 +191,64 @@ def test_polyworks_keeps_independent_probes(repeat_probe_file):
     stored = load_markers(root).observations
     assert {row.reading_id for row in stored if row.marker == "T7"} == {row.reading_id for row in repeated}
     assert sorted(row.xyz[2] for row in stored if row.marker == "T6") == [3.0, 4.0]
+
+
+def _confirm_import(root, path):
+    preview = preview_polyworks(root, [path])
+    scans, chosen = apply_mappings(preview.scans, preview.proposals)
+    readings = read_polyworks_cones(chosen, scans)
+    save_polyworks_import(root, preview, chosen, readings.observations)
+    return read_operation_history(root).latest_undo_candidate().identity
+
+
+@pytest.fixture
+def confirmed_file(reference_and_marker_exports):
+    root, _ = reference_and_marker_exports
+    path = root / "markers_位置 6.txt"
+    path.write_text("P1-T6,1,2,3\nP2-T6,1,2,4\n", encoding="utf-8")
+    before = load_scans(root)
+    identity = _confirm_import(root, path)
+    return root, path, before, identity
+
+
+def test_import_undo_without_source(confirmed_file):
+    root, path, _, identity = confirmed_file
+    path.unlink()
+
+    undo_polyworks_import(root, identity)
+
+    assert not [row for row in load_markers(root) if row.marker == "T6"]
+
+
+def test_import_undo_restores_positions(confirmed_file):
+    root, _, before, identity = confirmed_file
+
+    undo_polyworks_import(root, identity)
+
+    assert load_scans(root) == before
+
+
+def test_reimport_undo_restores_values(confirmed_file):
+    root, path, _, _ = confirmed_file
+    before = [row for row in load_markers(root) if row.marker == "T6"]
+    path.write_text("P1-T6,1,2,6\nP2-T6,1,2,4\n", encoding="utf-8")
+    identity = _confirm_import(root, path)
+
+    undo_polyworks_import(root, identity)
+
+    assert [row for row in load_markers(root) if row.marker == "T6"] == before
+
+
+def test_reimport_undo_keeps_note(confirmed_file):
+    root, path, _, _ = confirmed_file
+    path.write_text("P1-T6,1,2,6\nP2-T6,1,2,4\n", encoding="utf-8")
+    identity = _confirm_import(root, path)
+    state = load_reference_points(root)
+    reading = state.references.point("T6").observations[0]
+    state.references.change_reading("T6", "scan_6", reading.reading_id, note="reviewed after import")
+    save_reference_points(root, state.references, based_on=state.based_on)
+
+    undo_polyworks_import(root, identity)
+
+    kept = next(row for row in load_markers(root) if row.reading_id == reading.reading_id)
+    assert kept.note == "reviewed after import"

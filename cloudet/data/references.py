@@ -108,9 +108,9 @@ class References:
     def set_world(self, name: str, xyz, *, covariance=None, use: str = "none", at: str | None = None) -> None:
         """Type or correct a point's world position (kept: when, and the value before)."""
         p = self.point(name)
-        before = None if p.world is None else _world_json(p.world)
+        before = None if p.world is None else world_payload(p.world)
         p.world = World(xyz, covariance, use)
-        self.edits.append(edit_entry("set world", name, before, _world_json(p.world), at))
+        self.edits.append(edit_entry("set world", name, before, world_payload(p.world), at))
 
     def set_observation(self, name: str, scan: str, xyz, *, covariance=None, use: bool = True, note: str = "",
                         kind: str = "cone", source: str = "typed", position: str = "", position_id: str = "", at: str | None = None) -> None:
@@ -157,11 +157,12 @@ class References:
         self.edits.append(edit_entry("remove observation", f"{name}@{scan}", reference_reading_payload(old), None, at))
 
 
-def _world_json(w: World) -> dict:
-    d = {"xyz": list(w.xyz), "use": w.use}
-    if w.covariance is not None:
-        d["covariance"] = w.covariance.tolist()
-    return d
+def world_payload(world: World) -> dict:
+    """Encode one world position and its uncertainty."""
+    values = {"xyz": list(world.xyz), "use": world.use}
+    if world.covariance is not None:
+        values["covariance"] = world.covariance.tolist()
+    return values
 
 
 def reference_reading_payload(o: RefObservation) -> dict:
@@ -188,25 +189,32 @@ def reference_reading_payload(o: RefObservation) -> dict:
 
 def reference_points_payload(refs: References) -> dict:
     return {"version": REFERENCES_VERSION, "units": "mm",
-            "points": [{"name": p.name, **({"world": _world_json(p.world)} if p.world is not None else {}),
+            "points": [{"name": p.name, **({"world": world_payload(p.world)} if p.world is not None else {}),
                         "observations": [reference_reading_payload(o) for o in p.observations]} for p in refs.points],
             "edits": [dict(e) for e in refs.edits]}
+
+
+def reference_reading_from_payload(values: dict) -> RefObservation:
+    """Read one probe measurement, including its identity and position."""
+    return RefObservation(str(values["scan"]), values["xyz"], values.get("covariance"), values.get("use", True),
+                          str(values.get("note", "")), str(values.get("source", "")), str(values.get("kind", "cone")),
+                          str(values.get("position", "")), str(values.get("position_id", "")), values.get("reading_id", ""))
+
+
+def world_from_payload(values: dict) -> World:
+    """Read one world position and its uncertainty."""
+    return World(values["xyz"], values.get("covariance"), values.get("use", "none"))
 
 
 def references_from_payload(doc: dict) -> References:
     if int(doc.get("version", 1)) > REFERENCES_VERSION:
         raise ValueError(f"references.json version {doc.get('version')} is newer than this cloudet reads")
-    pts = []
-    for d in doc.get("points") or ():
-        w = d.get("world")
-        pts.append(RefPoint(str(d["name"]),
-                            None if w is None else World(w["xyz"], w.get("covariance"), w.get("use", "none")),
-                            [RefObservation(str(o["scan"]), o["xyz"], o.get("covariance"), o.get("use", True),
-                                            str(o.get("note", "")), str(o.get("source", "")),
-                                            str(o.get("kind", "cone")), str(o.get("position", "")),
-                                            str(o.get("position_id", "")), o.get("reading_id", ""))
-                             for o in d.get("observations") or ()]))
-    return References(pts, [dict(e) for e in doc.get("edits") or ()])
+    points = []
+    for point in doc.get("points") or ():
+        world = point.get("world")
+        readings = [reference_reading_from_payload(row) for row in point.get("observations") or ()]
+        points.append(RefPoint(str(point["name"]), None if world is None else world_from_payload(world), readings))
+    return References(points, [dict(edit) for edit in doc.get("edits") or ()])
 
 
 def prior_reference_version(document, read_markers):
