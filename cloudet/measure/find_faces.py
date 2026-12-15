@@ -385,6 +385,5 @@ def revise_find(root, action, objects, identities, *, evidence_key, cancelled):
     if results is None:
         return None
     acquisition = _acquisition_record(recording, results, plan.notices)
-    previous_key = action.values.get("outcome", {}).get("previous_result_key")
-    operation = recording.with_outcome(acquisition, previous_key, prior=action)
+    operation = recording.as_find_operation(prior=action)
     return FindRevision(operation, acquisition, SurveyReadSet(root, records), plan.inputs.acquisition.scans)

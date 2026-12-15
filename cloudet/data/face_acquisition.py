@@ -125,6 +125,12 @@ def load_face_acquisition(root, solution, *, listing=False, only=None, result_ke
     return replace(index.acquisition, faces=faces)
 
 
+def saved_acquired_face_count(root, solution, result_key):
+    """Count the faces with sources in the retained search index."""
+    index = read_acquisition_index(root, solution, result_key=result_key)
+    return None if index is None else sum(bool(entry["sources"]) for entry in index.entries.values())
+
+
 def load_face_candidates(root, solution, keys, *, result_key=None):
     """Read the extracted regions whose inputs still match the requested search keys."""
     index = read_acquisition_index(root, solution, result_key=result_key)

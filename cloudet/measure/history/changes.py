@@ -185,7 +185,7 @@ def _commit_timeline_change(root, history, operation, *, acquisition=None, regio
         _check_cancelled(cancelled)
     objects = load_objects(root) or Objects()
     record = load_active_survey(root)
-    rows = timeline_rows(revised, objects, adjusted,
+    rows = timeline_rows(root, revised, objects, adjusted,
                          replay_catalogue_operations(revised, base=objects_path(root).parent), record)
     skipped = sum(row.status is OperationStatus.UNAVAILABLE for row in rows)
     return TimelineChangeResult(objects, record, skipped)

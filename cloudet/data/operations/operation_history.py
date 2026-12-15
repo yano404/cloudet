@@ -8,7 +8,7 @@ from pathlib import Path
 from cloudet.core.calculation_errors import CalculationRefused
 from cloudet.data.files import json_digest, project_reader, project_writer
 from cloudet.data.operations.operation_controls import (
-    UNDO_OPERATION, is_operation_control, is_timeline_change, validate_operation_control,
+    EDIT_OPERATION, UNDO_OPERATION, is_operation_control, is_timeline_change, validate_operation_control,
 )
 from cloudet.data.records import InvalidRecord, RecordFormat, UnsupportedRecord, read_record, write_record
 
@@ -36,6 +36,11 @@ def is_project_input(operation):
 def is_register_input(operation):
     """Recognize an import of Register inputs within the saved operation order."""
     return is_project_input(operation) and "register_inputs" in operation.values
+
+
+def is_acquisition_input(operation):
+    """Recognize the acquisition present before a recorded Find."""
+    return is_project_input(operation) and "acquisitions" in operation.values
 
 
 def _required_operation_identity(value, field_name):
@@ -165,7 +170,7 @@ class OperationHistory:
     def latest_undo_candidate(self):
         """Identify the last action before checking whether it supports Undo."""
         return self.latest_action(lambda operation: operation.kind not in (PROJECT_SEED, UNDO_OPERATION)
-                                  and not is_register_input(operation))
+                                  and not is_register_input(operation) and not is_acquisition_input(operation))
 
     @property
     def history_version(self):
@@ -225,6 +230,8 @@ def _action_needs_conversion(row):
     return kind in _INPUT_KINDS_REQUIRING_CONVERSION or (
         isinstance(values, dict) and (
             (kind == PROJECT_INPUT and "recipe_changes" in values)
+            or (kind == "measure.find" and "outcome" in values)
+            or (kind == EDIT_OPERATION and isinstance(values.get("values"), dict) and "outcome" in values["values"])
             or (isinstance(kind, str) and kind.startswith("register.")
                 and bool(REGISTER_INPUT_FIELDS_REQUIRING_CONVERSION & values.keys()))
         ))

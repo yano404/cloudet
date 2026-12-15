@@ -9,9 +9,10 @@ from cloudet.data.face_acquisition import (
 from cloudet.data.files import remove_file
 from cloudet.data.object_storage import load_objects
 from cloudet.data.operations.find_history import (
-    FIND_ACTION, derived_find_selection, edited_find_scope, find_calculation_key, timeline_find_key,
+    FIND_ACTION, derived_find_selection, edited_find_scope, find_adjustments, find_calculation_key,
+    starting_find_key, timeline_find_key,
 )
-from cloudet.data.operations.operation_history import read_operation_history
+from cloudet.data.operations.operation_history import PROJECT_INPUT, read_operation_history
 from cloudet.data.operations.operation_updates import record_operation
 from cloudet.data.operations.project_seed import publish_project_actions
 from cloudet.measure.acquisition_inputs import AcquisitionVersions, load_current_acquisition
@@ -96,18 +97,27 @@ class FindCalculation:
         """Commit the user action with its result, or save a refit calculation."""
         if not explicit:
             return save_face_acquisition(root, acquisition)
-        previous = load_face_acquisition(root, self.solution, listing=True)
-        operation = self.with_outcome(acquisition, None if previous is None else previous.result_key)
+        operation = self.as_find_operation()
+        prefix = self._starting_acquisition(root, operation)
         prepared = prepare_acquisition_write(root, acquisition)
-        with publish_project_actions(root, (operation,), prepared.paths) as provenance:
+        with publish_project_actions(root, (*prefix, operation), prepared.paths) as provenance:
             return prepared.store(root, inputs=(provenance,))
 
-    def with_outcome(self, acquisition, previous_key, *, prior=None):
-        """Retain the number found and the acquisition that preceded this search."""
-        outcome = {"previous_result_key": previous_key,
-                   "found": sum(bool(face.sources) for face in acquisition.faces.values())}
-        values = {**self.values, "outcome": outcome}
+    def _starting_acquisition(self, root, operation):
+        """Record a baseline that changed between the project seed and its first Find."""
+        history = read_operation_history(root)
+        if history is None or self.solution in find_adjustments(history):
+            return ()
+        previous = load_face_acquisition(root, self.solution, listing=True)
+        previous_key = None if previous is None else previous.result_key
+        if previous_key == starting_find_key(history, self.solution):
+            return ()
+        values = {"acquisitions": {self.solution: previous_key}}
+        return (record_operation(PROJECT_INPUT, targets=(operation.identity,), values=values),)
+
+    def as_find_operation(self, prior=None):
+        """Record the inputs of this search, retaining an edited Find's identity."""
         targets = tuple(self.versions.faces)
         if prior is None:
-            return record_operation(FIND_ACTION, targets=targets, values=values)
-        return replace(prior, targets=targets, values=values)
+            return record_operation(FIND_ACTION, targets=targets, values=self.values)
+        return replace(prior, targets=targets, values=self.values)

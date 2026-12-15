@@ -4,7 +4,7 @@ from dataclasses import dataclass
 
 from cloudet.data.files import json_digest
 from cloudet.data.operations.operation_controls import effective_actions
-from cloudet.data.operations.operation_history import PROJECT_SEED
+from cloudet.data.operations.operation_history import PROJECT_SEED, is_acquisition_input
 from cloudet.data.operations.operation_results import operation_result_key
 
 
@@ -33,10 +33,9 @@ def find_result_key(operation):
 
 
 def find_calculation_key(targets, values, *, creates=()):
-    """Identify the search without its reporting fields or an operation ID."""
-    settings = {name: value for name, value in values.items() if name != "outcome"}
+    """Identify the search by its targets, settings and input versions."""
     inputs = {"adjustment": values["adjustment"], "assignments": values["assignments"]}
-    return operation_result_key(FIND_ACTION, settings, inputs, calculation_version=FIND_CALCULATION_VERSION,
+    return operation_result_key(FIND_ACTION, values, inputs, calculation_version=FIND_CALCULATION_VERSION,
                                 targets=targets, creates=creates)
 
 
@@ -59,9 +58,16 @@ def timeline_find_key(history, adjustment):
     action = _effective_find(history, adjustment)
     if action is not None:
         return find_result_key(action)
+    return starting_find_key(history, adjustment)
+
+
+def starting_find_key(history, adjustment):
+    """Find the acquisition superseded by the first explicit search in this state."""
     originals = _find_actions(history.operations, adjustment)
-    if originals and "outcome" in originals[0].values:
-        return originals[0].values["outcome"].get("previous_result_key")
+    if originals:
+        for operation in history.operations:
+            if is_acquisition_input(operation) and operation.targets == (originals[0].identity,):
+                return operation.values["acquisitions"][adjustment]
     return _seed_acquisition_key(history, adjustment)
 
 

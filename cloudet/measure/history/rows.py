@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass
 
+from cloudet.data.face_acquisition import saved_acquired_face_count
 from cloudet.data.files import project_reader
 from cloudet.data.object_storage import load_objects, objects_from_payload, objects_path
 from cloudet.data.object_faces import qualified_face_name
@@ -11,13 +12,13 @@ from cloudet.data.operations.catalogue_operations import (
 )
 from cloudet.data.operations.operation_controls import deleted_actions, effective_actions
 from cloudet.data.operations.operation_history import (
-    Operation, OperationHistory, is_project_input, is_register_input, read_operation_history,
+    Operation, OperationHistory, is_acquisition_input, is_project_input, is_register_input, read_operation_history,
 )
 from cloudet.data.operations.operation_replay import OperationStatus
 from cloudet.data.pose_files import active_adjustment_id, read_project_pose_snapshot
 from cloudet.data.registration_files import load_registration
 from cloudet.measure.face_inputs import FitCatalogue
-from cloudet.data.operations.find_history import FIND_LABEL, is_find_action, timeline_find_key
+from cloudet.data.operations.find_history import FIND_LABEL, find_result_key, is_find_action, timeline_find_key
 from cloudet.measure.measure_records import RecordedSurvey, load_active_survey, survey_record_values
 from cloudet.data.survey.build_commands import read_build_command
 from cloudet.data.survey.recipe_operations import (
@@ -71,10 +72,10 @@ def measure_timeline(root, *, objects=None, adjustment=None):
             objects = _catalogue_at(root, catalogue.state, history, regions)
         record = load_active_survey(root)
         active = adjustment if adjustment is not None else active_adjustment_id(root, load_registration(root))
-        return history, timeline_rows(history, objects, active, catalogue, record)
+        return history, timeline_rows(root, history, objects, active, catalogue, record)
 
 
-def timeline_rows(history, objects, adjustment, catalogue, record):
+def timeline_rows(root, history, objects, adjustment, catalogue, record):
     """Combine projected actions with the saved calculation in the active adjustment."""
     recipe = replay_recipe(history, {face.id for _, face in objects.faces()})
     outcomes = {item.identity: item for item in (*catalogue.outcomes, *recipe.outcomes)}
@@ -89,8 +90,9 @@ def timeline_rows(history, objects, adjustment, catalogue, record):
                 unavailable.add(identity)
     actions = [operation for operation in effective_actions(history).values()
                if is_measure_action(operation) or (is_project_input(operation) and not is_register_input(operation)
+                                                    and not is_acquisition_input(operation)
                                                     and not operation.values.get("automatic_recipe"))]
-    return tuple(_timeline_row(operation, number, placements[operation.identity], _row_words(operation, objects, recipe.state),
+    return tuple(_timeline_row(operation, number, placements[operation.identity], _row_words(root, operation, objects, recipe.state),
                                outcomes.get(operation.identity), operation.identity in unavailable)
                  for number, operation in enumerate(actions, 1) if operation.identity not in deleted)
 
@@ -144,7 +146,7 @@ def _timeline_row(operation, number, adjustment, words, outcome, geometry_unavai
                        None if outcome is None else outcome.reason, geometry_unavailable)
 
 
-def _row_words(operation, objects, recipe):
+def _row_words(root, operation, objects, recipe):
     if is_project_input(operation):
         if is_recipe_input(operation):
             source = operation.values.get("source")
@@ -152,8 +154,7 @@ def _row_words(operation, objects, recipe):
         return "Input imported", "Objects and faces", ""
     if is_find_action(operation):
         count = len(operation.targets)
-        found = operation.values.get("outcome", {}).get("found")
-        return FIND_LABEL, f"{count} faces", "" if found is None else f"{found} found"
+        return FIND_LABEL, f"{count} faces", _find_result_text(root, operation)
     names = _face_names(operation, objects)
     if is_build_edit(operation):
         source = operation.values.get("source")
@@ -165,6 +166,14 @@ def _row_words(operation, objects, recipe):
         targets = " · ".join(filter(None, (step.get("label", step.get("id")), *(operands or names))))
         return build_action_label(operation), targets, result
     return catalogue_action_label(operation), " · ".join(names), ""
+
+
+def _find_result_text(root, operation):
+    try:
+        found = saved_acquired_face_count(root, operation.values["adjustment"], find_result_key(operation))
+    except (OSError, ValueError, KeyError, TypeError):
+        found = None
+    return "" if found is None else f"{found} found"
 
 
 def _current_face_titles(objects):
