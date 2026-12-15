@@ -5,7 +5,7 @@ from dataclasses import replace
 import pytest
 from PySide6.QtCore import QEvent, QPoint, Qt
 from PySide6.QtGui import QHelpEvent
-from PySide6.QtWidgets import QApplication, QToolTip
+from PySide6.QtWidgets import QApplication, QToolTip, QTreeView
 
 from cloudet.gui.measure.build_catalogue import BuildSection, centre_notices
 from cloudet.gui.measure.scene import SceneItem, SceneItemKind
@@ -84,6 +84,11 @@ def test_uncertainty_heading_names_the_frame(with_width, monkeypatch):
     shown = []
     monkeypatch.setattr(QToolTip, "showText", lambda _pos, message, *_: shown.append(message))
     header = with_width.tree.header()
+    standard_tree = QTreeView()
+    standard_header = standard_tree.header()
+    assert header.sectionsMovable() == standard_header.sectionsMovable()
+    assert header.isFirstSectionMovable() == standard_header.isFirstSectionMovable()
+    assert header.defaultAlignment() == standard_header.defaultAlignment()
     assert header.model().headerData(2, Qt.Horizontal) == "uncertainty"
     viewport = header.viewport()
     location = QPoint(header.sectionViewportPosition(2) + header.sectionSize(2) // 2, viewport.height() // 2)
