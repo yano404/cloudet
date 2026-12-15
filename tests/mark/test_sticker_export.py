@@ -11,7 +11,7 @@ from cloudet.data.markers import MarkerSet, Observation, load_markers, save_mark
 from cloudet.mark.sticker_undo import StickerUndo
 from cloudet.mark.stickers import StickerCircle, detect_marker_point, merge_stickers, rim_check, select_features
 from tests.support.project_records import sticker_observations, write_project_record
-from tests.support.sticker_testbed import STICKER_RADIUS_MM, sticker_circle, dot_record, _lined_sticker
+from tests.support.sticker_testbed import STICKER_RADIUS_MM, sticker_circle, dot_record, scan_line_sticker_points
 
 
 def write_sticker_project(path, circles):
@@ -412,7 +412,7 @@ def sticker_with_displaced_centre():
 
 @pytest.fixture
 def independently_measured_sticker(sticker_with_displaced_centre):
-    points, order = _lined_sticker(spacing=0.2, h=0.2)
+    points, order = scan_line_sticker_points(spacing=0.2, height_mm=0.2)
     check = rim_check(sticker_with_displaced_centre, points, order)
     return {**sticker_with_displaced_centre, "rim_check": check}
 

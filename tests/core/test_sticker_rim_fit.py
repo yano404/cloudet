@@ -5,7 +5,7 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from cloudet.core import circle as circle_mod
+from cloudet.core import circle_refinement
 from cloudet.core.circle import Circle, marker_circle_stats
 from cloudet.core.circle_features import rim_fit_finish, rim_fit_from_seed, scan_line_coverage
 from cloudet.core.plane import Plane
@@ -21,7 +21,7 @@ from cloudet.mark.stickers import (
     rim_fit_from_detect,
     with_rim_quality,
 )
-from tests.support.sticker_testbed import STICKER_RADIUS_MM, sticker_circle, _lined_sticker
+from tests.support.sticker_testbed import STICKER_RADIUS_MM, sticker_circle, scan_line_sticker_points
 
 
 def sticker_cloud(rng, center=(5.0, -3.0, 0.0), height=0.3, noise=0.01):
@@ -101,13 +101,13 @@ def test_coverage_measures_scan_line_spacing():
     """Scan line coverage measures the line spacing."""
     c = Circle(np.zeros(3), np.array([0.0, 0.0, 1.0]), 2 * STICKER_RADIUS_MM, True)
     for spacing in (0.3, 1.5):
-        pts, order = _lined_sticker(spacing=spacing)
+        pts, order = scan_line_sticker_points(spacing=spacing)
         cov = scan_line_coverage(pts, order, c)
         assert cov["line_step_mm"] == pytest.approx(0.1, abs=0.01)
         assert cov["line_spacing_mm"] == pytest.approx(spacing, rel=0.05)
         assert cov["line_gap_mm"] == pytest.approx(spacing, rel=0.1)
         assert abs(cov["line_direction"][0]) == pytest.approx(1.0, abs=1e-3)
-    pts, order = _lined_sticker(spacing=0.3)
+    pts, order = scan_line_sticker_points(spacing=0.3)
     ys = np.arange(-30.0, 30.0, 0.3)
     hole = (ys > 1.0) & (ys < 2.5)
     gap = ys[np.flatnonzero(hole)[-1] + 1] - ys[np.flatnonzero(hole)[0] - 1]   # lines missing over 1.0-2.5 mm
@@ -118,7 +118,7 @@ def test_coverage_measures_scan_line_spacing():
     broken = np.arange(len(pts)) % 40 != 0
     assert scan_line_coverage(pts[broken], order[broken], c)["line_spacing_mm"] == pytest.approx(0.3, rel=0.05)
     # whole lines inside the region, so one line's last index runs on into the next line's first
-    whole, wo = _lined_sticker(spacing=0.3, half=10.0)                      # all within 1.5 R
+    whole, wo = scan_line_sticker_points(spacing=0.3, half_extent_mm=10.0)  # all within 1.5 R
     assert scan_line_coverage(whole, wo, c)["line_spacing_mm"] == pytest.approx(0.3, rel=0.05)
 
 
@@ -126,7 +126,7 @@ def test_rim_check_compares_centres():
     """Rim check compares the rim centre with an independent one."""
 
     assert DETECT_DISAGREE_MM == 0.3
-    pts, order = _lined_sticker(spacing=0.2)
+    pts, order = scan_line_sticker_points(spacing=0.2)
     rim = sticker_circle(0, (0.0, 0.0, 0.0), reasons=["circular_feature", "uv_selection"], diameter_mm=2 * STICKER_RADIUS_MM)
     chk = rim_check(rim, pts, order)
     assert chk["detect_offset_mm"] < 0.05 and chk["detect"]["mismatch"] < 0.15
@@ -138,7 +138,7 @@ def test_rim_check_compares_centres():
     assert chk["detect_offset_mm"] == pytest.approx(0.4, abs=0.05)
     assert rim_check_warnings({**off, "rim_check": chk}) == [DETECT_DISAGREE_WARNING.format(d=chk["detect_offset_mm"])]
     assert rim_check_warnings({**off, "rim_check": chk}, centre_warning_mm=0.5) == []
-    sparse, so = _lined_sticker(spacing=1.2)
+    sparse, so = scan_line_sticker_points(spacing=1.2)
     w = rim_check_warnings({**rim, "rim_check": rim_check(rim, sparse, so)})
     assert SPARSE_LINES_WARNING.format(gap=1.2)[:30] in " ".join(w)
     assert rim_check_warnings(rim) == []                                      # not checked: nothing to say
@@ -146,7 +146,7 @@ def test_rim_check_compares_centres():
 
 def _rim_fit_without_an_independent_centre():
 
-    pts, order = _lined_sticker(spacing=0.2, h=0.0)                            # nothing raised
+    pts, order = scan_line_sticker_points(spacing=0.2, height_mm=0.0)
     rim = sticker_circle(0, (0.0, 0.0, 0.0), reasons=["circular_feature", "uv_selection"], diameter_mm=2 * STICKER_RADIUS_MM)
     chk = rim_check(rim, pts, order)
     return {**rim, "rim_check": chk, "feature_quality": with_rim_quality({"feature_height_mm": 0.3}, chk)}
@@ -192,9 +192,13 @@ def _rim_scene(rng, decoy=None):
     return np.vstack(pts)
 
 
-def test_nearby_starts_find_same_centre():
+def test_nearby_starts_find_same_centre(monkeypatch):
     """The rim fit finish converges to one centre from any nearby start."""
 
+    def reject_random_seed(*args, **kwargs):
+        raise AssertionError("the refinement sampled a new circle instead of using its seed")
+
+    monkeypatch.setattr(circle_refinement, "ransac_circle", reject_random_seed)
     rng = np.random.default_rng(4)
     pts = _rim_scene(rng)
     plane = Plane(np.array([0.0, 0.0, 1.0]), 0.0)
@@ -209,17 +213,6 @@ def test_nearby_starts_find_same_centre():
     # its result is where it stays: finishing it again moves nothing (measuring again edits nothing)
     again, _sel, rounds = rim_fit_finish(pts, plane, 2 * STICKER_RADIUS_MM, np.array([*ends[0], 0.0]), threshold=0.5)
     assert rounds == 1 and np.linalg.norm(np.asarray(again.circle.center)[:2] - ends[0]) < 1e-4
-    # no random sampling in the rounds (a RANSAC each round cycled between centres on real stickers)
-
-    def no_ransac(*a, **k):
-        raise AssertionError("the finish sampled at random")
-
-    real = circle_mod.ransac_circle
-    circle_mod.ransac_circle = no_ransac
-    try:
-        rim_fit_finish(pts, plane, 2 * STICKER_RADIUS_MM, np.array([0.3, 0.0, 0.0]), threshold=0.5)
-    finally:
-        circle_mod.ransac_circle = real
     # a centre that has not settled when the rounds run out is not an answer
     with pytest.raises(ValueError, match="not settled"):
         rim_fit_finish(pts, plane, 2 * STICKER_RADIUS_MM, np.array([0.0, -0.9, 0.0]), threshold=0.5, max_rounds=1)

@@ -26,16 +26,17 @@ def sticker_circle(i, center, name=None, **extra):
     return d
 
 
-def _lined_sticker(spacing=0.3, step=0.1, center=(0.0, 0.0), h=0.2, noise=0.005, seed=0, half=30.0):
-    """A face z=0 scanned in lines along x, ``spacing`` apart (points ``step``
-    apart, in file order line by line), with a raised sticker (disc of R)."""
-    rng = np.random.default_rng(seed)
-    ys = np.arange(-half, half, spacing)
-    xs = np.arange(-half, half, step)
-    X, Y = np.meshgrid(xs, ys)                       # row = one scan line, in order
-    pts = np.c_[X.ravel(), Y.ravel(), np.zeros(X.size)]
-    r = np.hypot(pts[:, 0] - center[0], pts[:, 1] - center[1])
-    pts[r < STICKER_RADIUS_MM - 0.05, 2] = h
-    pts += rng.normal(scale=noise, size=pts.shape)
-    order = np.arange(len(pts)) * 3 + 1000           # global indices, increasing along the lines
-    return pts, order
+def scan_line_sticker_points(spacing=0.3, center=(0.0, 0.0), height_mm=0.2,
+                             noise=0.005, seed=0, half_extent_mm=30.0):
+    """A raised sticker on a face sampled every 0.1 mm along each scan line."""
+    random = np.random.default_rng(seed)
+    along_line_step_mm = 0.1
+    y_coordinates = np.arange(-half_extent_mm, half_extent_mm, spacing)
+    x_coordinates = np.arange(-half_extent_mm, half_extent_mm, along_line_step_mm)
+    x_grid, y_grid = np.meshgrid(x_coordinates, y_coordinates)
+    points = np.c_[x_grid.ravel(), y_grid.ravel(), np.zeros(x_grid.size)]
+    radii = np.hypot(points[:, 0] - center[0], points[:, 1] - center[1])
+    points[radii < STICKER_RADIUS_MM - 0.05, 2] = height_mm
+    points += random.normal(scale=noise, size=points.shape)
+    source_indices = np.arange(len(points)) * 3 + 1000
+    return points, source_indices
