@@ -67,7 +67,7 @@ def _choice_inputs_changed(history, key, before, source_version):
         return True
     later = history.operations[len(history.through(previous.identity).operations):]
     return not any(key[-1] in (action.values.get("probe_readings", {}) or action.values.get("cone_placements", {}))
-                   for action in later if action.identity not in history.undone_ids and not action.suppressed)
+                   for action in later if not action.suppressed)
 
 
 def replay_observation_choice(history, key):

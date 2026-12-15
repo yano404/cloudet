@@ -15,7 +15,6 @@ from cloudet.data.operations.catalogue_records import objects_from_payload
 from cloudet.data.operations.catalogue_scan_moves import MOVE_MEASURED_POINTS, require_moved_mark_planes
 from cloudet.data.operations.catalogue_splits import REGION_SPLIT
 from cloudet.data.operations.find_history import is_find_action, timeline_find_key
-from cloudet.data.operations.operation_controls import deleted_actions, effective_actions
 from cloudet.data.operations.operation_history import OperationHistory
 from cloudet.data.operations.operation_replay import OperationUnavailable
 from cloudet.data.survey.face_scope import contains_recorded_vertices, face_vertex_regions, restricted_face
@@ -93,10 +92,8 @@ def _point_step_version(version, operation):
 def point_steps_version(history):
     """Identify the preceding steps that set a face's point ownership."""
     version = ""
-    omitted = deleted_actions(history)
-    for operation in effective_actions(history).values():
-        if operation.identity not in omitted:
-            version = _point_step_version(version, operation)
+    for operation in history.operations:
+        version = _point_step_version(version, operation)
     return version
 
 
@@ -132,23 +129,16 @@ def bind_unversioned_inspections(history):
 
 def inspection_replay_evidence(history, acquisitions):
     """Identify inspections whose earlier ownership or Find may have changed."""
-    effective = effective_actions(history)
-    deleted = deleted_actions(history)
-    changed = False
     version = ""
     evidence = {}
-    for operation in history.operations:
-        surviving = effective.get(operation.identity)
-        if surviving is not None and surviving.identity not in deleted:
-            recorded = surviving.values.get(_INPUT_VERSION)
-            if _depends_on_vertices(surviving) and (changed if recorded is None else recorded != version):
-                adjustment = surviving.values.get("adjustment")
-                prefix = history.timeline_prefix(operation.identity, include_selected=False)
-                key = None if adjustment is None else timeline_find_key(prefix, adjustment)
-                evidence[operation.identity] = InspectionEvidence(adjustment, key, acquisitions.get((adjustment, key)))
-            version = _point_step_version(version, surviving)
-        if _changes_point_steps(operation):
-            changed |= operation != surviving
+    for index, operation in enumerate(history.operations):
+        recorded = operation.values.get(_INPUT_VERSION)
+        if _depends_on_vertices(operation) and recorded is not None and recorded != version:
+            adjustment = operation.values.get("adjustment")
+            prefix = OperationHistory(history.operations[:index])
+            key = None if adjustment is None else timeline_find_key(prefix, adjustment)
+            evidence[operation.identity] = InspectionEvidence(adjustment, key, acquisitions.get((adjustment, key)))
+        version = _point_step_version(version, operation)
     return evidence
 
 

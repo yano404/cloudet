@@ -9,14 +9,15 @@ from cloudet.data.object_faces import Source
 from cloudet.data.objects import Objects
 from cloudet.data.operations.catalogue_records import object_catalogue_payload
 from cloudet.data.operations.find_history import is_find_action, find_result_key, timeline_find_key
-from cloudet.data.operations.operation_controls import EDIT_OPERATION, effective_actions
+from cloudet.migrate.operation_controls import EDIT_OPERATION
 from cloudet.data.operations.operation_history import (
-    FIND_ACTION, PROJECT_SEED, OperationHistory, read_operation_history, save_operation_history,
+    FIND_ACTION, PROJECT_SEED, OperationHistory, read_operation_history,
 )
 from cloudet.data.operations.operation_updates import record_operation
 from cloudet.data.scans import ScanSet, save_scans
 from cloudet.measure.history.rows import measure_timeline
 from cloudet.migrate.project_formats import MigrationError, migrate_project
+from tests.support.project_records import write_earlier_operations
 
 
 ADJUSTMENT = "saved-adjustment"
@@ -52,7 +53,7 @@ def recorded_search(project_root):
 
 def test_keeps_search_keys(recorded_search):
     project, seed, recorded, edit, edited = recorded_search
-    path = save_operation_history(project, OperationHistory((seed, recorded, edit)), expected_version=None)
+    path = write_earlier_operations(project, OperationHistory((seed, recorded, edit)))
     original = path.read_bytes()
     assert str(path) in migrate_project(project, dry_run=True)
     assert path.read_bytes() == original
@@ -65,27 +66,27 @@ def test_keeps_search_keys(recorded_search):
     ]
     search, = rows
     assert saved_acquired_face_count(project, ADJUSTMENT, find_result_key(search.operation)) == 1
-    assert find_result_key(effective_actions(history)[recorded.identity]) == find_result_key(edited)
+    assert find_result_key(search.operation) == find_result_key(edited)
     assert all("outcome" not in action.values for action in history.operations)
     assert migrate_project(project) == []
 
 
 def test_recalls_prior_acquisition(recorded_search):
     project, seed, recorded, _, _ = recorded_search
-    save_operation_history(project, OperationHistory((seed, recorded)), expected_version=None)
+    write_earlier_operations(project, OperationHistory((seed, recorded)))
     migrate_project(project)
     history = read_operation_history(project)
 
     revised = history.replacing(recorded.identity, None)
 
     assert timeline_find_key(revised, ADJUSTMENT) == PREVIOUS_KEY
-    assert all(not is_find_action(action) for action in effective_actions(revised).values())
+    assert all(not is_find_action(action) for action in revised.operations)
 
 
 def test_refuses_unverifiable_count(recorded_search):
     project, seed, recorded, _, _ = recorded_search
     wrong = replace(recorded, values={**recorded.values, "outcome": {"previous_result_key": PREVIOUS_KEY, "found": 3}})
-    path = save_operation_history(project, OperationHistory((seed, wrong)), expected_version=None)
+    path = write_earlier_operations(project, OperationHistory((seed, wrong)))
     original = path.read_bytes()
 
     with pytest.raises(MigrationError, match="cannot verify its result count"):

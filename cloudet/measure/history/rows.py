@@ -9,7 +9,6 @@ from cloudet.data.objects import Objects
 from cloudet.data.operations.catalogue_operations import (
     catalogue_action_label, catalogue_seed_document, is_measure_catalogue_action, replay_catalogue_operations,
 )
-from cloudet.data.operations.operation_controls import deleted_actions, effective_actions
 from cloudet.data.operations.operation_history import (
     Operation, OperationHistory, is_acquisition_input, is_project_input, is_register_input, read_operation_history,
 )
@@ -78,7 +77,6 @@ def timeline_rows(history, objects, adjustment, catalogue, record):
     """Combine projected actions with the saved calculation in the active adjustment."""
     recipe = replay_recipe(history, {face.id for _, face in objects.faces()})
     outcomes = {item.identity: item for item in (*catalogue.outcomes, *recipe.outcomes)}
-    deleted = deleted_actions(history)
     placements = timeline_adjustments(history, adjustment)
     unavailable = set()
     if record is not None and record.solution.identity == adjustment:
@@ -87,14 +85,14 @@ def timeline_rows(history, objects, adjustment, catalogue, record):
             if placements[identity] == adjustment and (recorded is None or recorded.status is OperationStatus.APPLIED):
                 outcomes[identity] = outcome
                 unavailable.add(identity)
-    actions = [operation for operation in effective_actions(history).values()
+    actions = [operation for operation in history.operations
                if is_measure_action(operation) or (is_project_input(operation) and not is_register_input(operation)
                                                     and not is_acquisition_input(operation)
                                                     and not operation.values.get("automatic_recipe"))]
     return tuple(_timeline_row(operation, number, placements[operation.identity],
                                _row_words(operation, objects, recipe.state),
                                outcomes.get(operation.identity), operation.identity in unavailable)
-                 for number, operation in enumerate(actions, 1) if operation.identity not in deleted)
+                 for number, operation in enumerate(actions, 1))
 
 
 def preview_measure_action(root, history_version, operation_id, *, before=False, cancelled=None):

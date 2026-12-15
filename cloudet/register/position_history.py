@@ -174,7 +174,7 @@ def replay_position_edits(history):
             break
     if baseline is None:
         return None
-    if any(not _replays_position_edit(action) and action.identity not in history.undone_ids for action in recorded):
+    if any(not _replays_position_edit(action) for action in recorded):
         return None
     identities = {action.identity for action in recorded if _replays_position_edit(action)}
     relevant = history.for_replay(lambda action: action.identity in identities)

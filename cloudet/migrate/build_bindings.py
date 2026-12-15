@@ -1,8 +1,8 @@
 """Keep the identity of measured planes independent of the Build steps that use them."""
 
-from cloudet.data.operations.operation_controls import EDIT_OPERATION
 from cloudet.data.survey.ops import RECIPE_OPERAND_KEYS
 from cloudet.data.survey.recipe_checks import frame_ref_ids
+from cloudet.migrate.operation_controls import EDIT_OPERATION
 
 
 def _operand_names(changes):

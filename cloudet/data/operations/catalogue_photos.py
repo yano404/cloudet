@@ -1,6 +1,5 @@
 """Record the original and selected faces of photogrammetry assignments."""
 
-from cloudet.data.operations.operation_controls import effective_actions
 from cloudet.data.operations.operation_history import PROJECT_SEED, is_project_input
 from cloudet.data.operations.operation_replay import OperationStatus
 from cloudet.data.operations.operation_updates import record_operation
@@ -50,8 +49,8 @@ def photo_assignment_methods(history, outcomes):
     """Derive the source shown beside each assignment from its applied action."""
     applied = {outcome.identity for outcome in outcomes if outcome.status is OperationStatus.APPLIED}
     methods = {}
-    for identity, operation in effective_actions(history).items():
-        if identity not in applied:
+    for operation in history.operations:
+        if operation.identity not in applied:
             continue
         if operation.kind in (MOVE_PHOTO, FACE_FROM_PHOTO) and "previous_faces" in operation.values:
             methods.update(dict.fromkeys(operation.values["previous_faces"], "hand"))

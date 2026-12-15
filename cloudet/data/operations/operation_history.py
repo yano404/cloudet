@@ -7,9 +7,6 @@ from pathlib import Path
 
 from cloudet.core.calculation_errors import CalculationRefused
 from cloudet.data.files import json_digest, project_reader, project_writer
-from cloudet.data.operations.operation_controls import (
-    EDIT_OPERATION, UNDO_OPERATION, is_operation_control, is_timeline_change, validate_operation_control,
-)
 from cloudet.data.records import InvalidRecord, RecordFormat, UnsupportedRecord, read_record, write_record
 
 
@@ -99,7 +96,6 @@ class Operation:
         object.__setattr__(self, "targets", _operation_identity_list(self.targets, "Operation targets"))
         object.__setattr__(self, "creates", _operation_identity_list(self.creates, "Created identities"))
         object.__setattr__(self, "values", _json_value(self.values))
-        validate_operation_control(self)
 
     def calculation_values(self):
         """Return the action's semantic fields without time or suppression."""
@@ -124,7 +120,6 @@ class OperationHistory:
     """An ordered version of the complete set of project operations."""
 
     operations: tuple[Operation, ...] = ()
-    undone_ids: frozenset[str] = field(init=False, repr=False, compare=False)
 
     def __post_init__(self):
         operations = tuple(self.operations)
@@ -137,7 +132,6 @@ class OperationHistory:
         if len(set(created)) != len(created):
             raise InvalidRecord("Created identities must be distinct.")
         object.__setattr__(self, "operations", operations)
-        object.__setattr__(self, "undone_ids", frozenset(_undone_operations(operations)))
 
     def appending(self, operations):
         """Return the ordered steps with the supplied operations at the end."""
@@ -165,26 +159,18 @@ class OperationHistory:
         raise ValueError(f"No operation has ID {identity!r}.")
 
     def for_replay(self, predicate):
-        """Keep a calculation's actions and their associated undo entries."""
-        selected = set()
-        actions = []
-        for operation in self.operations:
-            keep = operation.targets[0] in selected if is_operation_control(operation) else predicate(operation)
-            if keep:
-                selected.add(operation.identity)
-                actions.append(operation)
-        return OperationHistory(tuple(actions))
+        """Keep a calculation's actions in their recorded order."""
+        return OperationHistory(tuple(operation for operation in self.operations if predicate(operation)))
 
     def timeline_prefix(self, identity, *, include_selected=True):
-        """Show a point on today's timeline with current changes applied to its past."""
+        """Return the current steps up to a chosen point on the timeline."""
         operations = self.through(identity).operations
-        prefix = {operation.identity for operation in (operations if include_selected else operations[:-1])}
-        return self.for_replay(lambda operation: operation.identity in prefix)
+        return OperationHistory(operations if include_selected else operations[:-1])
 
     def latest_action(self, predicate):
         """Find the most recent applicable action matching the user's selection."""
         return next((operation for operation in reversed(self.operations)
-                     if not operation.suppressed and operation.identity not in self.undone_ids and predicate(operation)), None)
+                     if not operation.suppressed and predicate(operation)), None)
 
     @property
     def history_version(self):
@@ -196,24 +182,6 @@ class OperationHistory:
         return {"operations": [operation._operation_record() for operation in self.operations]}
 
 
-def _undone_operations(operations):
-    previous = {}
-    undone = set()
-    for operation in operations:
-        if operation.kind != UNDO_OPERATION:
-            if is_timeline_change(operation):
-                target = previous.get(operation.targets[0])
-                if target is None or is_operation_control(target):
-                    raise InvalidRecord("A replay change refers to an unknown action.")
-            previous[operation.identity] = operation
-            continue
-        target = operation.targets[0]
-        if target not in previous or target in undone:
-            raise InvalidRecord("An undo refers to an action that is no longer available.")
-        undone.add(target)
-    return undone
-
-
 class OperationHistoryChanged(CalculationRefused):
     """A saved history changed before an edit could be published."""
 
@@ -223,32 +191,34 @@ def operation_history_path(root):
     return Path(root) / "operations.json"
 
 
-def history_from_values(body):
-    """Decode the ordered operations in a validated record envelope."""
+def operation_rows(body):
+    """Decode operation fields from a record envelope, prior to replay or conversion."""
     if set(body) != {"operations"} or not isinstance(body["operations"], list):
         raise InvalidRecord("Operation history must contain an ordered list of operations.")
-    return OperationHistory(tuple(_read_operation(row) for row in body["operations"]))
+    return tuple(_read_operation(row) for row in body["operations"])
 
 
-def history_needs_conversion(body):
-    """Recognise earlier kinds without building the replay model on every open."""
-    rows = body.get("operations")
-    return isinstance(rows, list) and any(_action_needs_conversion(row) for row in rows)
+def history_from_values(body):
+    """Decode the current sequence of saved steps."""
+    operations = operation_rows(body)
+    _require_current_operations(operations)
+    return OperationHistory(operations)
 
 
-def _action_needs_conversion(row):
-    if not isinstance(row, dict):
-        return False
-    kind = row.get("kind")
-    values = row.get("values")
+def operation_has_earlier_inputs(operation):
+    """Identify a step whose inputs still need the explicit format conversion."""
+    kind = operation.kind
+    values = operation.values
     return kind in _INPUT_KINDS_REQUIRING_CONVERSION or (
-        isinstance(values, dict) and (
-            (kind == PROJECT_INPUT and "recipe_changes" in values)
-            or (kind == FIND_ACTION and "outcome" in values)
-            or (kind == EDIT_OPERATION and isinstance(values.get("values"), dict) and "outcome" in values["values"])
-            or (isinstance(kind, str) and kind.startswith("register.")
-                and bool(REGISTER_INPUT_FIELDS_REQUIRING_CONVERSION & values.keys()))
-        ))
+        (kind == PROJECT_INPUT and "recipe_changes" in values)
+        or (kind == FIND_ACTION and "outcome" in values)
+        or (kind.startswith("register.") and bool(REGISTER_INPUT_FIELDS_REQUIRING_CONVERSION & values.keys()))
+    )
+
+
+def _require_current_operations(operations):
+    if any(operation.kind.startswith("history.") or operation_has_earlier_inputs(operation) for operation in operations):
+        raise UnsupportedRecord("The operation history needs conversion. Run cloudet migrate.")
 
 
 def read_operation_history(root) -> OperationHistory | None:
@@ -258,14 +228,12 @@ def read_operation_history(root) -> OperationHistory | None:
             body = read_record(operation_history_path(root), OPERATION_HISTORY)["body"]
         except FileNotFoundError:
             return None
-    history = history_from_values(body)
-    if history_needs_conversion(body):
-        raise UnsupportedRecord("The operation history needs conversion. Run cloudet migrate.")
-    return history
+    return history_from_values(body)
 
 
 def save_operation_history(root, history: OperationHistory, *, expected_version: str | None) -> Path:
     """Publish the history under the writer lock after checking the saved version."""
+    _require_current_operations(history.operations)
     path = operation_history_path(root)
     with project_writer(root):
         previous = read_operation_history(root)

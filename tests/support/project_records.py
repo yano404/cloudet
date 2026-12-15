@@ -16,7 +16,8 @@ import numpy as np
 from cloudet.core.picking import PickParams
 from cloudet.data.files import write_json_atomic
 from cloudet.data.formats import encode_payload, payload_versions
-from cloudet.data.records import record_document
+from cloudet.data.operations.operation_history import OPERATION_HISTORY, operation_history_path
+from cloudet.data.records import record_document, write_record
 from cloudet.data.mark_planes.files import commit_planes, scan_plane_docs, scan_plane_files, warn_unreadable
 from cloudet.mark.plane_model import PlaneRegion, PlaneSummary, LoadedScan
 from cloudet.data.mark_planes.storage import plane_files_for_id, stage_plane
@@ -71,6 +72,11 @@ def project_record_document(kind, values):
 def write_project_record(path, kind, values):
     """Write a reader test fixture without pre-validating its domain values."""
     return write_json_atomic(path, project_record_document(kind, values))
+
+
+def write_earlier_operations(root, history):
+    """Install a sequence written by an earlier version for a conversion test."""
+    return write_record(operation_history_path(root), OPERATION_HISTORY, history.record_values(), root=root)
 
 
 # --------------------------------------------------------------------------- a group on disk

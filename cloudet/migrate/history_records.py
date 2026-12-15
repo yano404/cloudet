@@ -8,12 +8,14 @@ from cloudet.data.files import json_digest, read_bytes
 from cloudet.data.formats import MATCHES, OBJECTS, PHOTOGRAMMETRY, RECIPE, validate_payload
 from cloudet.data.objects import Objects
 from cloudet.data.photo_matches import match_document
-from cloudet.data.operations.catalogue_operations import has_catalogue_actions, replay_catalogue_operations, retained_catalogue_regions
+from cloudet.data.operations.catalogue_operations import (
+    catalogue_attachment_names, has_catalogue_actions, replay_catalogue_operations, retained_catalogue_regions,
+)
 from cloudet.data.operations.catalogue_records import object_catalogue_payload, objects_path
 from cloudet.data.operations.operation_history import (
     CATALOGUE_START_RECORD, CATALOGUE_UPDATE_RECORD, OPERATION_HISTORY, PROJECT_INPUT, PROJECT_SEED,
-    RECIPE_START_RECORD, RECIPE_UPDATE_RECORD, Operation, OperationHistory, history_from_values, history_needs_conversion,
-    operation_history_path,
+    RECIPE_START_RECORD, RECIPE_UPDATE_RECORD, Operation, OperationHistory, operation_has_earlier_inputs,
+    operation_history_path, operation_rows,
 )
 from cloudet.data.operations.project_seed import register_baseline
 from cloudet.data.project_updates import project_update
@@ -27,6 +29,7 @@ from cloudet.migrate.catalogue_undos import convert_catalogue_undos
 from cloudet.migrate.record_conversion import preview_conversion, publish_conversion
 from cloudet.migrate.build_history import convert_build_history
 from cloudet.migrate.find_results import convert_find_results
+from cloudet.migrate.operation_controls import EDIT_OPERATION, apply_saved_controls, validate_saved_controls
 from cloudet.migrate.operation_steps import current_steps, has_trial_steps
 from cloudet.migrate.register_history import convert_register_history
 from cloudet.register.photo_history import replay_photo_registration
@@ -55,8 +58,8 @@ def history_conversion_path(root):
         record = read_record(path, OPERATION_HISTORY)
     except FileNotFoundError:
         return None
-    body = record["body"]
-    if history_needs_conversion(body) or has_trial_steps(history_from_values(body)):
+    history = OperationHistory(operation_rows(record["body"]))
+    if _has_earlier_inputs(history) or has_trial_steps(history):
         return path
     return None
 
@@ -71,11 +74,12 @@ def migrate_operation_history(root, *, dry_run, preview=None):
     except FileNotFoundError:
         return ()
     document = read_record(path, OPERATION_HISTORY, contents=original)
-    previous = history_from_values(document["body"])
-    convert_inputs = history_needs_conversion(document["body"])
+    previous = OperationHistory(operation_rows(document["body"]))
+    convert_inputs = _has_earlier_inputs(previous)
     remove_trials = has_trial_steps(previous)
     if not convert_inputs and not remove_trials:
         return ()
+    validate_saved_controls(previous)
     catalogue_path = objects_path(root)
     catalogue = _source_projection(root, catalogue_path, OBJECTS, preview)
     projected = None if catalogue is None else validate_payload(catalogue_path, OBJECTS, catalogue["body"])
@@ -83,7 +87,7 @@ def migrate_operation_history(root, *, dry_run, preview=None):
     remove_trials = remove_trials or has_trial_steps(revised)
     if remove_trials:
         resumed = current_steps(revised)
-        _verify_photo_steps(revised, resumed)
+        _verify_photo_steps(apply_saved_controls(revised), resumed)
         revised = resumed
     converted = {**document, "body": revised.record_values()}
     proof = record_input("operations", path.name, preview_conversion(path, OPERATION_HISTORY, converted, None, original).converted)
@@ -110,6 +114,13 @@ def migrate_operation_history(root, *, dry_run, preview=None):
             for change in changes:
                 publish_conversion(change.path, change.kind, change.document, None, attachments=change.attachments)
     return targets
+
+
+def _has_earlier_inputs(history):
+    return any(operation_has_earlier_inputs(operation) or (
+        operation.kind == EDIT_OPERATION and isinstance(operation.values.get("values"), dict)
+        and "outcome" in operation.values["values"]
+    ) for operation in history.operations)
 
 
 def _convert_input_steps(root, history, projected, preview):
@@ -271,6 +282,10 @@ def _verify_recipe(path, document, catalogue, history):
 def _history_attachments(root, *histories):
     picks = objects_path(root).parent / "picks"
     names = set().union(*(retained_catalogue_regions(history) for history in histories))
+    for history in histories:
+        for operation in history.operations:
+            if operation.kind == EDIT_OPERATION:
+                names.update(catalogue_attachment_names(operation.values["values"]))
     paths = tuple(picks / name for name in sorted(names))
     for path in paths:
         if not path.is_file() or not path.resolve().is_relative_to(root):

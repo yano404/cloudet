@@ -16,7 +16,6 @@ from cloudet.data.mark_planes.files import scan_plane_files
 from cloudet.data.markers import markers_path
 from cloudet.data.object_face_records import face_source_records, stored_object_faces
 from cloudet.data.object_storage import load_objects, objects_path
-from cloudet.data.operations.operation_controls import UNDO_OPERATION
 from cloudet.data.operations.operation_history import PROJECT_SEED, operation_history_path, read_operation_history
 from cloudet.data.mark_planes.availability import old_mark_work
 from cloudet.data.records import read_record
@@ -468,7 +467,7 @@ def test_converts_with_pending_undo(groups_with_saved_undo):
     assert main(["migrate", str(root)]) == 0
 
     assert not old_mark_work(root)
-    assert read_operation_history(root).operations[-1].kind == UNDO_OPERATION
+    assert read_operation_history(root).operations[-1].kind == "catalogue.rename_face"
     objects = load_objects(root)
     assert (objects.face("left").name, objects.face("right").name) == ("Edited left", "Right")
     assert migrate_project(root) == []

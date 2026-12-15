@@ -5,8 +5,8 @@ from uuid import NAMESPACE_URL, uuid5
 
 from cloudet.data.face_acquisition import RESULT_KEY, saved_acquired_face_count
 from cloudet.data.operations.find_history import find_result_key, is_find_action, starting_find_key
-from cloudet.data.operations.operation_controls import EDIT_OPERATION
 from cloudet.data.operations.operation_history import Operation, OperationHistory, PROJECT_INPUT, is_acquisition_input
+from cloudet.migrate.operation_controls import EDIT_OPERATION
 
 
 def convert_find_results(root, history):

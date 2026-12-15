@@ -119,7 +119,7 @@ def test_undo_rebuilds_the_recorded_recipe(fitted):
 
     rebuilt = run_survey(root)
     assert "Clearance" in rebuilt.assembly.planes and "Allowance" not in rebuilt.assembly.planes
-    assert first not in read_operation_history(root).undone_ids
+    assert read_operation_history(root).operations[-1].identity == first
 
 
 @pytest.fixture

@@ -9,7 +9,6 @@ from cloudet.data.objects import Objects
 from cloudet.data.operations.catalogue_operations import (
     catalogue_seed_document, is_catalogue_command, is_catalogue_edit, replay_catalogue_operations,
 )
-from cloudet.data.operations.operation_controls import deleted_actions, effective_actions
 from cloudet.data.operations.operation_history import read_operation_history
 from cloudet.data.operations.catalogue_splits import REGION_SPLIT
 from cloudet.data.survey.measurement_errors import InvalidMeasurement
@@ -62,8 +61,8 @@ def require_timeline_action(root, version, identity):
     history = read_operation_history(root)
     if history is None or history.history_version != version:
         raise InvalidMeasurement("The operation history changed. Select the timeline row again.")
-    action = effective_actions(history).get(identity)
-    if action is None or not is_measure_action(action) or identity in deleted_actions(history):
+    action = next((step for step in history.operations if step.identity == identity), None)
+    if action is None or not is_measure_action(action):
         raise InvalidMeasurement("The Measure action is no longer on the timeline.")
     return history, action
 

@@ -8,11 +8,9 @@ from cloudet.data.object_faces import Face, Obj
 from cloudet.data.object_storage import load_objects
 from cloudet.data.objects import Objects
 from cloudet.data.operations.catalogue_records import object_catalogue_payload
-from cloudet.data.operations.operation_controls import (
-    DELETE_OPERATION, EDIT_OPERATION, SUPPRESS_OPERATION, UNDO_OPERATION, effective_actions,
-)
+from cloudet.migrate.operation_controls import DELETE_OPERATION, EDIT_OPERATION, SUPPRESS_OPERATION, UNDO_OPERATION
 from cloudet.data.operations.operation_history import (
-    OPERATION_HISTORY, PROJECT_SEED, OperationHistory, operation_history_path, read_operation_history, save_operation_history,
+    OPERATION_HISTORY, PROJECT_SEED, OperationHistory, operation_history_path, operation_rows, read_operation_history,
 )
 from cloudet.data.operations.operation_updates import record_operation
 from cloudet.data.records import conversion_backup_path, read_record, record_document, record_input
@@ -31,6 +29,7 @@ from cloudet.measure.recipe_files import load_recipe, store_recipe_projection
 from cloudet.measure.survey_workflow import run_survey, save_survey_build
 from cloudet.migrate.build_receipts import survey_recipe_publications
 from cloudet.migrate.project_formats import MigrationError, migrate_project
+from tests.support.project_records import write_earlier_operations
 from tests.support.survey_testbed import opposing_faces_project
 
 
@@ -66,12 +65,12 @@ def test_conversion_keeps_timeline_edit(earlier_build):
     root, seed, offset = earlier_build
     revision = record_operation(EDIT_OPERATION, targets=(offset.identity,),
                                 values={"targets": ["left"], "values": _offset_difference(3.0)})
-    save_operation_history(root, OperationHistory((seed, offset, revision)), expected_version=None)
+    write_earlier_operations(root, OperationHistory((seed, offset, revision)))
 
     migrate_project(root)
 
     history = read_operation_history(root)
-    revised = effective_actions(history)[offset.identity]
+    revised = history.through(offset.identity).operations[-1]
     assert revised.kind == BUILD_ACTION
     assert read_build_command(revised).arguments["parameters"] == {"distance_mm": 3.0}
 
@@ -81,7 +80,7 @@ def test_unknown_change_keeps_original(earlier_build):
     action = record_operation("measure.recipe.edit", values={
         "fields": _append({"description": "title only"}), "sections": {},
     })
-    path = save_operation_history(root, OperationHistory((seed, action)), expected_version=None)
+    path = write_earlier_operations(root, OperationHistory((seed, action)))
     original = path.read_bytes()
 
     with pytest.raises(MigrationError, match="does not identify a single Build command"):
@@ -99,7 +98,7 @@ def test_conversion_reads_centre_choices(earlier_build):
     recipe = command.apply(seed.values["recipe"])
     old = record_operation("measure.recipe.edit", values={"fields": _append({}),
                                                          "sections": _new_recipe_sections(recipe)})
-    save_operation_history(root, OperationHistory((seed, old)), expected_version=None)
+    write_earlier_operations(root, OperationHistory((seed, old)))
 
     migrate_project(root)
 
@@ -112,7 +111,7 @@ def test_conversion_reads_rename_target(earlier_build):
     rename = {"add": {"Ceiling": {**_offset(2.0), "id": "Ceiling"}}, "edit": {}, "remove": ["Limit"]}
     old = record_operation("measure.recipe.edit", values={"fields": _append({}),
                                                          "sections": {"construct": rename}})
-    save_operation_history(root, OperationHistory((seed, offset, old)), expected_version=None)
+    write_earlier_operations(root, OperationHistory((seed, offset, old)))
 
     migrate_project(root)
 
@@ -130,7 +129,7 @@ def test_conversion_keeps_automatic_inputs(project_root):
     expected = result_command("offset", "Limit", {"plane": choice}, {"distance_mm": 2.0}).apply(auto)
     old = record_operation("measure.recipe.edit", values={"fields": _append({}),
                                                         "sections": _new_recipe_sections(expected)})
-    save_operation_history(project_root, OperationHistory((seed, old)), expected_version=None)
+    write_earlier_operations(project_root, OperationHistory((seed, old)))
 
     migrate_project(project_root)
 
@@ -180,10 +179,9 @@ def _build_with_control(root, kind):
         DELETE_OPERATION: TimelineCommand.DELETE,
     }[kind]
     change_measure_action(root, history.history_version, action.identity, timeline_command, values)
-    changed = read_operation_history(root)
     control = record_operation(kind, targets=(action.identity,), values=values)
     earlier = history.appending((control,))
-    path = save_operation_history(root, earlier, expected_version=changed.history_version)
+    path = write_earlier_operations(root, earlier)
     recipe = root / SURVEY_RECIPE
     receipt = {**record_input("operations", path.name, path.read_bytes()),
                "operation": control.identity, "history_version": earlier.history_version}
@@ -239,12 +237,13 @@ def test_keeps_measurement_after_compaction(project_root):
 def test_discards_undone_trials(project_root):
     _build_with_control(project_root, EDIT_OPERATION)
     path = operation_history_path(project_root)
-    history = read_operation_history(project_root)
+    document = read_record(path, OPERATION_HISTORY)
+    history = OperationHistory(operation_rows(document["body"]))
     undo = record_operation(UNDO_OPERATION, targets=(history.operations[-1].identity,))
     revised = OperationHistory((*history.operations, undo))
     # A control without a derived recipe is covered independently of publication receipts.
     (project_root / SURVEY_RECIPE).unlink()
-    save_operation_history(project_root, revised, expected_version=history.history_version)
+    write_earlier_operations(project_root, revised)
     original = path.read_bytes()
 
     migrate_project(project_root)

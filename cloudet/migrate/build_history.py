@@ -6,7 +6,6 @@ from uuid import NAMESPACE_URL, uuid5
 from cloudet.data.files import json_digest
 from cloudet.data.operations.catalogue_operations import catalogue_seed_document, replay_catalogue_operations
 from cloudet.data.operations.catalogue_records import objects_path
-from cloudet.data.operations.operation_controls import EDIT_OPERATION, effective_actions
 from cloudet.data.operations.operation_history import PROJECT_INPUT, PROJECT_SEED, Operation, OperationHistory
 from cloudet.data.operations.operation_replay import OperationUnavailable
 from cloudet.data.survey.recipe_faces import catalogue_face_names
@@ -16,6 +15,7 @@ from cloudet.data.survey.measurement_errors import InvalidMeasurement
 from cloudet.data.survey.ops import RECIPE_OPERAND_KEYS
 from cloudet.data.survey.recipe_operations import is_recipe_load, starting_recipe
 from cloudet.migrate.build_bindings import recorded_face_bindings, restore_measured_bindings
+from cloudet.migrate.operation_controls import EDIT_OPERATION, apply_saved_controls, history_before_step
 
 
 _RECIPE_EDIT = "measure.recipe.edit"
@@ -78,7 +78,7 @@ def _earlier_recipe(history):
     current = {}
     recorded = recorded_face_bindings(history)
     available = _start_faces(history)
-    for action in effective_actions(history).values():
+    for action in apply_saved_controls(history).operations:
         if action.suppressed:
             continue
         if action.kind == PROJECT_SEED or (action.kind == PROJECT_INPUT and "recipe" in action.values):
@@ -184,7 +184,7 @@ def _requires_build_conversion(action):
 
 def _convert_action(root, history, index, action, original, bindings):
     if _requires_build_conversion(action):
-        before = history.through(action.identity).timeline_prefix(action.identity, include_selected=False)
+        before = history_before_step(history.through(action.identity), action.identity)
         return _converted_build(action, _earlier_recipe(before), bindings.get(action.identity, {}),
                                 automatic=_automatic_recipe(root, before))
     if action.kind != EDIT_OPERATION:
@@ -193,7 +193,7 @@ def _convert_action(root, history, index, action, original, bindings):
     if target is None or target.kind != _RECIPE_EDIT:
         return action, None
     before_edit = OperationHistory(history.operations[:index])
-    before = before_edit.timeline_prefix(target.identity, include_selected=False)
+    before = history_before_step(before_edit, target.identity)
     replacement = replace(target, values=action.values["values"], targets=action.values["targets"])
     revised, _ = _converted_build(replacement, _earlier_recipe(before), bindings.get(action.identity, {}),
                                   automatic=_automatic_recipe(root, before))
@@ -204,8 +204,9 @@ def _automatic_recipe(root, prefix):
     if any(_requires_build_conversion(action) or is_recipe_load(action) or action.kind == BUILD_ACTION
            for action in prefix.operations):
         return None
-    catalogue = (replay_catalogue_operations(prefix, base=objects_path(root).parent).state
-                 or catalogue_seed_document(prefix) or {})
+    projected = apply_saved_controls(prefix)
+    catalogue = (replay_catalogue_operations(projected, base=objects_path(root).parent).state
+                 or catalogue_seed_document(projected) or {})
     owners = {face["id"]: (owner["id"], owner["name"], face.get("direction"))
               for owner in catalogue.get("objects", ()) for face in owner.get("faces", ())}
     recipe, _ = dimension_recipe(owners)

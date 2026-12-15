@@ -18,7 +18,6 @@ from cloudet.data.operations.catalogue_splits import SPLIT_COMMANDS, apply_split
 from cloudet.data.operations.inspection_evidence import (
     inspection_replay_evidence, record_inspection_point_steps, verify_inspection_vertices,
 )
-from cloudet.data.operations.operation_controls import EDIT_OPERATION
 from cloudet.data.files import json_digest
 from cloudet.data.object_face_records import face_source_records, split_face_records, stored_object_faces
 from cloudet.data.object_faces import Face
@@ -322,8 +321,16 @@ def _historical_delta_faces(changes):
 def retained_catalogue_regions(history, additions=()):
     """Return immutable region names used by a previous or pending edit."""
     operations = (*(() if history is None else history.operations), *additions)
-    return {PurePosixPath(source["region"]["file"]).name
-            for operation in operations for source in _historical_catalogue_sources(operation) if source.get("region")}
+    return _region_names(source for operation in operations for source in _historical_catalogue_sources(operation))
+
+
+def catalogue_attachment_names(values):
+    """Return region attachments carried by a catalogue command's values."""
+    return _region_names(_command_region_sources(values))
+
+
+def _region_names(sources):
+    return {PurePosixPath(source["region"]["file"]).name for source in sources if source.get("region")}
 
 
 def _historical_catalogue_sources(operation):
@@ -331,7 +338,10 @@ def _historical_catalogue_sources(operation):
         yield from face_source_records(face)
     if operation.kind in INSPECTION_COMMANDS and "decision" in operation.values:
         yield from decision_attachments(operation.values["decision"])
-    values = operation.values.get("values", {}) if operation.kind == EDIT_OPERATION else operation.values
+    yield from _command_region_sources(operation.values)
+
+
+def _command_region_sources(values):
     for face in split_receipt_faces(values):
         yield from face_source_records(face)
     yield from (source for source in values.get("mark_support", {}).values() if source is not None)

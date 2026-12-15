@@ -11,7 +11,8 @@ from cloudet.data.operations.operation_history import (
     save_operation_history,
 )
 from cloudet.data.project_updates import project_update
-from cloudet.data.records import InvalidRecord
+from cloudet.data.records import InvalidRecord, UnsupportedRecord
+from tests.support.project_records import write_earlier_operations
 
 
 @pytest.fixture
@@ -77,6 +78,29 @@ def test_repeated_edit_identity_is_refused(saved_edit):
 def test_created_id_cannot_repeat(saved_edit):
     with pytest.raises(InvalidRecord, match="Created identities"):
         OperationHistory((saved_edit, replace(saved_edit, identity="edit-2")))
+
+
+@pytest.fixture
+def history_with_undo(saved_edit):
+    undo = Operation("undo-1", "history.undo", saved_edit.created, targets=(saved_edit.identity,))
+    return OperationHistory((saved_edit, undo))
+
+
+def test_read_requires_explicit_conversion(project, history_with_undo):
+    path = write_earlier_operations(project, history_with_undo)
+    original = path.read_bytes()
+
+    with pytest.raises(UnsupportedRecord, match="Run cloudet migrate"):
+        read_operation_history(project)
+
+    assert path.read_bytes() == original
+
+
+def test_save_refuses_an_earlier_control(project, history_with_undo):
+    with pytest.raises(UnsupportedRecord, match="Run cloudet migrate"):
+        save_operation_history(project, history_with_undo, expected_version=None)
+
+    assert not operation_history_path(project).exists()
 
 
 @pytest.mark.parametrize(

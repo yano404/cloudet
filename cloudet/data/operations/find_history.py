@@ -3,7 +3,6 @@
 from dataclasses import dataclass, replace
 
 from cloudet.data.files import json_digest
-from cloudet.data.operations.operation_controls import effective_actions
 from cloudet.data.operations.operation_history import FIND_ACTION, PROJECT_SEED, is_acquisition_input
 from cloudet.data.operations.operation_results import operation_result_key
 
@@ -50,8 +49,7 @@ def _find_actions(operations, adjustment):
 
 
 def _effective_find(history, adjustment):
-    actions = _find_actions(effective_actions(history).values(), adjustment)
-    return next((action for action in reversed(actions) if not action.suppressed), None)
+    return history.latest_action(lambda action: is_find_action(action) and action.values.get("adjustment") == adjustment)
 
 
 def timeline_find_key(history, adjustment):
@@ -94,7 +92,7 @@ def edited_find_scope(history, adjustment):
     action = _effective_find(history, adjustment)
     if action is None:
         return ()
-    return _explicit_targets(history, action)
+    return _explicit_targets(action)
 
 
 def pin_revised_find_scope(original, revised):
@@ -106,18 +104,15 @@ def pin_revised_find_scope(original, revised):
     return replace(revised, values={**revised.values, _LIMIT_TARGETS: True})
 
 
-def _explicit_targets(history, action):
-    if action.values.get(_LIMIT_TARGETS):
-        return action.targets
-    original = history.through(action.identity).operations[-1]
-    return action.targets if original.targets != action.targets else None
+def _explicit_targets(action):
+    return action.targets if action.values.get(_LIMIT_TARGETS) else None
 
 
 def derived_find_selection(history, adjustment, *, previously_derived=False):
     """Follow explicit Find revisions across automatically reacquired adjustments."""
     if history is None:
         return None
-    effective = tuple(operation for operation in effective_actions(history).values()
+    effective = tuple(operation for operation in history.operations
                       if is_find_action(operation) and not operation.suppressed)
     if _find_actions(effective, adjustment):
         return None
@@ -126,7 +121,7 @@ def derived_find_selection(history, adjustment, *, previously_derived=False):
         return None
     prior_result = starting_find_key(history, adjustment) if current is None else None
     identity = None if current is None else current.identity
-    targets = () if current is None else _explicit_targets(history, current)
+    targets = () if current is None else _explicit_targets(current)
     recorded_targets = () if current is None else current.targets
     version = json_digest({"find": identity, "targets": recorded_targets, "prior_result": prior_result})
     return DerivedFindSelection(targets, version, prior_result)

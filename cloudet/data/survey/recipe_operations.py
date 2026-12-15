@@ -3,7 +3,6 @@
 from copy import deepcopy
 
 from cloudet.data.operations.operation_history import PROJECT_INPUT, PROJECT_SEED, OperationHistory, is_project_input
-from cloudet.data.operations.operation_controls import deleted_actions, effective_actions
 from cloudet.data.operations.operation_replay import OperationOutcome, OperationStatus, OperationUnavailable, replay_operations
 from cloudet.data.operations.operation_updates import record_operation
 from cloudet.data.survey.recipe_faces import bind_recipe_faces, catalogue_face_names, recipe_geometry
@@ -101,12 +100,10 @@ def replay_recipe(history, available_faces, *, sources=None):
     """Rebuild the recipe in this catalogue and report any skipped Build edit."""
     kinds = (PROJECT_SEED, BUILD_ACTION, _LOAD)
     recipe_history = history.for_replay(lambda operation: operation.kind in kinds or is_recipe_input(operation))
-    actions = effective_actions(recipe_history)
-    positions = {identity: index for index, identity in enumerate(actions)}
-    omitted = deleted_actions(recipe_history)
+    positions = {operation.identity: index for index, operation in enumerate(recipe_history.operations)}
     missing_steps = tuple(
-        (positions[operation.identity], step["id"], _omission_reason(step, operation.identity in omitted))
-        for operation in actions.values() if operation.suppressed for step in build_added_steps(operation)
+        (positions[operation.identity], step["id"], f"{step.get('label', step['id'])} is suppressed.")
+        for operation in recipe_history.operations if operation.suppressed for step in build_added_steps(operation)
     )
     skipped = {}
 
@@ -157,10 +154,6 @@ def build_added_steps(operation):
             return tuple(step for section in _ROW_SECTIONS for step in recipe.get(section, ()))
         return ()
     return ()
-
-
-def _omission_reason(step, deleted):
-    return "The target no longer exists." if deleted else f"{step.get('label', step['id'])} is suppressed."
 
 
 def is_suppressed_source(reason):
@@ -294,7 +287,8 @@ def evaluated_build_outcomes(history, record):
     assembly = record.body["assembly"]
     missing = _unevaluated_entries(assembly)
     applied = {item.identity for item in performed.outcomes if item.status is OperationStatus.APPLIED}
-    for identity, operation in effective_actions(history).items():
+    for operation in history.operations:
+        identity = operation.identity
         if not is_build_edit(operation) or identity not in applied:
             continue
         reason = _action_failed_in_assembly(operation, assembly, missing)

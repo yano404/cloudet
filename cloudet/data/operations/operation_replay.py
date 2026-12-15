@@ -7,7 +7,6 @@ from enum import Enum
 from typing import Generic, TypeVar
 
 from cloudet.core.calculation_errors import CalculationRefused
-from cloudet.data.operations.operation_controls import effective_actions, is_operation_control
 from cloudet.data.operations.operation_history import Operation, OperationHistory
 from cloudet.data.records import UnsupportedRecord
 
@@ -24,7 +23,6 @@ class OperationStatus(str, Enum):
 
     APPLIED = "applied"
     SUPPRESSED = "suppressed"
-    UNDONE = "undone"
     UNAVAILABLE = "unavailable"
 
 
@@ -55,22 +53,17 @@ def replay_operations(
 ) -> ReplayResult[State]:
     """Apply a recorded prefix using functions that return a state without side effects."""
     prefix = history.through(through)
-    effective = effective_actions(prefix)
     for operation in prefix.operations:
-        if not is_operation_control(operation) and operation.kind not in applicators:
+        if operation.kind not in applicators:
             raise UnsupportedRecord(f"Operation {operation.identity!r} has unknown kind {operation.kind!r}.")
 
     state, outcomes = initial_state, []
     for operation in prefix.operations:
-        if operation.identity in prefix.undone_ids:
-            outcome = OperationOutcome(operation.identity, OperationStatus.UNDONE)
-        elif is_operation_control(operation):
-            outcome = OperationOutcome(operation.identity, OperationStatus.APPLIED)
-        elif effective[operation.identity].suppressed:
+        if operation.suppressed:
             outcome = OperationOutcome(operation.identity, OperationStatus.SUPPRESSED)
         else:
             try:
-                state = applicators[operation.kind](state, deepcopy(effective[operation.identity]))
+                state = applicators[operation.kind](state, deepcopy(operation))
             except OperationUnavailable as error:
                 outcome = OperationOutcome(operation.identity, OperationStatus.UNAVAILABLE, str(error))
             else:

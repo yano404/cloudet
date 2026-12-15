@@ -11,7 +11,7 @@ from cloudet.data.operations.catalogue_operations import record_catalogue_comman
 from cloudet.data.operations.catalogue_records import object_catalogue_payload, objects_from_payload, objects_path
 from cloudet.data.operations.operation_history import (
     CATALOGUE_START_RECORD, CATALOGUE_UPDATE_RECORD, OPERATION_HISTORY, PROJECT_INPUT, PROJECT_SEED,
-    RECIPE_UPDATE_RECORD, OperationHistory, read_operation_history, save_operation_history,
+    RECIPE_UPDATE_RECORD, OperationHistory, read_operation_history,
 )
 from cloudet.data.operations.operation_updates import record_operation
 from cloudet.data.operations.register_inputs import RegisterInput, register_input_values
@@ -29,6 +29,7 @@ from cloudet.measure.history.retarget import require_timeline_action
 from cloudet.migrate.conversion_notice import project_conversion_notice
 from cloudet.migrate.project_formats import migrate_project
 from cloudet.register.position_history import CREATE_POSITION, replay_position_edits
+from tests.support.project_records import write_earlier_operations
 from tests.support.survey_testbed import opposing_faces_project
 
 
@@ -43,7 +44,7 @@ def recorded_project(project_root):
     imported = record_operation(CATALOGUE_UPDATE_RECORD, targets=("face:right",),
                                 values=catalogue_changes(before, object_catalogue_payload(objects)))
     history = OperationHistory((baseline, rename, imported))
-    path = save_operation_history(project_root, history, expected_version=None)
+    path = write_earlier_operations(project_root, history)
     receipt = {**record_input("operations", path.name, read_bytes(path)), "operation": imported.identity,
                "history_version": history.history_version}
     store_payload(objects_path(project_root), OBJECTS, object_catalogue_payload(objects),
@@ -93,7 +94,7 @@ def test_converts_position_baseline(project_root):
         "position_edit_version": 1, "name": "Near", "events": {"near": {"event": "position created"}},
         "input_positions": {"exists": True, "positions": [], "memberships": {}},
     })
-    save_operation_history(project_root, OperationHistory((seed, action)), expected_version=None)
+    write_earlier_operations(project_root, OperationHistory((seed, action)))
 
     migrate_project(project_root)
 
@@ -115,7 +116,7 @@ def test_keeps_imported_recipe_in_place(project_root):
     })
     later = record_operation("measure.recipe.load", values={"recipe": {"description": "later"}})
     history = OperationHistory((start, prior, imported, later))
-    save_operation_history(project_root, history, expected_version=None)
+    write_earlier_operations(project_root, history)
 
     migrate_project(project_root)
 

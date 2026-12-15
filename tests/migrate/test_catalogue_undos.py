@@ -11,11 +11,12 @@ from cloudet.data.operations.catalogue_changes import catalogue_changes
 from cloudet.data.operations.catalogue_operations import record_catalogue_command, replay_catalogue_operations
 from cloudet.data.operations.catalogue_records import object_catalogue_payload, objects_path
 from cloudet.data.operations.operation_history import (
-    CATALOGUE_UNDO_RECORD, PROJECT_SEED, OperationHistory, read_operation_history, save_operation_history,
+    CATALOGUE_UNDO_RECORD, PROJECT_SEED, OperationHistory, read_operation_history,
 )
 from cloudet.data.operations.operation_updates import record_operation
 from cloudet.data.records import record_input
 from cloudet.migrate.project_formats import MigrationError, migrate_project
+from tests.support.project_records import write_earlier_operations
 from tests.support.survey_testbed import opposing_faces_project
 
 
@@ -36,7 +37,7 @@ def renamed_faces(project_root):
 def save_recorded_faces(root, actions, catalogue):
     """Store the catalogue snapshot with its operation receipt."""
     history = OperationHistory(actions)
-    path = save_operation_history(root, history, expected_version=None)
+    path = write_earlier_operations(root, history)
     receipt = {**record_input("operations", path.name, path.read_bytes()), "operation": actions[-1].identity,
                "history_version": history.history_version}
     store_payload(objects_path(root), OBJECTS, catalogue, root=root, inputs=(receipt,))
