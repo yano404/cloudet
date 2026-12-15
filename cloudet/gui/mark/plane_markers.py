@@ -282,7 +282,7 @@ class PlaneMarkers(RecordTable):
         basis = self.page.edits.aux_peek(entry)["uv_basis"]
         plane = plane_from_json(entry)
         center = np.asarray(basis["center"])
-        origin = center - plane.signed_distances(center[None, :])[0] * plane.normal
+        origin = plane.project_point(center)
         frame = FeatureFrame.from_axes(origin, basis["u"], basis["v"], plane.normal)
         params = self.page.state.settings.features
         points = self.page.state.full_points

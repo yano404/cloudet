@@ -93,6 +93,11 @@ class Plane:
         """Return each point's perpendicular distance to the plane."""
         return np.abs(self.signed_distances(points))
 
+    def project_point(self, point: np.ndarray) -> np.ndarray:
+        """Find the nearest point on the plane by removing the normal offset."""
+        point = np.asarray(point)
+        return point - self.signed_distances(point[None, :])[0] * self.normal
+
     def as_array(self) -> np.ndarray:
         """Return [a, b, c, d] with (a, b, c) the unit normal."""
         return np.array([*self.normal, self.d], dtype=np.float64)

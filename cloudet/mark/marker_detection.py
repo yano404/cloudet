@@ -23,7 +23,7 @@ class MarkerDetection:
 def detect_markers(points, plane, basis, existing_centers, diameter_mm, params):
     """Return detections from the face side with the strongest candidates."""
     center = np.asarray(basis["center"], dtype=np.float64)
-    origin = center - plane.signed_distances(center[None, :])[0] * plane.normal
+    origin = plane.project_point(center)
     offsets = np.asarray(existing_centers, dtype=np.float64).reshape(-1, 3) - origin
     faces = {}
     ranked = []

@@ -46,7 +46,7 @@ def rim_fit_from_seed(
     normal = np.asarray(plane.normal, dtype=np.float64)
     radius = 0.5 * float(diameter_mm)
     centre = np.asarray(seed_center, dtype=np.float64).reshape(3)
-    centre = centre - plane.signed_distances(centre[None, :])[0] * normal
+    centre = plane.project_point(centre)
     for band in bands_mm:
         distances = np.linalg.norm(np.cross(coordinates - centre, normal), axis=1)  # in-plane distance
         selected = np.flatnonzero(np.abs(distances - radius) <= float(band))
@@ -125,7 +125,7 @@ def rim_fit_finish(
     normal = np.asarray(plane.normal, dtype=np.float64)
     radius = 0.5 * float(diameter_mm)
     centre = np.asarray(center, dtype=np.float64).reshape(3)
-    centre = centre - plane.signed_distances(centre[None, :])[0] * normal
+    centre = plane.project_point(centre)
     centre_travel = float("inf")
     neighborhood = _RimNeighborhood(coordinates, normal, radius + float(band_mm))
     for rounds in range(1, max_rounds + 1):
@@ -298,35 +298,36 @@ def scan_line_coverage(
 
     The file order identifies contiguous samples along each scan line.
     """
-    pts = np.asarray(points, dtype=np.float64).reshape(-1, 3)
-    order = np.asarray(order, dtype=np.int64).reshape(-1)
-    R = circle.radius_mm
-    out = {"line_step_mm": None, "line_spacing_mm": None, "line_gap_mm": None, "line_direction": None,
-           "n_lines": 0}
+    coordinates = np.asarray(points, dtype=np.float64).reshape(-1, 3)
+    vertex_order = np.asarray(order, dtype=np.int64).reshape(-1)
+    radius = circle.radius_mm
+    report = {"line_step_mm": None, "line_spacing_mm": None, "line_gap_mm": None, "line_direction": None,
+              "n_lines": 0}
     u, v = plane_uv_basis(circle.normal)
-    h = (pts - circle.center) @ circle.normal
-    xy = project_plane_coordinates(pts, circle.center, u, v)
-    sel = (np.abs(h) <= slab_mm) & (np.linalg.norm(xy, axis=1) < radius_ratio * R)
-    if sel.sum() < min_points:
-        return out
-    sort = np.argsort(order[sel], kind="stable")
-    samples = xy[sel][sort]
-    runs, median_step = _scan_line_runs(samples, order[sel][sort], min_run)
+    heights = (coordinates - circle.center) @ circle.normal
+    xy = project_plane_coordinates(coordinates, circle.center, u, v)
+    near_circle = (np.abs(heights) <= slab_mm) & (np.linalg.norm(xy, axis=1) < radius_ratio * radius)
+    if near_circle.sum() < min_points:
+        return report
+    selected_vertices = vertex_order[near_circle]
+    acquisition_order = np.argsort(selected_vertices, kind="stable")
+    samples = xy[near_circle][acquisition_order]
+    runs, median_step = _scan_line_runs(samples, selected_vertices[acquisition_order], min_run)
     if not runs:
-        return out
-    direction, main = _main_scan_pass(runs, parallel_deg)
+        return report
+    direction, in_main_pass = _main_scan_pass(runs, parallel_deg)
     across = np.array([-direction[1], direction[0]])
-    positions = np.sort([float(np.median(run @ across)) for run, in_main in zip(runs, main) if in_main])
+    positions = np.sort([float(np.median(run @ across)) for run, in_main in zip(runs, in_main_pass) if in_main])
     gaps = np.diff(positions)
     gaps = gaps[gaps > 0.5 * median_step]  # Pieces of the same line do not count as separate lines.
-    out["line_step_mm"] = median_step
-    out["line_spacing_mm"] = float(np.median(gaps)) if len(gaps) else None
+    report["line_step_mm"] = median_step
+    report["line_spacing_mm"] = float(np.median(gaps)) if len(gaps) else None
     along, transverse = samples @ direction, samples @ across
-    inner = np.sort(transverse[(np.abs(along) < R) & (np.abs(transverse) < R)])
-    out["line_gap_mm"] = float(np.max(np.diff(inner))) if len(inner) >= 2 else None
-    out["line_direction"] = [float(x) for x in (direction[0] * u + direction[1] * v)]
-    out["n_lines"] = int(main.sum())
-    return out
+    inner = np.sort(transverse[(np.abs(along) < radius) & (np.abs(transverse) < radius)])
+    report["line_gap_mm"] = float(np.max(np.diff(inner))) if len(inner) >= 2 else None
+    report["line_direction"] = [float(x) for x in (direction[0] * u + direction[1] * v)]
+    report["n_lines"] = int(in_main_pass.sum())
+    return report
 
 
 def _scan_line_runs(samples, order, min_run):
