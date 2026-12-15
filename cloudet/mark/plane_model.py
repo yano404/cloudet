@@ -92,6 +92,7 @@ class ProjectModel:
     # -- subscription -------------------------------------------------------
 
     def subscribe(self, fn: Listener) -> Callable[[], None]:
+        """Listen for committed edits and return a function that unsubscribes."""
         self._listeners.append(fn)
         return lambda: self._listeners.remove(fn) if fn in self._listeners else None
 
@@ -99,6 +100,7 @@ class ProjectModel:
 
     @property
     def open_sid(self) -> str | None:
+        """Return the scan currently open for editing."""
         return self._open
 
     def doc(self, sid: str | None = None) -> ScanDoc | None:
@@ -111,44 +113,49 @@ class ProjectModel:
     def unreadable(self, sid: str) -> dict[int, str]:
         """The planes of ``sid`` that cannot be read (id -> why): the loaded doc's, else what the repository
         finds ({} for a repository that cannot say)."""
-        d = self._docs.get(sid)
-        if d is not None:
-            return dict(d.unreadable)
+        document = self._docs.get(sid)
+        if document is not None:
+            return dict(document.unreadable)
         peek = getattr(self._repo, "peek_unreadable", None)
         return {} if peek is None else peek(sid)
 
     def planes(self, sid: str | None = None) -> tuple[PlaneRegion, ...]:
         """Planes of a loaded scan (default: the open one); () if unread."""
-        d = self.doc(sid)
-        return () if d is None else d.planes
+        document = self.doc(sid)
+        return () if document is None else document.planes
 
     def summaries(self, sid: str) -> tuple[PlaneSummary, ...]:
         """Preview of ``sid``: its edit state if loaded, else what the repository holds."""
-        d = self._docs.get(sid)
-        if d is not None:
-            return tuple(PlaneSummary.of(g) for g in d.planes)
+        document = self._docs.get(sid)
+        if document is not None:
+            return tuple(PlaneSummary.of(plane) for plane in document.planes)
         return tuple(sorted(self._repo.peek(sid), key=lambda s: s.id))
 
     def plane(self, gid: int, sid: str | None = None) -> PlaneRegion:
-        for g in self.planes(sid):
-            if g.id == gid:
-                return g
+        """Look up a plane in the loaded scan by its ID."""
+        for plane in self.planes(sid):
+            if plane.id == gid:
+                return plane
         raise KeyError(f"no plane {gid}")
 
     def view(self, sid: str | None = None) -> ScanView:
-        d = self.doc(sid)
-        return ScanView() if d is None else d.view
+        """Return the scan’s current selection and visibility."""
+        document = self.doc(sid)
+        return ScanView() if document is None else document.view
 
     def is_dirty(self, sid: str | None = None) -> bool:
-        d = self.doc(sid)
-        return d is not None and d.dirty
+        """Tell whether a loaded scan has unsaved plane edits."""
+        document = self.doc(sid)
+        return document is not None and document.dirty
 
     def dirty_sids(self) -> list[str]:
+        """List the loaded scans with unsaved plane edits."""
         return sorted(sid for sid, doc in self._docs.items() if doc.dirty)
 
     # -- commands -----------------------------------------------------------
 
     def open_scan(self, sid: str) -> None:
+        """Load a scan for editing and notify listeners after it is active."""
         with self._command():
             self._require(sid)
             self._open = sid
@@ -182,11 +189,11 @@ class ProjectModel:
     ) -> int:
         """Append a new plane, make it active and return its id (ids are never reused)."""
         with self._command():
-            sid, d = self._target(sid)
-            gid = d.next_plane_id
+            scan, document = self._target(sid)
+            gid = document.next_plane_id
             if isinstance(self._repo, DiskPlaneRepository):
-                gid = self._repo.reserve_plane_id(sid, gid)
-            g = PlaneRegion(
+                gid = self._repo.reserve_plane_id(scan, gid)
+            plane = PlaneRegion(
                 id=gid,
                 name=f"p{gid}" if name is None else name,
                 indices=indices,
@@ -195,8 +202,8 @@ class ProjectModel:
                 fit=fit,
                 extras=extras or {},
             )
-            view = replace(d.view, active_plane_id=gid, focus="plane", selected_planes=frozenset({gid}))
-            self._put(sid, d.evolve(planes=(*d.planes, g), view=view), "planes")
+            view = replace(document.view, active_plane_id=gid, focus="plane", selected_planes=frozenset({gid}))
+            self._put(scan, document.evolve(planes=(*document.planes, plane), view=view), "planes")
             return gid
 
     def update_plane(self, gid: int, *, sid: str | None = None, **changes) -> None:
@@ -205,24 +212,24 @@ class ProjectModel:
         if bad:
             raise TypeError(f"cannot update {sorted(bad)}")
         with self._command():
-            sid, d = self._target(sid)
-            new = replace(d.plane(gid), **changes)
-            self._put(sid, d.evolve(planes=[new if g.id == gid else g for g in d.planes]), "planes")
+            scan, document = self._target(sid)
+            new = replace(document.plane(gid), **changes)
+            self._put(scan, document.evolve(planes=[new if plane.id == gid else plane for plane in document.planes]), "planes")
 
     def delete_planes(self, gids, *, sid: str | None = None) -> None:
         """Delete planes; if the active one goes, the lowest remaining id becomes active."""
-        gids = {int(g) for g in gids}
+        gids = {int(plane_id) for plane_id in gids}
         with self._command():
-            sid, d = self._target(sid)
-            missing = gids - set(d.ids)
+            scan, document = self._target(sid)
+            missing = gids - set(document.ids)
             if missing:
                 raise KeyError(f"no planes {sorted(missing)}")
             if not gids:
                 return
-            view = d.view
+            view = document.view
             if view.active_plane_id in gids:
                 view = replace(view, active_plane_id=None, focus="plane")
-            self._put(sid, d.evolve(planes=[g for g in d.planes if g.id not in gids], view=view), "planes")
+            self._put(scan, document.evolve(planes=[plane for plane in document.planes if plane.id not in gids], view=view), "planes")
 
     def replace_planes(self, removed, replacements, *, sid: str | None = None) -> None:
         """Replace a set of planes, including restoring their original identifiers."""
@@ -276,52 +283,54 @@ class ProjectModel:
     def set_active(self, gid: int, *, sid: str | None = None) -> None:
         """Make ``gid`` active, keeping the focus kind where it still applies."""
         with self._command():
-            sid, d = self._target(sid)
-            d.plane(gid)
-            selected = d.view.selected_planes if gid in d.view.selected_planes else frozenset({gid})
-            circles = d.view.selected_circles if gid == d.view.active_plane_id else frozenset()
-            self._put(sid, d.evolve(view=replace(d.view, active_plane_id=int(gid), selected_planes=selected,
+            scan, document = self._target(sid)
+            document.plane(gid)
+            selected = document.view.selected_planes if gid in document.view.selected_planes else frozenset({gid})
+            circles = document.view.selected_circles if gid == document.view.active_plane_id else frozenset()
+            self._put(scan, document.evolve(view=replace(document.view, active_plane_id=int(gid), selected_planes=selected,
                                                 selected_circles=circles)), "view")
 
     def set_hidden(self, gids, hidden: bool = True, *, sid: str | None = None) -> None:
-        gids = {int(g) for g in gids}
+        """Record which planes are shown in the scan view."""
+        gids = {int(plane_id) for plane_id in gids}
         with self._command():
-            sid, d = self._target(sid)
-            missing = gids - set(d.ids)
+            scan, document = self._target(sid)
+            missing = gids - set(document.ids)
             if missing:
                 raise KeyError(f"no planes {sorted(missing)}")
-            h = d.view.hidden | gids if hidden else d.view.hidden - gids
-            self._put(sid, d.evolve(view=replace(d.view, hidden=frozenset(h))), "view")
+            hidden_planes = document.view.hidden | gids if hidden else document.view.hidden - gids
+            self._put(scan, document.evolve(view=replace(document.view, hidden=frozenset(hidden_planes))), "view")
 
     def save(self, sid: str | None = None) -> bool:
         """Write ``sid`` (default: open scan) if dirty. Returns whether it wrote."""
         self._no_tx("save")
         partial: PartialCommit | None = None
         with self._command():
-            sid = self._sid(sid)
-            d = self._docs.get(sid)
-            if d is None or not d.dirty:
+            scan = self._sid(sid)
+            document = self._docs.get(scan)
+            if document is None or not document.dirty:
                 return False
-            disk = {g.id: g.digest for g in d.planes}
+            disk = {plane.id: plane.digest for plane in document.planes}
             try:
-                self._repo.save(sid, d.changed_planes(), delete=d.deleted_ids())
-            except PartialCommit as e:
-                # what reached the disk is saved (kept, not rolled back with the
-                # command): the next save writes only the rest
-                partial = e
-                disk = dict(d.disk)
-                disk.update({g.id: g.digest for g in d.changed_planes() if g.id in e.committed})
-                for gid in e.deleted:
+                self._repo.save(scan, document.changed_planes(), delete=document.deleted_ids())
+            except PartialCommit as error:
+                # Retain the planes already written so a retry handles only the rest.
+                partial = error
+                disk = dict(document.disk)
+                disk.update({
+                    plane.id: plane.digest for plane in document.changed_planes() if plane.id in error.committed
+                })
+                for gid in error.deleted:
                     disk.pop(gid, None)
-            self._docs[sid] = ScanDoc.make(
-                d.planes,
+            self._docs[scan] = ScanDoc.make(
+                document.planes,
                 disk=disk,
-                view=d.view,
-                next_plane_id=d.next_plane_id,
-                unreadable=d.unreadable,
-                point_source=d.point_source,
+                view=document.view,
+                next_plane_id=document.next_plane_id,
+                unreadable=document.unreadable,
+                point_source=document.point_source,
             )
-            self._touch("saved", sid)
+            self._touch("saved", scan)
         if partial is not None:
             raise partial
         return True
@@ -339,6 +348,7 @@ class ProjectModel:
             self._touch("discarded", sid)
 
     def discard_all(self) -> list[str]:
+        """Revert every dirty scan and return their IDs."""
         dropped = self.dirty_sids()
         for sid in dropped:
             self.discard(sid)
@@ -396,8 +406,8 @@ class ProjectModel:
         self._pending_sids.clear()
         self._notifying = True
         try:
-            for fn in list(self._listeners):
-                fn(change)
+            for listener in list(self._listeners):
+                listener(change)
         finally:
             self._notifying = False
 
@@ -413,16 +423,16 @@ class ProjectModel:
 
     def _require(self, sid: str) -> ScanDoc:
         """Loaded doc of ``sid``, reading the repository if unread."""
-        d = self._docs.get(sid)
-        if d is None:
-            d = ScanDoc.loaded(self._repo.load(sid))
-            self._docs[sid] = d
-        return d
+        document = self._docs.get(sid)
+        if document is None:
+            document = ScanDoc.loaded(self._repo.load(sid))
+            self._docs[sid] = document
+        return document
 
     def _target(self, sid: str | None) -> tuple[str, ScanDoc]:
         sid = self._sid(sid)
         return sid, self._require(sid)
 
-    def _put(self, sid: str, d: ScanDoc, kind: str) -> None:
-        self._docs[sid] = d
+    def _put(self, sid: str, document: ScanDoc, kind: str) -> None:
+        self._docs[sid] = document
         self._touch(kind, sid)
