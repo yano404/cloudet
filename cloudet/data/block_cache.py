@@ -6,9 +6,10 @@
     xyz.<token>.npy          float64 (N, 3): original exported coordinates (mm)
     index.<token>.npy        int32 / int64 (N,): each point's vertex number in the source cloud
 
-Blocks are cubes of ``block_mm`` (250 mm) on a grid with its origin at 0 of the cloud's own (exported)
-frame; the header records the origin, the size and, per block, its key, first row and number of
-points. The points of a block are contiguous, in vertex order. Earlier caches
+Blocks are cubes of ``block_mm`` (250 mm) in the cloud's own (exported) frame. The grid uses zero
+as its origin when the cell numbers fit and can shift by whole cells for distant coordinates.
+The header records the origin, size, and each block's key, first row and number of points.
+The points of a block are contiguous, in vertex order. Earlier caches
 store float32 relative to the block corner and support the approximate reader.
 
 The cache belongs to one cloud: the header records its identity (size and SHA-1 of the whole file,
@@ -28,6 +29,7 @@ import threading
 from contextlib import nullcontext
 from dataclasses import dataclass
 from enum import Enum
+from math import prod
 from pathlib import Path
 from shutil import disk_usage
 from tempfile import TemporaryFile
@@ -35,10 +37,13 @@ from tempfile import TemporaryFile
 import numpy as np
 
 from cloudet.core import plyio
+from cloudet.data.block_keys import (
+    block_grid_origin, block_query_limits, pack_block_cells, saved_block_range_is_valid, unpack_block_cells,
+)
 from cloudet.data.cache_paths import scan_cache_dir
 from cloudet.data.cloud_identity import cloud_identity, memoized_cloud_identity, prepare_cloud_identity
 from cloudet.data.constants import BLOCK_MM
-from cloudet.data.files import FileLock, project_writer, publish_generation
+from cloudet.data.files import FileLock, FileVersion, project_writer, publish_generation
 from cloudet.data.formats import cache_document, load_cache
 from cloudet.data.osfiles import list_dir
 
@@ -47,18 +52,6 @@ __all__ = ["BLOCK_MM", "Blocks", "blocks_dir", "build_blocks", "has_source_block
 
 VERSION = 2
 HEADER = "blocks.json"
-_OFF = 1 << 20  # block indices are offset by this (21 bits each in a key)
-
-
-def _key(ijk: np.ndarray) -> np.ndarray:
-    q = np.asarray(ijk, dtype=np.int64) + _OFF
-    return (q[..., 0] << 42) | (q[..., 1] << 21) | q[..., 2]
-
-
-def _unkey(key: np.ndarray) -> np.ndarray:
-    key = np.asarray(key, dtype=np.int64)
-    m = (1 << 21) - 1
-    return np.stack([(key >> 42) & m, (key >> 21) & m, key & m], axis=-1) - _OFF
 
 
 def blocks_dir(root: str | Path, scan_id: str) -> Path:
@@ -108,18 +101,20 @@ class Blocks:
 
     def corner(self, pos) -> np.ndarray:
         """Return the lower corners of the indicated blocks."""
-        return self.origin + _unkey(self.keys[pos]) * self.block_mm
+        return self.origin + unpack_block_cells(self.keys[pos]) * self.block_mm
 
     def positions(self, lo, hi) -> np.ndarray:
         """Find the sorted block positions that meet a box in exported coordinates."""
-        lower, upper = np.asarray(lo, dtype=np.float64), np.asarray(hi, dtype=np.float64)
-        first = np.floor((lower - self.origin) / self.block_mm).astype(np.int64)
-        last = np.floor((upper - self.origin) / self.block_mm).astype(np.int64)
-        if not len(self.keys) or np.any(last < first):
+        limits = block_query_limits(lo, hi, self.origin, self.block_mm)
+        if not len(self.keys) or limits is None:
             return np.zeros(0, dtype=np.int64)
+        first, last = limits
+        if prod(int(length) for length in last - first + 1) > len(self.keys):
+            cells = unpack_block_cells(self.keys)
+            return np.flatnonzero(np.all((cells >= first) & (cells <= last), axis=1))
         ranges = [np.arange(start, end + 1) for start, end in zip(first, last)]
         grid = np.stack(np.meshgrid(*ranges, indexing="ij"), axis=-1)
-        requested = _key(grid.reshape(-1, 3))
+        requested = pack_block_cells(grid.reshape(-1, 3))
         positions = np.clip(np.searchsorted(self.keys, requested), 0, len(self.keys) - 1)
         return np.sort(positions[self.keys[positions] == requested])
 
@@ -218,6 +213,7 @@ def load_blocks(root: str | Path, scan_id: str, path: str | Path, *, write_memo:
     """The scan's block cache when it exists and was made from the cloud at ``path`` as it is now;
     else None. Without a header nothing is read or hashed (no file is written); with
     ``write_memo=False`` nothing is written at all (the hash memo is only read).
+    Older indices are usable only if the original coordinates fit their recorded grid.
     With ``exact=True`` only caches preserving the original coordinates are accepted. With
     ``hash_source=False`` an existing, still-current memo is required."""
     cache_folder = blocks_dir(root, scan_id)
@@ -233,18 +229,31 @@ def load_blocks(root: str | Path, scan_id: str, path: str | Path, *, write_memo:
                     else memoized_cloud_identity(path, memo_dir=cache_folder.parent))
         if identity is None or header.get("source") != identity:
             return None
-        xyz = np.load(cache_folder / header["files"]["xyz"], mmap_mode="r")
+        xyz_path = cache_folder / header["files"]["xyz"]
+        xyz = np.load(xyz_path, mmap_mode="r")
         index = np.load(cache_folder / header["files"]["index"], mmap_mode="r")
         point_count = int(header["n_points"])
         if xyz.shape != (point_count, 3) or index.shape != (point_count,) or xyz.dtype != (np.float64 if version == VERSION else np.float32):
             return None
+        origin = np.asarray(header["origin"], dtype=np.float64)
+        block_mm = float(header["block_mm"])
+        if origin.shape != (3,) or not np.all(np.isfinite(origin)) or not np.isfinite(block_mm) or block_mm <= 0:
+            return None
+        if version != VERSION or header.get("verified_cell_range") is not True:
+            source_ply = version != VERSION
+            checked_path = Path(path) if source_ply else xyz_path
+            checked_version = FileVersion.at_path(checked_path)
+            if checked_version is None or not saved_block_range_is_valid(
+                checked_path, checked_version, tuple(origin), block_mm, source_ply=source_ply,
+            ):
+                return None
         if version != VERSION:
             coordinates = _BlockCoordinates.RELATIVE
         elif header.get("source_crops", True):
             coordinates = _BlockCoordinates.SOURCE
         else:
             coordinates = _BlockCoordinates.SOURCE_WITH_ROUNDED_CROPS
-        return Blocks(cache_folder, float(header["block_mm"]), np.asarray(header["origin"], dtype=np.float64),
+        return Blocks(cache_folder, block_mm, origin,
                       np.asarray(header["keys"], dtype=np.int64), np.asarray(header["starts"], dtype=np.int64),
                       np.asarray(header["counts"], dtype=np.int64), xyz, index, coordinates)
     except (OSError, ValueError, KeyError, TypeError):
@@ -293,6 +302,8 @@ def _check_capacity(folder, n_points, retain_source):
 def build_blocks(root: str | Path, scan_id: str, path: str | Path, *, block_mm: float = BLOCK_MM,
                  chunk: int = 4_000_000, should_stop=None, reuse_source_read: bool = False) -> Blocks | None:
     """Build under a scan lock and take the project lock only to publish the generation."""
+    if not np.isfinite(block_mm) or block_mm <= 0:
+        raise ValueError("the block size must be finite and positive")
     folder = blocks_dir(root, scan_id)
     path = Path(path)
     n_points = plyio.read_ply_count(path)
@@ -327,12 +338,15 @@ def _build_blocks(root, scan_id, path, n_points, block_mm, chunk, should_stop, s
     origin = np.zeros(3)
 
     def keys_of(xyz):
-        return _key(np.floor((xyz - origin) / block_mm).astype(np.int64))
+        return pack_block_cells(np.floor((xyz - origin) / block_mm))
 
     def source():
-        for _, xyz in plyio.iter_ply_xyz(path, chunk=chunk):
+        nonlocal origin
+        for first_vertex, xyz in plyio.iter_ply_xyz(path, chunk=chunk):
             if stop():
                 raise Stopped
+            if first_vertex == 0:
+                origin = block_grid_origin(xyz, block_mm)
             if source_copy is not None:
                 xyz.tofile(source_copy)
             yield xyz
@@ -355,7 +369,7 @@ def _build_blocks(root, scan_id, path, n_points, block_mm, chunk, should_stop, s
         if counted_points != n_points:
             raise ValueError(f"{path}: counted {counted_points} points, the header says {n_points}")
         header = {"version": VERSION, "block_mm": float(block_mm), "origin": origin.tolist(), "n_points": n_points,
-                  "source": prepared.identity, "source_crops": source_crops}
+                  "source": prepared.identity, "source_crops": source_crops, "verified_cell_range": True}
         _stage_blocks(root, folder, placement_chunks(), keys_of, rows, stop, header, prepared)
     except (InterruptedError, Stopped):
         return None

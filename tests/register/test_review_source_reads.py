@@ -26,6 +26,10 @@ from cloudet.surfaces import face_crops
 from cloudet.surfaces.face_crops import CropCache, FaceSlab, SlabBlockRead, read_crop, read_slab
 
 
+# Typical easting and northing in a national grid, in exported millimetres.
+GRID_OFFSET_MM = (500_000_000.0, 300_000_000.0, 120_000.0)
+
+
 @pytest.fixture
 def cloud(tmp_path):
     path = tmp_path / "side.ply"
@@ -52,8 +56,16 @@ def test_residual_key_tracks_cloud_version(placement):
     assert face_residual_key(before, 0, placement, 2.) != face_residual_key(after, 0, placement, 2.)
 
 
-def test_cube_keeps_source_precision(cloud, placement):
+@pytest.mark.parametrize("offset", [
+    pytest.param(None, id="near-origin"),
+    pytest.param(GRID_OFFSET_MM, id="national-grid"),
+    pytest.param(tuple(-component for component in GRID_OFFSET_MM), id="negative-grid"),
+])
+def test_cube_keeps_source_precision(cloud, placement, offset):
     """Cube matches file at source precision."""
+    if offset is not None:
+        write_ply_xyz(cloud, read_ply_xyz(cloud) + offset)
+        placement[:3, 3] -= placement[:3, :3] @ offset
     blocks = build_blocks(cloud.parent, "side", cloud, block_mm=40.0)
     centre = [22.0, -50.0, 1.0]
     source = read_crop(cloud, "side", placement, centre, 175.0)
@@ -77,9 +89,24 @@ def test_slab_keeps_acquisition_order(cloud, placement):
     assert cached.points.tobytes() == source.points.tobytes()
 
 
-def test_missing_blocks_use_read_only_path(cloud, placement):
-    """Missing blocks use a read only fallback."""
+def _use_unverified_block_header(root, *, origin=None):
+    header = blocks_dir(root, "side") / "blocks.json"
+    record = load_cache(header, "scan_blocks", 2)
+    record.pop("verified_cell_range")
+    if origin is not None:
+        record["origin"] = origin
+    header.write_text(json.dumps(cache_document("scan_blocks", 2, record)))
+
+
+@pytest.mark.parametrize("unsafe_blocks", [False, True], ids=["missing", "old-overflowing-grid"])
+def test_unusable_blocks_fall_back_to_file(cloud, placement, unsafe_blocks):
+    """Missing or unsafe blocks leave the project unchanged during a file read."""
     root = cloud.parent
+    if unsafe_blocks:
+        write_ply_xyz(cloud, read_ply_xyz(cloud) + GRID_OFFSET_MM)
+        placement[:3, 3] -= placement[:3, :3] @ GRID_OFFSET_MM
+        build_blocks(root, "side", cloud)
+        _use_unverified_block_header(root, origin=[0.0, 0.0, 0.0])
     before = {path.relative_to(root): path.stat().st_mtime_ns for path in root.rglob("*")}
     cache = CropCache(exact_blocks=True)
     assert cache.get(root, "side", placement, [0., 0., 0.]).via == "file"
@@ -148,11 +175,14 @@ def test_first_review_keeps_precision(cloud, placement):
     np.testing.assert_array_equal(cached.points, source.points)
 
 
-def test_later_review_avoids_ply_decode(cloud, placement, monkeypatch):
+@pytest.mark.parametrize("unverified", [False, True], ids=["checked", "old-valid-grid"])
+def test_later_review_avoids_ply_decode(cloud, placement, monkeypatch, unverified):
     """A later review reads blocks without decoding the ply."""
     root = cloud.parent
     first = CropCache(exact_blocks=True, prepare_blocks=ReviewBlocks(True).prepare)
     first.get(root, "side", placement, [0., 0., 0.])
+    if unverified:
+        _use_unverified_block_header(root)
 
     def unexpected_read(*_args, **_kwargs):
         pytest.fail("the source was decoded again")
