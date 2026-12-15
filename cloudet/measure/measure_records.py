@@ -7,6 +7,8 @@ from pathlib import Path
 import numpy as np
 
 from cloudet.core.plane import Plane
+from cloudet.data.face_acquisition import face_acquisition_path, read_acquisition_index
+from cloudet.data.operations.find_history import FIND_SELECTION_CHANGED
 from cloudet.data.survey.paths import result_path
 from cloudet.data.survey.point_inputs import PROJECT_POINT_FILE_VERSION, point_files_version
 from cloudet.data.files import capture_reads, project_reader, track_publications
@@ -16,6 +18,7 @@ from cloudet.data.records import read_record, write_record
 from cloudet.data.registration_files import load_registration
 from cloudet.data.scans import load_scans
 from cloudet.measure.acquisition_scans import AcquisitionScans
+from cloudet.measure.acquisition_inputs import acquisition_find_selection_changed
 from cloudet.core.block_plane_fit import FaceChart, MIN_NORMAL_PROJECTION
 from cloudet.measure.face_selection_frame import FaceSelectionFrame
 from cloudet.measure.measurement_errors import InvalidMeasurement
@@ -171,7 +174,19 @@ def load_active_survey(project) -> RecordedSurvey | None:
 
 
 def _check_survey(project, record):
-    return RecordedSurvey(record.solution, record.body, record.inputs, _changed_inputs(project, record.inputs))
+    changed = _changed_inputs(project, record.inputs)
+    if _saved_find_selection_changed(project, record):
+        changed = (*changed, FIND_SELECTION_CHANGED)
+    return RecordedSurvey(record.solution, record.body, record.inputs, changed)
+
+
+def _saved_find_selection_changed(project, record):
+    adjustment = record.solution.identity
+    path = face_acquisition_path(project, adjustment).relative_to(project).as_posix()
+    if not any(entry.get("path") == path and entry.get("present", True) for entry in record.inputs):
+        return False
+    index = read_acquisition_index(project, adjustment)
+    return index is not None and acquisition_find_selection_changed(project, index.acquisition)
 
 
 def _changed_inputs(project, inputs):

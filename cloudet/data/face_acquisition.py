@@ -55,6 +55,7 @@ class FaceAcquisition:
     result_key: str | None = None
     scan_input_version: str | None = None
     mark_claims: dict = field(default_factory=dict)
+    derived_find_version: str | None = None
 
 
 def face_acquisition_path(root, solution):
@@ -102,9 +103,13 @@ def read_acquisition_index(root, solution, *, result_key=None):
         raise ValueError("face acquisition belongs to another adjustment")
     if result_key is not None and body.get("result_key") != result_key:
         raise ValueError("face acquisition belongs to another search")
+    selection_version = body.get("derived_find_version")
+    if selection_version is not None and (not isinstance(selection_version, str) or not RESULT_KEY.fullmatch(selection_version)):
+        raise ValueError("invalid Find selection version")
     acquisition = FaceAcquisition(solution, notices=tuple(body["notices"]), ownership_version=body.get("ownership_version"),
                                   result_key=body.get("result_key"), scan_input_version=body.get("scan_input_version"),
-                                  mark_claims=body.get("mark_claims", {}))
+                                  mark_claims=body.get("mark_claims", {}),
+                                  derived_find_version=selection_version)
     return AcquisitionIndex(path.parent, acquisition, body["faces"])
 
 
@@ -191,6 +196,8 @@ def prepare_acquisition_write(root, acquisition, *, active=True):
         body["scan_input_version"] = acquisition.scan_input_version
     if acquisition.mark_claims:
         body["mark_claims"] = acquisition.mark_claims
+    if acquisition.derived_find_version is not None:
+        body["derived_find_version"] = acquisition.derived_find_version
     key = acquisition.result_key
     cached = None if key is None else cached_face_acquisition_path(root, acquisition.solution, key)
     if not active and cached is None:

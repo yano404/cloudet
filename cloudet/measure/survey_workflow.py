@@ -8,6 +8,7 @@ from cloudet.data.survey.paths import result_path, SURVEY_RECIPE
 from cloudet.data.registration_files import ACTIVE_SOLUTION
 from cloudet.data.files import capture_reads, project_writer, read_bytes
 from cloudet.data.object_storage import load_objects
+from cloudet.data.operations.find_history import FIND_SELECTION_CHANGED
 from cloudet.data.operations.operation_history import OperationHistory, read_operation_history
 from cloudet.data.operations.operation_updates import publish_operations, undo_operation
 from cloudet.data.operations.project_seed import starting_operations
@@ -121,7 +122,9 @@ def refit_stale(project, solution):
         record = load_active_survey(project)
         if record is None or record.is_current or record.solution.identity != solution:
             return record
-        return _refit(project, record)
+        if FIND_SELECTION_CHANGED not in record.outdated_inputs:
+            return _refit(project, record)
+    return refit_after_switch(project, solution)
 
 
 def refit_after_switch(project, solution, previous=None, *, cancelled=lambda: False, progress=lambda *_: None):

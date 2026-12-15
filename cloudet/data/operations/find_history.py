@@ -1,7 +1,8 @@
 """Select the saved discovery result applicable to an operation history."""
 
-from dataclasses import replace
+from dataclasses import dataclass, replace
 
+from cloudet.data.files import json_digest
 from cloudet.data.operations.operation_controls import effective_actions
 from cloudet.data.operations.operation_history import PROJECT_SEED
 from cloudet.data.operations.operation_results import operation_result_key
@@ -10,6 +11,20 @@ from cloudet.data.operations.operation_results import operation_result_key
 FIND_CALCULATION_VERSION = 2
 FIND_ACTION = "measure.find"
 FIND_LABEL = "Find faces from photogrammetry"
+FIND_SELECTION_CHANGED = "the faces chosen for Find changed"
+
+
+@dataclass(frozen=True)
+class DerivedFindSelection:
+    """The effective Find targets for an adjustment with no Find of its own."""
+
+    targets: tuple[str, ...]
+    version: str
+    prior_result_key: str | None
+
+    def matches(self, version, result_key):
+        """Use an acquisition built for this selection or its recorded starting state."""
+        return version == self.version or (self.prior_result_key is not None and result_key == self.prior_result_key)
 
 
 def find_result_key(operation):
@@ -63,3 +78,22 @@ def edited_find_scope(history, adjustment):
         return ()
     original = next(item for item in originals if item.identity == action.identity)
     return action.targets if action.targets != original.targets else None
+
+
+def derived_find_selection(history, adjustment):
+    """Follow explicit Find revisions across automatically reacquired adjustments."""
+    if history is None or _find_actions(history.operations, adjustment):
+        return None
+    originals = [operation for operation in history.operations if is_find_action(operation)]
+    if not originals:
+        return None
+    current = next((operation for operation in reversed(tuple(effective_actions(history).values()))
+                    if is_find_action(operation) and not operation.suppressed), None)
+    latest = originals[-1]
+    if current is not None and current.identity == latest.identity and current.targets == latest.targets:
+        return None
+    prior_result = timeline_find_key(history, adjustment) if current is None else None
+    targets = () if current is None else current.targets
+    identity = None if current is None else current.identity
+    version = json_digest({"find": identity, "targets": targets, "prior_result": prior_result})
+    return DerivedFindSelection(targets, version, prior_result)

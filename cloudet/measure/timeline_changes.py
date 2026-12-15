@@ -29,7 +29,7 @@ from cloudet.measure.recipe_files import require_recipe_projection, store_recipe
 from cloudet.measure.recipe_operations import replay_recipe
 from cloudet.measure.survey_reads import RecipeLocation
 from cloudet.measure.survey_workflow import run_survey
-from cloudet.data.operations.find_history import find_adjustments, is_find_action, timeline_find_key
+from cloudet.data.operations.find_history import derived_find_selection, find_adjustments, is_find_action, timeline_find_key
 from cloudet.measure.find_recording import select_find_result
 from cloudet.measure.timeline import timeline_rows
 from cloudet.measure.timeline_retarget import (
@@ -165,7 +165,8 @@ def _commit_timeline_change(root, history, operation, *, acquisition=None, regio
         targets.extend((location.target, previous_record_path(location.target)))
     finds = _changed_find_results(root, history, revised, acquisition)
     targets.extend(face_acquisition_path(root, adjustment) for adjustment in finds)
-    refit = adjusted is not None and (catalogue_changed or recipe_changed or adjusted in finds)
+    selection_unchanged = derived_find_selection(history, adjusted) == derived_find_selection(revised, adjusted)
+    refit = adjusted is not None and selection_unchanged and (catalogue_changed or recipe_changed or adjusted in finds)
     if refit:
         targets.append(result_path(root, adjusted))
     _check_cancelled(cancelled)

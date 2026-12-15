@@ -11,6 +11,7 @@ from PySide6.QtWidgets import QAbstractItemView, QHBoxLayout, QHeaderView, QLabe
 from cloudet.data.solution_catalogue import solution_label, solution_names
 
 from cloudet.data.operations.operation_controls import DELETE_OPERATION, SUPPRESS_OPERATION
+from cloudet.data.operations.find_history import FIND_SELECTION_CHANGED
 from cloudet.data.operations.operation_history import is_project_input
 from cloudet.data.operations.operation_replay import OperationStatus
 from cloudet.gui.common.jobs import JobAccess, RequestOptions
@@ -264,6 +265,8 @@ class TimelineView(QWidget):
         if self.rows:
             self.table.selectRow(len(self.rows) - 1)
         message = (f"Timeline updated · {updated.skipped} not applied" if updated.skipped else "Timeline updated.")
+        if updated.record is not None and FIND_SELECTION_CHANGED in updated.record.outdated_inputs:
+            message += " Reopen Measure to recalculate the faces for this solution."
         self.window.status(message, workspace="measure")
 
 

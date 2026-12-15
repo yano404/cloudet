@@ -12,16 +12,18 @@ from cloudet.data.face_acquisition import adopt_cached_face_acquisition, load_fa
 from cloudet.data.formats import TRANSFORMS, store_payload
 from cloudet.data.object_faces import Face
 from cloudet.data.object_storage import load_objects, save_objects
+from cloudet.data.operations.find_history import FIND_SELECTION_CHANGED
+from cloudet.data.operations.operation_history import read_operation_history
 from cloudet.data.settings import load_settings, save_settings
 from cloudet.data.registration_files import covariance_path, load_registration, transforms_path
 from cloudet.data.solutions import record_solution, save_solution
 from cloudet.data.operations.operation_replay import OperationStatus
 from cloudet.measure.editable_recipe import available_geometry
 from cloudet.measure.measure_records import load_active_survey
-from cloudet.measure.survey_workflow import refit_after_switch, run_survey
+from cloudet.measure.survey_workflow import refit_after_switch, refit_stale, run_survey
 from cloudet.measure.measurement_errors import InvalidMeasurement
 from cloudet.measure.timeline import measure_timeline
-from cloudet.measure.timeline_changes import retarget_measure_action
+from cloudet.measure.timeline_changes import retarget_measure_action, undo_measure_action
 from cloudet.measure.timeline_retarget import timeline_replacements
 from cloudet.register.results import use_in_measure
 from tests.measure.test_find_faces import changed_cloud, find, manually_claimed_mark, search_project
@@ -151,6 +153,51 @@ def test_updates_the_inactive_acquisition(edited_inactive_search):
     root, original = edited_inactive_search
 
     assert tuple(load_face_acquisition(root, original.solution).faces) == ("unused",)
+
+
+def test_other_solution_is_outdated(edited_inactive_search):
+    root, _ = edited_inactive_search
+
+    record = load_active_survey(root)
+
+    assert record.solution.identity == "shifted"
+    assert FIND_SELECTION_CHANGED in record.outdated_inputs
+
+
+def test_refit_uses_the_revised_selection(edited_inactive_search):
+    root, _ = edited_inactive_search
+
+    record = refit_stale(root, "shifted")
+
+    assert record.is_current
+    assert tuple(load_face_acquisition(root, "shifted").faces) == ("unused",)
+
+
+def test_undo_drops_the_inherited_search(recorded_search):
+    root, _ = recorded_search
+    request = _latest_request(root)
+    _saved_search_poses(root)
+    use_in_measure(root, "s0002")
+    refit_after_switch(root, "shifted", "placed")
+    assert load_face_acquisition(root, "shifted").faces["top"].sources
+
+    undo_measure_action(root, request[2])
+    record = refit_stale(root, "shifted")
+
+    assert record.is_current
+    assert load_face_acquisition(root, "shifted").faces == {}
+
+
+def test_undo_restores_the_previous_scope(edited_inactive_search):
+    root, _ = edited_inactive_search
+    refit_stale(root, "shifted")
+    revision = read_operation_history(root).latest_undo_candidate()
+
+    undo_measure_action(root, revision.identity)
+    record = refit_stale(root, "shifted")
+
+    assert record.is_current
+    assert load_face_acquisition(root, "shifted").faces["top"].sources
 
 
 def test_scope_survives_a_solution_switch(edited_inactive_search):

@@ -8,9 +8,11 @@ import numpy as np
 
 from cloudet.data.face_acquisition import AcquiredFace, read_acquisition_index
 from cloudet.data.markers import load_markers
-from cloudet.data.files import content_digest, json_digest
+from cloudet.data.files import capture_reads, content_digest, json_digest
 from cloudet.data.mark_planes.reader import read_vertex_attachment
 from cloudet.data.object_face_records import source_to_record
+from cloudet.data.operations.find_history import FIND_SELECTION_CHANGED, derived_find_selection
+from cloudet.data.operations.operation_history import read_operation_history
 from cloudet.measure.adjusted_photogrammetry import resolve_adjusted_photogrammetry
 from cloudet.data.photo_matches import current_matches, load_matches
 from cloudet.data.photogrammetry import load_photogrammetry
@@ -67,6 +69,7 @@ def load_current_acquisition(root, solution, versions, *, listing=False, only=No
     if index is None:
         return None
     saved = index.acquisition
+    selection_changed = result_key is None and acquisition_find_selection_changed(root, saved)
     changed_scans = _changed_mark_scans(saved.mark_claims, versions.mark_claims)
     # A bad attachment on one scan must not invalidate previously found regions on other scans.
     partial = bool(changed_scans) and changed_scans <= versions.unreadable_mark_scans
@@ -74,12 +77,23 @@ def load_current_acquisition(root, solution, versions, *, listing=False, only=No
     for identity, entry in index.entries.items():
         if only is not None and identity != only:
             continue
-        reason = _outdated_face_reason(saved, entry, identity, versions, changed_scans, partial)
+        reason = (FIND_SELECTION_CHANGED if selection_changed else
+                  _outdated_face_reason(saved, entry, identity, versions, changed_scans, partial))
         if not reason:
             faces[identity] = index.load_face(identity, listing=listing)
         elif identity in versions.faces and (listing or entry["sources"]):
             faces[identity] = AcquiredFace(reason=reason, stale=True)
     return replace(saved, faces=faces)
+
+
+def acquisition_find_selection_changed(root, acquisition):
+    """Tell whether a saved acquisition uses a superseded Find selection."""
+    # The result depends on the effective selection, not unrelated operations.
+    with capture_reads(isolated=True):
+        selection = derived_find_selection(read_operation_history(root), acquisition.solution)
+    if selection is None:
+        return acquisition.derived_find_version is not None
+    return not selection.matches(acquisition.derived_find_version, acquisition.result_key)
 
 
 def _changed_mark_scans(saved, current):

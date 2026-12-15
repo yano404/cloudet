@@ -22,7 +22,7 @@ from cloudet.core.plane_pick_candidates import PickParams
 from cloudet.data.mark_assignment import mark_links
 from cloudet.surfaces.mark_guides import MAX_OUTLINE_SAMPLES
 from cloudet.data.survey.point_claims import FacePointClaims
-from cloudet.data.operations.find_history import FIND_CALCULATION_VERSION, edited_find_scope
+from cloudet.data.operations.find_history import FIND_CALCULATION_VERSION, derived_find_selection, edited_find_scope
 from cloudet.measure.find_recording import FindRecording
 from cloudet.measure.measurement_errors import InvalidMeasurement
 from cloudet.core.block_plane_fit import MIN_SURFACE_POINTS
@@ -218,13 +218,16 @@ def _calculate_regions(root, plan, previous, cancelled, progress, found):
 def _acquisition_record(recording, results, notices):
     versions = recording.versions
     return FaceAcquisition(recording.solution, results, notices, versions.ownership, recording.key,
-                           scan_input_version=versions.scan_inputs, mark_claims=versions.mark_claims)
+                           scan_input_version=versions.scan_inputs, mark_claims=versions.mark_claims,
+                           derived_find_version=recording.operation.values.get("derived_find_version"))
 
 
 def _find_scope(root, inputs, reuse):
     if not reuse:
-        return None
-    return edited_find_scope(read_operation_history(root), inputs.solution)
+        return None, None
+    history = read_operation_history(root)
+    derived = derived_find_selection(history, inputs.solution)
+    return (derived.targets, derived) if derived is not None else (edited_find_scope(history, inputs.solution), None)
 
 
 def _scoped_pairs(objects, scope):
@@ -244,9 +247,13 @@ def find_faces(root, *, cancelled, progress, found=None, solution=None, reuse=Fa
         inputs = _read_inputs(root, records)
         if solution is not None and solution != inputs.solution:
             raise InvalidMeasurement("The adjustment changed before acquiring faces.")
-        scope = _find_scope(root, inputs, reuse)
-        if scope == ():
+        scope, derived = _find_scope(root, inputs, reuse)
+        if scope == () and derived is None:
             return load_face_acquisition(root, inputs.solution, listing=True)
+        if derived is not None and derived.prior_result_key is not None:
+            previous = load_face_acquisition(root, inputs.solution, listing=True)
+            if previous is not None and previous.result_key == derived.prior_result_key:
+                return previous
         pairs = _scoped_pairs(inputs.objects, scope)
         scans = inputs.acquisition.scans
         try:
@@ -255,7 +262,10 @@ def find_faces(root, *, cancelled, progress, found=None, solution=None, reuse=Fa
             if cancelled():
                 return None
             raise
-        recording = FindRecording.capture_discovery(inputs.solution, inputs.objects, inputs.acquisition, cloud_key, pairs=pairs)
+        recording = FindRecording.capture_discovery(
+            inputs.solution, inputs.objects, inputs.acquisition, cloud_key, pairs=pairs,
+            derived_version=None if derived is None else derived.version,
+        )
         plan = _plan_search(inputs, cloud_key, pairs)
         retained = None
         if reuse:
