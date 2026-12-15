@@ -104,6 +104,20 @@ def test_edit_menu_undoes_probe_import(window, tmp_path):
 
 
 @pytest.mark.rendering
+def test_edit_menu_undoes_reference_csv(window):
+    window.dialogs.run = _accept()
+    window.register_panes.inputs.import_cones_text("scan,id,x,y,z\nscan_1,T98,1,2,3\n", "probes.csv")
+    root = window.project_state.view.root
+    assert any(row.marker == "T98" for row in load_markers(root))
+
+    action = window.edit_history.action
+    assert action.isEnabled() and action.text() == "Undo Import reference points"
+    action.trigger()
+
+    assert all(row.marker != "T98" for row in load_markers(root))
+
+
+@pytest.mark.rendering
 def test_vendor_import_matches_cli(window, tmp_path_factory):
     """The window reads the vendor file into the same photogrammetry json as the cli."""
     from cloudet.cli import main

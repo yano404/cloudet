@@ -10,14 +10,15 @@ from cloudet.data.operations.operation_history import PROJECT_SEED, OperationHis
 from cloudet.data.operations.operation_replay import replay_operations
 from cloudet.data.records import edit_entry
 from cloudet.data.references import (
-    RefPoint, reference_reading_from_payload, reference_reading_payload, references_from_payload,
+    RefPoint, reference_reading_from_payload, reference_reading_payload, references_from_payload, world_from_payload,
+    world_payload,
 )
 from cloudet.register.reference_points import reference_state_from_records
 
 
 def probe_action_values(history, edits):
     """Encode the choices made for each reading and any unrecorded starting values."""
-    seed = _seed_readings(history)
+    seed = _reading_values(_seed_references(history)) if edits else {}
     changes, inputs, order = {}, {}, {}
     for edit in edits:
         before = _reading_value(edit.previous_marker, edit.previous)
@@ -28,7 +29,7 @@ def probe_action_values(history, edits):
         if history is None:
             known = before if edit.previous is None or edit.previous.reading_id else None
         else:
-            known = _replay_reading(history, identity, seed.get(identity))
+            known = _replay_reference_value(history, "probe_readings", identity, seed.get(identity))
         if before != known:
             inputs[identity] = before
         changes[identity] = after
@@ -41,44 +42,44 @@ def _reading_value(name, reading):
     return None if reading is None else {"marker": name, "reading": reference_reading_payload(reading)}
 
 
-def _seed_readings(history):
-    if history is None:
-        return {}
-    seed = next((action for action in history.operations if action.kind == PROJECT_SEED), None)
+def _seed_references(history):
+    seed = next((action for action in history.operations if action.kind == PROJECT_SEED), None) if history else None
     records = seed.values.get("register", {}) if seed else {}
     marker_values = records.get(MARKERS.name)
     reference_values = records.get(REFERENCES.name)
     markers = markers_from_payload("Starting observations", marker_values) if marker_values is not None else None
     references = references_from_payload(reference_values) if reference_values is not None else None
-    state = reference_state_from_records(markers, references)
+    return reference_state_from_records(markers, references).references
+
+
+def _reading_values(references):
     return {reading.reading_id: _reading_value(point.name, reading)
-            for point in state.references.points for reading in point.observations if reading.reading_id}
+            for point in references.points for reading in point.observations if reading.reading_id}
 
 
-def _replay_reading(history, identity, baseline):
-    edits = [action for action in history.operations if identity in action.values.get("probe_readings", ())]
+def _replay_reference_value(history, field, identity, baseline):
+    edits = [action for action in history.operations if identity in action.values.get(field, ())]
     for index in range(len(edits) - 1, -1, -1):
-        inputs = edits[index].values["input_probe_readings"]
+        inputs = edits[index].values[f"input_{field}"]
         if identity in inputs:
             baseline, edits = inputs[identity], edits[index:]
             break
     included = {action.identity for action in edits}
     relevant = history.for_replay(lambda action: action.identity in included)
 
-    def apply_reading(_previous, action):
-        return action.values["probe_readings"][identity]
+    def apply_value(_previous, action):
+        return action.values[field][identity]
 
-    return replay_operations(baseline, relevant, dict.fromkeys((action.kind for action in edits), apply_reading)).state
+    return replay_operations(baseline, relevant, dict.fromkeys((action.kind for action in edits), apply_value)).state
 
 
-def _readings_after_undo(undo):
-    seed = _seed_readings(undo.history)
+def _changes_after_undo(undo, field, seed):
     before = undo.history.through(undo.original.identity)
     after = OperationHistory((*before.operations, undo.reversal))
     restored = {}
-    for identity in undo.original.values["probe_readings"]:
-        current = _replay_reading(before, identity, seed.get(identity))
-        earlier = _replay_reading(after, identity, seed.get(identity))
+    for identity in undo.original.values[field]:
+        current = _replay_reference_value(before, field, identity, seed.get(identity))
+        earlier = _replay_reference_value(after, field, identity, seed.get(identity))
         if current != earlier:
             restored[identity] = current, earlier
     return restored
@@ -86,7 +87,9 @@ def _readings_after_undo(undo):
 
 def restore_probe_readings(undo, references):
     """Restore the readings changed by the action, keeping independently edited fields."""
-    changes = _readings_after_undo(undo)
+    if not undo.original.values["probe_readings"]:
+        return references
+    changes = _changes_after_undo(undo, "probe_readings", _reading_values(_seed_references(undo.history)))
     points = [replace(point, observations=list(point.observations)) for point in references.points]
     positions = undo.original.values["prior_probe_order"]
     edits = list(references.edits)
@@ -144,3 +147,43 @@ def _insert_readings(points, pending):
             point = RefPoint(name)
             points.insert(point_index, point)
         point.observations.insert(reading_index, reference_reading_from_payload(values["reading"]))
+
+
+def _world_values(references):
+    return {point.name: world_payload(point.world) for point in references.points if point.world is not None}
+
+
+def world_action_values(history, before, after):
+    """Record changed world positions and the earlier values missing from the history."""
+    current, accepted = _world_values(before), _world_values(after)
+    seed = current if history is None or current == accepted else _world_values(_seed_references(history))
+    changes, inputs = {}, {}
+    for name in sorted(current.keys() | accepted.keys()):
+        previous, updated = current.get(name), accepted.get(name)
+        if previous == updated:
+            continue
+        recorded = seed.get(name) if history is None else _replay_reference_value(
+            history, "world_positions", name, seed.get(name))
+        if recorded != previous:
+            inputs[name] = previous
+        changes[name] = updated
+    return {"world_positions": changes, "input_world_positions": inputs}
+
+
+def restore_world_positions(undo, references):
+    """Restore the world positions changed by the action from the recorded history."""
+    if not undo.original.values["world_positions"]:
+        return references
+    changes = _changes_after_undo(undo, "world_positions", _world_values(_seed_references(undo.history)))
+    current = _world_values(references)
+    points = {point.name: point for point in references.points}
+    edits = list(references.edits)
+    for name, (expected, previous) in changes.items():
+        if current.get(name) != expected:
+            raise CalculationRefused(f"The world position of {name} changed outside the recorded operations.")
+        world = world_from_payload(previous) if previous is not None else None
+        point = points.get(name, RefPoint(name))
+        points[name] = replace(point, world=world)
+        edits.append(edit_entry("undo world position", name, expected, previous, undo.reversal.created))
+    return replace(references, edits=edits, points=[point for point in points.values()
+                                                  if point.observations or point.world])

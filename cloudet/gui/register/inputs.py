@@ -12,7 +12,6 @@ from PySide6.QtWidgets import QDialog
 from cloudet.data import files, photo_edits, photogrammetry
 from cloudet.data.cone_sources import is_polyworks_cones
 from cloudet.data.photo_tables import describe_photogrammetry
-from cloudet.data.operations.operation_updates import record_operation
 from cloudet.data.records import record_inputs
 from cloudet.data.reference_tables import import_table
 from cloudet.data.references import RefPoint, References
@@ -23,6 +22,7 @@ from cloudet.gui.register.cone_import_dialog import PolyWorksDialog
 from cloudet.gui.register.table_dialog import TableDialog
 from cloudet.register import reference_points
 from cloudet.register.polyworks_import import preview_polyworks, save_polyworks_import
+from cloudet.register.reference_edits import save_reference_edit
 
 __all__ = ["Inputs"]
 
@@ -75,9 +75,9 @@ class Inputs:
         self.window.files.require_editable()
         base = state.references if world is state.references else References(world.points, world.edits)
         try:
-            new = reference_points.apply_cone_rows(base, rows, parsed)
-            action = record_operation("register.cones.edit", values={"changes": new.edits[len(state.references.edits):]})
-            mpath, rpath = reference_points.save_reference_points(self.root, new, based_on=state.based_on, operation=action)
+            probe_edits = []
+            new = reference_points.apply_cone_rows(base, rows, parsed, probe_edits=probe_edits)
+            mpath, rpath = save_reference_edit(self.root, state, new, probe_edits)
         except (OSError, ValueError) as e:
             raise UserError(f"reference points not saved: {e}") from e
         self.window.files.inputs_changed(records=("markers",))
@@ -124,6 +124,7 @@ class Inputs:
         rows, per_scan = reference_points.parse_rows(text, source="file")
         for r in rows:
             r["source"] = r["source"].replace("file", name, 1)
+        probe_edits = []
         if per_scan:
             keys = {(r["scan"].strip(), r["id"].strip()) for r in rows}
             kept = References([RefPoint(p.name, None, [o for o in p.observations if (o.scan, p.name) not in keys])
@@ -133,7 +134,8 @@ class Inputs:
             parsed, checks = reference_points.validate_cone_rows(rows, scans, **kw)
             bad = {c.row for c in checks if c.level == "error"}
             taken = [r for i, r in enumerate(rows) if i not in bad]
-            new = reference_points.apply_cone_rows(st.references, taken, parsed, remove_missing=False)
+            new = reference_points.apply_cone_rows(st.references, taken, parsed, remove_missing=False,
+                                                    probe_edits=probe_edits)
             points = {r["id"].strip() for r in taken}
             multi = sum(1 for p in new.points if p.name in points and len({o.scan for o in p.observations}) >= 2)
             infos = sum(1 for c in checks if c.level == "info")
@@ -150,8 +152,7 @@ class Inputs:
                                            ok="Import")) != QDialog.Accepted:
             return
         try:
-            action = record_operation("register.cones.import", values={"file": name, "changes": new.edits[len(st.references.edits):]})
-            mpath, _ = reference_points.save_reference_points(self.root, new, based_on=st.based_on, operation=action)
+            mpath, _ = save_reference_edit(self.root, st, new, probe_edits, filename=name)
         except (OSError, ValueError) as e:
             raise UserError(f"reference points not saved: {e}") from e
         self.window.status(f"reference points imported from {name} into {mpath.name}", workspace="register")

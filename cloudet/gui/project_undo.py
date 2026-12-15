@@ -20,6 +20,7 @@ from cloudet.register.polyworks_import import undo_polyworks_import
 from cloudet.register.position_history import (
     is_cone_file_import, is_cone_file_move, is_position_edit, position_action_label, undo_position_edit,
 )
+from cloudet.register.reference_edits import is_reference_edit, reference_action_label, undo_reference_edit
 from cloudet.register.use_switch import undo_observation
 
 
@@ -31,6 +32,7 @@ def project_undo_actions(window):
             (is_observation_decision, partial(_register_edit, window, observation_action_label, undo_observation)),
             (is_cone_file_move, partial(_register_edit, window, position_action_label, undo_cone_file_move)),
             (is_cone_file_import, partial(_register_edit, window, position_action_label, undo_polyworks_import)),
+            (is_reference_edit, partial(_register_edit, window, reference_action_label, undo_reference_edit)),
             (is_position_edit, partial(_register_edit, window, position_action_label, undo_position_edit)),
             (is_find_action, partial(_timeline_entry, window, FIND_LABEL)),
             (is_timeline_change, partial(_timeline_entry, window, "Timeline change")))
