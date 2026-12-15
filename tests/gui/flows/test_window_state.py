@@ -7,44 +7,45 @@ from cloudet.gui.project_state import ProjectState
 
 
 def _view_state(log):
-    w = MarkState(ProjectState())
-    w.set_view_listener(prepare=lambda: log.append("prepare"), sync=lambda: log.append("sync"))
-    return w
+    state = MarkState(ProjectState())
+    state.set_view_listener(prepare=lambda: log.append("prepare"), sync=lambda: log.append("sync"))
+    return state
 
 
 def test_batch_notifies_before_queued_work():
     """View notifications inside a batch sync once at its end then what waited."""
     log = []
-    w = _view_state(log)
-    with w.batch_view_updates():
-        w.view_inputs_changed()
-        w.after_view_sync(lambda: log.append("camera"))
-        w.view_inputs_changed()
+    state = _view_state(log)
+    with state.batch_view_updates():
+        state.view_inputs_changed()
+        state.after_view_sync(lambda: log.append("camera"))
+        state.view_inputs_changed()
         assert log == []
     assert log == ["prepare", "sync", "camera"]
     log.clear()
-    with w.batch_view_updates():
-        w.after_view_sync(lambda: log.append("labels"))  # nothing changed: what waited still runs
+    with state.batch_view_updates():
+        state.after_view_sync(lambda: log.append("labels"))  # nothing changed: what waited still runs
     assert log == ["labels"]
 
 
 def test_updates_wait_for_current_sync():
     """Input changes during sync run after the current sync."""
     log = []
-    w = _view_state(log)
-    n = {"sync": 0}
+    state = _view_state(log)
+    sync_count = 0
 
     def sync():
-        n["sync"] += 1
-        log.append(f"sync{n['sync']}-start")
-        if n["sync"] == 1:
-            w.view_inputs_changed()  # e.g. display points attached while preparing
-            with w.batch_view_updates():
-                w.after_view_sync(lambda: log.append("after"))
-        log.append(f"sync{n['sync']}-end")
+        nonlocal sync_count
+        sync_count += 1
+        log.append(f"sync{sync_count}-start")
+        if sync_count == 1:
+            state.view_inputs_changed()  # e.g. display points attached while preparing
+            with state.batch_view_updates():
+                state.after_view_sync(lambda: log.append("after"))
+        log.append(f"sync{sync_count}-end")
 
-    w.set_view_listener(prepare=lambda: log.append("prepare"), sync=sync)
-    w.view_inputs_changed()
+    state.set_view_listener(prepare=lambda: log.append("prepare"), sync=sync)
+    state.view_inputs_changed()
     assert log == ["prepare", "sync1-start", "sync1-end", "prepare", "sync2-start", "sync2-end", "after"]
 
 
@@ -67,8 +68,9 @@ def test_failed_sync_drops_waiting_work(failing_view):
         with state.batch_view_updates():
             state.view_inputs_changed()
             state.after_view_sync(lambda: log.append("camera"))
-    assert not state._view_running and state._view_after == ()
-    assert "camera" not in log
+    with state.batch_view_updates():
+        state.after_view_sync(lambda: log.append("labels"))
+    assert log == ["labels"]
 
 
 def test_batch_error_takes_precedence(failing_view):
