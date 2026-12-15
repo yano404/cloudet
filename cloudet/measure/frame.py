@@ -2,9 +2,8 @@
 
 The transform is ``x' = R (x − origin)``. ``R`` is the smallest rotation that
 maps the axis onto ``(0, 0, 1)``, optionally followed by a rotation about Z
-so another line's direction maps onto ±X or ±Y in the view. Survey
-coordinates, Groups, and recipes stay in the original frame; only display
-and optional geometry export apply this pose.
+so another line's direction maps onto ±X or ±Y in the view. Display and optional
+geometry export use the view frame. Saved planes and recipes use the survey frame.
 """
 
 from __future__ import annotations
@@ -44,19 +43,22 @@ _ALIGNED_PLANE_NORMAL_INDEX = {"aligned.yz": 0, "aligned.zx": 1, "aligned.xy": 2
 
 
 def is_aligned_axis_id(entity_id: str) -> bool:
+    """Recognize each of the three axes supplied by the aligned frame."""
     return str(entity_id) in _ALIGNED_AXIS_INDEX
 
 
 def is_aligned_plane_id(entity_id: str) -> bool:
+    """Recognize the coordinate planes supplied by the aligned frame."""
     return str(entity_id) in _ALIGNED_PLANE_NORMAL_INDEX
 
 
 def is_aligned_origin_id(entity_id: str) -> bool:
+    """Recognize the point at the aligned frame's origin."""
     return str(entity_id) == ALIGNED_ORIGIN_ID
 
 
 def aligned_origin_point(frame: "RigidFrame") -> np.ndarray:
-    """FRAME origin in survey coordinates."""
+    """Return a copy of the aligned origin in survey coordinates."""
     return np.asarray(frame.origin, dtype=np.float64).reshape(3).copy()
 
 
@@ -138,31 +140,31 @@ def rotation_yaw_about_z(direction_view: np.ndarray, yaw_to: str) -> np.ndarray:
     key = str(yaw_to)
     if key not in _YAW_XY:
         raise ValueError(f"yaw_to must be one of {list(YAW_TO)}, got {yaw_to!r}")
-    d = np.asarray(direction_view, dtype=np.float64).reshape(3)
-    xy = d[:2]
-    n = float(np.linalg.norm(xy))
-    if not np.isfinite(n) or n < _ALIGN_EPS:
+    direction = np.asarray(direction_view, dtype=np.float64).reshape(3)
+    xy = direction[:2]
+    planar_length = float(np.linalg.norm(xy))
+    if not np.isfinite(planar_length) or planar_length < _ALIGN_EPS:
         raise DegenerateGeometry("yaw reference is parallel to Z; cannot set XY")
-    xy = xy / n
+    xy = xy / planar_length
     target = _YAW_XY[key]
     delta = float(np.arctan2(target[1], target[0]) - np.arctan2(xy[1], xy[0]))
-    c = float(np.cos(delta))
-    s = float(np.sin(delta))
+    cosine = float(np.cos(delta))
+    sine = float(np.sin(delta))
     return np.array(
-        [[c, -s, 0.0], [s, c, 0.0], [0.0, 0.0, 1.0]],
+        [[cosine, -sine, 0.0], [sine, cosine, 0.0], [0.0, 0.0, 1.0]],
         dtype=np.float64,
     )
 
 
 def _as_nx3(xyz) -> tuple[np.ndarray, bool]:
-    p = np.asarray(xyz, dtype=np.float64)
-    if p.ndim == 1:
-        if p.shape != (3,):
-            raise ValueError(f"expected (3,) or (N, 3), got {p.shape}")
-        return p.reshape(1, 3), True
-    if p.ndim != 2 or p.shape[1] != 3:
-        raise ValueError(f"expected (3,) or (N, 3), got {p.shape}")
-    return p, False
+    points = np.asarray(xyz, dtype=np.float64)
+    if points.ndim == 1:
+        if points.shape != (3,):
+            raise ValueError(f"expected (3,) or (N, 3), got {points.shape}")
+        return points.reshape(1, 3), True
+    if points.ndim != 2 or points.shape[1] != 3:
+        raise ValueError(f"expected (3,) or (N, 3), got {points.shape}")
+    return points, False
 
 
 @dataclass(frozen=True)
@@ -179,10 +181,10 @@ class RigidFrame:
     yaw_to: str = ""
 
     def __post_init__(self):
-        o = np.asarray(self.origin, dtype=np.float64).reshape(3).copy()
-        r = np.asarray(self.rotation, dtype=np.float64).reshape(3, 3).copy()
-        object.__setattr__(self, "origin", o)
-        object.__setattr__(self, "rotation", r)
+        origin = np.asarray(self.origin, dtype=np.float64).reshape(3).copy()
+        rotation = np.asarray(self.rotation, dtype=np.float64).reshape(3, 3).copy()
+        object.__setattr__(self, "origin", origin)
+        object.__setattr__(self, "rotation", rotation)
 
     @classmethod
     def align_z(
@@ -198,10 +200,11 @@ class RigidFrame:
         yaw_id: str = "",
         yaw_kind: str = "line",
     ) -> "RigidFrame":
-        d = np.asarray(direction, dtype=np.float64).reshape(3)
+        """Align a survey axis with view +Z and optionally set the horizontal bearing."""
+        axis_direction = np.asarray(direction, dtype=np.float64).reshape(3)
         if flip_z:
-            d = -d
-        rotation = rotation_mapping_to_z(d)
+            axis_direction = -axis_direction
+        rotation = rotation_mapping_to_z(axis_direction)
         yaw_key = str(yaw_to or "")
         kind = str(yaw_kind or "line")
         if yaw_direction is not None:
@@ -225,18 +228,21 @@ class RigidFrame:
         )
 
     def apply_points(self, xyz) -> np.ndarray:
-        p, single = _as_nx3(xyz)
-        out = (p - self.origin) @ self.rotation.T
-        return out.reshape(3) if single else out
+        """Translate and rotate one point or an array of points into the view."""
+        points, single_point = _as_nx3(xyz)
+        aligned = (points - self.origin) @ self.rotation.T
+        return aligned.reshape(3) if single_point else aligned
 
     def inverse_points(self, xyz) -> np.ndarray:
-        p, single = _as_nx3(xyz)
-        out = p @ self.rotation + self.origin
-        return out.reshape(3) if single else out
+        """Return displayed points to the survey coordinate system."""
+        points, single_point = _as_nx3(xyz)
+        survey = points @ self.rotation + self.origin
+        return survey.reshape(3) if single_point else survey
 
     def apply_direction(self, direction) -> np.ndarray:
-        d = np.asarray(direction, dtype=np.float64).reshape(3)
-        return self.rotation @ d
+        """Rotate a survey direction into the view without translating it."""
+        survey_direction = np.asarray(direction, dtype=np.float64).reshape(3)
+        return self.rotation @ survey_direction
 
     def inverse_direction(self, direction) -> np.ndarray:
         """Map a displayed direction back to survey coordinates."""
@@ -248,16 +254,19 @@ class RigidFrame:
         return {scan: view @ pose for scan, pose in transforms.items()}
 
     def apply_plane(self, plane: Plane) -> Plane:
-        n = np.asarray(plane.normal, dtype=np.float64).reshape(3)
-        n2 = self.rotation @ n
-        d2 = float(plane.d) + float(n @ self.origin)
-        return Plane(n2, d2)
+        """Express the plane's normal and offset in the displayed coordinates."""
+        survey_normal = np.asarray(plane.normal, dtype=np.float64).reshape(3)
+        view_normal = self.rotation @ survey_normal
+        view_offset = float(plane.d) + float(survey_normal @ self.origin)
+        return Plane(view_normal, view_offset)
 
     def apply_line(self, line: Line) -> Line:
+        """Transform a survey line's anchor and direction into the view."""
         return Line(self.apply_points(line.point), self.apply_direction(line.direction))
 
     def to_dict(self) -> dict:
-        out = {
+        """Encode the aligned frame and its selected geometry references."""
+        document = {
             "kind": "aligned",
             "axis": self.axis_id,
             "origin": self.origin_id,
@@ -267,31 +276,31 @@ class RigidFrame:
         }
         if self.yaw_id and self.yaw_to:
             yaw_key = "yaw_plane" if self.yaw_kind == "plane" else "yaw_line"
-            out[yaw_key] = self.yaw_id
-            out["yaw_to"] = self.yaw_to
-        return out
+            document[yaw_key] = self.yaw_id
+            document["yaw_to"] = self.yaw_to
+        return document
 
 
 def transform_record(kind: str, record: dict, frame: RigidFrame) -> dict:
     """Copy an entity record and rewrite geometric fields into ``frame``."""
-    rec = copy.deepcopy(record)
-    if kind == "plane" and ("abcd" in rec or ("normal" in rec and "d" in rec)):
-        plane = frame.apply_plane(plane_from_json(rec))
-        rec.pop("abcd", None)
-        rec.update(plane_to_json(plane))
-        return rec
+    transformed = copy.deepcopy(record)
+    if kind == "plane" and ("abcd" in transformed or ("normal" in transformed and "d" in transformed)):
+        plane = frame.apply_plane(plane_from_json(transformed))
+        transformed.pop("abcd", None)
+        transformed.update(plane_to_json(plane))
+        return transformed
     if kind == "line":
-        line = Line(rec["point"], rec["direction"])
-        line2 = frame.apply_line(line)
-        rec["point"] = line2.point.tolist()
-        rec["direction"] = line2.direction.tolist()
-        return rec
+        line = Line(transformed["point"], transformed["direction"])
+        view_line = frame.apply_line(line)
+        transformed["point"] = view_line.point.tolist()
+        transformed["direction"] = view_line.direction.tolist()
+        return transformed
     if kind == "point":
-        if "xyz" in rec:
-            rec["xyz"] = frame.apply_points(rec["xyz"]).tolist()
-        if rec.get("ends"):
-            rec["ends"] = [frame.apply_points(e).tolist() for e in rec["ends"]]
-        if rec.get("through") is not None:
-            rec["through"] = frame.apply_points(rec["through"]).tolist()
-        return rec
-    return rec
+        if "xyz" in transformed:
+            transformed["xyz"] = frame.apply_points(transformed["xyz"]).tolist()
+        if transformed.get("ends"):
+            transformed["ends"] = [frame.apply_points(point).tolist() for point in transformed["ends"]]
+        if transformed.get("through") is not None:
+            transformed["through"] = frame.apply_points(transformed["through"]).tolist()
+        return transformed
+    return transformed
