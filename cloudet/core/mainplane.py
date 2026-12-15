@@ -1,22 +1,7 @@
-"""Main plane component extraction from rough picker groups.
+"""Isolate and fit the connected planar component containing the pick.
 
-Picker groups are rough: they may contain several surfaces, curved
-regions, and "infinite slab" contamination (points that are coplanar
-with the target but belong to spatially distant structures). This
-stage isolates the *main planar component*:
-
-1. seed plane via RANSAC (picker's coarse plane used as fallback seed)
-2. robust refit with a bounded threshold (an unbounded adaptive
-   threshold diverges on non-planar groups)
-3. connected-component analysis of the inliers on an in-plane (u, v)
-   occupancy grid; the component containing the picker's click is the
-   main one (largest component as fallback)
-4. final robust refit on the main component only
-5. quality gates -> status "ok" / "suspect" / "fail" with reasons
-
-Pure numpy for grid labelling (BFS flood fill on the occupancy grid,
-at most ``grid_bins**2`` cells). In-plane projection and cell counting
-use the compute backend when set to cupy.
+A bounded refit first finds the plane's inliers. A grid in that plane
+separates distant coplanar patches before fitting the selected component.
 """
 
 from __future__ import annotations
@@ -80,11 +65,7 @@ class MainPlaneResult:
 
 
 def label_components(occupied: np.ndarray) -> np.ndarray:
-    """4-connectivity labelling of a boolean grid. Returns int labels, 0 = empty.
-
-    Vectorised max-label propagation: a per-cell Python BFS was the picker's
-    dominant cost once the in-plane grid grew to hundreds of cells per side.
-    """
+    """Label four-connected cells by propagating labels across occupied neighbours."""
     occupied = np.asarray(occupied, dtype=bool)
     if occupied.size == 0 or not occupied.any():
         return np.zeros(occupied.shape, dtype=np.int32)
@@ -297,55 +278,44 @@ def _seed_plane(points, params, coarse_plane, device_points, diag):
     return seed_plane
 
 
-def _fit_main_component(points, fit0, clicked, params, device_points, diag):
+def _fit_main_component(points, initial_fit, clicked, params, device_points, diagnostics):
     """Refit only the component connected to the pick."""
-    inlier_mask = fit0.inlier_mask
+    inlier_mask = initial_fit.inlier_mask
     main_mask, conn_diag, conn_reasons = _connectivity_main_mask(
         points,
         inlier_mask,
-        fit0.plane.normal,
+        initial_fit.plane.normal,
         clicked,
         params,
         device_points=device_points,
     )
     reasons = list(conn_reasons)
-    diag.update(conn_diag)
+    diagnostics.update(conn_diag)
     main_fraction = conn_diag.get("main_fraction_of_inliers", 1.0)
 
     if conn_diag.get("n_components", 0) == 0:
         return MainPlaneResult(
-            plane=fit0.plane, fit=fit0, main_mask=main_mask,
-            status="fail", reasons=reasons, diagnostics=diag,
+            plane=initial_fit.plane, fit=initial_fit, main_mask=main_mask,
+            status="fail", reasons=reasons, diagnostics=diagnostics,
         )
 
     if np.count_nonzero(main_mask) < max(3, params.min_points):
         return MainPlaneResult(
-            plane=fit0.plane, fit=fit0, main_mask=main_mask,
-            status="fail", reasons=reasons + ["main_component_too_small"], diagnostics=diag,
+            plane=initial_fit.plane, fit=initial_fit, main_mask=main_mask,
+            status="fail", reasons=reasons + ["main_component_too_small"], diagnostics=diagnostics,
         )
 
     fit = _bounded_robust_fit(
         points,
         params,
-        init=fit0.plane,
+        init=initial_fit.plane,
         device_points=device_points,
         fit_mask=main_mask,
     )
-    final_mask = fit.inlier_mask
-    fit_full = FitResult(
-        plane=fit.plane,
-        inlier_mask=final_mask,
-        n_iterations=fit.n_iterations,
-        converged=fit.converged,
-        threshold=fit.threshold,
-        stats_inliers=fit.stats_inliers,
-        stats_all=fit.stats_all,
-    )
-
     status = _component_quality(fit, main_fraction, params, reasons)
     return MainPlaneResult(
-        plane=fit.plane, fit=fit_full, main_mask=final_mask,
-        status=status, reasons=reasons, diagnostics=diag,
+        plane=fit.plane, fit=fit, main_mask=fit.inlier_mask,
+        status=status, reasons=reasons, diagnostics=diagnostics,
     )
 
 
