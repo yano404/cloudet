@@ -15,6 +15,7 @@ from cloudet.core.array_backend import (
     get_context,
     resolve_compute_backend,
 )
+from cloudet.core.mainplane import MainPlaneParams, extract_main_plane
 from cloudet.core.neighbors import display_indices, resolve_display_backend, voxel_downsample_indices
 from cloudet.core.residual_maps import ResidualMapOptions, residual_uv_map
 from cloudet.core.plane import PlaneFitOptions, Plane, robust_fit_plane, run_ransac
@@ -186,8 +187,6 @@ def test_adaptive_plane_threshold_on_gpu():
 
 @pytest.mark.skipif(not HAS_CUPY, reason="cupy not available")
 def test_extract_main_plane_gpu_connectivity():
-    from cloudet.core.mainplane import MainPlaneParams, extract_main_plane
-
     pts, _ = _synthetic_plane(n_pts=50_000)
     clicked = pts[len(pts) // 2]
     res = extract_main_plane(
@@ -215,8 +214,6 @@ def test_subsample_fit_matches_full_fit():
 @pytest.mark.skipif(not HAS_CUPY, reason="cupy not available")
 def test_coarse_plane_bypasses_ransac():
     """Extract main plane skips ransac with coarse plane."""
-    from cloudet.core.mainplane import MainPlaneParams, extract_main_plane
-
     pts, coarse = _synthetic_plane(n_pts=120_000)
     clicked = pts[len(pts) // 2]
     res = extract_main_plane(

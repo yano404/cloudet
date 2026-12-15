@@ -1,5 +1,7 @@
 """Tests for main plane component extraction on rough groups."""
 
+from collections import deque
+
 import numpy as np
 import pytest
 
@@ -10,8 +12,6 @@ from cloudet.core.plane import Plane
 
 def label_components_reference(occupied):
     """Per-cell BFS, kept only as an oracle for the vectorised labeller."""
-    from collections import deque
-
     labels = np.zeros(occupied.shape, dtype=np.int32)
     current = 0
     nrows, ncols = occupied.shape

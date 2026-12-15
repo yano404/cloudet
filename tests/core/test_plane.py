@@ -7,8 +7,7 @@ point noise sigma = 0.03 mm, patch sizes of order 100 mm.
 import numpy as np
 import pytest
 
-from cloudet.core import robust_fit_plane
-from cloudet.core.array_backend import cupy_available
+from cloudet.core.array_backend import cupy_available, get_context
 from cloudet.core.plane import (
     PlaneFitOptions,
     Plane,
@@ -17,6 +16,7 @@ from cloudet.core.plane import (
     mad_sigma,
     ransac_plane,
     residual_stats,
+    robust_fit_plane,
 )
 
 SIGMA = 0.03  # mm, simulated measurement noise
@@ -37,8 +37,6 @@ def test_threshold_keyword_matches_options():
 @pytest.mark.parametrize("device_entry", [False, True])
 def test_refuses_rank_deficient_points(steps, device_entry):
     """Points without two dimensions are refused."""
-    from cloudet.core.array_backend import get_context
-
     points = np.array([8500, -2400, 3100]) + steps[:, None] * np.array([2, -3, 4])
     with pytest.raises(ValueError, match="plane is undefined"):
         if device_entry:
