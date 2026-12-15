@@ -1,4 +1,4 @@
-"""Plane ransac."""
+"""Select plane hypotheses by the number of points near them."""
 
 from __future__ import annotations
 
@@ -8,7 +8,18 @@ import numpy as np
 from cloudet.core.calculation_errors import DegenerateGeometry
 from cloudet.core.array_backend import ArrayContext, DevicePoints, cupy_available, get_context
 from cloudet.core.open3d_backend import load_open3d
-from cloudet.core.plane_geometry import (Plane)
+from cloudet.core.plane_geometry import Plane
+
+# Below this cross-product norm, a sample of three points does not define a plane.
+_MIN_TRIPLET_NORMAL = 1e-12
+
+
+def _triplet_normals(samples):
+    edge_first = samples[:, 1] - samples[:, 0]
+    edge_second = samples[:, 2] - samples[:, 0]
+    normals = np.cross(edge_first, edge_second)
+    normal_lengths = np.linalg.norm(normals, axis=1)
+    return normals, normal_lengths, normal_lengths > _MIN_TRIPLET_NORMAL
 
 
 def ransac_plane(
@@ -32,34 +43,29 @@ def ransac_plane(
     if threshold <= 0:
         raise ValueError("threshold must be positive")
 
-    rng = np.random.default_rng(seed)
+    random = np.random.default_rng(seed)
     if n_hypo_points is not None and len(points) > n_hypo_points:
-        hypo_idx = rng.choice(len(points), size=n_hypo_points, replace=False)
-        hypo_pts = points[hypo_idx]
+        subset_indices = random.choice(len(points), size=n_hypo_points, replace=False)
+        scoring_points = points[subset_indices]
     else:
-        hypo_pts = points
+        scoring_points = points
 
-    # Vectorised hypothesis generation: (n_iterations, 3, 3)
-    samples = hypo_pts[rng.integers(0, len(hypo_pts), size=(n_iterations, 3))]
-    v1 = samples[:, 1] - samples[:, 0]
-    v2 = samples[:, 2] - samples[:, 0]
-    normals = np.cross(v1, v2)
-    norms = np.linalg.norm(normals, axis=1)
-    valid = norms > 1e-12
-    normals[valid] /= norms[valid, None]
-    ds = -np.einsum("ij,ij->i", normals, samples[:, 0])
+    samples = scoring_points[random.integers(0, len(scoring_points), size=(n_iterations, 3))]
+    normals, normal_lengths, valid = _triplet_normals(samples)
+    normals[valid] /= normal_lengths[valid, None]
+    offsets = -np.einsum("ij,ij->i", normals, samples[:, 0])
 
-    # Score on a subset for speed, then exact mask for the winner.
-    score_pts = hypo_pts
-    best_i, best_count = -1, -1
-    for i in np.flatnonzero(valid):
-        cnt = int(np.count_nonzero(np.abs(score_pts @ normals[i] + ds[i]) <= threshold))
-        if cnt > best_count:
-            best_count, best_i = cnt, i
-    if best_i < 0:
+    best_index, best_count = -1, -1
+    for index in np.flatnonzero(valid):
+        inlier_count = int(np.count_nonzero(
+            np.abs(scoring_points @ normals[index] + offsets[index]) <= threshold,
+        ))
+        if inlier_count > best_count:
+            best_count, best_index = inlier_count, index
+    if best_index < 0:
         raise DegenerateGeometry("RANSAC failed: no valid hypothesis")
 
-    plane = Plane(normals[best_i], float(ds[best_i]))
+    plane = Plane(normals[best_index], float(offsets[best_index]))
     if not return_inlier_mask:
         return plane, np.empty(0, dtype=bool)
     inlier_mask = plane.distances(points) <= threshold
@@ -78,43 +84,39 @@ def ransac_plane_cupy(
     return_inlier_mask: bool = True,
 ) -> tuple[Plane, np.ndarray]:
     """GPU-batched inlier scoring for plane RANSAC (selector only)."""
-    xp = ctx.xp
+    arrays = ctx.xp
     points = np.asarray(points, dtype=np.float64)
-    pts = pts_dev if pts_dev is not None else ctx.to_device(points)
-    rng = np.random.default_rng(seed)
-    n = len(points)
-    if n_hypo_points is not None and n > n_hypo_points:
-        hypo_idx = rng.choice(n, size=n_hypo_points, replace=False)
-        hypo_pts = pts[hypo_idx]
-        hypo_np = points[hypo_idx]
+    device_points = pts_dev if pts_dev is not None else ctx.to_device(points)
+    random = np.random.default_rng(seed)
+    point_count = len(points)
+    if n_hypo_points is not None and point_count > n_hypo_points:
+        subset_indices = random.choice(point_count, size=n_hypo_points, replace=False)
+        scoring_points = device_points[subset_indices]
+        host_scoring_points = points[subset_indices]
     else:
-        hypo_pts = pts
-        hypo_np = points
+        scoring_points = device_points
+        host_scoring_points = points
 
-    samples = hypo_np[rng.integers(0, len(hypo_np), size=(n_iterations, 3))]
-    v1 = samples[:, 1] - samples[:, 0]
-    v2 = samples[:, 2] - samples[:, 0]
-    normals = np.cross(v1, v2)
-    norms = np.linalg.norm(normals, axis=1)
-    valid = norms > 1e-12
+    samples = host_scoring_points[random.integers(0, len(host_scoring_points), size=(n_iterations, 3))]
+    normals, normal_lengths, valid = _triplet_normals(samples)
     if not np.any(valid):
         raise DegenerateGeometry("RANSAC failed: no valid hypothesis")
-    normals[valid] /= norms[valid, None]
-    ds = -np.einsum("ij,ij->i", normals, samples[:, 0])
+    normals[valid] /= normal_lengths[valid, None]
+    offsets = -np.einsum("ij,ij->i", normals, samples[:, 0])
 
-    valid_idx = np.flatnonzero(valid)
-    normals_g = xp.asarray(normals[valid], dtype=xp.float64)
-    ds_g = xp.asarray(ds[valid], dtype=xp.float64)
-    dists = xp.abs(hypo_pts @ normals_g.T + ds_g)
-    counts = (dists <= threshold).sum(axis=0)
-    best_j = int(xp.argmax(counts).item())
-    best_i = int(valid_idx[best_j])
+    valid_indices = np.flatnonzero(valid)
+    device_normals = arrays.asarray(normals[valid], dtype=arrays.float64)
+    device_offsets = arrays.asarray(offsets[valid], dtype=arrays.float64)
+    distances = arrays.abs(scoring_points @ device_normals.T + device_offsets)
+    inlier_counts = (distances <= threshold).sum(axis=0)
+    best_valid_index = int(arrays.argmax(inlier_counts).item())
+    best_index = int(valid_indices[best_valid_index])
 
-    plane = Plane(normals[best_i], float(ds[best_i]))
+    plane = Plane(normals[best_index], float(offsets[best_index]))
     if not return_inlier_mask:
         return plane, np.empty(0, dtype=bool)
-    n_g = xp.asarray(plane.normal, dtype=xp.float64)
-    inlier_mask = xp.abs(pts @ n_g + plane.d) <= threshold
+    device_normal = arrays.asarray(plane.normal, dtype=arrays.float64)
+    inlier_mask = arrays.abs(device_points @ device_normal + plane.d) <= threshold
     return plane, ctx.asbool(inlier_mask)
 
 
