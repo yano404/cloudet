@@ -13,16 +13,18 @@ from cloudet.register.polyworks_cones import apply_mappings, read_polyworks_cone
 
 
 class PolyWorksDialog(QDialog):
+    """Preview cone observations with their chosen positions and scans."""
+
     def __init__(self, parent, proposals, scans):
         super().__init__(parent)
         self.setWindowTitle("Import PolyWorks cones")
         self.resize(760, 500)
         self.proposals = proposals
         self.scans = scans
-        self.members = [p.scan_ids for p in proposals]
+        self.members = [proposal.scan_ids for proposal in proposals]
         self.scan_labels = []
         self.position_boxes = []
-        self.new_positions = {}
+        self._draft_position_ids = {}
         layout = QVBoxLayout(self)
         layout.addWidget(QLabel("PolyWorks common frame (mm) · one probe touch per row."))
         self.table = report_table(("File", "Position", "Scans"))
@@ -39,80 +41,85 @@ class PolyWorksDialog(QDialog):
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
-        for i, p in enumerate(proposals):
+        for row, proposal in enumerate(proposals):
             combo = QComboBox()
             combo.setEditable(True)
-            combo.addItem(p.position, p.position_id)
-            for pos in scans.positions:
-                if pos.id != p.position_id:
-                    combo.addItem(pos.name, pos.id)
+            combo.addItem(proposal.position, proposal.position_id)
+            for position in scans.positions:
+                if position.id != proposal.position_id:
+                    combo.addItem(position.name, position.id)
             self.position_boxes.append(combo)
-            self.table.setIndexWidget(self.table.index_for_row(i, 1), combo)
+            self.table.setIndexWidget(self.table.index_for_row(row, 1), combo)
             combo.currentTextChanged.connect(self.preview)
-            combo.activated.connect(lambda _=False, row=i: self.use_position_members(row))
+            combo.activated.connect(lambda _=False, row=row: self.use_position_members(row))
             cell = QWidget()
             content = QVBoxLayout(cell)
             content.setContentsMargins(3, 3, 3, 3)
-            selected = QLabel(self._members_text(i))
+            selected = QLabel(self._members_text(row))
             selected.setTextFormat(Qt.PlainText)
             selected.setWordWrap(True)
             self.scan_labels.append(selected)
             content.addWidget(selected)
             button = QPushButton("Choose scans for this position…")
-            button.clicked.connect(lambda _checked=False, row=i: self.choose_scans(row))
+            button.clicked.connect(lambda _checked=False, row=row: self.choose_scans(row))
             content.addWidget(button)
-            self.table.setIndexWidget(self.table.index_for_row(i, 2), cell)
+            self.table.setIndexWidget(self.table.index_for_row(row, 2), cell)
         self.table.resizeRowsToContents()
         self.preview()
 
     def mappings(self):
+        """Read each row's chosen position and scans for the import plan."""
         rows = []
-        for i, (proposal, combo) in enumerate(zip(self.proposals, self.position_boxes)):
+        for row, (proposal, combo) in enumerate(zip(self.proposals, self.position_boxes)):
             name = combo.currentText().strip()
-            pid = combo.currentData() if name == combo.itemText(combo.currentIndex()) else ""
-            if not pid and name:
-                existing = next((p.id for p in self.scans.positions if p.name == name), "")
-                pid = existing or self.new_positions.setdefault(name, "pos-" + uuid4().hex)
-            rows.append(replace(proposal, position=name, scan_ids=self.members[i], position_id=pid or ""))
+            position_id = combo.currentData() if name == combo.itemText(combo.currentIndex()) else ""
+            if not position_id and name:
+                existing = next((position.id for position in self.scans.positions if position.name == name), "")
+                position_id = existing or self._draft_position_ids.setdefault(name, "pos-" + uuid4().hex)
+            rows.append(replace(proposal, position=name, scan_ids=self.members[row], position_id=position_id or ""))
         return rows
 
     def _members_text(self, row):
         return ", ".join(self.members[row]) or "—"
 
     def use_position_members(self, row):
-        pid = self.position_boxes[row].currentData()
-        if pid:
-            self.set_members(row, tuple(s.id for s in self.scans.members(pid)))
+        """Start with the scans that already belong to the chosen position."""
+        position_id = self.position_boxes[row].currentData()
+        if position_id:
+            self.set_members(row, tuple(scan.id for scan in self.scans.members(position_id)))
 
     def choose_scans(self, row):
+        """Let the operator edit the scan selection for one import row."""
         choices = [(scan.id, scan.id) for scan in self.scans]
-        dlg = CheckedChoices(self, "Scans for this position", choices, self.members[row])
-        if self.parentWidget().dialogs.run(dlg) == QDialog.Accepted:
-            self.set_members(row, dlg.selected_keys())
+        dialog = CheckedChoices(self, "Scans for this position", choices, self.members[row])
+        if self.parentWidget().dialogs.run(dialog) == QDialog.Accepted:
+            self.set_members(row, dialog.selected_keys())
 
     def set_members(self, row, members):
+        """Update a row's scan selection and its preview."""
         self.members[row] = members
         self.scan_labels[row].setText(self._members_text(row))
         self.table.resizeRowToContents(row)
         self.preview()
 
     def preview(self):
+        """Validate the import plan and list the observations it would add."""
         try:
             mappings = self.mappings()
-            scans, mappings = apply_mappings(self.scans, mappings)
-            self.plan = read_polyworks_cones(mappings, scans)
+            planned_scans, mappings = apply_mappings(self.scans, mappings)
+            self.plan = read_polyworks_cones(mappings, planned_scans)
             details = (*self.plan.files, *self.plan.notices)
             for row, mapping in enumerate(mappings):
                 tooltip = next((line for line in details if line.startswith(mapping.path.name + " ·")
                                 or line.startswith(mapping.path.name + ":")), str(mapping.path))
                 self.table.records.update_record(_cone_file_row(row, mapping, tooltip))
-            count = len(self.plan.observations)
-            cones = len({o.marker for o in self.plan.observations})
-            positions = len({o.position_id for o in self.plan.observations})
-            self.details.setText("\n".join([f"{cones} cones · {count} values · {positions} positions", *self.plan.notices]))
-        except (OSError, ValueError) as e:
+            readings = len(self.plan.observations)
+            cones = len({observation.marker for observation in self.plan.observations})
+            positions = len({observation.position_id for observation in self.plan.observations})
+            self.details.setText("\n".join([f"{cones} cones · {readings} values · {positions} positions", *self.plan.notices]))
+        except (OSError, ValueError) as error:
             self.plan = None
-            self.details.setText(str(e))
+            self.details.setText(str(error))
         self.import_button.setEnabled(bool(self.plan and self.plan.observations))
 
 

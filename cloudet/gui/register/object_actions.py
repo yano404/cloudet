@@ -19,14 +19,15 @@ class ObjectActions:
         self.window = tab.window
 
     def edit(self, op: str, target, value=None) -> None:
+        """Apply a catalogue edit and refresh the Browser with its saved result."""
         self.window.files.require_editable()
 
         view = self.window.project_state.view
         root, snapshot = view.root, view.catalogue.objects or Objects()
         try:
             objects = catalogue_edits.edit_objects(root, op, target, value, snapshot=snapshot)
-        except (KeyError, ValueError) as e:
-            raise UserError(f"{op}: {e}") from e
+        except (KeyError, ValueError) as error:
+            raise UserError(f"{op}: {error}") from error
         message = f"{op}: {value}" if target is None and op == "new object" else f"{op}: {target}"
         if value is not None and (target is not None or op != "new object"):
             message += f" → {value}"
@@ -34,21 +35,25 @@ class ObjectActions:
         self.tab.publish_object_edit(objects, completed=message)
 
     def create(self) -> None:
+        """Apply the project's name rules to unassigned photogrammetry points."""
         self.window.files.require_editable()
         self.window.name_rules.create_from_names()
 
     def ask_rename(self, what: str, target: str, old: str) -> None:
+        """Save a new display name for the selected object or face."""
         name = ask_text(self.window, f"Rename the {what}", f"New name of {old}:", old)
         if name is not None and name.strip() != old:
             self.edit(f"rename {what}", target, name)
 
     def new_object(self) -> None:
+        """Ask for a name and create the object in the current catalogue."""
         self.window.files.require_editable()
         name = ask_text(self.window, "New object", "Name (e.g. chamber, floor, rail):")
         if name and name.strip():
             self.edit("new object", None, name.strip())
 
     def match(self) -> None:
+        """Start matching from the project's current registration settings."""
         self.window.files.require_editable()
 
         title = "Matching photogrammetry points to stickers …"

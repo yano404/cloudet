@@ -25,6 +25,7 @@ class ObjectSceneEdits:
         self.clear_photos = clear_photos
 
     def exclude_photo(self, browser, names):
+        """Leave selected photogrammetry points and their pairs out of registration."""
         self.window.files.require_editable()
         root = browser.root
         if root != self.window.project_state.view.root:
@@ -45,6 +46,7 @@ class ObjectSceneEdits:
                                      records=("photo", "matches"))
 
     def show_updating(self):
+        """Tell the operator that the scene's catalogue is being refreshed."""
         self.window.status("Updating… try again in a moment.", workspace="register")
 
     def delete_face(self, browser, identity):
@@ -77,6 +79,7 @@ class ObjectSceneEdits:
             self.save_catalogue(browser, "Face move", "move face", identity, destination.identity)
 
     def new_face(self, browser, names, owner):
+        """Name a face to receive the selected photogrammetry points."""
         sources = {browser.objects.face_of_photo(name).id for name in names
                    if browser.objects.face_of_photo(name) is not None}
         counts = [f"{catalogue_face_title(browser.objects, face)}: {len(set(browser.objects.face(face).photo) - set(names))} points remain"
@@ -95,6 +98,7 @@ class ObjectSceneEdits:
             self.save_catalogue(browser, "New face", "new face", owner, face)
 
     def save_catalogue(self, browser, label, operation, target, value):
+        """Apply a catalogue edit against the version visible in the scene."""
         root = browser.root
         if root != self.window.project_state.view.root:
             return
@@ -106,6 +110,7 @@ class ObjectSceneEdits:
             self.clear_photos()
 
     def mark_commands(self, browser, face, guide):
+        """Offer actions for the selected Mark plane and its assignments."""
         linked = browser.mark_links.get(guide.key)
         if linked is None and face is not None:
             photos = browser.objects.face(face).photo
