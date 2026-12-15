@@ -2,33 +2,61 @@
 
 from __future__ import annotations
 
+import subprocess
+import sys
 
 import numpy as np
 import pytest
 
-from tests.support.object_samples import sample_objects
+from cloudet.data.device_positions import position_update_paths
+from cloudet.data.formats import REFERENCES, store_payload
+from cloudet.data.markers import (
+    ChangedMeanwhile,
+    MarkerSet,
+    Observation,
+    load_markers,
+    manual_digest,
+    markers_path,
+    save_markers,
+)
+from cloudet.data.operations.operation_history import operation_history_path
+from cloudet.data.photo_matches import MatchPair, MatchResult, Similarity
+from cloudet.data.photogrammetry import PhotoPoint, PhotoSet
+from cloudet.data.project_updates import project_update, recover_project_update
+from cloudet.data.reference_tables import import_table
+from cloudet.data.references import (
+    RefObservation,
+    RefPoint,
+    References,
+    World,
+    load_references,
+    reference_points_payload,
+    references_path,
+)
+from cloudet.data.scans import Scan, ScanSet, known_scan_ids, load_scans, save_scans
+from cloudet.mark.sticker_table import export_markers, sticker_table
+from cloudet.register.match_layout import match_layout
+from cloudet.register.object_tree import objects_tree
+from cloudet.register.position_edits import edit_position
 from cloudet.register.reference_points import (
     apply_cone_rows,
-    validate_cone_rows,
     edit_note,
     import_world,
     load_reference_points,
-    reference_observation_rows,
     parse_rows,
+    reference_observation_rows,
     save_reference_points,
+    validate_cone_rows,
     world_rows,
 )
-from cloudet.data.references import RefObservation, RefPoint, References, World, load_references
-from cloudet.data.operations.operation_history import operation_history_path
-from cloudet.data.reference_tables import import_table
-from cloudet.register.object_tree import objects_tree
-from cloudet.data.markers import MarkerSet, Observation, load_markers, save_markers
-from cloudet.data.scans import Scan, ScanSet
-from cloudet.mark.sticker_table import export_markers, sticker_table
-from cloudet.data.photo_matches import MatchPair, MatchResult, Similarity
-from cloudet.data.scans import save_scans
 
-from tests.support.probe_testbed import CONES, STICKER, probe_project, reference_and_marker_exports
+from tests.support.object_samples import sample_objects
+from tests.support.probe_testbed import (
+    CONES,
+    STICKER,
+    probe_project,
+    reference_and_marker_exports,
+)
 
 
 @pytest.fixture
@@ -195,8 +223,6 @@ def listed_reference_matches():
     pairs = [MatchPair("ZBOXL11", "S1", tuple(pts["ZBOXL11"]), 0.3), MatchPair("ZBOXL12", "S2", tuple(pts["ZBOXL12"]), 1.6),
              MatchPair("ZBL1D11", "S3", tuple(pts["ZBL1D11"]), 0.5, excluded=True)]
     matches = MatchResult(I, pairs, 2.0, unmatched_photo=["ZBOXL13", "ZBOXL14"])
-    from cloudet.data.photogrammetry import PhotoPoint, PhotoSet
-    from cloudet.register.match_layout import match_layout
 
     positions = {"S1": pts["ZBOXL11"] + (0.3, 0., 0.), "S2": pts["ZBOXL12"] + (1.6, 0., 0.)}
     markers = MarkerSet([Observation(scan, name, tuple(positions[name]), kind="sticker", normal=(1., 0., 0.),
@@ -259,8 +285,6 @@ def test_import_keeps_disabled_scan_cones(tmp_path):
 
     An import never removes the observations of a scan left out of registration.
     """
-    from cloudet.data.scans import known_scan_ids
-    from cloudet.data.scans import load_scans
 
     root = probe_project(tmp_path, CONES)
     scans = load_scans(root)
@@ -317,12 +341,6 @@ def test_newer_marker_sigma_wins(reimported_references):
 @pytest.mark.parametrize("published_markers", [False, True])
 def test_reopen_rolls_back_interrupted_save(tmp_path, published_markers):
     """Reopening restores the references before an interrupted save."""
-    import subprocess
-    import sys
-
-    from cloudet.data.markers import markers_path
-    from cloudet.data.project_updates import recover_project_update
-    from cloudet.data.references import references_path
 
     root = probe_project(tmp_path, CONES)
     references = load_reference_points(root).references
@@ -359,10 +377,6 @@ save_reference_points(root, state.references, based_on=state.based_on)
 
 
 def _interrupted_references(root, *, keep_before):
-    from cloudet.data.formats import REFERENCES, store_payload
-    from cloudet.data.markers import manual_digest
-    from cloudet.data.references import references_path, reference_points_payload
-
     current = load_reference_points(root).references
     current.set_world("T1", (6., 7., 8.))
     before = manual_digest(CONES)
@@ -415,7 +429,6 @@ def test_save_keeps_interrupted_reference(tmp_path):
 
 def test_stale_table_keeps_newer_world_edit(tmp_path):
     """A saved world edit cannot be replaced by an older table."""
-    from cloudet.data.markers import ChangedMeanwhile
 
     root = probe_project(tmp_path, CONES)
     old = load_reference_points(root)
@@ -432,10 +445,6 @@ def test_stale_table_keeps_newer_world_edit(tmp_path):
 
 def test_nested_save_keeps_positions(tmp_path):
     """An enclosing position update keeps its catalog change."""
-    from cloudet.data.device_positions import position_update_paths
-    from cloudet.data.project_updates import project_update
-    from cloudet.data.scans import load_scans
-    from cloudet.register.position_edits import edit_position
 
     root = probe_project(tmp_path, CONES)
     with project_update(root, (*position_update_paths(root), operation_history_path(root))):

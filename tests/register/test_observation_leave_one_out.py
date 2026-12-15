@@ -1,20 +1,31 @@
 from __future__ import annotations
 
 from dataclasses import replace
+
 import numpy as np
 import pytest
+
 from cloudet.cli import main
+from cloudet.core.se3 import skew
+from cloudet.data.checks import leave_one_out_path
+from cloudet.data.markers import MarkerSet, load_markers, save_markers
+from cloudet.data.registration_files import load_registration
+from cloudet.data.solution_catalogue import solution_stale
+from cloudet.register import tables
 from cloudet.register.adjust import adjust
 from cloudet.register.check_refits import RefitState
-from cloudet.register.loo import CheckOptions
-from cloudet.data.markers import MarkerSet
-from cloudet.core.se3 import skew
+from cloudet.register.loo import CheckOptions, leave_one_out, load_leave_one_out
+from cloudet.register.photo_matching import match_project
+from cloudet.register.results import adjust_project, use_in_measure
+from cloudet.register.solution_commands import keep_solution
+from cloudet.register.use_switch import set_use
+
 from tests.support.photo_network_testbed import photo_observations
-from cloudet.data.markers import save_markers
-from cloudet.data.registration_files import load_registration
-from cloudet.register.results import adjust_project
 from tests.support.reference_testbed import (
-    HELD, adjusted_with_a_moved_photo_point, observation_case, saved_reference_project,
+    HELD,
+    adjusted_with_a_moved_photo_point,
+    observation_case,
+    saved_reference_project,
 )
 
 
@@ -119,7 +130,6 @@ def test_saved_fit_flags_suspect_photo(adjusted_with_a_moved_photo_point):
 
 def test_exact_check_flags_suspect_photo(capsys, adjusted_with_a_moved_photo_point):
     """Exact check reports the suspect photo point."""
-    from cloudet.data.checks import leave_one_out_path
 
     root, name, _ = adjusted_with_a_moved_photo_point
     document = load_registration(root)
@@ -149,7 +159,6 @@ def test_exact_tests_refit_each_omission(tmp_path):
 
     The exact check adjusts again without each observation.
     """
-    from cloudet.register.loo import leave_one_out, load_leave_one_out
 
     root = saved_reference_project(tmp_path)
     adjust_project(root, HELD)
@@ -169,7 +178,6 @@ def test_exact_tests_refit_each_omission(tmp_path):
     new = load_registration(root)
     assert load_leave_one_out(root, new) is None  # it was the other adjustment's
     # shown as old (v2.3 E): its judgements marked stale, the adjustment's own quick test beside
-    from cloudet.register import tables
 
     old = load_leave_one_out(root, new, old=True)
     assert old["stale"] and old["adjustment_id"] == doc["adjustment_id"] != new["adjustment_id"]
@@ -222,8 +230,6 @@ def test_changed_inputs_block_check(tmp_path):
 
     The check refuses inputs changed since the adjustment.
     """
-    from cloudet.data.markers import load_markers
-    from cloudet.register.loo import leave_one_out
 
     root = saved_reference_project(tmp_path)
     adjust_project(root, HELD)
@@ -239,7 +245,6 @@ def test_changed_inputs_block_check(tmp_path):
 
 def test_changed_registration_blocks_report(tmp_path):
     """The check saves nothing when the registration changes meanwhile."""
-    from cloudet.register.loo import leave_one_out
 
     root = saved_reference_project(tmp_path)
     adjust_project(root, HELD)
@@ -263,7 +268,6 @@ def test_exact_vce_check_preserves_values(tmp_path):
 
     The exact check with variance components keeps its values.
     """
-    from cloudet.register.loo import leave_one_out
 
     root = saved_reference_project(tmp_path)
     vc = replace(HELD, variance_components=True)
@@ -286,7 +290,6 @@ def test_exact_check_rotates_photo_point(tmp_path):
 
     The exact check turns an anisotropic point into the common frame.
     """
-    from cloudet.register.loo import leave_one_out
 
     root = saved_reference_project(tmp_path, photo_covariance=np.diag([0.05, 0.1, 0.25]) ** 2)
     vc = replace(HELD, variance_components=True)
@@ -300,7 +303,6 @@ def test_exact_check_rotates_photo_point(tmp_path):
 
 def test_exhausted_vce_cannot_enter_measure(tmp_path):
     """Exhausting vce keeps the solution out of measure."""
-    from cloudet.register.results import use_in_measure
 
     root = saved_reference_project(tmp_path, photo_covariance=np.diag([0.05, 0.1, 0.25]) ** 2)
     active_id = load_registration(root)["adjustment_id"]
@@ -314,9 +316,6 @@ def test_exhausted_vce_cannot_enter_measure(tmp_path):
 
 def test_same_pairs_keep_adjustment_current(tmp_path):
     """Matching the same points keeps the adjustment current."""
-    from cloudet.register.photo_matching import match_project
-    from cloudet.register.solution_commands import keep_solution
-    from cloudet.data.solution_catalogue import solution_stale
 
     root = saved_reference_project(tmp_path)
     adjust_project(root, HELD)
@@ -331,10 +330,6 @@ def test_same_pairs_keep_adjustment_current(tmp_path):
 
 def test_restoring_use_restores_inputs(tmp_path):
     """Restoring an observations use restores the adjustments inputs."""
-    from cloudet.data.markers import load_markers
-    from cloudet.register.solution_commands import keep_solution
-    from cloudet.data.solution_catalogue import solution_stale
-    from cloudet.register.use_switch import set_use
 
     root = saved_reference_project(tmp_path)
     result = adjust_project(root, HELD, save=False)

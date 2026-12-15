@@ -1,25 +1,49 @@
 from __future__ import annotations
 
 import os
-from dataclasses import replace
-from pathlib import Path
+import shutil
 import subprocess
 import sys
+import types
+from dataclasses import replace
+from pathlib import Path
+
 import numpy as np
 import pytest
 
 pytest.importorskip("open3d")
 
-from cloudet.data.formats import TRANSFORMS
-from tests.support.project_records import write_project_record
+from cloudet.data import records
+from cloudet.data.files import InterruptedProjectUpdate, track_publications
+from cloudet.data.formats import CHECK, TRANSFORMS, store_payload
 from cloudet.data.pose_files import read_pose_snapshot
-from cloudet.data.files import InterruptedProjectUpdate
-from cloudet.data.registration_files import covariance_path, load_registration, perfect_photogrammetry_path, transforms_path
-from cloudet.data.registration_files import previous_dir
+from cloudet.data.registration_files import (
+    covariance_path,
+    load_registration,
+    perfect_photogrammetry_path,
+    previous_dir,
+    transforms_path,
+)
 from cloudet.migrate.project_formats import migrate_project
-from cloudet.register.results import adjust_project, recover_registration_on_open, restore_previous
-from tests.support.project_records import read_project_json
-from tests.support.overlap_testbed import OVERLAP_SETTINGS, saved_adjustment_ids, unadjusted_copy, project_with_stickers, project
+from cloudet.register import results as register_results
+from cloudet.register.adjustment_inputs import edge_exclusions_in_use
+from cloudet.register.loo import load_leave_one_out
+from cloudet.register.results import (
+    adjust_project,
+    recover_registration_on_open,
+    restore_previous,
+    use_kept,
+)
+from cloudet.register.surface_error import accepted_overlap_pairs, pose_without_overlap
+
+from tests.support.overlap_testbed import (
+    OVERLAP_SETTINGS,
+    project,
+    project_with_stickers,
+    saved_adjustment_ids,
+    unadjusted_copy,
+)
+from tests.support.project_records import read_project_json, write_project_record
 
 
 @pytest.fixture
@@ -127,9 +151,6 @@ def test_restore_can_switch_back(two_adjustments):
 
 def test_recovers_interrupted_publication(project, tmp_path):
     """A keep or restore cut short is finished or undone."""
-    import shutil
-
-    from cloudet.register import results as r
 
     root = unadjusted_copy(project_with_stickers(project, tmp_path))
     adjust_project(root, OVERLAP_SETTINGS)
@@ -137,26 +158,26 @@ def test_recovers_interrupted_publication(project, tmp_path):
     reg = root / "registration"
     # 1. cut after the new covariance was written, before transforms.json: the one in use is put back whole
     other = adjust_project(root, replace(OVERLAP_SETTINGS, use_edges=False), save=False)
-    assert r._stage_current(root)
+    assert register_results._stage_current(root)
     np.savez(reg / "covariance.npz", covariance=np.zeros((1, 1)), adjustment_id=np.array("mixed"))
-    r.recover_previous(root)
+    register_results.recover_previous(root)
     with np.load(reg / "covariance.npz") as z:
         assert str(z["adjustment_id"]) == first
     assert not (reg / "previous.new").exists() and saved_adjustment_ids(root) == (first, None)
     # 2. cut after the new one was written, before previous.new/ replaced previous/: finished
-    assert r._stage_current(root)
-    r.save_registration(root, other)
+    assert register_results._stage_current(root)
+    register_results.save_registration(root, other)
     second, _ = saved_adjustment_ids(root)
-    r.recover_previous(root)
+    register_results.recover_previous(root)
     assert saved_adjustment_ids(root) == (second, first)
     # 3. cut between the two renames of the commit: previous.old/ is put back
     os.rename(reg / "previous", reg / "previous.old")
-    r.recover_previous(root)
+    register_results.recover_previous(root)
     assert saved_adjustment_ids(root) == (second, first)
     # 4. staging cut short (no complete.json): dropped, nothing else touched
     (reg / "previous.new").mkdir()
     shutil.copyfile(reg / "transforms.json", reg / "previous.new" / "transforms.json")
-    r.recover_previous(root)
+    register_results.recover_previous(root)
     assert not (reg / "previous.new").exists() and saved_adjustment_ids(root) == (second, first)
 
 
@@ -176,17 +197,13 @@ class _Faults:
     """Counts the file operations of results.py (saving, the previous adjustment) and raises at the n-th (0: never)."""
 
     def __init__(self, monkeypatch, at=0):
-        import types
-
-        from cloudet.register import results as r
-
         self.n, self.at = 0, at
         for mod_name, names in (("os", ("rename",)), ("shutil", ("rmtree",))):
-            real = getattr(r, mod_name)
+            real = getattr(register_results, mod_name)
             proxy = types.SimpleNamespace(**{k: getattr(real, k) for k in dir(real) if not k.startswith("__")})
             for k in names:
                 setattr(proxy, k, self._wrap(getattr(real, k)))
-            monkeypatch.setattr(r, mod_name, proxy)
+            monkeypatch.setattr(register_results, mod_name, proxy)
 
     def before_publish(self, _source, _destination):
         self._count()
@@ -211,10 +228,6 @@ def test_interruption_keeps_complete_sets(project, tmp_path, monkeypatch, what, 
 
     Interrupted publication preserves whole adjustment sets.
     """
-    import shutil
-
-    from cloudet.data.files import track_publications
-    from cloudet.register import results as r
 
     base = unadjusted_copy(project_with_stickers(project, tmp_path / "base"))
     adjust_project(base, OVERLAP_SETTINGS)
@@ -226,7 +239,7 @@ def test_interruption_keeps_complete_sets(project, tmp_path, monkeypatch, what, 
         if what == "adjust":
             adjust_project(root, replace(OVERLAP_SETTINGS, use_stickers=False))
         else:
-            r.restore_previous(root)
+            register_results.restore_previous(root)
 
     probe = tmp_path / "probe"
     shutil.copytree(base, probe)
@@ -242,11 +255,11 @@ def test_interruption_keeps_complete_sets(project, tmp_path, monkeypatch, what, 
         shutil.copytree(base, root)
         with monkeypatch.context() as m:
             if not undo:
-                m.setattr(r, "_undo", lambda root: None)
+                m.setattr(register_results, "_undo", lambda root: None)
             faults = _Faults(m, at)
             with track_publications(faults.before_publish), pytest.raises(OSError):
                 step(root)
-        r.recover_previous(root)
+        register_results.recover_previous(root)
         reg = root / "registration"
         cur, prev = saved_adjustment_ids(root)
         done = after if what == "restore" else (cur, b) if cur not in (a, b) else None  # a new id each run
@@ -265,8 +278,6 @@ def test_recovery_matches_content(project, tmp_path, monkeypatch):
     Recovery identifies an earlier adjustment by its content.
     """
 
-    from cloudet.register import results as r
-
     root = unadjusted_copy(project_with_stickers(project, tmp_path))
     adjust_project(root, OVERLAP_SETTINGS)
     reg = root / "registration"
@@ -275,41 +286,39 @@ def test_recovery_matches_content(project, tmp_path, monkeypatch):
     write_project_record(reg / "transforms.json", TRANSFORMS, doc)
     cov_before = (reg / "covariance.npz").read_bytes()
     t_before = (reg / "transforms.json").read_bytes()
-    from cloudet.data import records
 
     pending = adjust_project(root, OVERLAP_SETTINGS, save=False)
-    assert r._stage_current(root)
+    assert register_results._stage_current(root)
     real = records.write_json_atomic
     monkeypatch.setattr(records, "write_json_atomic",
                         lambda path, *a, **k: (_ for _ in ()).throw(OSError("cut")) if Path(path).name == "transforms.json"
                         else real(path, *a, **k))
     with pytest.raises(OSError):
-        r.save_registration(root, pending)
+        register_results.save_registration(root, pending)
     monkeypatch.undo()
     assert (reg / "covariance.npz").read_bytes() != cov_before  # the mix the crash left
-    r.recover_previous(root)
+    register_results.recover_previous(root)
     assert (reg / "covariance.npz").read_bytes() == cov_before and (reg / "transforms.json").read_bytes() == t_before
 
 
 def test_a_damaged_copy_is_never_installed(project, tmp_path):
     """A staged copy whose files do not match its record (a power cut on exFAT) is dropped, the set in use
     untouched; a damaged previous one is not restored."""
-    from cloudet.register import results as r
 
     root = unadjusted_copy(project_with_stickers(project, tmp_path))
     adjust_project(root, OVERLAP_SETTINGS)
     reg = root / "registration"
     t_before, cov_before = (reg / "transforms.json").read_bytes(), (reg / "covariance.npz").read_bytes()
-    assert r._stage_current(root)
+    assert register_results._stage_current(root)
     (reg / "previous.new" / "transforms.json").write_bytes(b"")  # complete.json says otherwise
-    r.recover_previous(root)
+    register_results.recover_previous(root)
     assert not (reg / "previous.new").exists()
     assert (reg / "transforms.json").read_bytes() == t_before and (reg / "covariance.npz").read_bytes() == cov_before
     adjust_project(root, OVERLAP_SETTINGS)
     (reg / "previous" / "covariance.npz").write_bytes(b"PK")
     t_now = (reg / "transforms.json").read_bytes()
     with pytest.raises(ValueError, match="damaged"):
-        r.restore_previous(root)
+        register_results.restore_previous(root)
     assert (reg / "transforms.json").read_bytes() == t_now
 
 
@@ -318,9 +327,6 @@ def test_restore_keeps_timestamp(project, tmp_path):
 
     A restored adjustment keeps its time.
     """
-    import os
-
-    from cloudet.register import results as r
 
     root = unadjusted_copy(project_with_stickers(project, tmp_path))
     adjust_project(root, OVERLAP_SETTINGS)
@@ -328,7 +334,7 @@ def test_restore_keeps_timestamp(project, tmp_path):
     os.utime(root / "registration" / "transforms.json", ns=(t_first, t_first - 1_000_000_000))
     t_first = (root / "registration" / "transforms.json").stat().st_mtime_ns
     adjust_project(root, replace(OVERLAP_SETTINGS, use_edges=False))
-    r.restore_previous(root)
+    register_results.restore_previous(root)
     assert (root / "registration" / "transforms.json").stat().st_mtime_ns == t_first
 
 
@@ -338,8 +344,6 @@ def test_readjust_uses_current_pose(project, tmp_path):
 
     Adjusting again without an edge follows the adjustment in use.
     """
-
-    from cloudet.register.surface_error import accepted_overlap_pairs, pose_without_overlap
 
     root = unadjusted_copy(project_with_stickers(project, tmp_path))
     used = adjust_project(root, replace(OVERLAP_SETTINGS, use_edges=False)).adjustment
@@ -354,7 +358,6 @@ def test_readjust_uses_current_pose(project, tmp_path):
 
 def test_unreadable_pose_is_not_missing(project, tmp_path):
     """A transforms json that cannot be read is not taken as no adjustment."""
-    from cloudet.register.adjustment_inputs import edge_exclusions_in_use
 
     root = unadjusted_copy(project_with_stickers(project, tmp_path))
     assert edge_exclusions_in_use(root) is None  # no adjustment: the record applies
@@ -366,10 +369,6 @@ def test_unreadable_pose_is_not_missing(project, tmp_path):
 
 def test_switch_keeps_earlier_checks(tmp_path):
     """Switching preserves checks from older projects."""
-    from cloudet.data.formats import CHECK, TRANSFORMS, store_payload
-    from cloudet.data.registration_files import covariance_path
-    from cloudet.register.loo import load_leave_one_out
-    from cloudet.register.results import restore_previous, use_kept
 
     project = tmp_path
     for name, identity in (("", "earlier"), ("kept", "later")):

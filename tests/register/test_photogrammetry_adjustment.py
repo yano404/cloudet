@@ -1,18 +1,44 @@
 from __future__ import annotations
 
+from dataclasses import replace
+
 import numpy as np
 import pytest
-from cloudet.data.photogrammetry import load_photogrammetry, save_photogrammetry
-from cloudet.data.photo_matches import Similarity, load_matches
-from cloudet.register.adjust import AdjustOptions, adjust
-from cloudet.register.adjust import PhotoObservations
-from cloudet.data.markers import MarkerSet
-from cloudet.core.se3 import apply
-from dataclasses import replace
+
+from cloudet.core.se3 import apply, skew, so3_log
+from cloudet.data.markers import MarkerSet, Observation, load_markers, save_markers
+from cloudet.data.object_faces import Face, Obj
+from cloudet.data.object_storage import save_objects
+from cloudet.data.objects import Objects
+from cloudet.data.photo_matches import (
+    MatchPair,
+    MatchResult,
+    Similarity,
+    load_matches,
+    save_matches,
+)
+from cloudet.data.photogrammetry import (
+    PhotoPoint,
+    PhotoSet,
+    load_photogrammetry,
+    save_photogrammetry,
+)
+from cloudet.data.registration_files import load_registration, transforms_path
+from cloudet.data.settings import RegistrationParams
+from cloudet.mark.stickers import StickerCircle, merge_stickers
+from cloudet.register.adjust import AdjustOptions, PhotoObservations, adjust
+from cloudet.register.adjustment_inputs import AdjustmentInputs, photogrammetry_observations
 from cloudet.register.photo_matching import match_project
-from cloudet.data.registration_files import load_registration
-from cloudet.register.results import adjust_project
-from tests.support.photo_network_testbed import PHOTO_SETTINGS, TRUE_PHOTO, TRUE_POSES, photo_network, photo_observations, write_photo_network
+from cloudet.register.results import adjust_project, use_in_measure
+
+from tests.support.photo_network_testbed import (
+    PHOTO_SETTINGS,
+    TRUE_PHOTO,
+    TRUE_POSES,
+    photo_network,
+    photo_observations,
+    write_photo_network,
+)
 
 
 def test_photo_ties_unshared_stickers():
@@ -28,7 +54,6 @@ def test_photo_ties_unshared_stickers():
         assert np.all(err < 3.5 * np.asarray(sd)), (s, err, sd)
     ph = with_p.photogrammetry
     assert abs(ph.similarity.scale - TRUE_PHOTO.scale) < 3.5 * TRUE_PHOTO.scale * ph.scale_std
-    from cloudet.core.se3 import so3_log
 
     angle = np.linalg.norm(so3_log(ph.similarity.rotation @ TRUE_PHOTO.rotation.T))
     assert angle < 3.5 * ph.rotation_std_rad
@@ -179,9 +204,6 @@ def test_settings_reach_adjustment(tmp_path):
 
 def test_nonconverged_adjustment_is_separate(tmp_path, monkeypatch):
     """An adjustment that reaches the iteration limit is saved separately."""
-    from cloudet.data.registration_files import transforms_path
-    from cloudet.register.adjustment_inputs import AdjustmentInputs
-    from cloudet.register.results import use_in_measure
 
     root, _ = write_photo_network(tmp_path)
     adjust_project(root, PHOTO_SETTINGS)
@@ -208,7 +230,6 @@ def test_pose_covariance_follows_photo_noise(datum):
 
     The poses covariance with the photogrammetry points is their sensitivity times the points noise.
     """
-    from cloudet.core.se3 import skew
 
     scans, markers, names, xyz = photo_network()
     sigma = 0.1
@@ -236,15 +257,6 @@ def test_pose_covariance_follows_photo_noise(datum):
 
 def test_only_excluded_objects_lose_points(tmp_path):
     """Observations omit only points assigned to the excluded objects."""
-    from cloudet.data.settings import RegistrationParams
-    from cloudet.data.markers import MarkerSet, Observation
-    from cloudet.data.photo_matches import MatchPair, MatchResult, Similarity, save_matches
-    from cloudet.data.photogrammetry import PhotoPoint, PhotoSet, save_photogrammetry
-    from cloudet.register.adjustment_inputs import photogrammetry_observations
-
-    from cloudet.data.object_faces import Face, Obj
-    from cloudet.data.objects import Objects
-    from cloudet.data.object_storage import save_objects
 
     names = ["P1", "P2", "P3", "P4"]
     save_objects(tmp_path, Objects([Obj("rack", "Rack", faces=[Face("top", "Top", photo=("P1", "P3"))])]))
@@ -263,8 +275,6 @@ def test_only_excluded_objects_lose_points(tmp_path):
 
 def test_sticker_refit_keeps_photo_pair(matched_photo_network):
     """Refitting a sticker keeps the saved photogrammetry pair."""
-    from cloudet.data.markers import load_markers, save_markers
-    from cloudet.mark.stickers import StickerCircle, merge_stickers
 
     root, _, _, matches = matched_photo_network
     before = adjust_project(root, PHOTO_SETTINGS, save=False).adjustment
