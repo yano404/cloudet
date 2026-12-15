@@ -39,13 +39,14 @@ def report_adjustment(problem: AdjustmentProblem, scans, fit) -> Adjustment:
     Ninv = Ninv[:n, :n]
     photo_cross = photo_cross[:n]
     if datum is not None:
+        turn_unknowns = _unknown_rotation(Ninv.shape[0], rotation, scan_col, marker_col)
         if photo_cross.size:
-            photo_cross = _turned_rows(photo_cross, rotation, scan_col, marker_col)
+            photo_cross = turn_unknowns @ photo_cross
         transforms = {s: to_result_frame @ Ts for s, Ts in transforms.items()}
         marker_xyz = {m: transform_point(to_result_frame, xm) for m, xm in marker_xyz.items()}
         scan_diag = {s: replace(d, translation_weak_direction=rotation.T @ d.translation_weak_direction)
                      for s, d in scan_diag.items()}
-        Ninv = _turned_covariance(Ninv, rotation, scan_col, marker_col)
+        Ninv = turn_unknowns @ Ninv @ turn_unknowns.T
 
     return Adjustment(
         transforms=transforms,
@@ -133,14 +134,15 @@ def _photo_cross(observations, sol, Ninv):
     return cross, tuple(ob.names), ob.C / sol.scale[PHOTO]
 
 
-def _turned_rows(X, Rg, scan_col, marker_col):
-    """``X``'s rows of each scan's twist and each marker's correction turned by Rgᵀ (as the covariance)."""
-    A = np.zeros((X.shape[0], X.shape[0]))
-    for c in scan_col.values():
-        A[c : c + 3, c : c + 3] = A[c + 3 : c + 6, c + 3 : c + 6] = Rg.T
-    for c in marker_col.values():
-        A[c : c + 3, c : c + 3] = Rg.T
-    return A @ X
+def _unknown_rotation(size, rotation, scan_columns, marker_columns):
+    """Rotate scan twists and marker corrections into the result frame."""
+    basis_change = np.zeros((size, size))
+    for column in scan_columns.values():
+        basis_change[column : column + 3, column : column + 3] = rotation.T
+        basis_change[column + 3 : column + 6, column + 3 : column + 6] = rotation.T
+    for column in marker_columns.values():
+        basis_change[column : column + 3, column : column + 3] = rotation.T
+    return basis_change
 
 
 def _scan_diagnostics(scan, transform, problem, covariance) -> ScanDiagnostics:
@@ -163,13 +165,3 @@ def _scan_diagnostics(scan, transform, problem, covariance) -> ScanDiagnostics:
                            displacement=placed_centre - centre, rotation_rad=rotation,
                            translation_std_max_mm=translation_sigma, translation_weak_direction=direction,
                            rotation_std_max_rad=rotation_sigma)
-
-
-def _turned_covariance(Ninv, Rg, scan_col, marker_col):
-    """The covariance with each scan's twist and each marker's correction turned by Rgᵀ."""
-    A = np.zeros(Ninv.shape)
-    for c in scan_col.values():
-        A[c : c + 3, c : c + 3] = A[c + 3 : c + 6, c + 3 : c + 6] = Rg.T
-    for c in marker_col.values():
-        A[c : c + 3, c : c + 3] = Rg.T
-    return A @ Ninv @ A.T
