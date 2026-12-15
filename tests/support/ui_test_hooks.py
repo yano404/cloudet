@@ -21,6 +21,8 @@ import threading
 from pathlib import Path
 from typing import Callable
 
+from cloudet.gui.common.errors import add_listener
+
 Record = Callable[[str, BaseException], None]
 
 CLIPBOARD_TEXT = "scan_a\tT1\t1\t2\t3\n"
@@ -28,12 +30,7 @@ CLIPBOARD_TEXT = "scan_a\tT1\t1\t2\t3\n"
 
 def catch_gui_exceptions(record: Record) -> Callable[[], None]:
     """Install the three hooks; returns the function that removes them."""
-    try:
-        from cloudet.gui.common.errors import add_listener
-    except ImportError:  # GUI extras not installed
-        remove = lambda: None  # noqa: E731
-    else:
-        remove = add_listener(record)
+    remove = add_listener(record)
     old_sys, old_thread = sys.excepthook, threading.excepthook
 
     def excepthook(kind, exc, tb):
@@ -72,6 +69,7 @@ def isolate_user_state(tmp: Path) -> Callable[[], None]:
     for key in [k for k in os.environ if k.startswith("CLOUDET_")]:
         value = os.environ.pop(key)
         undo.append(lambda k=key, v=value: os.environ.__setitem__(k, v))
+    # Record-only tests still restore shell settings without Qt.
     try:
         from PySide6.QtCore import QSettings
         from PySide6.QtWidgets import QApplication
@@ -79,11 +77,11 @@ def isolate_user_state(tmp: Path) -> Callable[[], None]:
         pass
     else:
         try:
-            import cloudet.gui.common.docks as new_docks
+            from cloudet.gui.common import docks
 
-            real_new = new_docks.layout_settings
-            new_docks.layout_settings = lambda: QSettings(str(Path(tmp) / "new_window_layout.ini"), QSettings.IniFormat)
-            undo.append(lambda: setattr(new_docks, "layout_settings", real_new))
+            original_layout_settings = docks.layout_settings
+            docks.layout_settings = lambda: QSettings(str(Path(tmp) / "new_window_layout.ini"), QSettings.IniFormat)
+            undo.append(lambda: setattr(docks, "layout_settings", original_layout_settings))
         except ImportError:
             pass
         clip = _Clipboard()
@@ -113,6 +111,7 @@ def qt_objects():
 
 
 def _flush_deferred_deletes():
+    # This call is only made once Qt is present.
     from PySide6.QtCore import QCoreApplication, QEvent
 
     QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
@@ -120,6 +119,7 @@ def _flush_deferred_deletes():
 
 @lru_cache(maxsize=1)
 def _objective_c_runtime():
+    # The bridge is only needed to release objects in offscreen Cocoa tests.
     from ctypes import CDLL, c_void_p
     from ctypes.util import find_library
 
@@ -137,6 +137,7 @@ def offscreen_cocoa_pool():
     if sys.platform != "darwin" or os.environ.get("QT_QPA_PLATFORM") not in ("offscreen", "minimal"):
         yield
         return
+    # Inspection of the native canvas is specific to offscreen macOS.
     from cloudet.gui.common.render_surface import cocoa_offscreen_window_type
 
     if cocoa_offscreen_window_type() is None:

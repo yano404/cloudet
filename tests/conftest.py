@@ -20,12 +20,21 @@ A test that provokes an error on purpose declares it::
 from __future__ import annotations
 
 import os
+from contextlib import nullcontext
 
 # Choose the platform before collection imports modules that create Qt widgets.
 if os.environ.get("CLOUDET_TEST_SCREEN") != "1":
     os.environ["QT_QPA_PLATFORM"] = "offscreen"
 
 import pytest  # noqa: E402
+
+from tests.support.ui_test_hooks import (
+    catch_gui_exceptions,
+    dispose_test_windows,
+    isolate_user_state,
+    offscreen_cocoa_pool,
+    qt_test_baseline,
+)
 
 pytest_plugins = ["pytester"]  # tests/test_ui_errors.py runs this file on inner tests
 
@@ -35,6 +44,7 @@ def keep_rendering_out_of_parallel_workers(monkeypatch):
     """Catch a missing rendering mark before starting a native context in a worker."""
     if "PYTEST_XDIST_WORKER" not in os.environ:
         return
+    # Load the render entry point only when intercepting it in a worker.
     try:
         from cloudet.gui.common import render_surface
     except ImportError:
@@ -69,8 +79,6 @@ class UiErrors:
 
 @pytest.fixture(autouse=True)
 def ui_errors(tmp_path):
-    from tests.support.ui_test_hooks import catch_gui_exceptions, isolate_user_state
-
     errors = UiErrors()
     uncatch = catch_gui_exceptions(errors.add)
     restore = isolate_user_state(tmp_path)
@@ -86,10 +94,6 @@ def ui_errors(tmp_path):
 @pytest.fixture(autouse=True)
 def qt_lifetime(ui_errors, request):
     """Dispose of Qt objects and drain native graphics releases after each test."""
-    from contextlib import nullcontext
-
-    from tests.support.ui_test_hooks import dispose_test_windows, offscreen_cocoa_pool, qt_test_baseline
-
     native_resources = offscreen_cocoa_pool() if request.node.get_closest_marker("rendering") else nullcontext()
     with native_resources:
         before = qt_test_baseline()
