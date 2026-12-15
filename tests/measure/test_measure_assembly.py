@@ -21,22 +21,13 @@ from cloudet.data.survey.recipe_operations import is_build_edit, is_recipe_load,
 from cloudet.measure.recipe_files import load_recipe
 from cloudet.data.survey.paths import SURVEY_RECIPE
 from cloudet.measure.survey_workflow import run_survey, save_survey_build, save_survey_recipe
-from tests.support.edit_testbed import delete_measure_step, recorded_edit
+from tests.support.edit_testbed import delete_measure_step, recorded_edit, save_offset_plane
 from cloudet.measure.history.rows import measure_timeline
-from tests.support.survey_testbed import opposing_faces_project
+from tests.support.survey_testbed import fitted_survey
 
 
-@pytest.fixture
-def fitted(tmp_path):
-    opposing_faces_project(tmp_path)
-    run_survey(tmp_path)
-    record = load_active_survey(tmp_path)
-    choices = {choice.identity: choice for choice in available_geometry(record, {})}
-    return tmp_path, record, choices
-
-
-def _centre(fitted, *, nominal=None):
-    root, record, choices = fitted
+def _centre(fitted_survey, *, nominal=None):
+    root, record, choices = fitted_survey
     opposite = None if nominal is not None else choices["right"]
     pairs = (OppositeFaces("x", choices["left"], opposite, nominal), OppositeFaces("y", None, None),
              OppositeFaces("z", None, None))
@@ -45,33 +36,33 @@ def _centre(fitted, *, nominal=None):
     return {row.name: row for row in assembly_rows(load_active_survey(root))}
 
 
-def test_centre_uses_chosen_opposite_faces(fitted):
+def test_centre_uses_chosen_opposite_faces(fitted_survey):
     """Centre uses the chosen opposite faces."""
-    rows = _centre(fitted)
+    rows = _centre(fitted_survey)
 
     assert rows["Housing centre x"].values[0] == pytest.approx(0, abs=.05)
     assert rows["Housing width x"].values[0] == pytest.approx(30, abs=.001)
 
 
-def test_missing_side_leaves_unmeasured_axis(fitted):
+def test_missing_side_leaves_unmeasured_axis(fitted_survey):
     """Missing side leaves the axis unmeasured."""
-    rows = _centre(fitted)
+    rows = _centre(fitted_survey)
 
     row = rows["Housing centre y"]
     assert not row.values and row.warning == "no opposite faces"
 
 
-def test_nominal_width_needs_offset(fitted):
+def test_nominal_width_needs_offset(fitted_survey):
     """Nominal width requires an explicit offset."""
-    rows = _centre(fitted, nominal=40.)
+    rows = _centre(fitted_survey, nominal=40.)
 
     row = rows["Housing width x"]
     assert row.nominal and row.values[0] == pytest.approx(40.)
 
 
-def test_authored_ops_use_stable_ids(fitted):
+def test_authored_ops_use_stable_ids(fitted_survey):
     """Authored operations bind stable face ids."""
-    root, record, choices = fitted
+    root, record, choices = fitted_survey
     command = result_command("offset", "Clearance limit", {"plane": choices["left"]}, {"distance_mm": 4.5})
     save_survey_build(root, record, command)
     run_survey(root)
@@ -81,10 +72,10 @@ def test_authored_ops_use_stable_ids(fitted):
     assert assembled["recipe"]["faces"][operand] == {"face_id": "left"}
 
 
-def test_dimensions_keep_entered_name(fitted):
+def test_dimensions_keep_entered_name(fitted_survey):
     """Named dimensions keep the entered label."""
-    root, _, _ = fitted
-    _centre(fitted)
+    root, _, _ = fitted_survey
+    _centre(fitted_survey)
     record = load_active_survey(root)
     choices = {choice.identity: choice for choice in available_geometry(record, {})}
     operands = {"point_a": choices["centre:housing:x:near"], "point_b": choices["centre:housing:x:far"]}
@@ -94,13 +85,9 @@ def test_dimensions_keep_entered_name(fitted):
     assert load_active_survey(root).body["assembly"]["measurements"][-1]["label"] == "Panel width"
 
 
-def _save_offset(root, record, choice, label):
-    save_survey_build(root, record, result_command("offset", label, {"plane": choice}, {"distance_mm": 4.5}))
-
-
-def test_rebuilds_without_recipe_projection(fitted):
-    root, record, choices = fitted
-    _save_offset(root, record, choices["left"], "Clearance")
+def test_rebuilds_without_recipe_projection(fitted_survey):
+    root, record, choices = fitted_survey
+    save_offset_plane(root, record, choices["left"], "Clearance")
     (root / SURVEY_RECIPE).unlink()
 
     rebuilt = run_survey(root)
@@ -108,11 +95,11 @@ def test_rebuilds_without_recipe_projection(fitted):
     assert "Clearance" in rebuilt.assembly.planes
 
 
-def test_undo_rebuilds_the_recorded_recipe(fitted):
-    root, record, choices = fitted
-    _save_offset(root, record, choices["left"], "Clearance")
+def test_undo_rebuilds_the_recorded_recipe(fitted_survey):
+    root, record, choices = fitted_survey
+    save_offset_plane(root, record, choices["left"], "Clearance")
     first = read_operation_history(root).operations[-1].identity
-    _, edit = recorded_edit(root, _save_offset, load_active_survey(root), choices["right"], "Allowance")
+    _, edit = recorded_edit(root, save_offset_plane, load_active_survey(root), choices["right"], "Allowance")
     edit.restore_records(undo=True)
 
     assert load_active_survey(root).is_current
@@ -123,9 +110,9 @@ def test_undo_rebuilds_the_recorded_recipe(fitted):
 
 
 @pytest.fixture
-def loaded_replacement(fitted):
-    root, measured, choices = fitted
-    _save_offset(root, measured, choices["left"], "Original")
+def loaded_replacement(fitted_survey):
+    root, measured, choices = fitted_survey
+    save_offset_plane(root, measured, choices["left"], "Original")
     previous = load_active_survey(root)
     history = read_operation_history(root)
     imported = add_operation(recipe_from_result(measured), action="offset", name="Replacement",
@@ -154,8 +141,8 @@ def test_undo_load_restores_previous_recipe(loaded_replacement):
     assert "Original" in restored and "Replacement" not in restored
 
 
-def _edit_selected_recipe(fitted, *, after_catalogue_edit):
-    root, record, choices = fitted
+def _edit_selected_recipe(fitted_survey, *, after_catalogue_edit):
+    root, record, choices = fitted_survey
     if after_catalogue_edit:
         edit_objects(root, "rename face", "right", "Boundary", workspace="measure")
     chosen = root / "selected-recipe.json"
@@ -164,13 +151,13 @@ def _edit_selected_recipe(fitted, *, after_catalogue_edit):
     store_payload(chosen, RECIPE, recipe, root=root)
     run_survey(root, recipe_path=chosen)
     before = load_active_survey(root)
-    _, edit = recorded_edit(root, _save_offset, before, choices["right"], "Added")
+    _, edit = recorded_edit(root, save_offset_plane, before, choices["right"], "Added")
     return before, edit
 
 
-def test_shows_external_input_in_order(fitted):
-    root, _, _ = fitted
-    _edit_selected_recipe(fitted, after_catalogue_edit=True)
+def test_shows_external_input_in_order(fitted_survey):
+    root, _, _ = fitted_survey
+    _edit_selected_recipe(fitted_survey, after_catalogue_edit=True)
 
     _, rows = measure_timeline(root)
 
@@ -182,9 +169,9 @@ def test_shows_external_input_in_order(fitted):
 
 
 @pytest.mark.parametrize("has_catalogue_action", [False, True])
-def test_undo_keeps_selected_recipe(fitted, has_catalogue_action):
-    root, _, _ = fitted
-    before, edit = _edit_selected_recipe(fitted, after_catalogue_edit=has_catalogue_action)
+def test_undo_keeps_selected_recipe(fitted_survey, has_catalogue_action):
+    root, _, _ = fitted_survey
+    before, edit = _edit_selected_recipe(fitted_survey, after_catalogue_edit=has_catalogue_action)
 
     edit.restore_records(undo=True)
     restored = load_active_survey(root)
@@ -192,10 +179,10 @@ def test_undo_keeps_selected_recipe(fitted, has_catalogue_action):
     assert restored.body["assembly"]["planes"] == before.body["assembly"]["planes"]
 
 
-def test_undo_refuses_outside_changes(fitted):
-    root, record, choices = fitted
-    _save_offset(root, record, choices["left"], "Clearance")
-    _, edit = recorded_edit(root, _save_offset, load_active_survey(root), choices["right"], "Allowance")
+def test_undo_refuses_outside_changes(fitted_survey):
+    root, record, choices = fitted_survey
+    save_offset_plane(root, record, choices["left"], "Clearance")
+    _, edit = recorded_edit(root, save_offset_plane, load_active_survey(root), choices["right"], "Allowance")
     path = root / SURVEY_RECIPE
     edited = load_recipe(path)
     edited["construct"][0]["distance_mm"] = 40.0
@@ -207,12 +194,12 @@ def test_undo_refuses_outside_changes(fitted):
     assert load_recipe(path) == edited
 
 
-def test_skips_edit_with_missing_operand(fitted):
-    root, record, choices = fitted
-    _save_offset(root, record, choices["left"], "Clearance")
+def test_skips_edit_with_missing_operand(fitted_survey):
+    root, record, choices = fitted_survey
+    save_offset_plane(root, record, choices["left"], "Clearance")
     saved = load_active_survey(root)
     geometry = {choice.identity: choice for choice in available_geometry(saved, {})}
-    _save_offset(root, saved, geometry["Clearance"], "Allowance")
+    save_offset_plane(root, saved, geometry["Clearance"], "Allowance")
     seed, clearance, allowance = read_operation_history(root).operations
     assert seed.kind == PROJECT_SEED
     history = OperationHistory((seed, replace(clearance, suppressed=True), allowance))
@@ -222,10 +209,10 @@ def test_skips_edit_with_missing_operand(fitted):
     assert result.outcomes[-1].status is OperationStatus.UNAVAILABLE
 
 
-def test_keeps_independent_edit(fitted):
-    root, record, choices = fitted
-    _save_offset(root, record, choices["left"], "Left limit")
-    _save_offset(root, load_active_survey(root), choices["right"], "Right limit")
+def test_keeps_independent_edit(fitted_survey):
+    root, record, choices = fitted_survey
+    save_offset_plane(root, record, choices["left"], "Left limit")
+    save_offset_plane(root, load_active_survey(root), choices["right"], "Right limit")
     edit_objects(root, "delete face", "left")
 
     history = read_operation_history(root)
@@ -240,18 +227,18 @@ def test_keeps_independent_edit(fitted):
     assert "Right limit" in measured and "Left limit" not in measured
 
 
-def test_continues_without_bound_faces(fitted):
-    root, record, choices = fitted
-    _save_offset(root, record, choices["left"], "Left limit")
+def test_continues_without_bound_faces(fitted_survey):
+    root, record, choices = fitted_survey
+    save_offset_plane(root, record, choices["left"], "Left limit")
     for face in ("left", "right"):
         edit_objects(root, "delete face", face)
 
     assert not run_survey(root).assembly.planes
 
 
-def test_keeps_referenced_centre_geometry(fitted):
-    root, _, _ = fitted
-    _centre(fitted)
+def test_keeps_referenced_centre_geometry(fitted_survey):
+    root, _, _ = fitted_survey
+    _centre(fitted_survey)
     before = load_active_survey(root)
     choices = {choice.identity: choice for choice in available_geometry(before, {})}
     operands = {"point_a": choices["centre:housing:x:near"], "point_b": choices["centre:housing:x:far"]}
@@ -266,9 +253,9 @@ def test_keeps_referenced_centre_geometry(fitted):
 
 
 @pytest.fixture
-def left_face_deleted(fitted):
-    root, record, choices = fitted
-    _save_offset(root, record, choices["left"], "Left limit")
+def left_face_deleted(fitted_survey):
+    root, record, choices = fitted_survey
+    save_offset_plane(root, record, choices["left"], "Left limit")
     edit_objects(root, "delete face", "left", workspace="measure")
     discarded = read_operation_history(root).operations[-1].identity
     run_survey(root)
@@ -277,7 +264,7 @@ def left_face_deleted(fitted):
 
 def test_restored_face_keeps_right_limit(left_face_deleted):
     root, right, discarded = left_face_deleted
-    _save_offset(root, load_active_survey(root), right, "Right limit")
+    save_offset_plane(root, load_active_survey(root), right, "Right limit")
     delete_measure_step(root, discarded)
 
     result = run_survey(root)
@@ -286,18 +273,18 @@ def test_restored_face_keeps_right_limit(left_face_deleted):
 
 def test_discloses_conflicting_step(left_face_deleted):
     root, right, discarded = left_face_deleted
-    _save_offset(root, load_active_survey(root), right, "Left limit")
+    save_offset_plane(root, load_active_survey(root), right, "Left limit")
     delete_measure_step(root, discarded)
 
     result = run_survey(root)
     assert any(warning.startswith("Left limit: not applied") for warning in result.assembly.warnings)
 
 
-def test_saved_recipe_before_replay_is_stale(fitted):
-    root, record, choices = fitted
-    _save_offset(root, record, choices["left"], "Clearance")
+def test_saved_recipe_before_replay_is_stale(fitted_survey):
+    root, record, choices = fitted_survey
+    save_offset_plane(root, record, choices["left"], "Clearance")
     current = load_active_survey(root)
-    _save_offset(root, current, choices["right"], "Right flange")
+    save_offset_plane(root, current, choices["right"], "Right flange")
     with_both = load_active_survey(root)
     history = read_operation_history(root)
     operation_count = len(history.operations)
@@ -313,9 +300,9 @@ def test_saved_recipe_before_replay_is_stale(fitted):
 
 
 @pytest.fixture
-def bad_operation_log(fitted):
-    root, record, choices = fitted
-    _save_offset(root, record, choices["left"], "Clearance")
+def bad_operation_log(fitted_survey):
+    root, record, choices = fitted_survey
+    save_offset_plane(root, record, choices["left"], "Clearance")
     result = load_active_survey(root)
     operation_history_path(root).write_text("{")
     return root, result
@@ -334,13 +321,13 @@ def test_bad_log_refuses_recalculation(bad_operation_log):
         run_survey(root)
 
 
-def test_reads_result_with_other_history(fitted):
-    root = fitted[0]
+def test_reads_result_with_other_history(fitted_survey):
+    root = fitted_survey[0]
     edit_objects(root, "rename face", "left", "Measured wall", workspace="measure")
     run_survey(root)
     record = load_active_survey(root)
     plane = next(choice for choice in available_geometry(record, {}) if choice.face_id == "left")
-    _save_offset(root, record, plane, "Clearance")
+    save_offset_plane(root, record, plane, "Clearance")
     before = load_active_survey(root)
 
     history = read_operation_history(root)

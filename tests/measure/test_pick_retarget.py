@@ -15,12 +15,12 @@ from cloudet.measure.history.rows import measure_timeline
 from cloudet.measure.history.changes import retarget_measure_action
 from cloudet.measure.history.retarget import timeline_replacements
 from cloudet.surfaces.catalogue_edits import edit_objects
-from tests.measure.test_measure_assembly import fitted
+from tests.support.survey_testbed import fitted_survey
 
 
 @pytest.fixture
-def recorded_addition(fitted):
-    root, _, _ = fitted
+def recorded_addition(fitted_survey):
+    root, _, _ = fitted_survey
     objects = load_objects(root)
     left = objects.face("left")
     source, = left.sources
@@ -77,8 +77,8 @@ def test_rolls_back_combined_region(recorded_addition, monkeypatch):
 
 
 @pytest.mark.parametrize("recorded", [False, True], ids=["before-state", "vertex-action"])
-def test_creation_can_use_an_existing_face(fitted, recorded):
-    root, _, _ = fitted
+def test_creation_can_use_an_existing_face(fitted_survey, recorded):
+    root, _, _ = fitted_survey
     objects = load_objects(root)
     original = objects.face("right").sources[0].region
     points = objects.face("left").sources[0].region[:5]
@@ -99,8 +99,8 @@ def test_creation_can_use_an_existing_face(fitted, recorded):
     np.testing.assert_array_equal(revised.face("right").sources[0].region, np.union1d(original, points))
 
 
-def test_move_joins_an_occupied_scan(fitted):
-    root, _, _ = fitted
+def test_move_joins_an_occupied_scan(fitted_survey):
+    root, _, _ = fitted_survey
     objects = load_objects(root)
     moved = objects.face("left").sources[0].region
     retained = objects.face("right").sources[0].region[:30]
@@ -115,8 +115,8 @@ def test_move_joins_an_occupied_scan(fitted):
     np.testing.assert_array_equal(source.region, np.union1d(moved, retained))
 
 
-def test_can_rebind_scan_move_origin(fitted):
-    root, _, _ = fitted
+def test_can_rebind_scan_move_origin(fitted_survey):
+    root, _, _ = fitted_survey
     objects = load_objects(root)
     replacement = objects.add_face(Face("replacement", "Replacement"))
     save_objects(root, objects)

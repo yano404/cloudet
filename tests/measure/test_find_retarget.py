@@ -25,11 +25,10 @@ from cloudet.measure.survey_workflow import refit_after_switch, refit_stale, run
 from cloudet.data.survey.measurement_errors import InvalidMeasurement
 from cloudet.measure.history.rows import measure_timeline
 from cloudet.measure.history.changes import retarget_measure_action
-from tests.support.edit_testbed import delete_measure_step
+from tests.support.edit_testbed import delete_measure_step, save_offset_plane
 from cloudet.measure.history.retarget import timeline_replacements
 from cloudet.register.results import use_in_measure
 from tests.measure.test_find_faces import changed_cloud, find, manually_claimed_mark, search_project
-from tests.measure.test_measure_assembly import _save_offset
 from tests.support.project_records import save_plane
 
 
@@ -102,7 +101,7 @@ def test_missing_face_skips_dependent_steps(recorded_search):
     for source, label in (("top", "Clearance"), ("Clearance", "Further")):
         current = load_active_survey(root)
         choice = next(item for item in available_geometry(current, {}) if item.identity == source)
-        _save_offset(root, current, choice, label)
+        save_offset_plane(root, current, choice, label)
     history = measure_timeline(root)[0]
 
     result = retarget_measure_action(root, history.history_version, request[2], ("find",), ("unused",))

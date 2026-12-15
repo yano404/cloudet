@@ -29,23 +29,24 @@ from cloudet.register.results import use_in_measure
 from cloudet.surfaces.catalogue_edits import edit_objects
 from tests.measure.test_find_faces import search_project
 from tests.measure.test_inspection import fitted_project
-from tests.measure.test_measure_assembly import _save_offset, fitted
+from tests.support.edit_testbed import save_offset_plane
 from tests.measure.test_measure_history import opposing_project
 from tests.support.project_records import save_plane
+from tests.support.survey_testbed import fitted_survey
 
 
 @pytest.fixture
-def dependent_build(fitted):
-    return _build_chain(fitted, "left")
+def dependent_build(fitted_survey):
+    return _build_chain(fitted_survey, "left")
 
 
-def _build_chain(fitted, first_face):
-    root, record, faces = fitted
-    _save_offset(root, record, faces[first_face], "Clearance")
+def _build_chain(fitted_survey, first_face):
+    root, record, faces = fitted_survey
+    save_offset_plane(root, record, faces[first_face], "Clearance")
     record = load_active_survey(root)
     faces = {face.identity: face for face in available_geometry(record, {})}
-    _save_offset(root, record, faces["Clearance"], "Allowance")
-    _save_offset(root, load_active_survey(root), faces["right"], "Independent")
+    save_offset_plane(root, record, faces["Clearance"], "Allowance")
+    save_offset_plane(root, load_active_survey(root), faces["right"], "Independent")
     history, rows = measure_timeline(root)
     return root, history, rows
 
@@ -55,8 +56,8 @@ def test_lists_the_entered_offset(dependent_build):
     assert rows[0].value == "4.5 mm"
 
 
-def test_leaves_a_measurement_value_blank(fitted):
-    root, record, choices = fitted
+def test_leaves_a_measurement_value_blank(fitted_survey):
+    root, record, choices = fitted_survey
     operands = {"plane_a": choices["left"], "plane_b": choices["right"]}
     command = result_command("angle_planes", "Included angle", operands, {}, measurement=True)
     save_survey_build(root, record, command)
@@ -64,8 +65,8 @@ def test_leaves_a_measurement_value_blank(fitted):
     assert row.value == ""
 
 
-def test_prefix_shows_the_selected_edit(fitted):
-    root, _, _ = fitted
+def test_prefix_shows_the_selected_edit(fitted_survey):
+    root, _, _ = fitted_survey
     edit_objects(root, "rename face", "left", "Boundary", workspace="measure")
     edit_objects(root, "rename face", "left", "Working face", workspace="measure")
     history, rows = measure_timeline(root)
@@ -77,8 +78,8 @@ def test_prefix_shows_the_selected_edit(fitted):
 
 
 @pytest.mark.parametrize("decision", ["scope", "move", "split"])
-def test_skips_action_without_its_vertices(fitted, decision):
-    root = fitted[0]
+def test_skips_action_without_its_vertices(fitted_survey, decision):
+    root = fitted_survey[0]
     objects = load_objects(root)
     face = objects.face("left")
     original, = face.sources
@@ -157,8 +158,8 @@ def test_unrelated_fit_survives_mark_resave(mark_scope_resaved):
 
 
 @pytest.mark.parametrize("first_face", ["left", "right"])
-def test_delete_skips_only_its_dependants(fitted, first_face):
-    root, history, rows = _build_chain(fitted, first_face)
+def test_delete_skips_only_its_dependants(fitted_survey, first_face):
+    root, history, rows = _build_chain(fitted_survey, first_face)
 
     updated = change_measure_action(root, history.history_version, rows[0].operation.identity, TimelineCommand.DELETE)
 
@@ -168,8 +169,8 @@ def test_delete_skips_only_its_dependants(fitted, first_face):
 
 
 @pytest.mark.parametrize(("first_face", "replacement"), [("left", "right"), ("right", "left")])
-def test_retarget_keeps_independent_plane(fitted, first_face, replacement):
-    root, history, rows = _build_chain(fitted, first_face)
+def test_retarget_keeps_independent_plane(fitted_survey, first_face, replacement):
+    root, history, rows = _build_chain(fitted_survey, first_face)
     before = load_active_survey(root).body["assembly"]["planes"]["Independent"]
     request = root, history.history_version, rows[0].operation.identity
     operand, = timeline_replacements(*request)
@@ -191,8 +192,8 @@ def test_step_names_its_constructed_source(dependent_build):
 
 
 @pytest.mark.parametrize("first_face", ["left", "right"])
-def test_skipped_step_explains_suppression(fitted, first_face):
-    root, history, rows = _build_chain(fitted, first_face)
+def test_skipped_step_explains_suppression(fitted_survey, first_face):
+    root, history, rows = _build_chain(fitted_survey, first_face)
     change_measure_action(root, history.history_version, rows[0].operation.identity, TimelineCommand.SUPPRESS,
                           {"suppressed": True})
 
@@ -233,9 +234,9 @@ def test_unsuppress_reapplies_dependants(dependent_build):
     assert "Allowance" in restored.record.body["assembly"]["planes"]
 
 
-def test_can_rebind_an_unavailable_face(fitted):
-    root, record, faces = fitted
-    _save_offset(root, record, faces["left"], "Clearance")
+def test_can_rebind_an_unavailable_face(fitted_survey):
+    root, record, faces = fitted_survey
+    save_offset_plane(root, record, faces["left"], "Clearance")
     edit_objects(root, "delete face", "left")
     history, rows = measure_timeline(root)
     assert rows[0].status is OperationStatus.UNAVAILABLE
@@ -248,9 +249,9 @@ def test_can_rebind_an_unavailable_face(fitted):
     assert all(not name.startswith("face:left") for name in updated.record.body["assembly"]["planes"])
 
 
-def test_rebinds_one_of_two_planes(fitted):
-    root, record, faces = fitted
-    _save_offset(root, record, faces["left"], "Datum")
+def test_rebinds_one_of_two_planes(fitted_survey):
+    root, record, faces = fitted_survey
+    save_offset_plane(root, record, faces["left"], "Datum")
     record = load_active_survey(root)
     operands = {"plane_a": faces["left"], "plane_b": faces["right"]}
     save_survey_build(root, record, result_command("angle_planes", "Included angle", operands, {}, measurement=True))
@@ -272,13 +273,13 @@ def test_later_geometry_is_not_offered(dependent_build):
     assert {choice.identity for choice in operand.choices} == {"right"}
 
 
-def test_unfitted_face_is_not_offered(fitted):
-    root, record, faces = fitted
+def test_unfitted_face_is_not_offered(fitted_survey):
+    root, record, faces = fitted_survey
     objects = load_objects(root)
     objects.unassigned.append(Face("empty", "No points"))
     object_storage.save_objects(root, objects)
     run_survey(root)
-    _save_offset(root, load_active_survey(root), faces["left"], "Clearance")
+    save_offset_plane(root, load_active_survey(root), faces["left"], "Clearance")
     history, rows = measure_timeline(root)
     request = root, history.history_version, rows[-1].operation.identity
 
@@ -287,8 +288,8 @@ def test_unfitted_face_is_not_offered(fitted):
     assert [choice.identity for choice in operand.choices] == ["right"]
 
 
-def test_renaming_keeps_sources(fitted):
-    root, _, _ = fitted
+def test_renaming_keeps_sources(fitted_survey):
+    root, _, _ = fitted_survey
     right = load_objects(root).face("right")
     edit_objects(root, "rename face", "left", "Working face", workspace="measure")
     history, rows = measure_timeline(root)
@@ -301,8 +302,8 @@ def test_renaming_keeps_sources(fitted):
     assert (revised.name, revised.sources) == ("Working face", right.sources)
 
 
-def test_moved_creation_keeps_face_id(fitted):
-    root, _, _ = fitted
+def test_moved_creation_keeps_face_id(fitted_survey):
+    root, _, _ = fitted_survey
     prior = load_objects(root)
     owner = prior.objects[0].id
     created = edit_objects(root, "new face", owner, "Extra", workspace="measure")
@@ -316,8 +317,8 @@ def test_moved_creation_keeps_face_id(fitted):
     assert [face.id for face in load_objects(root).unassigned] == [identity]
 
 
-def test_move_uses_the_selected_owner(fitted):
-    root, _, _ = fitted
+def test_move_uses_the_selected_owner(fitted_survey):
+    root, _, _ = fitted_survey
     owner = edit_objects(root, "new object", None, "Stand", workspace="measure").objects[-1]
     edit_objects(root, "move face", "left", owner.id, workspace="measure")
     history, rows = measure_timeline(root)
@@ -329,8 +330,8 @@ def test_move_uses_the_selected_owner(fitted):
     assert updated.objects.owner("left") is None
 
 
-def test_rejects_unavailable_photo_target(fitted):
-    root, _, _ = fitted
+def test_rejects_unavailable_photo_target(fitted_survey):
+    root, _, _ = fitted_survey
     objects = load_objects(root)
     original = objects.face("left")
     if not original.photo:
@@ -346,8 +347,8 @@ def test_rejects_unavailable_photo_target(fitted):
     assert read_operation_history(root).history_version == history.history_version
 
 
-def test_retargets_a_photo_exclusion(fitted):
-    root, _, _ = fitted
+def test_retargets_a_photo_exclusion(fitted_survey):
+    root, _, _ = fitted_survey
     objects = load_objects(root)
     objects.face("left").photo = ("Photo-01", "Photo-02")
     object_storage.save_objects(root, objects)
@@ -390,8 +391,8 @@ def test_deletes_the_replacement_geometry(dependent_build):
     assert set(geometry) >= {"Clearance", "Allowance"} and "Independent" not in geometry
 
 
-def test_creation_rejects_duplicate_name(fitted):
-    root, _, _ = fitted
+def test_creation_rejects_duplicate_name(fitted_survey):
+    root, _, _ = fitted_survey
     edit_objects(root, "new object", None, "Fixture", workspace="measure")
     history, rows = measure_timeline(root)
     request = root, history.history_version, rows[-1].operation.identity
@@ -403,8 +404,8 @@ def test_creation_rejects_duplicate_name(fitted):
     assert read_operation_history(root).history_version == history.history_version
 
 
-def test_approval_uses_replacement_fit(fitted):
-    root, record, _choices = fitted
+def test_approval_uses_replacement_fit(fitted_survey):
+    root, record, _choices = fitted_survey
     accept_face(root, "left", record, expected_version=load_objects(root).saved_version)
     history, rows = measure_timeline(root)
     request = root, history.history_version, rows[0].operation.identity
@@ -421,7 +422,7 @@ def switched_project(opposing_project):
     run_survey(root)
     recorded = load_active_survey(root)
     right = next(choice for choice in available_geometry(recorded, {}) if choice.identity == "right")
-    _save_offset(root, recorded, right, "Clearance")
+    save_offset_plane(root, recorded, right, "Clearance")
     before = load_active_survey(root)
     use_in_measure(root, "s0002")
     run_survey(root)
@@ -448,8 +449,8 @@ def test_rejects_a_changed_point_file(switched_project):
         preview_measure_action(root, history.history_version, rows[-1].operation.identity)
 
 
-def test_catalogue_keeps_its_point_receipt(fitted):
-    root, _, _ = fitted
+def test_catalogue_keeps_its_point_receipt(fitted_survey):
+    root, _, _ = fitted_survey
     edit_objects(root, "rename face", "left", "Boundary", workspace="measure")
     edit_objects(root, "rename face", "left", "Working face", workspace="measure")
     cloud = root / "sample.ply"

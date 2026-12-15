@@ -4,6 +4,7 @@ import os
 from dataclasses import replace
 
 import numpy as np
+import pytest
 
 from cloudet.core.plyio import read_ply_xyz, write_ply_xyz
 from cloudet.data.block_cache import prepare_source_blocks
@@ -16,6 +17,9 @@ from cloudet.data.photogrammetry import PhotoPoint, PhotoSet, save_photogrammetr
 from cloudet.data.registration_files import covariance_path, transforms_path
 from cloudet.data.scans import Scan, ScanSet, save_scans
 from cloudet.data.solutions import record_solution, save_solution
+from cloudet.data.survey.editable_recipe import available_geometry
+from cloudet.measure.measure_records import load_active_survey
+from cloudet.measure.survey_workflow import run_survey
 from tests.support.project_records import save_plane
 
 
@@ -62,6 +66,16 @@ def opposing_faces_project(root):
                   sources=[Source("pick", "scan", region=np.arange(len(xyz)) + index * len(xyz))])
              for index, (identity, label, direction) in enumerate((("left", "Left", "L"), ("right", "Right", "R")))]
     save_objects(root, Objects(objects=[Obj("housing", "Housing", faces=faces)]))
+
+
+@pytest.fixture
+def fitted_survey(tmp_path):
+    """Provide the measured opposing faces and their stable geometry choices."""
+    opposing_faces_project(tmp_path)
+    run_survey(tmp_path)
+    record = load_active_survey(tmp_path)
+    choices = {choice.identity: choice for choice in available_geometry(record, {})}
+    return tmp_path, record, choices
 
 
 def attach_coincident_mark(root):
