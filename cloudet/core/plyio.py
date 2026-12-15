@@ -37,9 +37,9 @@ _PLY_TYPES = {
 _MMAP_MIN_VERTICES = 50_000
 
 
-def _parse_header(f) -> tuple[str, int, list[tuple[str, str]], int]:
+def _parse_header(stream: BinaryIO) -> tuple[str, int, list[tuple[str, str]], int]:
     """Return (format, n_vertex, [(name, dtype), ...], header_end_offset)."""
-    magic = f.readline().strip()
+    magic = stream.readline().strip()
     if magic != b"ply":
         raise InvalidPointCloud("not a PLY file")
 
@@ -50,20 +50,20 @@ def _parse_header(f) -> tuple[str, int, list[tuple[str, str]], int]:
     first_element = None
 
     while True:
-        line = f.readline()
+        line = stream.readline()
         if not line:
             raise InvalidPointCloud("unexpected end of PLY header")
         tokens = line.decode("ascii", errors="replace").strip().split()
         if not tokens:
             continue
-        kw = tokens[0]
-        if kw in ("format", "element", "property") and len(tokens) < 3:
-            raise InvalidPointCloud(f"incomplete PLY {kw} declaration")
-        if kw == "format":
+        keyword = tokens[0]
+        if keyword in ("format", "element", "property") and len(tokens) < 3:
+            raise InvalidPointCloud(f"incomplete PLY {keyword} declaration")
+        if keyword == "format":
             fmt = tokens[1]
-        elif kw == "comment":
+        elif keyword == "comment":
             continue
-        elif kw == "element":
+        elif keyword == "element":
             if first_element is None:
                 first_element = tokens[1]
             in_vertex = tokens[1] == "vertex"
@@ -77,18 +77,18 @@ def _parse_header(f) -> tuple[str, int, list[tuple[str, str]], int]:
             elif n_vertex is not None:
                 # elements after vertex don't affect vertex reading
                 in_vertex = False
-        elif kw == "property" and in_vertex:
+        elif keyword == "property" and in_vertex:
             if tokens[1] == "list":
                 raise InvalidPointCloud("list properties on vertex element are not supported")
             dtype = _PLY_TYPES.get(tokens[1])
             if dtype is None or any(name == tokens[-1] for name, _ in props):
                 raise InvalidPointCloud(f"invalid PLY vertex property {tokens[-1]!r}")
             props.append((tokens[-1], dtype))
-        elif kw == "end_header":
+        elif keyword == "end_header":
             break
 
     _check_ply_header(fmt, n_vertex, props)
-    return fmt, n_vertex, props, f.tell()
+    return fmt, n_vertex, props, stream.tell()
 
 
 def _check_ply_header(fmt, n_vertex, props):
@@ -180,9 +180,14 @@ def _read_binary_xyz(
             raise InvalidPointCloud(
                 f"binary PLY truncated: got {len(data)} of {n_vertex} vertices"
             )
-    points = np.empty((n_vertex, 3), dtype=np.float64)
+    return _vertex_coordinates(data)
+
+
+def _vertex_coordinates(records: np.ndarray) -> np.ndarray:
+    """Copy the coordinate fields of structured vertex records into XYZ order."""
+    points = np.empty((len(records), 3), dtype=np.float64)
     for axis, name in enumerate(("x", "y", "z")):
-        points[:, axis] = data[name]
+        points[:, axis] = records[name]
     return points
 
 
@@ -201,14 +206,14 @@ def validate_xyz(points: np.ndarray, source: str | Path, *, allow_empty: bool = 
 def read_ply_xyz(path: str | Path) -> np.ndarray:
     """Read vertex x, y, z from a PLY file as float64, shape (N, 3)."""
     path = Path(path)
-    with open(path, "rb") as f:
-        fmt, n_vertex, props, offset = _parse_header(f)
+    with open(path, "rb") as stream:
+        fmt, n_vertex, props, offset = _parse_header(stream)
 
         if fmt == "ascii":
             names = [p[0] for p in props]
-            cols = [names.index(c) for c in ("x", "y", "z")]
+            columns = [names.index(axis) for axis in ("x", "y", "z")]
             try:
-                data = np.loadtxt(f, dtype=np.float64, max_rows=n_vertex, ndmin=2, usecols=cols)
+                data = np.loadtxt(stream, dtype=np.float64, max_rows=n_vertex, ndmin=2, usecols=columns)
             except ValueError as error:
                 raise InvalidPointCloud(f"{path.name}: {error}") from error
             if data.shape != (n_vertex, 3):
@@ -226,28 +231,26 @@ def read_ply_xyz_in_box(path: str | Path, keep, *, chunk: int = 4_000_000) -> tu
     memory-mapped: only a chunk and the kept points are held at once). Returns (xyz float64, their
     vertex indices)."""
     path = Path(path)
-    with open(path, "rb") as f:
-        fmt, n_vertex, props, offset = _parse_header(f)
+    with open(path, "rb") as stream:
+        fmt, n_vertex, props, offset = _parse_header(stream)
     if fmt == "ascii":
         xyz = read_ply_xyz(path)
-        m = np.asarray(keep(validate_xyz(xyz, path)), dtype=bool)
-        return xyz[m], np.flatnonzero(m)
+        mask = np.asarray(keep(validate_xyz(xyz, path)), dtype=bool)
+        return xyz[mask], np.flatnonzero(mask)
     dtype = _vertex_dtype(props)
     _check_binary_payload(path, offset, n_vertex, dtype.itemsize)
-    mm = np.memmap(path, dtype=dtype, mode="r", offset=offset, shape=(n_vertex,))
-    pts, idx = [], []
-    for s0 in range(0, n_vertex, chunk):
-        rec = mm[s0:s0 + chunk]
-        xyz = np.empty((len(rec), 3), dtype=np.float64)
-        xyz[:, 0], xyz[:, 1], xyz[:, 2] = rec["x"], rec["y"], rec["z"]
-        m = np.asarray(keep(validate_xyz(xyz, path)), dtype=bool)
-        if m.any():
-            pts.append(xyz[m])
-            idx.append(np.flatnonzero(m) + s0)
-    del mm
-    if not pts:
+    mapped_vertices = np.memmap(path, dtype=dtype, mode="r", offset=offset, shape=(n_vertex,))
+    kept_points, kept_indices = [], []
+    for start in range(0, n_vertex, chunk):
+        xyz = _vertex_coordinates(mapped_vertices[start:start + chunk])
+        mask = np.asarray(keep(validate_xyz(xyz, path)), dtype=bool)
+        if mask.any():
+            kept_points.append(xyz[mask])
+            kept_indices.append(np.flatnonzero(mask) + start)
+    del mapped_vertices
+    if not kept_points:
         return np.zeros((0, 3)), np.zeros(0, dtype=np.int64)
-    return np.concatenate(pts), np.concatenate(idx).astype(np.int64)
+    return np.concatenate(kept_points), np.concatenate(kept_indices).astype(np.int64)
 
 
 def vertex_row_indices(rows, vertex_count: int | None = None, *, label="vertex rows") -> np.ndarray:
@@ -267,49 +270,45 @@ def read_ply_xyz_rows(path: str | Path, rows) -> np.ndarray:
     """The vertices ``rows`` (increasing vertex numbers) as float64 (len(rows), 3): a binary file is
     memory-mapped and only those rows are read; an ASCII file is read whole."""
     path = Path(path)
-    with open(path, "rb") as f:
-        fmt, n_vertex, props, offset = _parse_header(f)
+    with open(path, "rb") as stream:
+        fmt, n_vertex, props, offset = _parse_header(stream)
     rows = vertex_row_indices(rows, n_vertex, label=path.name)
     if fmt == "ascii":
         return read_ply_xyz(path)[rows]
     dtype = _vertex_dtype(props)
     _check_binary_payload(path, offset, n_vertex, dtype.itemsize)
-    mm = np.memmap(path, dtype=dtype, mode="r", offset=offset, shape=(n_vertex,))
+    mapped_vertices = np.memmap(path, dtype=dtype, mode="r", offset=offset, shape=(n_vertex,))
     try:
-        rec = mm[rows]
-        out = np.empty((len(rows), 3), dtype=np.float64)
-        out[:, 0], out[:, 1], out[:, 2] = rec["x"], rec["y"], rec["z"]
+        points = _vertex_coordinates(mapped_vertices[rows])
     finally:
-        del mm
-    return validate_xyz(out, path, allow_empty=True)
+        del mapped_vertices
+    return validate_xyz(points, path, allow_empty=True)
 
 
 def iter_ply_xyz(path: str | Path, *, chunk: int = 4_000_000):
     """The vertices in chunks: yields (first vertex number, xyz float64 of the chunk). A binary file is
     memory-mapped (only a chunk is held at once); an ASCII file is read whole (one chunk)."""
     path = Path(path)
-    with open(path, "rb") as f:
-        fmt, n_vertex, props, offset = _parse_header(f)
+    with open(path, "rb") as stream:
+        fmt, n_vertex, props, offset = _parse_header(stream)
     if fmt == "ascii":
         yield 0, read_ply_xyz(path)
         return
     dtype = _vertex_dtype(props)
     _check_binary_payload(path, offset, n_vertex, dtype.itemsize)
-    mm = np.memmap(path, dtype=dtype, mode="r", offset=offset, shape=(n_vertex,))
+    mapped_vertices = np.memmap(path, dtype=dtype, mode="r", offset=offset, shape=(n_vertex,))
     try:
-        for s0 in range(0, n_vertex, chunk):
-            rec = mm[s0:s0 + chunk]
-            xyz = np.empty((len(rec), 3), dtype=np.float64)
-            xyz[:, 0], xyz[:, 1], xyz[:, 2] = rec["x"], rec["y"], rec["z"]
-            yield s0, validate_xyz(xyz, path)
+        for start in range(0, n_vertex, chunk):
+            xyz = _vertex_coordinates(mapped_vertices[start:start + chunk])
+            yield start, validate_xyz(xyz, path)
     finally:
-        del mm
+        del mapped_vertices
 
 
 def read_ply_count(path: str | Path) -> int:
     """Number of vertices of a PLY file, from its header only."""
-    with open(path, "rb") as f:
-        return _parse_header(f)[1]
+    with open(path, "rb") as stream:
+        return _parse_header(stream)[1]
 
 
 def _check_ascii_payload(stream, n_vertex, columns):
