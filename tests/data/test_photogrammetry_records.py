@@ -54,7 +54,7 @@ def test_recorded_absence_allows_first_undo(tmp_path):
     assert load_photogrammetry(tmp_path) is None
 
 
-def test_reimport_restores_both_ordered_points(tmp_path):
+def test_undo_restores_previous_row_order(tmp_path):
     project = tmp_path
     original = PhotoSet([PhotoPoint("P1", (1.0, 2.0, 3.0)), PhotoPoint("P2", (4.0, 5.0, 6.0))], sigma_mm=0.4)
     save_imported_points(project, original, "initial.csv")
@@ -114,7 +114,7 @@ def test_undo_refuses_unverifiable_order(imported_after_old_rename):
     assert load_photogrammetry(project) == replacement
 
 
-def test_undo_rejects_backup_from_later_import(old_renamed_table):
+def test_later_backup_cannot_verify_order(old_renamed_table):
     project, edited = old_renamed_table
     first_order = [0, 2, 3, 1]
     second_order = [3, 2, 1, 0]
