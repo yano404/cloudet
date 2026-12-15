@@ -247,6 +247,20 @@ def test_aligned_plane_crosses_triad(translated_frame, face, normal):
     assert np.allclose(frame.apply_direction(plane.normal), normal)
 
 
+def test_transforms_plane_dictionary():
+    frame = RigidFrame.align_z([0, 0, 1], [0, 0, 3])
+    record = {"normal": [0, 0, 1], "d": -5.0, "provenance": "measured"}
+    assert transform_record("plane", record, frame) == {
+        "normal": [0, 0, 1], "d": -2.0, "provenance": "measured",
+    }
+
+
+def test_rejects_plane_dictionary_without_normal_and_offset():
+    frame = RigidFrame.align_z([0, 0, 1], [0, 0, 3])
+    with pytest.raises(ValueError, match="plane dictionary needs normal and d"):
+        transform_record("plane", {"abcd": [0, 0, 1, -5.0]}, frame)
+
+
 def test_transforms_segment_endpoints():
     """Transform record rewrites segment ends."""
     origin = np.array([1.0, 2.0, 3.0])

@@ -68,7 +68,7 @@ def plane_from_json(rec: dict | list | np.ndarray) -> Plane:
         raise TypeError(f"plane record must be dict or abcd array, got {type(rec).__name__}")
     if "normal" in rec and "d" in rec:
         return Plane(np.asarray(rec["normal"], dtype=np.float64), float(rec["d"]))
-    raise ValueError("plane record needs normal+d or abcd")
+    raise ValueError("plane dictionary needs normal and d")
 
 
 def circle_to_json(cir: Circle) -> dict[str, Any]:

@@ -284,9 +284,8 @@ class RigidFrame:
 def transform_record(kind: str, record: dict, frame: RigidFrame) -> dict:
     """Copy an entity record and rewrite geometric fields into ``frame``."""
     transformed = copy.deepcopy(record)
-    if kind == "plane" and ("abcd" in transformed or ("normal" in transformed and "d" in transformed)):
+    if kind == "plane":
         plane = frame.apply_plane(plane_from_json(transformed))
-        transformed.pop("abcd", None)
         transformed.update(plane_to_json(plane))
         return transformed
     if kind == "line":
