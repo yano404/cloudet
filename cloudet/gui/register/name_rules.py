@@ -35,12 +35,13 @@ class NameRulesEditor:
         return [point.name for point in photo.points] if photo else []
 
     def refresh(self):
+        """Update the open editor's preview when the catalogue inputs change."""
         if self.dialog is not None:
             self.dialog.refresh_context(self._photo_names())
 
     def edit(self) -> None:
+        """Open the modeless editor or bring the existing one to the front."""
         self.window.files.require_editable()
-        # Load the editor and its model only when the user opens it.
         if self.window.project_state.view.root is None:
             raise UserError("Open a project to edit its rules.")
         if self.dialog is not None:

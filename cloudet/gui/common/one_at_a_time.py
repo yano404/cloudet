@@ -25,12 +25,15 @@ __all__ = ["OneAtATime"]
 
 
 class OneAtATime:
+    """Keep the newest request pending while a non-interruptible job runs."""
+
     def __init__(self, start: Callable[[Any], None]):
         self._start_fn = start
         self.running: Any = None
         self.wanted: Any = None
 
     def request(self, job) -> None:
+        """Start this job when idle, or replace the pending request."""
         if self._start_fn is None:
             return
         self.wanted = job
@@ -38,6 +41,7 @@ class OneAtATime:
             self._start(job)
 
     def cancel(self) -> None:
+        """Forget the wanted result while allowing the running job to finish."""
         self.wanted = None
 
     def close(self) -> None:
@@ -45,7 +49,7 @@ class OneAtATime:
         self.running = self.wanted = self._start_fn = None
 
     def done(self, job) -> bool:
-        """The running ``job`` ended. Returns whether its result is still wanted."""
+        """Release the runner, start any replacement, and report whether to use the result."""
         if job != self.running:
             raise ValueError(f"{job!r} is not the running job ({self.running!r})")
         self.running = None

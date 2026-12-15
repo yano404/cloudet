@@ -18,6 +18,7 @@ class ScanImport:
     def __init__(self, page):
         self.page = page
         self.scans = page.scans
+
     def open_startup_cloud(self, path: Path) -> None:
         """Open the given point cloud, adding it to this project when necessary."""
         target = path.resolve()
@@ -30,6 +31,7 @@ class ScanImport:
         self.add_clouds([target], confirm=False)
 
     def add_files(self) -> None:
+        """Ask for individual point-cloud files and preview the scan additions."""
         files, _ = QFileDialog.getOpenFileNames(
             self.page, "Add scan files", str(self.page.window().project_state.view.root), "Point clouds (*.ply);;All files (*)"
         )
@@ -37,6 +39,7 @@ class ScanImport:
             self.add_clouds([Path(f) for f in files])
 
     def add_folder(self) -> None:
+        """Ask for a folder and preview additions for the point clouds inside it."""
         folder = QFileDialog.getExistingDirectory(self.page, "Add scans from a folder", str(self.page.window().project_state.view.root))
         if not folder:
             return

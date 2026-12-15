@@ -35,6 +35,7 @@ class MarkFeedback:
         return "compute: numpy"
 
     def ready_text(self) -> str:
+        """Report readiness with the configured backend and any fallback reason."""
         return f"Ready  |  {self._compute_status_suffix()}"
 
     def append_fit_log(self, message: str) -> None:
@@ -99,4 +100,5 @@ class MarkFeedback:
         return "  ".join(parts)
 
     def log_fit_timing(self, timing: dict, *, kind: str = "fit") -> None:
+        """Log the selected plane and the time spent on each available step."""
         self.append_fit_log(self._format_fit_log_line(timing, kind=kind))

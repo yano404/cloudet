@@ -15,6 +15,7 @@ def setting_tip(
     larger: str = "",
     smaller: str = "",
 ) -> str:
+    """Explain where a setting applies and what changes as its value varies."""
     effect = ""
     if larger or smaller:
         effect = (
@@ -33,7 +34,9 @@ def setting_tip(
         "</div>"
     )
 
+
 def settings_card(title: str, blurb: str = "") -> tuple[QFrame, QVBoxLayout, QFormLayout]:
+    """Build a collapsible card with an optional note and aligned setting rows."""
     frame, vbox = make_collapsible_card(title)
     if blurb:
         note = QLabel(blurb)
@@ -49,7 +52,6 @@ def settings_card(title: str, blurb: str = "") -> tuple[QFrame, QVBoxLayout, QFo
     form.setVerticalSpacing(4)
     vbox.addLayout(form)
     return frame, vbox, form
-
 
 
 def settings_label(text: str, tip_text: str = "") -> QLabel:
