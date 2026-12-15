@@ -7,6 +7,8 @@ from threading import Barrier, Event
 
 import numpy as np
 import pytest
+from PySide6.QtWidgets import QDialog
+
 from cloudet.data.files import FileLock, project_write_lock_path, track_publications
 from cloudet.data.input_versions import input_versions
 from cloudet.data.markers import MarkerSet, Observation, load_markers, save_markers
@@ -16,6 +18,8 @@ from cloudet.data.settings import load_settings
 from cloudet.data.solutions import load_solutions
 from cloudet.gui.common.errors import UserError
 from cloudet.gui.common.jobs import JobName
+from cloudet.gui.project_files import ProjectFiles
+from cloudet.gui.window import ProjectWindow
 from cloudet.mark.plane_model import DiskPlaneRepository, ProjectModel
 from cloudet.register import results
 from cloudet.register.reference_points import load_reference_points, save_reference_points
@@ -144,9 +148,6 @@ def test_concurrent_marker_edits_merge(project, tmp_path, monkeypatch):
 
 @pytest.fixture
 def read_only_registration(window, monkeypatch):
-    from cloudet.gui.window import ProjectWindow
-    from cloudet.gui.project_files import ProjectFiles
-
     monkeypatch.setattr(ProjectFiles, "_warn_project_open", lambda *_: None)
     other = ProjectWindow(window.project_state.view.root)
     try:
@@ -178,8 +179,6 @@ def test_read_only_refuses_settings_write(read_only_registration):
 @pytest.mark.rendering
 def test_saved_inputs_match_worker_reads(qtbot, window, monkeypatch):
     """Saving an adjustment keeps the inputs read by its worker."""
-    from PySide6.QtWidgets import QDialog
-
     root = window.project_state.view.root
     calculated_with = input_versions(root)
     window.registration.adjust()

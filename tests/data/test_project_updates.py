@@ -1,8 +1,10 @@
 """Editing rights and recovery across project records."""
 
-from pathlib import Path
+import errno
+import os
 import subprocess
 import sys
+from pathlib import Path
 
 import pytest
 
@@ -68,9 +70,6 @@ def test_refuses_to_replace_an_external_edit(editing_records):
 
 def test_cleanup_tolerates_missing_os_file(tmp_path, monkeypatch):
     """Cleanup accepts a vanished appledouble file."""
-    import errno
-    import os
-
     record = tmp_path / "scans.json"
     record.write_bytes(b"before")
     unlink = os.unlink
@@ -172,18 +171,18 @@ def test_export_protects_other_open_project(tmp_path, capsys):
 
 
 @pytest.mark.rendering
-@pytest.mark.rendering
 def test_read_only_reports_incomplete_update(qtbot, tmp_path, monkeypatch):
     """Read only window reports the interrupted update."""
+    # The other tests in this module exercise records without opening a window.
     from PySide6.QtWidgets import QApplication
+
+    from cloudet.gui.project_files import ProjectFiles
     from cloudet.gui.window import ProjectWindow
 
     stop_update(tmp_path)
     app = QApplication.instance() or QApplication([])
     presence = ProjectPresence()
     presence.open(tmp_path, lambda text: pytest.fail(text))
-    from cloudet.gui.project_files import ProjectFiles
-
     monkeypatch.setattr(ProjectFiles, "_warn_project_open", lambda *_: None)
     window = ProjectWindow(tmp_path)
     try:

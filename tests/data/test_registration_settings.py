@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from dataclasses import replace
+
 import numpy as np
 import pytest
 
@@ -48,8 +50,6 @@ def test_registration_settings_round_trip(tmp_path):
     assert (s.registration.sticker_sigma_normal_mm, s.registration.sticker_sigma_tangent_mm) == (0.10, 0.21)
     assert (s.registration.hold_sticker_normal, s.registration.hold_sticker_tangent) == (False, False)
     assert not hasattr(s.registration, "hold_sticker_sigma")
-    from dataclasses import replace
-
     s.registration = replace(s.registration, icp_block_mm=50.0, icp_shared_sigma_mm=0.02)
     save_settings(tmp_path, s)
     assert load_settings(tmp_path).registration.icp_block_mm == 50.0

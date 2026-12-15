@@ -14,13 +14,15 @@ from typing import Iterable, Sequence
 import numpy as np
 
 from cloudet.core.picking import PickParams
+from cloudet.data import formats
 from cloudet.data.files import write_json_atomic
 from cloudet.data.formats import encode_payload, payload_versions
 from cloudet.data.operations.operation_history import OPERATION_HISTORY, operation_history_path
-from cloudet.data.records import record_document, write_record
+from cloudet.data.records import RecordFormat, read_record, record_document, write_record
 from cloudet.data.mark_planes.files import commit_planes, scan_plane_docs, scan_plane_files, warn_unreadable
 from cloudet.mark.plane_model import PlaneRegion, PlaneSummary, LoadedScan
 from cloudet.data.mark_planes.storage import plane_files_for_id, stage_plane
+from cloudet.data.name_rules import FaceRule, NameRules, ObjectRule, PATTERN
 from cloudet.register.adjust import Adjustment, PairEdge
 from cloudet.data.layout import scan_dir
 from cloudet.register.adjustment_observations import EdgeObservation
@@ -43,9 +45,6 @@ def load_plane_docs(project_dir: str | Path) -> list[dict]:
 
 def read_project_json(path: Path) -> dict:
     """Read the domain payload for assertions about a project record or export."""
-    from cloudet.data import formats
-    from cloudet.data.records import RecordFormat, read_record
-
     document = json.loads(path.read_bytes())
     if not isinstance(document, dict) or "format" not in document:
         return document
@@ -158,7 +157,6 @@ class InMemoryRepository:
 
 def sample_name_rules():
     """Return naming rules for the synthetic photogrammetry points."""
-    from cloudet.data.name_rules import FaceRule, NameRules, ObjectRule, PATTERN
     faces = tuple(FaceRule(name, letter) for letter, name in (
         ("L", "left"), ("R", "right"), ("T", "top"), ("U", "upstream"), ("D", "downstream"), ("B", "bottom"),
     ))

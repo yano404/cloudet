@@ -108,8 +108,6 @@ def test_unrecorded_datum_cannot_prove_frame(tmp_path):
 
 def test_unavailable_face_names_failed_step(tmp_path):
     """An unavailable face names the failed step."""
-    from cloudet.data.object_storage import load_objects, save_objects
-
     opposing_scans_project(tmp_path)
     use_in_measure(tmp_path, "s0001")
     recipe = tmp_path / "build.json"
