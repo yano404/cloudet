@@ -14,7 +14,7 @@ from cloudet.data.overlap_exclusions import load_edge_exclusions
 from cloudet.data.photo_matches import load_matches
 from cloudet.data.photogrammetry import load_photogrammetry
 from cloudet.data.observation_ownership import ObservationExclusion, observation_owner
-from cloudet.data.scans import load_scans
+from cloudet.data.scans import ScanSet, load_scans
 from cloudet.register import overlaps
 from cloudet.register.adjustment_inputs import edge_acceptance
 from cloudet.register.check_refits import RefitState
@@ -117,16 +117,28 @@ def sticker_pairs(matches):
     return {pair.marker: pair for pair in matches.used_pairs()} if matches is not None else {}
 
 
+@dataclass(frozen=True)
+class _ObservationScans:
+    """Resolve memberships for all rows against the same scan catalogue."""
+
+    catalogue: ScanSet | None
+    representatives: dict[str, str]
+
+    def position_ids(self, *scan_ids):
+        """Return distinct position keys in the scans' displayed order."""
+        if self.catalogue is None:
+            return ()
+        return tuple(dict.fromkeys(self.catalogue.get(scan_id).position_key
+                                   for scan_id in scan_ids if scan_id in self.catalogue))
+
+
 def load_observation_rows(root: str | Path, params, doc: dict | None, *, scans=None, read=None, catalogue=None) -> list[ObservationViewRow]:
     """Every observation of the project's inputs as a row; ``doc``: the adjustment whose residuals and tests are
     shown (None: before adjusting, those columns empty)."""
     root = Path(root)
-    doc = doc or {}
+    adjustment = doc or {}
     scans = load_scans(root) if scans is None else scans
-    positions = {} if scans is None else scans.position_representatives()
-
-    def position_ids(*scan_ids):
-        return tuple(dict.fromkeys(scans.get(scan).position_key for scan in scan_ids if scans is not None and scan in scans))
+    membership = _ObservationScans(scans, scans.position_representatives() if scans is not None else {})
 
     def read_input(record, load, default=None):
         if read is not None:
@@ -149,20 +161,22 @@ def load_observation_rows(root: str | Path, params, doc: dict | None, *, scans=N
         else:
             objects = photo_objects_from_assignments(catalogue.objects)
             photo_exclusions = excluded_points_by_object(objects, params.photogrammetry_exclude)
-    rows, scans_by_marker = _marker_rows(params, doc, scans, positions, position_ids, markers, sticker_pairs(matches))
-    rows.extend(_photo_rows(params, doc, scans_by_marker, position_ids, points, matches, photo_exclusions))
-    rows.extend(_overlap_rows(root, params, doc, scans, positions, position_ids, excluded))
+    rows, scans_by_marker = _marker_rows(params, adjustment, membership, markers, sticker_pairs(matches))
+    rows.extend(_photo_rows(params, adjustment, scans_by_marker, membership, points, matches, photo_exclusions))
+    rows.extend(_overlap_rows(root, params, adjustment, membership, excluded))
     return rows
 
 
-def _marker_rows(params, doc, scans, positions, position_ids, markers, pairs_by_marker):
+def _marker_rows(params, adjustment, membership, markers, pairs_by_marker):
     rows = []
-    saved = doc.get("observations", [])
+    saved = adjustment.get("observations", [])
     fitted = {row["reading_id"]: row for row in saved if row.get("reading_id")}
     fits_without_id = {(row["scan"], row["marker"]): row for row in saved if not row.get("reading_id")}
     saved_counts = Counter((row["scan"], row["marker"]) for row in saved)
     scans_by_marker: dict[str, list[str]] = {}
-    readings = [(row, observation_owner(scans, row, representatives=positions)) for row in markers or ()]
+    scans = membership.catalogue
+    readings = [(row, observation_owner(scans, row, representatives=membership.representatives))
+                for row in markers or ()]
     storage_counts = Counter(owner.record_key for _, owner in readings)
     fit_counts = Counter((owner.adjustment_scan or owner.storage_scan, row.marker) for row, owner in readings)
     for reading, owner in readings:
@@ -173,7 +187,7 @@ def _marker_rows(params, doc, scans, positions, position_ids, markers, pairs_by_
         fit = fitted.get(reading.reading_id, {})
         if not fit and fit_counts[fit_key] == saved_counts[fit_key] == 1:
             fit = fits_without_id.get(fit_key, {})
-        test, p, approximate = _test_details(fit.get("test"))
+        test, p_value, approximate = _test_details(fit.get("test"))
         if reading.kind == "sticker":
             kind, used = "sticker", params.use_stickers
             sigma = f"{params.sticker_sigma_normal_mm:g} / {params.sticker_sigma_tangent_mm:g} (setting)"
@@ -195,7 +209,7 @@ def _marker_rows(params, doc, scans, positions, position_ids, markers, pairs_by_
         if exclusion:
             status, switchable, note_editable = exclusion.value, False, False
         unassigned = exclusion is ObservationExclusion.UNASSIGNED
-        row_positions = (position_id,) if position_id else () if unassigned else position_ids(reading.scan)
+        row_positions = (position_id,) if position_id else () if unassigned else membership.position_ids(reading.scan)
         shown_scans = short_scan(reading.scan)
         if kind == "cone":
             if row_positions and row_positions[0] and scans is not None:
@@ -213,20 +227,20 @@ def _marker_rows(params, doc, scans, positions, position_ids, markers, pairs_by_
             key = (*key, reading.reading_id)
         rows.append(ObservationViewRow(
             kind, shown_scans, f"{reading.marker} · xyz", sigma, status, key,
-            _residual_magnitude(fit.get("residual_mm")), test, p,
+            _residual_magnitude(fit.get("residual_mm")), test, p_value,
             use=use, switchable=switchable, note=reading.note, note_editable=note_editable,
-            differs=bool(doc) and was_used != bool(use and used), source=reading.source,
+            differs=bool(adjustment) and was_used != bool(use and used), source=reading.source,
             position_ids=row_positions, photogrammetry=photo, approximate_check=approximate, reading_id=reading.reading_id,
         ))
 
     return rows, scans_by_marker
 
 
-def _photo_rows(params, doc, scans_by_marker, position_ids, points, matches, photo_exclusions):
+def _photo_rows(params, adjustment, scans_by_marker, membership, points, matches, photo_exclusions):
     rows = []
-    used_pairs = {p.photo: p for p in (matches.used_pairs() if matches is not None else [])}
-    excluded_pairs = {p.photo: p for p in (matches.pairs if matches is not None else []) if p.excluded}
-    fitted_photo = {p["name"]: p for p in (doc.get("photogrammetry") or {}).get("points", [])}
+    used_pairs = {pair.photo: pair for pair in (matches.used_pairs() if matches is not None else [])}
+    excluded_pairs = {pair.photo: pair for pair in (matches.pairs if matches is not None else []) if pair.excluded}
+    fitted_photo = {row["name"]: row for row in (adjustment.get("photogrammetry") or {}).get("points", [])}
     for point in points.points if points is not None else ():
         pair = used_pairs.get(point.name)
         marker = pair.marker if pair is not None else None
@@ -244,7 +258,7 @@ def _photo_rows(params, doc, scans_by_marker, position_ids, points, matches, pho
         else:
             status = "use"
         fit = fitted_photo.get(point.name, {})
-        test, p, approximate = _test_details(fit.get("test"))
+        test, p_value, approximate = _test_details(fit.get("test"))
         excluded_pair = excluded_pairs.get(point.name)
         target = f"{point.name} · xyz"
         if marker or excluded_pair:
@@ -257,31 +271,32 @@ def _photo_rows(params, doc, scans_by_marker, position_ids, points, matches, pho
         rows.append(ObservationViewRow(
             "photogrammetry", ", ".join(short_scan(scan_id) for scan_id in source_scans) or "—", target,
             photo_sigma(point, points.sigma_mm, params), status, ("photo", point.name),
-            _residual_magnitude(fit.get("residual_mm")), test, p,
+            _residual_magnitude(fit.get("residual_mm")), test, p_value,
             use=bool(use_now and point.use and excluded_pair is None and pair is not None),
-            switchable=bool(switchable), note=note, differs=bool(doc) and (point.name in fitted_photo) != (status == "use"),
-            position_ids=position_ids(*source_scans), approximate_check=approximate,
+            switchable=bool(switchable), note=note,
+            differs=bool(adjustment) and (point.name in fitted_photo) != (status == "use"),
+            position_ids=membership.position_ids(*source_scans), approximate_check=approximate,
         ))
 
     return rows
 
 
-def _overlap_rows(root, params, doc, scans, positions, position_ids, exclusions):
+def _overlap_rows(root, params, adjustment, membership, exclusions):
     rows = []
-    saved_fits = {(e["source"], e["target"]): e for e in doc.get("edges", [])}
-    exclusions_by_pair = {e.pair: e for e in exclusions}
-    edges = overlaps.load_edges(root, scans)
+    saved_fits = {(row["source"], row["target"]): row for row in adjustment.get("edges", [])}
+    exclusions_by_pair = {exclusion.pair: exclusion for exclusion in exclusions}
+    edges = overlaps.load_edges(root, membership.catalogue)
     for (source, target), record in (edges.records.items() if edges is not None else ()):
         if record.status == "no_overlap":
             continue
         fit = saved_fits.get((source, target), {})
-        test, p, approximate = _test_details(fit.get("test") if fit.get("used") else None)
+        test, p_value, approximate = _test_details(fit.get("test") if fit.get("used") else None)
         exclusion = exclusions_by_pair.get(frozenset((source, target)))
         by_rule = False
         if exclusion is not None:
             status = "left out" + (f" {exclusion.date}" if exclusion.date else "")
         else:
-            accepted, reason = edge_acceptance(record, params, (), positions=positions)
+            accepted, reason = edge_acceptance(record, params, (), positions=membership.representatives)
             if not accepted:  # the acceptance rule (blocks, inliers) or ICP's result: not a decision to switch
                 status, by_rule = overlap_rule_text(reason or str(record.status)), True
             else:
@@ -290,9 +305,10 @@ def _overlap_rows(root, params, doc, scans, positions, position_ids, exclusions)
         fit_summary = f"χ²/dof {fit['chi2'] / fit['dof']:.2f}" if fit.get("dof") else ""
         rows.append(ObservationViewRow(
             "ICP overlap", overlap_observation_label(source, target), "6 degrees of freedom", "—", status,
-            ("overlap", source, target), fit_summary, test, p, use=exclusion is None and not by_rule,
+            ("overlap", source, target), fit_summary, test, p_value, use=exclusion is None and not by_rule,
             switchable=not by_rule, note=exclusion.reason if exclusion is not None else "", note_editable=exclusion is not None,
-            differs=bool(doc) and bool(fit.get("used")) != next_use, position_ids=position_ids(source, target),
+            differs=bool(adjustment) and bool(fit.get("used")) != next_use,
+            position_ids=membership.position_ids(source, target),
             approximate_check=approximate,
         ))
     return rows
