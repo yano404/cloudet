@@ -11,7 +11,7 @@ from PySide6.QtWidgets import (
 
 from cloudet.data import object_storage, overlap_exclusions, photo_matches, photogrammetry
 from cloudet.data.rules import RuleValues
-from cloudet.data.settings import CloudetSettings, RegistrationParams, load_settings
+from cloudet.data.settings import RegistrationParams, load_settings
 from cloudet.gui.common.errors import UserError
 from cloudet.gui.common.jobs import JobName
 from cloudet.gui.common.action_row import ActionRow
@@ -113,7 +113,7 @@ class RegisterSettings:
         self.restore_btn.setToolTip("Restore the values shown on hover. Apply to use and save them.")
         self.apply_btn = QPushButton("Apply")
         self.apply_btn.setToolTip("Use and save the values in this project. What you set by hand stays.")
-        self.restore_btn.clicked.connect(lambda: window.guard(self.restore))
+        self.restore_btn.clicked.connect(lambda: window.guard(self.form.restore))
         self.apply_btn.clicked.connect(lambda: window.guard(self.apply))
         layout.addLayout(ActionRow((self.restore_btn, self.apply_btn), alignment=Qt.AlignRight))
         self.dirty = QLabel("")
@@ -177,10 +177,6 @@ class RegisterSettings:
         """Show how many edits are waiting and enable Apply when they can be saved."""
         if self.form.changed():
             self.effect.clear()
-
-    def restore(self):
-        """Put the defaults into the draft for the user to apply."""
-        self.form.restore(CloudetSettings())
 
     def apply(self):
         """Save the changed fields and report their effect on proposed results."""

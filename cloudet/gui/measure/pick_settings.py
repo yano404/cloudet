@@ -3,7 +3,6 @@
 from PySide6.QtWidgets import QFormLayout, QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget
 
 from cloudet.data.rules import RuleValues
-from cloudet.data.settings import CloudetSettings
 from cloudet.gui.common.settings_form import SettingsForm, decimal_spin_box, integer_spin_box
 
 
@@ -36,7 +35,6 @@ class PickSettings(QWidget):
             else:
                 value = decimal_spin_box(bounds=(0, upper), step=1.0, tooltip=tip)
             value.setSuffix(suffix)
-            value.valueChanged.connect(self._changed)
             self.fields[name] = value
             caption = QLabel(label)
             caption.setBuddy(value)
@@ -46,7 +44,7 @@ class PickSettings(QWidget):
         actions = QHBoxLayout()
         actions.addStretch(1)
         self.defaults = QPushButton("Restore defaults")
-        self.defaults.clicked.connect(lambda: self.form.restore(CloudetSettings()))
+        self.defaults.clicked.connect(lambda: self.form.restore())
         self.apply = QPushButton("Apply")
         self.apply.clicked.connect(lambda: window.guard(self.save, workspace="measure"))
         actions.addWidget(self.defaults)
@@ -57,6 +55,8 @@ class PickSettings(QWidget):
         layout.addStretch(1)
         self.form = SettingsForm(lambda: window.files, self._values, self._show_values, self.apply, self.pending,
                                  editable_controls=(self.defaults, *self.fields.values()))
+        for control in self.fields.values():
+            control.valueChanged.connect(self.form.changed)
 
     def load(self, settings):
         """Display the current project's saved Pick settings."""
@@ -68,9 +68,6 @@ class PickSettings(QWidget):
 
     def _values(self):
         return {"rules": {name: widget.value() for name, widget in self.fields.items()}}
-
-    def _changed(self):
-        self.form.changed()
 
     def save(self):
         """Save only the edited Measure rules."""

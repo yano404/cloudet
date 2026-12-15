@@ -64,9 +64,9 @@ class MarkSettings:
         form_layout.addStretch()
         self._build_help(layout)
         self._build_actions(layout)
-        self._observe_controls()
         self.form = SettingsForm(lambda: self.page.window().files, self._form, self._write_values,
                                  self.apply_btn, self.settings_dirty_label)
+        self._observe_controls()
         self.form.load(replace(settings))
         return page
 
@@ -113,7 +113,7 @@ class MarkSettings:
 
     def _build_actions(self, layout):
         self.restore_btn = QPushButton("Restore defaults")
-        self.restore_btn.clicked.connect(lambda: self.page.window().guard(self.restore, workspace="mark"))
+        self.restore_btn.clicked.connect(lambda: self.page.window().guard(self.form.restore, workspace="mark"))
         self.apply_btn = QPushButton("Apply")
         self.apply_btn.clicked.connect(lambda: self.page.window().guard(self.apply, workspace="mark"))
         self.settings_dirty_label = QLabel("")
@@ -129,7 +129,7 @@ class MarkSettings:
                 changed = control.currentTextChanged
             else:
                 changed = control.valueChanged
-            changed.connect(self.changed)
+            changed.connect(self.form.changed)
 
     def _form(self):
         current = self.page.state.settings
@@ -140,10 +140,6 @@ class MarkSettings:
                              for name, values in sections.items()}
         fields_by_section["rules"] = {"mark_merge_opening_mm": self.merge_opening.value()}
         return fields_by_section
-
-    def changed(self, *_):
-        """Show how many draft edits would be saved by Apply."""
-        self.form.changed()
 
     def _write_values(self, settings):
         with ExitStack() as blockers:
@@ -157,10 +153,6 @@ class MarkSettings:
     def write_form(self):
         """Replace the draft and record the new settings it was read from."""
         self.form.load(replace(self.page.state.settings))
-
-    def restore(self):
-        """Put defaults in the controls for the user to apply later."""
-        self.form.restore(CloudetSettings())
 
     def apply(self):
         """Save only this form's edited fields and update the necessary views."""

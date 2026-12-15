@@ -89,9 +89,9 @@ class SettingsForm:
         self.draft.record(settings, self.read())
         self.changed()
 
-    def restore(self, defaults):
+    def restore(self, defaults=None):
         """Display defaults as edits that still need applying."""
-        self.fill(defaults)
+        self.fill(CloudetSettings() if defaults is None else defaults)
         self.changed()
 
     def changed(self):
