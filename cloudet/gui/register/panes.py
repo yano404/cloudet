@@ -28,9 +28,9 @@ from .precheck_control import PrecheckControl
 
 REGISTER_LAYOUT = PaneLayout("register", (
     Pane("browser", "Browser", Qt.LeftDockWidgetArea, width=300),
-    Pane("observations", "Observations", Qt.BottomDockWidgetArea, height=0.45),
+    Pane("observations", "Observations", Qt.BottomDockWidgetArea, height=0.40),
     Pane("review", "Review", Qt.BottomDockWidgetArea, scroll=False,
-         help="Choose a face of an overlap in the Positions tab."),
+         help="Choose a face of an overlap in the Positions tab.", first_reveal_height=0.45),
     Pane("precheck", "Pre-check", Qt.BottomDockWidgetArea, help="Run Pre-check to see how the scans are linked."),
     Pane("compare", "Compare", Qt.BottomDockWidgetArea, help="Choose two solutions in the Solutions tab."),
     Pane("registration", "Registration", Qt.RightDockWidgetArea, width=300, scroll=False),

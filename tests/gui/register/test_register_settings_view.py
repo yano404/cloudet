@@ -1,9 +1,14 @@
 from __future__ import annotations
 
+import numpy as np
 import pytest
 
 pytest.importorskip("PySide6")
 
+from cloudet.data.settings import load_settings
+from cloudet.register.overlap_faces import FacesFound, OverlapFace
+from cloudet.register.overlap_review import OverlapLook
+from cloudet.surfaces.face_sampling import OverlapFaceSamples
 from tests.support.photo_testbed import qapp
 from tests.support.window_actions import wait_for_result
 from tests.support.photo_testbed import make_photo_window
@@ -98,33 +103,25 @@ def test_apply_reports_each_changed_value(monkeypatch, tmp_path):
 @pytest.mark.rendering
 def test_spread_change_refreshes_review(qtbot, window, qapp):
     """Review spread setting updates the current face."""
-    import numpy as np
-
-    from cloudet.data.settings import load_settings
-    from cloudet.surfaces.face_sampling import OverlapFaceSamples
-    from cloudet.register.overlap_faces import FacesFound, OverlapFace
-    from cloudet.register.overlap_review import OverlapLook
-
-    w = window
-    view = w.register_panes.face_review
+    view = window.register_panes.face_review
     origin, cell = np.zeros(3), np.array([0])
     horizontal, vertical, normal = np.eye(3)
-    face = OverlapFaceSamples("a", origin, origin, normal, horizontal, vertical, 5., 1, 52., False,
+    face = OverlapFaceSamples("a", origin, origin, normal, horizontal, vertical, 5., 1, 40.25, False,
                 cell, cell, np.zeros(1), origin[None], cell)
     found = FacesFound([OverlapFace(tuple(normal), 1, tuple(origin))], 1)
     look = OverlapLook("b", "a", np.eye(4), found)
     view.show_review(look, 0, "joint", face, {}, "Current", face.to_world, transforms={})
-    assert "52 µm (suspect)" in view.head.toolTip()
-    w.register_panes.tabs.setCurrentWidget(w.register_panes.register_settings.page)
-    settings = w.register_panes.register_settings
+    assert "spread 40.25 µm · suspect: over 40 µm" in view.head.toolTip()
+    window.register_panes.tabs.setCurrentWidget(window.register_panes.register_settings.page)
+    settings = window.register_panes.register_settings
     control = settings.editors["v", "review_suspect_mad_um"]
     assert control.value() == 40
     control.setValue(60)
-    assert load_settings(w.project_state.view.root).rules.review_suspect_mad_um == 40
+    assert load_settings(window.project_state.view.root).rules.review_suspect_mad_um == 40
     messages = []
-    w.statusBar().messageChanged.connect(messages.append)
+    window.statusBar().messageChanged.connect(messages.append)
     settings.apply_btn.click()
-    wait_for_result(qtbot, lambda: not w.job_queue.active, timeout=30_000)
+    wait_for_result(qtbot, lambda: not window.job_queue.active, timeout=30_000)
     assert any("new spread threshold" in message for message in messages), messages
-    assert load_settings(w.project_state.view.root).rules.review_suspect_mad_um == 60
+    assert load_settings(window.project_state.view.root).rules.review_suspect_mad_um == 60
     assert "suspect" not in view.head.toolTip()

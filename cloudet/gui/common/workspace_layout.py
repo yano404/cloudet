@@ -42,6 +42,7 @@ class WorkspaceLayout:
         if self.window.restoreState(state, self._version) and all(
                 self._is_placed(self.docks.docks[name]) for name in self._pane_names()):
             self._size_after_show = None
+            self.docks.keep_restored_sizes()
         else:
             self._default(available)
 

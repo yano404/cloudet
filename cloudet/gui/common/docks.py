@@ -27,6 +27,7 @@ class Pane:
     height: int | float | None = None
     scroll: bool = True
     help: str = ""
+    first_reveal_height: float | None = None
 
 
 @dataclass(frozen=True)
@@ -123,6 +124,7 @@ class DockSet:
         self.workspace_of = {pane.name: layout.workspace for layout in layouts for pane in layout.panes}
         self.docks: dict[str, QDockWidget] = {}
         self._dismissals: dict[str, int] = {}
+        self._default_bottom_extent: dict[str, int] = {}
         self.diagnostic_notices = {}
         self._events = _DockEvents(self)
         window.setDockOptions(QMainWindow.AllowTabbedDocks | QMainWindow.AllowNestedDocks | QMainWindow.AnimatedDocks)
@@ -188,6 +190,7 @@ class DockSet:
 
     def _toggle_pane(self, name, visible):
         if visible:
+            self._size_first_reveal(name)
             self._events.revealed.emit(name)
         else:
             self._dismissals[name] += 1
@@ -236,11 +239,37 @@ class DockSet:
                 self.window.resizeDocks([dock], [pane.width], Qt.Horizontal)
             height = pane.height
             if isinstance(height, float):
-                top = self.window.centralWidget().geometry().top()
-                bottom = self.window.statusBar().geometry().top()
-                height = round(height * (bottom - top if bottom > top else self.window.contentsRect().height()))
+                height = self._relative_height(height)
             if height is not None:
                 self.window.resizeDocks([dock], [height], Qt.Vertical)
+        self._default_bottom_extent.clear()
+        reveal_panes = [pane.name for pane in layout.panes if pane.first_reveal_height is not None]
+        if reveal_panes:
+            self.window.layout().activate()
+            self._default_bottom_extent.update(dict.fromkeys(reveal_panes, self._bottom_extent()))
+
+    def keep_restored_sizes(self):
+        """Use the restored native geometry when showing a saved pane."""
+        self._default_bottom_extent.clear()
+
+    def _relative_height(self, fraction):
+        top = self.window.centralWidget().geometry().top()
+        bottom = self.window.statusBar().geometry().top()
+        return round(fraction * (bottom - top if bottom > top else self.window.contentsRect().height()))
+
+    def _bottom_extent(self):
+        return self.window.statusBar().geometry().top() - self.window.centralWidget().geometry().bottom()
+
+    def _size_first_reveal(self, name):
+        default_extent = self._default_bottom_extent.pop(name, None)
+        if default_extent is None:
+            return
+        dock = self.docks[name]
+        if dock.isFloating() or self.window.dockWidgetArea(dock) != Qt.BottomDockWidgetArea:
+            return
+        if self._bottom_extent() == default_extent:
+            height = self._relative_height(self.panes[name].first_reveal_height)
+            self.window.resizeDocks([dock], [height], Qt.Vertical)
 
     def expand_visible_splits(self, groups):
         """Give a newly exposed horizontal split room if Qt has collapsed one pane."""
@@ -309,7 +338,8 @@ class DockSet:
         """Dock ``name`` brought forward — in its own workspace only."""
         if self.window.workspace != self.workspace_of[name]:
             return
-        d = self.docks[name]
-        if not d.isVisible():
-            d.setVisible(True)
-        d.raise_()
+        dock = self.docks[name]
+        if not dock.isVisible():
+            dock.setVisible(True)
+        dock.raise_()
+        self._size_first_reveal(name)

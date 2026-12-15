@@ -74,8 +74,11 @@ class FaceReviewView(QWidget):
         limit = self.window.project_state.view.settings.rules.review_suspect_mad_um
         warning, warning_text = "", ""
         if face is not None and face.mad_um > limit:
-            spread = f"spread {face.mad_um:.0f} µm"
-            suspect = f"suspect: over {limit:g} µm"
+            spread_number, limit_number = f"{face.mad_um:.0f}", f"{limit:g}"
+            if float(spread_number) <= float(limit_number):
+                spread_number, limit_number = str(float(face.mad_um)), str(float(limit))
+            spread = f"spread {spread_number} µm"
+            suspect = f"suspect: over {limit_number.removesuffix('.0')} µm"
             warning_text = f" · {spread} · {suspect}"
             warning = f" · {spread} · <b>{suspect}</b>"
         metrics = self.head.fontMetrics()
