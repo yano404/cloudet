@@ -1,22 +1,38 @@
 """Request a Review for a selected face or refresh the result on screen."""
 
+from collections.abc import Callable
 from dataclasses import dataclass, replace
 from pathlib import Path
 
-from cloudet.gui.project_selection import OverlapKey
-from cloudet.gui.common.jobs import JobName, JobOptions
+import numpy as np
+
 from cloudet.core.array_backend import resolve_compute_backend
 from cloudet.data.files import FileVersion
+from cloudet.data.input_versions import file_states_version
 from cloudet.data.pose_files import read_pose_snapshot
 from cloudet.data.registration_files import covariance_path, transforms_path
-from cloudet.data.settings import load_settings
 from cloudet.data.scans import load_scans, resolve_cloud_path
-from cloudet.register.overlap_faces import LABELS, named_faces
+from cloudet.data.settings import load_settings
+from cloudet.gui.common.errors import UserError
+from cloudet.gui.common.jobs import JobName, JobOptions
+from cloudet.gui.project_selection import OverlapKey
 from cloudet.register import overlap_review
-from cloudet.data.input_versions import file_states_version
+from cloudet.register.face_comparison import Gap
+from cloudet.register.overlap_faces import LABELS, named_faces
 from cloudet.register.overlap_review import OverlapLook, ReviewRules, review_result_key
 from cloudet.register.review_blocks import ReviewBlocks
-from cloudet.gui.common.errors import UserError
+from cloudet.surfaces.face_sampling import OverlapFaceSamples
+
+
+@dataclass(frozen=True)
+class _ReviewOutput:
+    """A calculated face, its gaps and the placement used to display them."""
+
+    face: OverlapFaceSamples
+    gaps: dict[str, Gap]
+    to_world: Callable
+    transforms: dict[str, np.ndarray]
+    block_notice: str
 
 
 @dataclass(frozen=True, eq=False)
@@ -40,7 +56,7 @@ class ReviewRequest:
         """Identify the chosen scan pair, face and placement for this Review request."""
         return self.look.source, self.look.target, self.index, self.placement
 
-    def calculate(self, job):
+    def calculate(self, job) -> _ReviewOutput | None:
         """Read the matching solution and calculate the specified face."""
         cancelled = job.cancelled
         if cancelled():
@@ -58,12 +74,14 @@ class ReviewRequest:
                 prepare_blocks=blocks.prepare, cancelled=cancelled, compute_backend=self.compute_backend,
                 cloud_paths=paths,
             )
-            face = replace(surface, compute_backend=self.compute_backend), gaps, coordinates
+            face = replace(surface, compute_backend=self.compute_backend)
         except InterruptedError:
             if cancelled():
                 return None
             raise
-        return None if cancelled() else (face, snapshot.pose.transforms, blocks.notice())
+        if cancelled():
+            return None
+        return _ReviewOutput(face, gaps, coordinates, snapshot.pose.transforms, blocks.notice())
 
 
 def _cloud_sources(root, look):
@@ -153,7 +171,7 @@ class ReviewOperations:
         def done(result):
             if result is not None:
                 panes.present_result(
-                    JobName.REVIEW, lambda foreground: show(request, *result, foreground=foreground),
+                    JobName.REVIEW, lambda foreground: show(request, result, foreground=foreground),
                     current=lambda: current() and queue.accepts(inputs, versions), reveal=reveal,
                 )
 
@@ -185,11 +203,10 @@ class ReviewOperations:
                   "surface": look.source_version}
         return review_result_key(look, (index, placement), rules, self._compute_backend(look, index), inputs)
 
-    def _present(self, request, result, transforms, look, current):
+    def _present(self, request, result: _ReviewOutput, look, current):
         view = self.window.register_panes.face_review
-        face, gaps, to_world = result
-        view.show_review(look, request.index, request.placement, face, gaps, request.solution, to_world,
-                         transforms=transforms)
+        view.show_review(look, request.index, request.placement, result.face, result.gaps, request.solution,
+                         result.to_world, transforms=result.transforms)
         view.mark_current(current)
 
     def _selected_is_current(self, request):
@@ -198,12 +215,13 @@ class ReviewOperations:
                 and (selection.face, selection.placement) == (request.index, request.placement)
                 and self.positions.overlap_card.is_current(request.look))
 
-    def _show_selected(self, request, result, transforms, notice, *, foreground):
-        self._present(request, result, transforms, self.positions.look_result, True)
+    def _show_selected(self, request, result: _ReviewOutput, *, foreground):
+        self._present(request, result, self.positions.look_result, True)
         if foreground:
             self.window.dockset.raise_("review")
             self.window.status(f"face {LABELS[request.index]} of {request.look.source} ↔ "
-                               f"{request.look.target}: reviewed ({request.placement}){notice}", workspace="register")
+                               f"{request.look.target}: reviewed ({request.placement}){result.block_notice}",
+                               workspace="register")
 
     def _refreshed_is_current(self, request):
         window = self.window
@@ -211,10 +229,11 @@ class ReviewOperations:
         return (view.look is request.look and (view.face_index, view.placement) == (request.index, request.placement)
                 and Path(window.project_state.view.root) == request.root and window.files.active_solution_name() == request.solution)
 
-    def _show_refreshed(self, request, result, transforms, notice, *, foreground):
+    def _show_refreshed(self, request, result: _ReviewOutput, *, foreground):
         window = self.window
         view = window.register_panes.face_review
         current = view.matches_selection and self.positions.overlap_card.is_current(request.look)
-        self._present(request, result, transforms, self.positions.look_result if current else request.look, current)
+        self._present(request, result, self.positions.look_result if current else request.look, current)
         if foreground:
-            window.status(f"Review updated with points within {request.rules.review_band_mm:g} mm of the face.{notice}", workspace="register")
+            window.status(f"Review updated with points within {request.rules.review_band_mm:g} mm of the face."
+                          f"{result.block_notice}", workspace="register")
