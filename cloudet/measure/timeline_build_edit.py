@@ -12,6 +12,7 @@ from cloudet.measure.editable_recipe import (
 from cloudet.measure.frame import ALIGNED_KIND, ALIGNED_LABELS
 from cloudet.measure.measurement_errors import InvalidMeasurement
 from cloudet.measure.ops import CONSTRUCTION_BY_OP, MEASURE_OPS, RECIPE_OPERAND_KEYS
+from cloudet.measure.recipe_bindings import direct_face_bindings
 from cloudet.measure.recipe_checks import check_recipe, frame_ref_ids
 from cloudet.measure.recipe_operations import (
     apply_recipe_edit, recipe_edit_face_targets, recipe_edit_values, replay_recipe,
@@ -160,7 +161,8 @@ def build_operand_edit(history, operation, objects, measured, location, destinat
     _remove_unused_bindings(before, revised)
     check_recipe(deepcopy(revised))
     delta = recipe_edit_values(before, revised)
-    return {"targets": list(recipe_edit_face_targets(revised, delta)), "values": {**operation.values, **delta}}
+    values = {**operation.values, **delta, "face_bindings": direct_face_bindings(revised, delta)}
+    return {"targets": list(recipe_edit_face_targets(revised, delta)), "values": values}
 
 
 @dataclass(frozen=True)
@@ -220,4 +222,5 @@ def geometry_edit_values(recipe, action, command, destination):
         raise InvalidMeasurement("That geometry was not available when this operation was recorded.")
     revised = _geometry_changes(recipe, command, destination)
     delta = recipe_edit_values(recipe, revised)
-    return {"targets": list(recipe_edit_face_targets(revised, delta)), "values": {**action.values, **delta}}
+    values = {**action.values, **delta, "face_bindings": direct_face_bindings(revised, delta)}
+    return {"targets": list(recipe_edit_face_targets(revised, delta)), "values": values}

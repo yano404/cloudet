@@ -38,8 +38,12 @@ from tests.support.project_records import save_plane
 
 @pytest.fixture
 def dependent_build(fitted):
+    return _build_chain(fitted, "left")
+
+
+def _build_chain(fitted, first_face):
     root, record, faces = fitted
-    _save_offset(root, record, faces["left"], "Clearance")
+    _save_offset(root, record, faces[first_face], "Clearance")
     record = load_active_survey(root)
     faces = {face.identity: face for face in available_geometry(record, {})}
     _save_offset(root, record, faces["Clearance"], "Allowance")
@@ -140,8 +144,9 @@ def test_unrelated_fit_survives_mark_resave(mark_scope_resaved):
     assert load_active_survey(mark_scope_resaved).face("other").plane is not None
 
 
-def test_delete_skips_only_its_dependants(dependent_build):
-    root, history, rows = dependent_build
+@pytest.mark.parametrize("first_face", ["left", "right"])
+def test_delete_skips_only_its_dependants(fitted, first_face):
+    root, history, rows = _build_chain(fitted, first_face)
 
     updated = change_measure_action(root, history.history_version, rows[0].operation.identity, DELETE_OPERATION)
 
@@ -150,13 +155,14 @@ def test_delete_skips_only_its_dependants(dependent_build):
     assert "Independent" in updated.record.body["assembly"]["planes"]
 
 
-def test_retarget_reuses_a_face_binding(dependent_build):
-    root, history, rows = dependent_build
+@pytest.mark.parametrize(("first_face", "replacement"), [("left", "right"), ("right", "left")])
+def test_retarget_keeps_independent_plane(fitted, first_face, replacement):
+    root, history, rows = _build_chain(fitted, first_face)
     before = load_active_survey(root).body["assembly"]["planes"]["Independent"]
     request = root, history.history_version, rows[0].operation.identity
     operand, = timeline_replacements(*request)
 
-    revised = retarget_measure_action(*request, operand.location, "right")
+    revised = retarget_measure_action(*request, operand.location, replacement)
 
     after = revised.record.body["assembly"]["planes"]["Independent"]
     assert {key: value for key, value in after.items() if key != "uncertainty"} == {
@@ -172,14 +178,16 @@ def test_step_names_its_constructed_source(dependent_build):
     assert rows[1].target == "Allowance · Clearance"
 
 
-def test_skipped_step_explains_suppression(dependent_build):
-    root, history, rows = dependent_build
+@pytest.mark.parametrize("first_face", ["left", "right"])
+def test_skipped_step_explains_suppression(fitted, first_face):
+    root, history, rows = _build_chain(fitted, first_face)
     change_measure_action(root, history.history_version, rows[0].operation.identity, SUPPRESS_OPERATION,
                           {"suppressed": True})
 
     _, visible = measure_timeline(root)
 
     assert visible[1].reason == "Clearance is suppressed."
+    assert visible[2].status is OperationStatus.APPLIED
 
 
 def test_cancel_restores_published_records(dependent_build, monkeypatch):

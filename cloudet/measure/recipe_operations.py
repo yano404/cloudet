@@ -11,6 +11,7 @@ from cloudet.measure.editable_recipe import change_operation, operation_dependen
 from cloudet.measure.frame import is_aligned_id
 from cloudet.measure.measurement_errors import InvalidMeasurement
 from cloudet.measure.ops import RECIPE_OPERAND_KEYS
+from cloudet.measure.recipe_bindings import direct_face_bindings, recorded_face_bindings, restore_measured_bindings
 from cloudet.measure.recipe_checks import frame_ref_ids
 
 
@@ -182,18 +183,20 @@ def replay_recipe(history, available_faces):
     actions = effective_actions(recipe_history)
     positions = {identity: index for index, identity in enumerate(actions)}
     omitted = deleted_actions(recipe_history)
-    suppressions = tuple((positions[operation.identity], step["id"], step.get("label", step["id"]))
-                         for operation in actions.values() if operation.suppressed and operation.identity not in omitted
-                         for step in _added_geometry(operation))
+    missing_steps = tuple(
+        (positions[operation.identity], step["id"], _omission_reason(step, operation.identity in omitted))
+        for operation in actions.values() if operation.suppressed for step in _added_geometry(operation)
+    )
+    recorded = recorded_face_bindings(recipe_history)
     skipped = {}
 
     def apply_edit(recipe, operation):
         if operation.kind == PROJECT_SEED or (is_recipe_input(operation) and "recipe" in operation.values):
             return _seed_recipe(operation, available_faces)
         updated = deepcopy(operation.values["recipe"]) if is_recipe_load(operation) else apply_recipe_edit(recipe, operation)
+        updated = restore_measured_bindings(updated, operation, recorded.get(operation.identity, {}))
         index = positions[operation.identity]
-        unavailable = {**skipped, **{identity: f"{label} is suppressed."
-                                     for order, identity, label in suppressions if order < index}}
+        unavailable = {**skipped, **{identity: reason for order, identity, reason in missing_steps if order < index}}
         added = _added_geometry(operation)
         try:
             _require_usable_recipe(updated, available_faces, unavailable)
@@ -212,6 +215,10 @@ def _added_geometry(operation):
     changes = operation.values.get("recipe_changes", operation.values)
     return tuple(step for section in _ROW_SECTIONS
                  for step in changes.get("sections", {}).get(section, {}).get("add", {}).values())
+
+
+def _omission_reason(step, deleted):
+    return "The target no longer exists." if deleted else f"{step.get('label', step['id'])} is suppressed."
 
 
 def is_suppressed_source(reason):
@@ -285,7 +292,8 @@ def _starting_recipe_notices(history, replayed):
 
 def _record_recipe_change(previous, before, proposed, source_name=None):
     delta = recipe_edit_values(before, proposed)
-    inputs = {"adjustment": previous.solution.identity, "survey_inputs": list(previous.inputs)}
+    inputs = {"adjustment": previous.solution.identity, "survey_inputs": list(previous.inputs),
+              "face_bindings": direct_face_bindings(proposed, delta)}
     targets = recipe_edit_face_targets(proposed, delta)
     if source_name is not None:
         return record_operation(PROJECT_INPUT, targets=targets, values={
