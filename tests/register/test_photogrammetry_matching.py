@@ -24,44 +24,44 @@ from tests.support.project_records import read_project_json
 from tests.support.photo_network_testbed import PHOTO_SETTINGS, write_photo_network
 
 
-def _layout(rng, n=150):
+def _sticker_layout(random, n=150):
     """Sticker centres on five faces of a 2 m object, at least 40 mm apart."""
     faces = [(np.array([0.0, 0.0, 0.0]), np.eye(3)[[0, 1]]), (np.array([0.0, 0.0, 800.0]), np.eye(3)[[0, 1]]),
              (np.array([0.0, 0.0, 0.0]), np.eye(3)[[0, 2]]), (np.array([0.0, 1200.0, 0.0]), np.eye(3)[[0, 2]]),
              (np.array([0.0, 0.0, 0.0]), np.eye(3)[[1, 2]])]
-    pts = []
-    while len(pts) < n:
-        o, (u, v) = faces[rng.integers(len(faces))]
-        p = o + rng.uniform(0, 2000) * u * (1 if u[0] else 0.6) + rng.uniform(0, 800) * v
-        if all(np.linalg.norm(p - q) > 40 for q in pts):
-            pts.append(p)
-    return np.array(pts)
+    points = []
+    while len(points) < n:
+        o, (u, v) = faces[random.integers(len(faces))]
+        p = o + random.uniform(0, 2000) * u * (1 if u[0] else 0.6) + random.uniform(0, 800) * v
+        if all(np.linalg.norm(p - q) > 40 for q in points):
+            points.append(p)
+    return np.array(points)
 
 
-def _photo_of(rng, llp, *, scale=1.0, keep=0.8, extra=0.2, noise=0.15):
+def _simulated_photo_points(random, sticker_coordinates, *, scale=1.0, keep=0.8, extra=0.2, noise=0.15):
     """Photogrammetry of ``keep`` of the stickers, in a frame of its own, with
     ``extra`` points that are not stickers; names of its own, shuffled."""
-    R = so3_exp(rng.normal(size=3) * 2.0)
-    t = rng.uniform(-5e4, 5e4, 3)
-    seen = rng.permutation(len(llp))[: int(keep * len(llp))]
-    truth = {}
-    pts = []
+    R = so3_exp(random.normal(size=3) * 2.0)
+    t = random.uniform(-5e4, 5e4, 3)
+    seen = random.permutation(len(sticker_coordinates))[: int(keep * len(sticker_coordinates))]
+    expected_pairs = {}
+    points = []
     for k in seen:
-        p = (R @ (llp[k] + rng.normal(scale=noise, size=3)) + t) * scale
-        pts.append(p)
-        truth[len(pts) - 1] = f"S{k:03d}"
-    lo, hi = llp.min(axis=0), llp.max(axis=0)
-    for _ in range(int(extra * len(llp))):
-        pts.append((R @ rng.uniform(lo, hi) + t) * scale)
-    order = rng.permutation(len(pts))
-    photo = {f"P{i}": pts[j] for i, j in enumerate(order)}
-    truth = {f"P{i}": truth[j] for i, j in enumerate(order) if j in truth}
-    return photo, truth
+        p = (R @ (sticker_coordinates[k] + random.normal(scale=noise, size=3)) + t) * scale
+        points.append(p)
+        expected_pairs[len(points) - 1] = f"S{k:03d}"
+    lo, hi = sticker_coordinates.min(axis=0), sticker_coordinates.max(axis=0)
+    for _ in range(int(extra * len(sticker_coordinates))):
+        points.append((R @ random.uniform(lo, hi) + t) * scale)
+    order = random.permutation(len(points))
+    photo = {f"P{i}": points[j] for i, j in enumerate(order)}
+    expected_pairs = {f"P{i}": expected_pairs[j] for i, j in enumerate(order) if j in expected_pairs}
+    return photo, expected_pairs
 
 
-def _llp_dict(llp, rng, drop=0.0, noise=0.15):
-    keep = [k for k in range(len(llp)) if rng.random() >= drop]
-    return {f"S{k:03d}": llp[k] + rng.normal(scale=noise, size=3) for k in keep}
+def _simulated_sticker_readings(sticker_coordinates, random, drop=0.0, noise=0.15):
+    keep = [k for k in range(len(sticker_coordinates)) if random.random() >= drop]
+    return {f"S{k:03d}": sticker_coordinates[k] + random.normal(scale=noise, size=3) for k in keep}
 
 
 @pytest.mark.parametrize("scale, fixed_scale", [(1.0, True), (1.0, False), (1e-3, False), (1.0003, False)])
@@ -71,29 +71,29 @@ def test_matches_by_sticker_layout(scale, fixed_scale):
 
     Stickers are matched by their layout alone.
     """
-    rng = np.random.default_rng(3)
-    llp = _layout(rng)
-    photo, truth = _photo_of(rng, llp, scale=scale)
-    stickers = _llp_dict(llp, rng)
-    extra_llp = {f"X{k}": p for k, p in enumerate(rng.uniform(llp.min(0), llp.max(0), (30, 3)))}
-    res = match_auto({**stickers, **extra_llp}, photo, options=PhotoMatchOptions(fixed_scale=fixed_scale))
-    got = {p.photo: p.marker for p in res.pairs}
-    assert got == {k: v for k, v in truth.items() if v in stickers}
-    assert res.similarity.scale == pytest.approx(1 / scale, rel=1e-4) if not fixed_scale else res.similarity.scale == 1.0
-    assert res.rms_mm < 0.4 and res.max_mm < 1.5
-    assert not any("symmetric" in w for w in res.warnings)
+    random = np.random.default_rng(3)
+    sticker_coordinates = _sticker_layout(random)
+    photo, expected_pairs = _simulated_photo_points(random, sticker_coordinates, scale=scale)
+    stickers = _simulated_sticker_readings(sticker_coordinates, random)
+    unmatched_stickers = {f"X{k}": p for k, p in enumerate(random.uniform(sticker_coordinates.min(0), sticker_coordinates.max(0), (30, 3)))}
+    result = match_auto({**stickers, **unmatched_stickers}, photo, options=PhotoMatchOptions(fixed_scale=fixed_scale))
+    found_pairs = {p.photo: p.marker for p in result.pairs}
+    assert found_pairs == {k: v for k, v in expected_pairs.items() if v in stickers}
+    assert result.similarity.scale == pytest.approx(1 / scale, rel=1e-4) if not fixed_scale else result.similarity.scale == 1.0
+    assert result.rms_mm < 0.4 and result.max_mm < 1.5
+    assert not any("symmetric" in w for w in result.warnings)
     # an overlay that fits part of the layout with the same pairs is not "another" one
-    assert res.second_matches < 0.2 * res.best_matches
-    assert set(res.unmatched_photo) == set(photo) - set(got)
-    assert set(res.unmatched_markers) == (set(stickers) | set(extra_llp)) - set(got.values())
+    assert result.second_matches < 0.2 * result.best_matches
+    assert set(result.unmatched_photo) == set(photo) - set(found_pairs)
+    assert set(result.unmatched_markers) == (set(stickers) | set(unmatched_stickers)) - set(found_pairs.values())
 
 
 def test_hand_pairs_cannot_repeat_a_sticker():
-    rng = np.random.default_rng(5)
-    llp = _layout(rng)
-    photo, truth = _photo_of(rng, llp)
-    stickers = _llp_dict(llp, rng)
-    (p0, m0), (p1, m1), (p2, m2) = list(truth.items())[:3]
+    random = np.random.default_rng(5)
+    sticker_coordinates = _sticker_layout(random)
+    photo, expected_pairs = _simulated_photo_points(random, sticker_coordinates)
+    stickers = _simulated_sticker_readings(sticker_coordinates, random)
+    (p0, m0), (p1, m1), (p2, m2) = list(expected_pairs.items())[:3]
     with pytest.raises(ValueError, match="twice"):
         match_from_pairs(stickers, photo, [(m0, p0), (m0, p1), (m2, p2)])
 
@@ -109,14 +109,14 @@ def test_collinear_pairs_do_not_align():
 
 def test_three_manual_pairs_match_the_rest():
     """Three pairs given by hand match the rest."""
-    rng = np.random.default_rng(5)
-    llp = _layout(rng)
-    photo, truth = _photo_of(rng, llp, scale=1e-3)
-    stickers = _llp_dict(llp, rng)
-    hand = [(m, p) for p, m in list(truth.items())[:3]]
-    res = match_from_pairs(stickers, photo, hand)
-    assert {p.photo: p.marker for p in res.pairs} == {k: v for k, v in truth.items() if v in stickers}
-    assert {(p.marker, p.photo) for p in res.pairs if p.fixed} == set(hand)
+    random = np.random.default_rng(5)
+    sticker_coordinates = _sticker_layout(random)
+    photo, expected_pairs = _simulated_photo_points(random, sticker_coordinates, scale=1e-3)
+    stickers = _simulated_sticker_readings(sticker_coordinates, random)
+    hand = [(m, p) for p, m in list(expected_pairs.items())[:3]]
+    result = match_from_pairs(stickers, photo, hand)
+    assert {p.photo: p.marker for p in result.pairs} == {k: v for k, v in expected_pairs.items() if v in stickers}
+    assert {(p.marker, p.photo) for p in result.pairs if p.fixed} == set(hand)
     with pytest.raises(ValueError, match="3 pairs"):
         match_from_pairs(stickers, photo, hand[:2])
 
@@ -124,26 +124,26 @@ def test_three_manual_pairs_match_the_rest():
 def test_a_symmetric_layout_is_warned():
     """On a regular grid many shifted overlays fit almost as well."""
     g = np.array([[x, y, 0.0] for x in range(0, 1000, 100) for y in range(0, 600, 100)], dtype=float)
-    rng = np.random.default_rng(1)
-    llp = {f"S{k:03d}": p + rng.normal(scale=0.1, size=3) for k, p in enumerate(g)}
+    random = np.random.default_rng(1)
+    sticker_coordinates = {f"S{k:03d}": p + random.normal(scale=0.1, size=3) for k, p in enumerate(g)}
     R = so3_exp([0.3, -0.2, 1.0])
     photo = {f"P{k}": R @ p + [100.0, 200.0, 300.0] for k, p in enumerate(g)}
-    res = match_auto(llp, photo)
-    assert any("symmetric" in w for w in res.warnings)
+    result = match_auto(sticker_coordinates, photo)
+    assert any("symmetric" in w for w in result.warnings)
 
 
 @pytest.fixture
 def rematched_points(tmp_path):
-    rng = np.random.default_rng(8)
-    llp = _layout(rng)
-    photo, truth = _photo_of(rng, llp)
-    stickers = _llp_dict(llp, rng)
-    res = match_auto(stickers, photo)
-    first, second = res.pairs[0], res.pairs[1]
-    path = save_matches(tmp_path, res)
+    random = np.random.default_rng(8)
+    sticker_coordinates = _sticker_layout(random)
+    photo, expected_pairs = _simulated_photo_points(random, sticker_coordinates)
+    stickers = _simulated_sticker_readings(sticker_coordinates, random)
+    result = match_auto(stickers, photo)
+    first, second = result.pairs[0], result.pairs[1]
+    path = save_matches(tmp_path, result)
     assert path.name == "photogrammetry_matches.json"
     doc = read_project_json(path)
-    wrong = next(m for m in stickers if m not in {first.marker, second.marker} and m in {q.marker for q in res.pairs})
+    wrong = next(m for m in stickers if m not in {first.marker, second.marker} and m in {q.marker for q in result.pairs})
     for d in doc["pairs"]:  # by hand: one excluded, one fixed to a sticker it is not
         if d["photo"] == first.photo:
             d["excluded"] = True
@@ -180,46 +180,46 @@ def test_rematching_preserves_a_manual_pair(rematched_points):
 
 def test_warns_near_match_limit():
     """Pair near the distance limit is warned."""
-    rng = np.random.default_rng(9)
-    llp = _layout(rng, n=60)
-    photo, truth = _photo_of(rng, llp, keep=1.0, extra=0.0, noise=0.05)
-    stickers = _llp_dict(llp, rng, noise=0.05)
-    victim = next(iter(truth))
+    random = np.random.default_rng(9)
+    sticker_coordinates = _sticker_layout(random, n=60)
+    photo, expected_pairs = _simulated_photo_points(random, sticker_coordinates, keep=1.0, extra=0.0, noise=0.05)
+    stickers = _simulated_sticker_readings(sticker_coordinates, random, noise=0.05)
+    victim = next(iter(expected_pairs))
     S = match_auto(stickers, photo).similarity
     photo[victim] = S.inverse().apply(S.apply(photo[victim]) + [1.7, 0.0, 0.0])  # 1.7 mm off (limit 2)
-    res = match_auto(stickers, photo)
-    assert any(victim in w and "limit" in w for w in res.warnings)
+    result = match_auto(stickers, photo)
+    assert any(victim in w and "limit" in w for w in result.warnings)
 
 
-def test_llp_has_one_sticker_per_name():
-    """Llp points are the stickers in the common frame one per name."""
+def test_averages_readings_by_sticker():
+    """Enabled readings of a sticker are averaged in the common frame."""
     T = {"a": np.eye(4), "b": make_transform(so3_exp([0.0, 0.0, 0.1]), [10.0, 0.0, 0.0])}
-    xb = np.linalg.inv(T["b"]) @ np.array([1.0, 2.0, 3.0, 1.0])
-    ms = MarkerSet([
+    point_in_second_scan = np.linalg.inv(T["b"]) @ np.array([1.0, 2.0, 3.0, 1.0])
+    observations = MarkerSet([
         Observation("a", "S1", (1.0, 2.0, 3.2), kind="sticker"),
-        Observation("b", "S1", tuple(xb[:3]), kind="sticker"),
+        Observation("b", "S1", tuple(point_in_second_scan[:3]), kind="sticker"),
         Observation("a", "S2", (5.0, 5.0, 5.0), kind="sticker", use=False),
         Observation("a", "T1", (9.0, 9.0, 9.0)),  # cones are not photogrammetry targets
         Observation("c", "S3", (0.0, 0.0, 0.0), kind="sticker"),  # no transform: left out
     ])
-    pts = llp_sticker_points(ms, T)
-    assert set(pts) == {"S1"}
-    np.testing.assert_allclose(pts["S1"], [1.0, 2.0, 3.1], atol=1e-9)
+    points = llp_sticker_points(observations, T)
+    assert set(points) == {"S1"}
+    np.testing.assert_allclose(points["S1"], [1.0, 2.0, 3.1], atol=1e-9)
 
 
 def test_three_pairs_by_hand_in_a_project(tmp_path):
-    root, truth = write_photo_network(tmp_path)
+    root, expected_pairs = write_photo_network(tmp_path)
     adjust_project(root, PHOTO_SETTINGS)
-    hand = [(m, p) for p, m in list(truth.items())[:3]]
-    res = match_project(root, PHOTO_SETTINGS, pairs=hand)
-    assert {p.photo: p.marker for p in res.pairs} == truth
+    hand = [(m, p) for p, m in list(expected_pairs.items())[:3]]
+    result = match_project(root, PHOTO_SETTINGS, pairs=hand)
+    assert {p.photo: p.marker for p in result.pairs} == expected_pairs
 
 
 @pytest.fixture
 def manual_photo_project(tmp_path):
-    root, truth = write_photo_network(tmp_path)
+    root, expected_pairs = write_photo_network(tmp_path)
     adjust_project(root, PHOTO_SETTINGS)
-    known = [(marker, point) for point, marker in truth.items()]
+    known = [(marker, point) for point, marker in expected_pairs.items()]
     match_project(root, PHOTO_SETTINGS, pairs=known[:3])
     return root, known
 
@@ -346,30 +346,30 @@ def test_stale_matches_block_adjustment(tmp_path):
 
     Matches that no longer fit the points stop the adjustment.
     """
-    root, truth = write_photo_network(tmp_path)
+    root, expected_pairs = write_photo_network(tmp_path)
     adjust_project(root, PHOTO_SETTINGS)
     match_project(root, PHOTO_SETTINGS)
     adjust_project(root, PHOTO_SETTINGS)
     before = (root / "registration" / "transforms.json").read_text()
-    pts = load_photogrammetry(root).points
-    names = [p.name for p in pts]
-    renumbered = [replace(p, name=names[(k + 1) % len(names)]) for k, p in enumerate(pts)][1:]
+    points = load_photogrammetry(root).points
+    names = [p.name for p in points]
+    renumbered = [replace(p, name=names[(k + 1) % len(names)]) for k, p in enumerate(points)][1:]
     save_photogrammetry(root, PhotoSet(renumbered, sigma_mm=0.1))
     with pytest.raises(ValueError, match="Match again") as e:
         adjust_project(root, PHOTO_SETTINGS)
     assert names[0] in str(e.value)  # its point is gone
     assert (root / "registration" / "transforms.json").read_text() == before
-    res = match_project(root, PHOTO_SETTINGS)    # matching again fits the new points
-    assert len(res.used_pairs()) == 29
+    result = match_project(root, PHOTO_SETTINGS)    # matching again fits the new points
+    assert len(result.used_pairs()) == 29
     adjust_project(root, PHOTO_SETTINGS)
 
 
 @pytest.fixture
 def match_with_a_missing_fixed_sticker(tmp_path):
-    root, truth = write_photo_network(tmp_path)
+    root, expected_pairs = write_photo_network(tmp_path)
     adjust_project(root, PHOTO_SETTINGS)
-    photo, marker = next(iter(truth.items()))
-    match_project(root, PHOTO_SETTINGS, pairs=[(name, point) for point, name in list(truth.items())[:3]])
+    photo, marker = next(iter(expected_pairs.items()))
+    match_project(root, PHOTO_SETTINGS, pairs=[(name, point) for point, name in list(expected_pairs.items())[:3]])
     saved = saved_photo_markers(root)
     save_markers(root, MarkerSet([replace(row, marker="RENAMED") if row.marker == marker else row
                                   for row in saved.observations], sigma_mm=saved.sigma_mm))
@@ -393,13 +393,13 @@ def test_missing_fixed_pair_blocks_adjust(match_with_a_missing_fixed_sticker):
 
 def test_unobserved_stickers_are_reported(tmp_path):
     """Photogrammetry with no point on an observed sticker is said."""
-    root, truth = write_photo_network(tmp_path)
+    root, expected_pairs = write_photo_network(tmp_path)
     adjust_project(root, PHOTO_SETTINGS)
     match_project(root, PHOTO_SETTINGS)
-    ms = saved_photo_markers(root)
-    save_markers(root, MarkerSet([o for o in ms.observations if o.kind != "sticker"]
-                                 + [replace(o, use=False) for o in ms.observations if o.kind == "sticker"],
-                                 sigma_mm=ms.sigma_mm))
+    observations = saved_photo_markers(root)
+    save_markers(root, MarkerSet([o for o in observations.observations if o.kind != "sticker"]
+                                 + [replace(o, use=False) for o in observations.observations if o.kind == "sticker"],
+                                 sigma_mm=observations.sigma_mm))
     with pytest.raises(ValueError, match="Match again"):
         adjust_project(root, PHOTO_SETTINGS)  # every pair's sticker is no longer used
 
