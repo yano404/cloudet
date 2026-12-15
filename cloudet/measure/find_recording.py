@@ -15,7 +15,7 @@ from cloudet.data.operations.operation_history import read_operation_history
 from cloudet.data.operations.operation_updates import record_operation
 from cloudet.data.operations.project_seed import publish_project_actions
 from cloudet.measure.acquisition_inputs import AcquisitionVersions, load_current_acquisition
-from cloudet.measure.measurement_errors import InvalidMeasurement
+from cloudet.data.survey.measurement_errors import InvalidMeasurement
 
 
 def select_find_result(root, adjustment, key):

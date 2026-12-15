@@ -36,7 +36,7 @@ from cloudet.measure.face_guides import read_face_guides
 from cloudet.measure.face_inputs import measured_faces
 from cloudet.measure.find_faces import find_faces
 from cloudet.measure.measure_records import load_active_survey
-from cloudet.measure.measurement_errors import InvalidMeasurement
+from cloudet.data.survey.measurement_errors import InvalidMeasurement
 from cloudet.measure.survey_workflow import refit_after_switch, run_survey
 from cloudet.register.results import use_in_measure
 from cloudet.surfaces import coarse_face_search

@@ -11,17 +11,19 @@ from cloudet.data.object_faces import Face, Obj, Source
 from cloudet.data.object_storage import load_objects, save_objects
 from cloudet.data.objects import Objects
 from cloudet.measure.assembly_rows import assembly_rows
+from cloudet.data.survey.build_commands import centre_command, result_command
 from cloudet.measure.build_geometry import construction_preview, match_measurement
-from cloudet.measure.centre_size_recipe import add_centre_sizes, opposite_face_pairs
-from cloudet.measure.editable_recipe import (
+from cloudet.data.survey.centre_size_recipe import add_centre_sizes
+from cloudet.measure.centre_face_choices import opposite_face_pairs
+from cloudet.data.survey.editable_recipe import (
     GeometryChoice, add_operation, available_geometry, change_operation, operation_dependents, recipe_from_result,
 )
 from cloudet.measure.measure_export import export_measure
 from cloudet.measure.measure_records import load_active_survey
-from cloudet.measure.recipe_checks import build_frame_spec
+from cloudet.data.survey.recipe_checks import build_frame_spec
 from cloudet.measure.recipe_files import load_recipe, save_portable_recipe, scoped_face_recipe
 from cloudet.migrate.project_formats import migrate_project
-from cloudet.measure.survey_workflow import run_survey, save_survey_recipe
+from cloudet.measure.survey_workflow import run_survey, save_survey_build, save_survey_recipe
 from tests.support.survey_testbed import opposing_faces_project, picked_project
 
 
@@ -36,10 +38,9 @@ def fitted(tmp_path):
 def test_saves_the_previewed_offset(fitted):
     """Offset preview is the plane saved by apply."""
     root, record, choices = fitted
-    recipe = add_operation(recipe_from_result(record), action="offset", name="limit", choices={"plane": choices["left"]},
-                           values={"distance_mm": 2.5})
-    shape = construction_preview(record, recipe, "limit")
-    save_survey_recipe(root, record, recipe)
+    command = result_command("offset", "limit", {"plane": choices["left"]}, {"distance_mm": 2.5})
+    shape = construction_preview(record, command.apply(recipe_from_result(record)), "limit")
+    save_survey_build(root, record, command)
     saved = run_survey(root).assembly.planes["limit"]
 
     assert shape.value.d == pytest.approx(saved["d"], abs=1e-12)
@@ -157,8 +158,8 @@ def test_one_object_yields_three_widths(tmp_path):
     run_survey(tmp_path)
     record = load_active_survey(tmp_path)
     choices = available_geometry(record, {})
-    recipe = add_centre_sizes(recipe_from_result(record), "box", "Box", opposite_face_pairs(record, faces, choices))
-    save_survey_recipe(tmp_path, record, recipe)
+    command = centre_command("box", "Box", opposite_face_pairs(record, faces, choices))
+    save_survey_build(tmp_path, record, command)
 
     geometry = run_survey(tmp_path).assembly
     assert [row["value"] for row in geometry.measurements] == pytest.approx([30., 60., 90.], abs=.01)
@@ -188,8 +189,8 @@ def test_explains_centre_operands(tmp_path):
     run_survey(tmp_path)
     record = load_active_survey(tmp_path)
     choices = available_geometry(record, {})
-    recipe = add_centre_sizes(recipe_from_result(record), "box", "Box", opposite_face_pairs(record, faces, choices))
-    save_survey_recipe(tmp_path, record, recipe)
+    command = centre_command("box", "Box", opposite_face_pairs(record, faces, choices))
+    save_survey_build(tmp_path, record, command)
     run_survey(tmp_path)
 
     record = load_active_survey(tmp_path)

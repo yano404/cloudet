@@ -14,13 +14,11 @@ from cloudet.gui.measure.build_history import BuildHistory
 from cloudet.gui.measure.build_results_view import BuildResultsView
 from cloudet.gui.measure.centre_size_dialog import CentreSizeDialog
 from cloudet.gui.measure.stages import MeasureStage
-from cloudet.measure.centre_size_recipe import add_centre_sizes, opposite_face_pairs
-from cloudet.measure.editable_recipe import (
-    available_geometry, bind_choice, recipe_from_result,
-)
-from cloudet.measure.recipe_checks import build_frame_spec
+from cloudet.data.survey.build_commands import centre_command, frame_command
+from cloudet.measure.centre_face_choices import opposite_face_pairs
+from cloudet.data.survey.editable_recipe import available_geometry, recipe_from_result
 from cloudet.measure.measure_records import load_active_survey
-from cloudet.measure.survey_workflow import refit_after_edit, save_survey_recipe
+from cloudet.measure.survey_workflow import refit_after_edit, save_survey_build, save_survey_recipe
 
 class BuildOperations:
     """Connect assembly controls to the recorded fits and stable face IDs."""
@@ -31,7 +29,7 @@ class BuildOperations:
         self.actions = BuildActions()
         self.results = BuildResultsView(page, self._save, self.choose_quantity, self._present)
         self.history = BuildHistory(self.window, self.results.panel)
-        self.file_operations = BuildFiles(page, self._save)
+        self.file_operations = BuildFiles(page, self._load_recipe)
         self.owner = None
         self.wants_display_axes = False
         self.draft = None
@@ -224,17 +222,17 @@ class BuildOperations:
         if not self.actions.apply_button.isEnabled() or self.draft is None:
             return
         if self.editing_history and self.preview is not None:
-            self.page.timeline.apply_build_edit(self.draft.edit, self.preview.recipe)
+            self.page.timeline.apply_build_edit(self.draft.edit, self.preview.command)
         elif self.draft.command == "centre" and self.draft.complete:
             owner = self.page.objects.owner(self.draft.operands[0].face_id)
             self.select_object(owner.id)
             self.cancel()
             self._automatic_centre(owner)
         elif self.preview is not None:
-            recipe = self.preview.recipe
+            command = self.preview.command
             self.results.focus = self.preview.identity
             self.cancel()
-            self._save(recipe)
+            self._save(command)
 
     def choose_face(self, identity):
         """Consume a tree or 3D face selection when a Build command asks for it."""
@@ -268,16 +266,14 @@ class BuildOperations:
             self._preview()
 
     def _align(self, axis, origin):
-        recipe = recipe_from_result(self.page.faces.record)
-        recipe["frame"] = build_frame_spec(axis=bind_choice(recipe, axis), origin=bind_choice(recipe, origin))
+        command = frame_command({"axis": axis, "origin": origin}, {"flip_z": False})
         self.cancel()
-        self._save(recipe, show_frame=True)
+        self._save(command, show_frame=True)
 
     def _automatic_centre(self, owner):
         choices = self._object_choices(self._geometry())
         pairs = opposite_face_pairs(self.page.faces.record, owner.faces, choices)
-        recipe = add_centre_sizes(recipe_from_result(self.page.faces.record), owner.id, owner.name, pairs)
-        self._save(recipe)
+        self._save(centre_command(owner.id, owner.name, pairs))
 
     def use_nominal_size(self):
         """Enter a drawing dimension only when the user chooses it."""
@@ -289,20 +285,25 @@ class BuildOperations:
         choices = self._object_choices(self._geometry())
         dialog = CentreSizeDialog(self.window, owner, choices, previous)
         if self.window.dialogs.run(dialog) == QDialog.Accepted:
-            self._save(add_centre_sizes(recipe, owner.id, owner.name, dialog.pairs()))
+            self._save(centre_command(owner.id, owner.name, dialog.pairs()))
 
     def _export(self):
         self.file_operations.export(self.page.faces.record, self.results.marked, self.actions.aligned.isChecked())
 
-    def _save(self, recipe, *, show_frame=None, loaded_from=None):
+    def _save(self, command, *, show_frame=None):
         root = self.window.project_state.view.root
-        self.page.run_edit("Applying Build changes …",
-                           self._fitting(root, recipe, show_frame, loaded_from=loaded_from))
+        action = partial(save_survey_build, root, self.page.faces.record, command)
+        self.page.run_edit("Applying Build changes …", self._fitting(root, action, show_frame))
 
-    def _fitting(self, root, recipe=None, show_frame=None, *, loaded_from=None):
+    def _load_recipe(self, recipe, *, loaded_from):
+        root = self.window.project_state.view.root
+        action = partial(save_survey_recipe, root, self.page.faces.record, recipe, loaded_from=loaded_from)
+        self.page.run_edit("Applying Build changes …", self._fitting(root, action))
+
+    def _fitting(self, root, save=None, show_frame=None):
         try:
-            if recipe is not None:
-                yield partial(save_survey_recipe, root, self.page.faces.record, recipe, loaded_from=loaded_from)
+            if save is not None:
+                yield save
                 record = yield partial(load_active_survey, root)
             else:
                 record = yield partial(refit_after_edit, root)
@@ -312,7 +313,7 @@ class BuildOperations:
         if show_frame is not None:
             self.wants_display_axes = show_frame
         self.page.faces.show_record(record)
-        if recipe is not None:
+        if save is not None:
             self.window.edit_history.refresh_undo()
             self.page.timeline.refresh_timeline()
-        self.window.status("Build changes saved." if recipe is not None else "Measurements updated.", workspace="measure")
+        self.window.status("Build changes saved." if save is not None else "Measurements updated.", workspace="measure")

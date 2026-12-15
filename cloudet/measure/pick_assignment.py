@@ -20,7 +20,7 @@ from cloudet.measure.adjusted_photogrammetry import resolve_adjusted_photogramme
 from cloudet.measure.constants import MIN_PICK_POINTS
 from cloudet.measure.face_source_points import read_source_points
 from cloudet.measure.measure_records import load_active_survey
-from cloudet.measure.measurement_errors import InvalidMeasurement
+from cloudet.data.survey.measurement_errors import InvalidMeasurement
 from cloudet.measure.pick_routing import PickInfo, Routing, add_pick, face_geom, route_pick
 from cloudet.measure.survey_solution import identify_adjustment
 from cloudet.data.mark_planes.catalogue import register_planes

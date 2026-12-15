@@ -2,7 +2,8 @@
 
 from cloudet.measure.construction_derivatives import LineDerivative, PlaneDerivative
 from cloudet.measure.differential import vector_cross, vector_dot, vector_length
-from cloudet.measure.frame import ALIGNED_AXIS_IDS, ALIGNED_ORIGIN_ID, ALIGNED_PLANE_IDS, axes_from_z
+from cloudet.measure.frame import axes_from_z
+from cloudet.data.survey.frame_ids import ALIGNED_AXIS_IDS, ALIGNED_ORIGIN_ID, ALIGNED_PLANE_IDS
 
 
 def _yaw_axes(z_axis, reference, target):

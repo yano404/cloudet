@@ -16,7 +16,7 @@ from cloudet.data.operations.catalogue_retarget import CatalogueTarget, rebase_c
 from cloudet.data.object_faces import Source
 from cloudet.data.object_face_records import face_from_record, face_to_record, source_from_record, source_to_record
 from cloudet.data.object_storage import object_catalogue_payload, objects_from_payload
-from cloudet.measure.measurement_errors import InvalidMeasurement
+from cloudet.data.survey.measurement_errors import InvalidMeasurement
 from cloudet.measure.timeline_operands import TargetChoice, TimelineOperand
 
 

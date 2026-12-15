@@ -4,14 +4,14 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from math import isfinite
-from cloudet.measure.frame import is_aligned_id
+from cloudet.data.survey.frame_ids import is_aligned_id
 from cloudet.data.schema import (
     MULTISCAN_RECIPE_VERSION,
     RECIPE_VERSION,
     recipe_needs_conversion,
 )
-from cloudet.measure.measurement_errors import InvalidMeasurement, UnknownGeometry
-from cloudet.measure.ops import MEASURE_OPERAND_FIELDS, CONSTRUCTION_BY_OP
+from cloudet.data.survey.measurement_errors import InvalidMeasurement, UnknownGeometry
+from cloudet.data.survey.ops import MEASURE_OPERAND_FIELDS, CONSTRUCTION_BY_OP
 
 
 @dataclass(frozen=True)

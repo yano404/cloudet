@@ -4,10 +4,10 @@ from copy import deepcopy
 from dataclasses import dataclass
 import re
 
-from cloudet.measure.frame import ALIGNED_KIND, ALIGNED_LABELS, is_aligned_id
-from cloudet.measure.measurement_errors import InvalidMeasurement
-from cloudet.measure.recipe_checks import check_recipe, frame_ref_ids
-from cloudet.measure.ops import RECIPE_OPERAND_KEYS
+from cloudet.data.survey.frame_ids import ALIGNED_KIND, ALIGNED_LABELS, is_aligned_id
+from cloudet.data.survey.measurement_errors import InvalidMeasurement
+from cloudet.data.survey.recipe_checks import check_recipe, frame_ref_ids
+from cloudet.data.survey.ops import RECIPE_OPERAND_KEYS
 
 
 @dataclass(frozen=True)
@@ -86,16 +86,27 @@ def add_operation(recipe, *, action, name, choices, values=(), measurement=False
     """Append one operation named by the user, keeping all earlier instructions."""
     label = name.strip()
     identity = operation_identity(label, measurement=measurement)
+    operation = {"id": identity, "op": action, **dict(values)}
+    if measurement:
+        operation["label"] = label
+    append_operation(recipe, operation, choices, measurement=measurement)
+    check_recipe(deepcopy(recipe))
+    return recipe
+
+
+def append_operation(recipe, operation, choices, *, measurement):
+    """Bind operands and append a result with its recorded identifier."""
+    identity = operation["id"]
     if not identity or is_aligned_id(identity) or identity in _used_ids(recipe):
         raise InvalidMeasurement("Enter a new name for this operation.")
     operands = {field: bind_choice(recipe, choice) for field, choice in choices.items()}
     if identity in recipe["faces"]:
         raise InvalidMeasurement("This name is already used by a face.")
-    operation = {"id": identity, "op": action, **operands, **dict(values)}
-    if measurement:
-        operation["label"] = label
-    recipe["measures" if measurement else "construct"].append(operation)
-    check_recipe(deepcopy(recipe))
+    parameters = {name: value for name, value in operation.items() if name not in ("id", "op", "label")}
+    definition = {"id": identity, "op": operation["op"], **operands, **parameters}
+    if "label" in operation:
+        definition["label"] = operation["label"]
+    recipe["measures" if measurement else "construct"].append(definition)
     return recipe
 
 

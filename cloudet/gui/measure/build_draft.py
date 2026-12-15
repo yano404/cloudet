@@ -4,9 +4,10 @@ from dataclasses import dataclass, field
 
 from cloudet.core.calculation_errors import CalculationRefused
 from cloudet.gui.common.errors import UserError
+from cloudet.data.survey.build_commands import result_command
 from cloudet.measure.build_geometry import BuildGeometry, construction_preview, match_measurement
-from cloudet.measure.editable_recipe import add_operation, operation_identity, recipe_from_result
-from cloudet.measure.ops import MEASURE_OPS
+from cloudet.data.survey.editable_recipe import recipe_from_result
+from cloudet.data.survey.ops import MEASURE_OPS
 
 
 @dataclass(frozen=True)
@@ -17,6 +18,7 @@ class BuildPreview:
     identity: str | None
     label: str
     shape: BuildGeometry | None
+    command: object
 
 
 @dataclass
@@ -156,26 +158,25 @@ class BuildDraft:
         if not self.complete:
             raise UserError("Choose the remaining operands first.")
         if self.edit is not None:
-            recipe = self.edit.revise(self.operands, label, values)
+            command = self.edit.revise(self.operands, label, values)
+            recipe = command.apply(self.edit.before)
             if self.edit.single_result:
-                return self._geometry_preview(record, recipe, self.edit.original_result_id, label)
-            return BuildPreview(recipe, self.edit.original_result_id, label, None)
+                return self._geometry_preview(record, recipe, command, label)
+            return BuildPreview(recipe, command.target, label, None, command)
         if self.is_construction:
             fields = self.command.operands
             choices = {field.step_key: choice for field, choice in zip(fields, self.operands)}
             op = self.command.recipe_op
         else:
             op, choices = match_measurement(self.command, tuple(self.operands))
-        measurement = not self.is_construction
-        recipe = add_operation(recipe_from_result(record), action=op, name=label, choices=choices,
-                               values=values, measurement=measurement)
-        identity = operation_identity(label, measurement=measurement)
-        return self._geometry_preview(record, recipe, identity, label)
+        command = result_command(op, label, choices, values, measurement=not self.is_construction)
+        recipe = command.apply(recipe_from_result(record))
+        return self._geometry_preview(record, recipe, command, label)
 
     @staticmethod
-    def _geometry_preview(record, recipe, identity, label):
+    def _geometry_preview(record, recipe, command, label):
         try:
-            shape = construction_preview(record, recipe, identity)
+            shape = construction_preview(record, recipe, command.target)
         except (KeyError, CalculationRefused) as error:
             raise UserError(str(error)) from error
-        return BuildPreview(recipe, identity, label, shape)
+        return BuildPreview(recipe, command.target, label, shape, command)

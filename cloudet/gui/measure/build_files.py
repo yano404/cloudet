@@ -4,7 +4,7 @@ from functools import partial
 from pathlib import Path
 
 from cloudet.gui.common.errors import UserError
-from cloudet.measure.editable_recipe import recipe_from_result
+from cloudet.data.survey.editable_recipe import recipe_from_result
 from cloudet.measure.measure_export import GEOMETRY_EXPORT_NAME, export_measure, geometry_summary_path
 from cloudet.measure.recipe_files import load_recipe, save_portable_recipe, scoped_face_recipe
 

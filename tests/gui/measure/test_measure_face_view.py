@@ -13,7 +13,7 @@ from cloudet.data.object_faces import SourceIdentity
 from cloudet.data.object_storage import load_objects
 from cloudet.gui.measure.scene import SceneItem, SceneItemKind
 from cloudet.gui.measure import face_details, inspection_edits
-from cloudet.measure.editable_recipe import add_operation, available_geometry, recipe_from_result
+from cloudet.data.survey.editable_recipe import add_operation, available_geometry, recipe_from_result
 from cloudet.measure.measure_records import load_active_survey
 from cloudet.measure.survey_workflow import run_survey, save_survey_recipe
 from cloudet.surfaces.catalogue_edits import edit_objects

@@ -14,7 +14,7 @@ from cloudet.data.photogrammetry import PhotoPoint, PhotoSet, load_photogrammetr
 from cloudet.data.records import previous_record_path, read_record, write_record
 from cloudet.data.registration_files import transforms_path
 from cloudet.measure.measure_survey import measure_survey
-from cloudet.measure.measurement_errors import InvalidMeasurement
+from cloudet.data.survey.measurement_errors import InvalidMeasurement
 from cloudet.migrate.project_formats import migrate_project
 from cloudet.register.results import adjust_project
 from tests.support.reference_testbed import HELD, saved_reference_project

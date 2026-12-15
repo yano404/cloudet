@@ -4,7 +4,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from cloudet.measure.measurement_errors import UndefinedDerivative
+from cloudet.data.survey.measurement_errors import UndefinedDerivative
 from cloudet.measure.differential import (
     DIFFERENTIAL_TOLERANCE, Differential, angle_differential, scalar_magnitude, vector_cross, vector_dot,
     vector_length,

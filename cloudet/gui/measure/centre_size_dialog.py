@@ -2,8 +2,9 @@
 
 from PySide6.QtWidgets import QCheckBox, QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox, QGridLayout, QLabel, QVBoxLayout
 
-from cloudet.measure.centre_size_recipe import OppositeFaces, named_sides
-from cloudet.measure.dimension_recipe import OPPOSITE_SIDES
+from cloudet.data.survey.centre_size_recipe import OppositeFaces
+from cloudet.measure.centre_face_choices import named_sides
+from cloudet.data.survey.dimension_recipe import OPPOSITE_SIDES
 
 
 MAX_NOMINAL_OFFSET_MM = 1.0e6  # Keep a signed nominal offset editable with millimetre precision.

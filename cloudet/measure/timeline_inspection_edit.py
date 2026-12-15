@@ -13,7 +13,7 @@ from cloudet.data.registration_files import load_registration
 from cloudet.measure.face_inputs import FitCatalogue, owned_faces
 from cloudet.data.survey.face_scope import contains_recorded_vertices, face_point_digest, face_vertex_regions, restricted_face
 from cloudet.measure.inspection_edits import prepare_region_split
-from cloudet.measure.measurement_errors import InvalidMeasurement
+from cloudet.data.survey.measurement_errors import InvalidMeasurement
 from cloudet.measure.survey_solution import resolve_survey_solution
 from cloudet.data.operations.find_history import timeline_find_key
 from cloudet.measure.timeline import preview_measure_action

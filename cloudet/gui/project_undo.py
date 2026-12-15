@@ -7,7 +7,7 @@ from cloudet.data.operations.catalogue_inspection import APPROVAL
 from cloudet.data.operations.operation_controls import is_timeline_change
 from cloudet.gui.common.edit_history import UndoMode, UndoRecord
 from cloudet.measure.measure_records import load_active_survey
-from cloudet.measure.recipe_operations import build_action_label, is_build_edit
+from cloudet.data.survey.recipe_operations import build_action_label, is_build_edit
 from cloudet.measure.survey_workflow import refit_after_edit, undo_build_action
 from cloudet.data.operations.find_history import FIND_LABEL, is_find_action
 from cloudet.measure.timeline_changes import undo_measure_action

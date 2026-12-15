@@ -10,7 +10,7 @@ from cloudet.data.input_versions import measurement_provenance
 from cloudet.data.records import record_inputs
 from cloudet.data.scans import scans_path
 from cloudet.measure.acquisition_scans import AcquisitionScans
-from cloudet.measure.measurement_errors import InvalidMeasurement
+from cloudet.data.survey.measurement_errors import InvalidMeasurement
 
 
 @dataclass(frozen=True)

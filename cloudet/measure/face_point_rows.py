@@ -12,7 +12,7 @@ from cloudet.data.pose_files import read_project_pose_snapshot
 from cloudet.data.scans import load_scans, resolve_cloud_path
 from cloudet.measure.face_source_points import read_source_points, source_vertex_numbers
 from cloudet.measure.acquisition_inputs import placed_photo_points
-from cloudet.measure.measurement_errors import InvalidMeasurement
+from cloudet.data.survey.measurement_errors import InvalidMeasurement
 from cloudet.measure.survey_solution import identify_adjustment
 
 

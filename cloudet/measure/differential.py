@@ -4,7 +4,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from cloudet.measure.measurement_errors import UndefinedDerivative
+from cloudet.data.survey.measurement_errors import UndefinedDerivative
 
 DIFFERENTIAL_TOLERANCE = 1e-10  # Rounding allowance when a derivative is identically zero.
 

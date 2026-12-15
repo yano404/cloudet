@@ -20,7 +20,7 @@ from cloudet.gui.common.action_menu import action_menu
 from cloudet.gui.common.status_marks import test_colour
 from cloudet.gui.common.work_sequence import CancellableStep
 from cloudet.measure.build_step_edit import read_build_step_edit
-from cloudet.measure.recipe_operations import is_build_edit, is_suppressed_source
+from cloudet.data.survey.recipe_operations import is_build_edit, is_suppressed_source
 from cloudet.measure.timeline import measure_timeline, preview_measure_action
 from cloudet.measure.timeline_changes import change_measure_action, retarget_measure_action
 from cloudet.measure.timeline_retarget import has_replaceable_targets, timeline_replacements
@@ -239,15 +239,15 @@ class TimelineView(QWidget):
         self.page.assembly.begin_edit(edit, request.number)
         self.page.show_stage_panes(force=True)
 
-    def apply_build_edit(self, edit, recipe):
+    def apply_build_edit(self, edit, command):
         """Replay the edited worksheet as one history action."""
         self.window.files.require_writable()
         title = "Applying Build changes …"
         self.window.status_now(title, workspace="measure")
-        self.window.run_steps(title, self._edit_build_steps(edit, recipe), workspace="measure")
+        self.window.run_steps(title, self._edit_build_steps(edit, command), workspace="measure")
 
-    def _edit_build_steps(self, edit, recipe):
-        values = edit.edit_values(recipe)
+    def _edit_build_steps(self, edit, command):
+        values = edit.edit_values(command)
         updated = yield CancellableStep(
             "Updating the Measure timeline",
             lambda job: change_measure_action(edit.root, edit.version, edit.operation.identity, EDIT_OPERATION,

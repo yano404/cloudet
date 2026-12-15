@@ -14,6 +14,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from cloudet.data.survey.frame_ids import ALIGNED_ORIGIN_ID
 from cloudet.core.calculation_errors import DegenerateGeometry
 from cloudet.core.se3 import make_transform
 from cloudet.data.schema import plane_from_json, plane_to_json
@@ -22,13 +23,6 @@ from cloudet.measure.geometry import Line
 from cloudet.core.plane import Plane
 
 __all__ = [
-    "ALIGNED_AXIS_IDS",
-    "ALIGNED_AXIS_LABELS",
-    "ALIGNED_ENTITY_IDS",
-    "ALIGNED_KIND",
-    "ALIGNED_LABELS",
-    "ALIGNED_ORIGIN_ID",
-    "ALIGNED_PLANE_IDS",
     "RigidFrame",
     "YAW_TO",
     "aligned_axis_line",
@@ -36,7 +30,6 @@ __all__ = [
     "aligned_plane",
     "axes_from_z",
     "is_aligned_axis_id",
-    "is_aligned_id",
     "is_aligned_origin_id",
     "is_aligned_plane_id",
     "rotation_mapping_to_z",
@@ -46,37 +39,8 @@ __all__ = [
 
 _ALIGN_EPS = 1e-12
 YAW_TO = ("x", "-x", "y", "-y")
-ALIGNED_ORIGIN_ID = "aligned.origin"
-ALIGNED_AXIS_IDS = ("aligned.x", "aligned.y", "aligned.z")
-ALIGNED_PLANE_IDS = ("aligned.yz", "aligned.zx", "aligned.xy")
-ALIGNED_ENTITY_IDS = (ALIGNED_ORIGIN_ID,) + ALIGNED_AXIS_IDS + ALIGNED_PLANE_IDS
-ALIGNED_AXIS_LABELS = {
-    "aligned.x": "aligned X axis",
-    "aligned.y": "aligned Y axis",
-    "aligned.z": "aligned Z axis",
-}
-ALIGNED_LABELS = {
-    ALIGNED_ORIGIN_ID: "aligned origin",
-    **ALIGNED_AXIS_LABELS,
-    "aligned.yz": "aligned YZ plane",
-    "aligned.zx": "aligned ZX plane",
-    "aligned.xy": "aligned XY plane",
-}
-ALIGNED_KIND = {
-    ALIGNED_ORIGIN_ID: "point",
-    "aligned.x": "line",
-    "aligned.y": "line",
-    "aligned.z": "line",
-    "aligned.yz": "plane",
-    "aligned.zx": "plane",
-    "aligned.xy": "plane",
-}
 _ALIGNED_AXIS_INDEX = {"aligned.x": 0, "aligned.y": 1, "aligned.z": 2}
 _ALIGNED_PLANE_NORMAL_INDEX = {"aligned.yz": 0, "aligned.zx": 1, "aligned.xy": 2}
-
-
-def is_aligned_id(entity_id: str) -> bool:
-    return str(entity_id) in ALIGNED_KIND
 
 
 def is_aligned_axis_id(entity_id: str) -> bool:

@@ -12,8 +12,8 @@ from cloudet.data.records import UnsupportedRecord, read_record
 from cloudet.data.schema import MULTISCAN_RECIPE_VERSION, RECIPE_VERSION, recipe_needs_conversion
 from cloudet.data.survey.paths import FACE_RECIPE_EXPORT
 from cloudet.data.survey.recipe_faces import bind_recipe_faces
-from cloudet.measure.measurement_errors import InvalidMeasurement
-from cloudet.measure.recipe_operations import replay_recipe
+from cloudet.data.survey.measurement_errors import InvalidMeasurement
+from cloudet.data.survey.recipe_operations import replay_recipe
 
 
 def replay_project_recipe(root, *, read_catalogue=load_objects):

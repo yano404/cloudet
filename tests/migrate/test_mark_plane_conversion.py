@@ -23,7 +23,7 @@ from cloudet.migrate.previous_mark_records import MARK_CONVERSION_INDEX
 from cloudet.migrate.project_formats import migrate_project
 from cloudet.data.scans import Scan, ScanSet, save_scans
 from cloudet.measure.face_source_points import read_source_points
-from cloudet.measure.measurement_errors import InvalidMeasurement
+from cloudet.data.survey.measurement_errors import InvalidMeasurement
 from cloudet.surfaces.mark_surfaces import mark_planes
 from tests.migrate.test_history_inputs import recorded_project
 from tests.support.survey_testbed import fixed_adjustment, picked_project

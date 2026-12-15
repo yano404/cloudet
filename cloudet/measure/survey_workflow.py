@@ -15,16 +15,19 @@ from cloudet.data.operations.project_seed import starting_operations
 from cloudet.data.pose_files import active_adjustment_id
 from cloudet.data.records import previous_record_path
 from cloudet.data.registration_files import load_registration
-from cloudet.measure.editable_recipe import recipe_from_result
+from cloudet.data.survey.editable_recipe import recipe_from_result
 from cloudet.measure.recipe_files import (
     load_recipe, replay_project_recipe, require_recipe_projection, scoped_face_recipe, store_recipe_projection,
 )
 from cloudet.measure.measure_records import has_recorded_survey, load_active_survey, read_recorded_survey, save_measure_results
 from cloudet.measure.find_faces import find_faces
 from cloudet.measure.find_recording import restore_edited_find
-from cloudet.measure.measurement_errors import InvalidMeasurement
-from cloudet.measure.recipe_checks import CheckedRecipe, check_recipe
-from cloudet.measure.recipe_operations import is_build_edit, prepare_recipe_edit, replay_recipe, unavailable_recipe_edits
+from cloudet.data.survey.measurement_errors import InvalidMeasurement
+from cloudet.data.survey.recipe_checks import CheckedRecipe, check_recipe
+from cloudet.data.survey.build_commands import record_build_command
+from cloudet.data.survey.recipe_operations import (
+    is_build_edit, prepare_recipe_edit, recipe_load_action, replay_recipe, unavailable_recipe_edits,
+)
 from cloudet.measure.survey_calculation import SurveyCalculation, SurveyPlan, calculate_survey
 from cloudet.measure.survey_reads import RecipeLocation, SurveyReadSet
 from cloudet.measure.survey_solution import resolve_survey_solution
@@ -154,10 +157,19 @@ def _refit(project, record):
 
 
 def save_survey_recipe(project, previous, recipe, *, loaded_from=None):
-    """Build with the proposed recipe and commit the two records together."""
+    """Replace the recipe with the complete values supplied by an import."""
+    check_recipe(deepcopy(recipe))
+    return _save_build_action(project, previous, recipe_load_action(previous, recipe, loaded_from))
+
+
+def save_survey_build(project, previous, command):
+    """Apply a confirmed Build command to the recipe read by the operator."""
+    action = record_build_command(command, adjustment=previous.solution.identity, inputs=previous.inputs)
+    return _save_build_action(project, previous, action)
+
+
+def _save_build_action(project, previous, action):
     root = Path(project).resolve(strict=True)
-    recipe = deepcopy(recipe)
-    checked = check_recipe(recipe)
     with project_writer(root):
         active = load_active_survey(root)
         if active is None or not active.is_current or active != previous:
@@ -168,9 +180,9 @@ def save_survey_recipe(project, previous, recipe, *, loaded_from=None):
         starting = starting_operations(root, history, measured_recipe=measured_recipe)
         base = history if not starting else OperationHistory(starting)
         recipe, actions = prepare_recipe_edit(
-            previous, recipe, base, _catalogue_face_ids(root), source_name=None if selected is None else selected.name,
-            loaded_from=loaded_from,
+            previous, action, base, _catalogue_face_ids(root), source_name=None if selected is None else selected.name,
         )
+        checked = check_recipe(deepcopy(recipe)) if recipe.get("faces") else None
         return _publish_recipe(root, _RecipePublication(recipe, checked), history, (*starting, *actions))
 
 

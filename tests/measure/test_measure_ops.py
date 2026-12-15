@@ -2,9 +2,9 @@
 
 import pytest
 
-from cloudet.measure.measurement_errors import InvalidMeasurement
-from cloudet.measure.ops import CONSTRUCTION_OPS, RECIPE_OPERAND_KEYS, RECIPE_SCALAR_KEYS
-from cloudet.measure.recipe_checks import parse_construct_step
+from cloudet.data.survey.measurement_errors import InvalidMeasurement
+from cloudet.data.survey.ops import CONSTRUCTION_OPS, RECIPE_OPERAND_KEYS, RECIPE_SCALAR_KEYS
+from cloudet.data.survey.recipe_checks import parse_construct_step
 
 
 def test_construction_fields_use_recipe_keys():

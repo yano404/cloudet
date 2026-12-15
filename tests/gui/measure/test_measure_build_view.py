@@ -14,7 +14,7 @@ from cloudet.gui.measure.scene import SceneItem, SceneItemKind
 from cloudet.gui.common.viewport import PointerRay
 from cloudet.gui.measure.stages import MeasureStage
 from cloudet.measure.measure_records import load_active_survey
-from cloudet.measure.editable_recipe import add_operation, available_geometry, recipe_from_result
+from cloudet.data.survey.editable_recipe import add_operation, available_geometry, recipe_from_result
 from cloudet.measure.survey_workflow import run_survey
 from cloudet.gui.project_selection import ObjectKey
 from tests.support.window_actions import table_records

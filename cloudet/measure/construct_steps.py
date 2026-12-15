@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from collections.abc import Callable
 from typing import Any
 import numpy as np
-from cloudet.measure.measurement_errors import InvalidMeasurement, UnknownGeometry, WrongGeometryKind
+from cloudet.data.survey.measurement_errors import InvalidMeasurement, UnknownGeometry, WrongGeometryKind
 from cloudet.measure.geometry import (
     Line,
     intersect_line_plane,
@@ -33,7 +33,7 @@ from cloudet.measure.construction_derivatives import (
     rotate_point_derivative, rotate_vector_derivative, unit_direction,
 )
 from cloudet.measure.differential import Differential, vector_cross, vector_dot
-from cloudet.measure.ops import CONSTRUCTION_BY_OP
+from cloudet.data.survey.ops import CONSTRUCTION_BY_OP
 
 
 @dataclass

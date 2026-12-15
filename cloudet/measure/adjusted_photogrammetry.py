@@ -9,7 +9,7 @@ from cloudet.data.files import read_bytes
 from cloudet.data.photogrammetry import PhotoPoint, PhotoSet, load_photogrammetry, photogrammetry_path
 from cloudet.data.registration_files import photogrammetry_placement
 from cloudet.data.pose_files import PoseSnapshot
-from cloudet.measure.measurement_errors import InvalidMeasurement
+from cloudet.data.survey.measurement_errors import InvalidMeasurement
 
 
 @dataclass(frozen=True)

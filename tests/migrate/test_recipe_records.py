@@ -13,8 +13,8 @@ from cloudet.data.formats import RECIPE, store_payload
 from cloudet.data.input_versions import measurement_version_changes
 from cloudet.data.records import conversion_backup_path, previous_record_path, read_record
 from cloudet.data.survey.result_format import MEASURE_RESULTS
-from cloudet.measure.measurement_errors import InvalidMeasurement
-from cloudet.measure.recipe_checks import check_recipe
+from cloudet.data.survey.measurement_errors import InvalidMeasurement
+from cloudet.data.survey.recipe_checks import check_recipe
 from cloudet.measure.recipe_files import load_recipe
 from cloudet.migrate import project_formats
 from cloudet.migrate.project_formats import migrate_project

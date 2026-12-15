@@ -7,15 +7,14 @@ from cloudet.data.operations.operation_controls import deleted_actions, effectiv
 from cloudet.data.operations.operation_replay import OperationOutcome, OperationStatus, OperationUnavailable, replay_operations
 from cloudet.data.operations.operation_updates import record_operation
 from cloudet.data.survey.recipe_faces import bind_recipe_faces, catalogue_face_names
-from cloudet.measure.editable_recipe import change_operation, operation_dependents, recipe_from_result
-from cloudet.measure.frame import is_aligned_id
-from cloudet.measure.measurement_errors import InvalidMeasurement
-from cloudet.measure.ops import RECIPE_OPERAND_KEYS
-from cloudet.measure.recipe_bindings import direct_face_bindings, recorded_face_bindings, restore_measured_bindings
-from cloudet.measure.recipe_checks import frame_ref_ids
+from cloudet.data.survey.build_commands import BUILD_ACTION, read_build_command
+from cloudet.data.survey.editable_recipe import change_operation, operation_dependents, recipe_from_result
+from cloudet.data.survey.frame_ids import is_aligned_id
+from cloudet.data.survey.measurement_errors import InvalidMeasurement
+from cloudet.data.survey.ops import RECIPE_OPERAND_KEYS
+from cloudet.data.survey.recipe_checks import check_recipe, frame_ref_ids
 
 
-_EDIT = "measure.recipe.edit"
 _LOAD = "measure.recipe.load"
 _ROW_SECTIONS = ("construct", "measures")
 _SECTIONS = ("faces", "centre_sizes", "automatic_dimensions", *_ROW_SECTIONS)
@@ -27,77 +26,28 @@ def _entries(recipe, section):
     return {row["id"]: row for row in values} if section in _ROW_SECTIONS else values
 
 
-def _changes(before, after):
-    return {
-        "add": {key: value for key, value in after.items() if key not in before},
-        "remove": [key for key in before if key not in after],
-        "edit": {key: value for key, value in after.items() if key in before and value != before[key]},
-    }
-
-
-def recipe_edit_values(before, after):
-    """Describe the changed entries without rewriting unrelated recipe data."""
-    fields = _changes({key: value for key, value in before.items() if key not in _FIELDS_OUTSIDE_EDITS},
-                      {key: value for key, value in after.items() if key not in _FIELDS_OUTSIDE_EDITS})
-    sections = {}
+def recipe_projection_differs(before, after):
+    """Check the saved fields and the order of the recipe's operations."""
+    fields = lambda recipe: {key: value for key, value in recipe.items() if key not in _FIELDS_OUTSIDE_EDITS}
+    if fields(before) != fields(after):
+        return True
     for section in _SECTIONS:
-        original, edited = _entries(before, section), _entries(after, section)
-        change = _changes(original, edited)
-        appended = [key for key in original if key in edited] + list(change["add"])
-        if appended != list(edited):
-            change["order"] = list(edited)
         if (section in before) != (section in after):
-            change["present"] = section in after
-        if section in after and after[section] is None:
-            change["empty"] = True
-        if any(change.values()) or "present" in change:
-            sections[section] = change
-    return {"fields": fields, "sections": sections}
+            return True
+        if after.get(section, ()) is None or list(_entries(before, section).items()) != list(_entries(after, section).items()):
+            return True
+    return False
 
 
-def _apply_entries(original, change):
-    targets = {*change["remove"], *change["edit"]}
-    missing = targets - original.keys()
-    duplicates = original.keys() & change["add"].keys()
-    if missing:
-        raise OperationUnavailable("The geometry used by this step no longer exists.")
-    if duplicates:
-        raise OperationUnavailable("A name in this step is already used by different geometry.")
-    values = {key: value for key, value in original.items() if key not in change["remove"]}
-    values.update(change["edit"])
-    values.update(change["add"])
-    if "order" not in change:
-        return values
-    ordered = {key: values[key] for key in change["order"] if key in values}
-    return {**ordered, **{key: value for key, value in values.items() if key not in ordered}}
+def _apply_build(recipe, operation):
+    try:
+        return read_build_command(operation).apply(recipe)
+    except InvalidMeasurement as error:
+        raise OperationUnavailable(str(error)) from error
 
 
-def apply_recipe_edit(recipe, operation):
-    """Apply a recorded edit to the recipe at its original place in the sequence."""
-    changes = operation.values.get("recipe_changes", operation.values)
-    fields = changes["fields"]
-    edits = {"add": {key: value for key, value in fields["add"].items() if key != "version"},
-             "edit": {key: value for key, value in fields["edit"].items() if key != "version"},
-             "remove": [key for key in fields["remove"] if key != "version"]}
-    updated = _apply_entries(recipe, edits)
-    for section, change in changes["sections"].items():
-        original = _entries(recipe, section)
-        if section == "faces":
-            # Different steps can bind the same measured plane.
-            change = {**change, "add": {alias: face for alias, face in change["add"].items()
-                                         if original.get(alias) != face}}
-        values = _apply_entries(original, change)
-        if change.get("present", True):
-            if change.get("empty"):
-                updated[section] = None
-            else:
-                updated[section] = list(values.values()) if section in _ROW_SECTIONS else values
-        else:
-            updated.pop(section, None)
-    return updated
-
-
-def _seed_recipe(operation, available_faces):
+def starting_recipe(operation, available_faces):
+    """Resolve the faces supplied by a recorded recipe input."""
     problem = operation.values.get("recipe_binding_problem")
     if problem is not None:
         raise OperationUnavailable(problem)
@@ -146,39 +96,9 @@ def _check_operands(step, available, frame, unavailable):
             raise OperationUnavailable(unavailable.get(operand, f"Build operand {operand!r} is unavailable."))
 
 
-def _revised_ids(change):
-    return change.get("add", {}).keys() | change.get("edit", {}).keys()
-
-
-def recipe_edit_face_targets(recipe, delta):
-    """Find the catalogue faces used directly or through the edited geometry."""
-    faces = recipe["faces"]
-    sections = delta["sections"]
-    rows = {step["id"]: step for kind in _ROW_SECTIONS for step in recipe.get(kind) or ()}
-    pending = set().union(*(_revised_ids(sections.get(kind, {})) for kind in ("faces", *_ROW_SECTIONS)))
-    frame = recipe.get("frame")
-    if "frame" in _revised_ids(delta["fields"]):
-        pending.update(frame_ref_ids(frame))
-    seen = set()
-    targets = set()
-    while pending:
-        operand = pending.pop()
-        if operand in seen:
-            continue
-        seen.add(operand)
-        if operand in faces:
-            targets.add(faces[operand]["face_id"])
-        elif is_aligned_id(operand):
-            pending.update(frame_ref_ids(frame))
-        elif operand in rows:
-            step = rows[operand]
-            pending.update(step[field] for field in RECIPE_OPERAND_KEYS if field in step)
-    return tuple(sorted(targets))
-
-
 def replay_recipe(history, available_faces):
     """Rebuild the recipe in this catalogue and report any skipped Build edit."""
-    kinds = (PROJECT_SEED, _EDIT, _LOAD)
+    kinds = (PROJECT_SEED, BUILD_ACTION, _LOAD)
     recipe_history = history.for_replay(lambda operation: operation.kind in kinds or is_recipe_input(operation))
     actions = effective_actions(recipe_history)
     positions = {identity: index for index, identity in enumerate(actions)}
@@ -187,23 +107,23 @@ def replay_recipe(history, available_faces):
         (positions[operation.identity], step["id"], _omission_reason(step, operation.identity in omitted))
         for operation in actions.values() if operation.suppressed for step in _added_geometry(operation)
     )
-    recorded = recorded_face_bindings(recipe_history)
     skipped = {}
 
     def apply_edit(recipe, operation):
         if operation.kind == PROJECT_SEED or (is_recipe_input(operation) and "recipe" in operation.values):
-            return _seed_recipe(operation, available_faces)
-        updated = deepcopy(operation.values["recipe"]) if is_recipe_load(operation) else apply_recipe_edit(recipe, operation)
-        updated = restore_measured_bindings(updated, operation, recorded.get(operation.identity, {}))
+            return starting_recipe(operation, available_faces)
+        updated = deepcopy(operation.values["recipe"]) if is_recipe_load(operation) else _apply_build(recipe, operation)
         index = positions[operation.identity]
         unavailable = {**skipped, **{identity: reason for order, identity, reason in missing_steps if order < index}}
         added = _added_geometry(operation)
         try:
             _require_usable_recipe(updated, available_faces, unavailable)
-        except OperationUnavailable as error:
+            if updated.get("faces"):
+                check_recipe(deepcopy(updated))
+        except (InvalidMeasurement, OperationUnavailable) as error:
             if is_suppressed_source(str(error)):
                 skipped.update((step["id"], str(error)) for step in added)
-            raise
+            raise OperationUnavailable(str(error)) from error
         for step in added:
             skipped.pop(step["id"], None)
         return updated
@@ -212,9 +132,15 @@ def replay_recipe(history, available_faces):
 
 
 def _added_geometry(operation):
-    changes = operation.values.get("recipe_changes", operation.values)
-    return tuple(step for section in _ROW_SECTIONS
-                 for step in changes.get("sections", {}).get(section, {}).get("add", {}).values())
+    if operation.kind == BUILD_ACTION:
+        command = read_build_command(operation)
+        if command.section in _ROW_SECTIONS:
+            return ({"id": command.target, "label": command.arguments["name"] or command.target},)
+        if command.section == "centre_sizes":
+            recipe = command.apply({})
+            return tuple(step for section in _ROW_SECTIONS for step in recipe.get(section, ()))
+        return ()
+    return ()
 
 
 def _omission_reason(step, deleted):
@@ -228,12 +154,12 @@ def is_suppressed_source(reason):
 
 def is_recipe_input(operation):
     """Tell whether the operation supplied a saved recipe or a change from an external recipe."""
-    return is_project_input(operation) and ("recipe" in operation.values or "recipe_changes" in operation.values)
+    return is_project_input(operation) and "recipe" in operation.values
 
 
 def is_build_edit(operation):
     """Tell whether the action changes a Build recipe."""
-    return operation.kind in (_EDIT, _LOAD)
+    return operation.kind in (BUILD_ACTION, _LOAD)
 
 
 def is_recipe_load(operation):
@@ -242,18 +168,19 @@ def is_recipe_load(operation):
 
 
 def build_action_step(operation):
-    """Return the first geometry step changed by a Build action, if there is one."""
-    sections = operation.values.get("sections", {})
-    return next((row for section in _ROW_SECTIONS for change in ("add", "edit")
-                 for row in sections.get(section, {}).get(change, {}).values()), {})
+    """Show the subject and numeric parameters of a confirmed Build command."""
+    if is_recipe_load(operation):
+        return {}
+    command = read_build_command(operation)
+    return {"id": command.target, "label": command.arguments.get("name") or command.target,
+            **command.arguments.get("parameters", {})}
 
 
 def build_action_label(operation):
     """Describe a Build action consistently in the timeline and Undo menu."""
     if is_recipe_load(operation) or operation.values.get("source"):
         return "Load recipe"
-    step = build_action_step(operation)
-    return str(step.get("op", "Build edit")).replace("_", " ").capitalize()
+    return read_build_command(operation).definition.label
 
 
 def unavailable_recipe_edits(history, replayed):
@@ -262,17 +189,9 @@ def unavailable_recipe_edits(history, replayed):
     for operation in history.operations:
         if operation.identity not in refused:
             continue
-        names = set()
-        changes = operation.values.get("recipe_changes", operation.values)
-        for section in _ROW_SECTIONS:
-            edits = changes.get("sections", {}).get(section, {})
-            names.update(_revised_ids(edits))
-            names.update(edits.get("remove", ()))
         is_input = operation.kind == PROJECT_SEED or is_recipe_input(operation)
-        label = ", ".join(sorted(names)) or ("Saved recipe" if is_input else build_action_label(operation))
+        label = "Saved recipe" if is_input else (build_action_step(operation).get("id") or build_action_label(operation))
         yield f"{label}: not applied ({refused[operation.identity]})"
-
-
     yield from _starting_recipe_notices(history, replayed)
 
 
@@ -290,38 +209,26 @@ def _starting_recipe_notices(history, replayed):
             yield f"Saved recipe: {label} is no longer available."
 
 
-def _record_recipe_change(previous, before, proposed, source_name=None):
-    delta = recipe_edit_values(before, proposed)
-    inputs = {"adjustment": previous.solution.identity, "survey_inputs": list(previous.inputs),
-              "face_bindings": direct_face_bindings(proposed, delta)}
-    targets = recipe_edit_face_targets(proposed, delta)
-    if source_name is not None:
-        return record_operation(PROJECT_INPUT, targets=targets, values={
-            **inputs, "source": source_name, "recipe_changes": delta,
-        })
-    return record_operation(_EDIT, targets=targets, values={**delta, **inputs})
-
-
-def _record_recipe_load(previous, recipe, name):
+def recipe_load_action(previous, recipe, name):
+    """Record an explicitly loaded recipe as one replacement."""
     targets = tuple(sorted({face["face_id"] for face in recipe.get("faces", {}).values()}))
     values = {"recipe": recipe, "source": name, "adjustment": previous.solution.identity,
               "survey_inputs": list(previous.inputs)}
     return record_operation(_LOAD, targets=targets, values=values)
 
 
-def prepare_recipe_edit(previous, proposed, history, available_faces, *, source_name=None, loaded_from=None):
-    """Capture the changed Build steps, then compute what the edit will project."""
+def prepare_recipe_edit(previous, action, history, available_faces, *, source_name=None):
+    """Replay a confirmed Build action and any recipe input it read."""
     measured_recipe = recipe_from_result(previous)
     prefix = history.operations
     operations = ()
     if not prefix or prefix[0].kind != PROJECT_SEED:
         raise InvalidMeasurement("The Build history needs a starting state. Run cloudet migrate.")
     before = replay_recipe(history, available_faces).state
-    if source_name is not None and measured_recipe != before:
-        operations = (*operations, _record_recipe_change(previous, before, measured_recipe, source_name))
-        before = measured_recipe
-    action = (_record_recipe_change(previous, before, proposed) if loaded_from is None else
-              _record_recipe_load(previous, proposed, loaded_from))
+    if measured_recipe != before and (source_name is not None or _needs_automatic_recipe(history, measured_recipe)):
+        imported = recipe_load_action(previous, measured_recipe, source_name)
+        values = {**imported.values, "automatic_recipe": source_name is None}
+        operations = (*operations, record_operation(PROJECT_INPUT, targets=imported.targets, values=values))
     operations = (*operations, action)
     result = replay_recipe(OperationHistory((*prefix, *operations)), available_faces)
     identities = {action.identity for action in operations}
@@ -329,6 +236,11 @@ def prepare_recipe_edit(previous, proposed, history, available_faces, *, source_
     if refused is not None:
         raise InvalidMeasurement(refused)
     return result.state, operations
+
+
+def _needs_automatic_recipe(history, measured_recipe):
+    return (bool(measured_recipe.get("automatic_dimensions"))
+            and not any(is_build_edit(action) or is_recipe_input(action) for action in history.operations))
 
 
 def _unevaluated_entries(assembly):
@@ -340,18 +252,19 @@ def _unevaluated_entries(assembly):
 
 
 def _action_failed_in_assembly(operation, assembly, missing):
-    changes = recipe_edit_values({}, operation.values["recipe"]) if is_recipe_load(operation) else operation.values
-    fields = changes["fields"]
-    frame = fields["add"].get("frame", fields["edit"].get("frame"))
+    if operation.kind == BUILD_ACTION:
+        command = read_build_command(operation)
+        if command.section == "frame" and assembly.get("frame") is None:
+            return "The display frame could not be calculated."
+        unresolved = missing["construct"] | missing["measures"]
+        failures = [step["id"] for step in _added_geometry(operation) if step["id"] in unresolved]
+        return f"Geometry could not be calculated: {', '.join(failures)}." if failures else None
+    recipe = operation.values["recipe"]
+    frame = recipe.get("frame")
     if frame and assembly["recipe"].get("frame") == frame and assembly.get("frame") is None:
         return "The display frame could not be calculated."
-    sections = changes["sections"]
-    failures = []
-    for section in _ROW_SECTIONS:
-        change = sections.get(section, {})
-        unresolved = missing[section]
-        steps = {**change.get("add", {}), **change.get("edit", {})}
-        failures.extend(identity for identity, row in steps.items() if unresolved.get(identity) == row)
+    failures = [step["id"] for section in _ROW_SECTIONS for step in recipe.get(section) or ()
+                if missing[section].get(step["id"]) == step]
     return f"Geometry could not be calculated: {', '.join(failures)}." if failures else None
 
 

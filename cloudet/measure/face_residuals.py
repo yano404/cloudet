@@ -16,7 +16,7 @@ from cloudet.core.block_plane_fit import BLOCK_WIDTH_MM, SURFACE_CELL_MM
 from cloudet.measure.face_inputs import measured_faces
 from cloudet.measure.face_source_points import load_fit_points, points_digest
 from cloudet.measure.measure_records import RecordedFace
-from cloudet.measure.measurement_errors import InvalidMeasurement
+from cloudet.data.survey.measurement_errors import InvalidMeasurement
 from cloudet.measure.review_sources import review_sources
 from cloudet.data.object_faces import SourceIdentity
 from cloudet.measure.survey_solution import identify_adjustment

@@ -12,10 +12,10 @@ from cloudet.data.registration_files import load_registration
 from cloudet.data.solutions import load_solutions
 from cloudet.data.schema import RECIPE_VERSION
 from cloudet.measure.assembly_rows import assembly_rows
-from cloudet.measure.frame import is_aligned_id
+from cloudet.data.survey.frame_ids import is_aligned_id
 from cloudet.measure.measure_records import load_active_survey, read_recorded_survey
-from cloudet.measure.measurement_errors import InvalidMeasurement
-from cloudet.measure.ops import RECIPE_OPERAND_KEYS
+from cloudet.data.survey.measurement_errors import InvalidMeasurement
+from cloudet.data.survey.ops import RECIPE_OPERAND_KEYS
 from cloudet.data.solution_catalogue import saved_solution_identity, solution_label, solution_names
 
 

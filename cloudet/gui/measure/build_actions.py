@@ -8,7 +8,7 @@ from PySide6.QtWidgets import (
 
 from cloudet.gui.common.action_row import ActionRow
 from cloudet.gui.common.cards import InformationCard
-from cloudet.measure.ops import CONSTRUCTION_OPS
+from cloudet.data.survey.ops import CONSTRUCTION_OPS
 
 
 class BuildActions(QWidget):

@@ -8,7 +8,7 @@ from cloudet.core.plyio import read_ply_xyz_rows
 from cloudet.data.files import content_digest
 from cloudet.data.object_faces import Source, SourceIdentity
 from cloudet.data.survey.source_vertices import FaceSourceUnavailable, mark_source_rows, recorded_source_vertices
-from cloudet.measure.measurement_errors import InvalidMeasurement
+from cloudet.data.survey.measurement_errors import InvalidMeasurement
 
 
 def read_source_points(root, source, clouds, records):

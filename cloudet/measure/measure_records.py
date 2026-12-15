@@ -22,10 +22,10 @@ from cloudet.data.scans import load_scans
 from cloudet.measure.acquisition_scans import AcquisitionScans
 from cloudet.measure.acquisition_inputs import acquisition_find_selection_changed
 from cloudet.measure.recipe_files import replay_project_recipe
-from cloudet.measure.recipe_operations import recipe_edit_values
+from cloudet.data.survey.recipe_operations import recipe_projection_differs
 from cloudet.core.block_plane_fit import FaceChart, MIN_NORMAL_PROJECTION
 from cloudet.measure.face_selection_frame import FaceSelectionFrame
-from cloudet.measure.measurement_errors import InvalidMeasurement
+from cloudet.data.survey.measurement_errors import InvalidMeasurement
 from cloudet.measure.face_covariance import covariance_parts_of_source, face_standard_errors
 from cloudet.measure.survey_reads import SurveyReadSet
 from cloudet.data.survey.result_format import MEASURE_RESULTS, validate_survey_record
@@ -198,8 +198,7 @@ def _saved_build_recipe_changed(project, record):
     if replayed is None or not replayed.outcomes or not replayed.state.get("faces"):
         return False
     previous = record.body["assembly"]["recipe"]
-    changes = recipe_edit_values(previous, replayed.state)
-    return bool(changes["sections"]) or any(changes["fields"].values())
+    return recipe_projection_differs(previous, replayed.state)
 
 
 def _saved_find_selection_changed(project, record):

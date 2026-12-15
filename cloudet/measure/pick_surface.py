@@ -14,7 +14,7 @@ from cloudet.data.scans import load_scans
 from cloudet.data.settings import load_settings
 from cloudet.core.depth_pick import depth_search_radius, pick_depth_layers
 from cloudet.measure.acquisition_scans import AcquisitionScans
-from cloudet.measure.measurement_errors import InvalidMeasurement
+from cloudet.data.survey.measurement_errors import InvalidMeasurement
 from cloudet.measure.survey_solution import SurveySolution, identify_adjustment
 from cloudet.surfaces.constants import GAP_CUBE_MM, GAP_MAX_CUBE_MM, GAP_SCREEN_MIN
 from cloudet.surfaces.face_collection import FaceSeed, RegionOptions, collect_face_regions

@@ -5,8 +5,8 @@ from dataclasses import dataclass, replace
 from cloudet.data.registration_files import ACTIVE_SOLUTION
 from cloudet.measure.face_inputs import FitCatalogue
 from cloudet.measure.measure_survey import SurveyMeasurement, measure_survey
-from cloudet.measure.measurement_errors import InvalidMeasurement
-from cloudet.measure.recipe_checks import CheckedRecipe
+from cloudet.data.survey.measurement_errors import InvalidMeasurement
+from cloudet.data.survey.recipe_checks import CheckedRecipe
 from cloudet.measure.source_comparison import compare_survey
 from cloudet.measure.survey_assembly import SurveyAssembly, build_survey
 from cloudet.measure.survey_solution import SurveySolution

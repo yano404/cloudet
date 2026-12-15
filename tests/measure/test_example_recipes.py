@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from cloudet.measure.recipe_checks import check_recipe
+from cloudet.data.survey.recipe_checks import check_recipe
 from cloudet.measure.recipe_files import load_recipe
 
 _EXAMPLES = Path(__file__).resolve().parents[2] / "examples" / "recipes"

@@ -13,8 +13,8 @@ from cloudet.gui.measure import face_details
 from cloudet.gui.measure.assembly_comparison import AssemblyComparisonTable
 from cloudet.gui.measure.stages import MeasureStage
 from cloudet.measure.assembly_history import AssemblyComparison, AssemblyDelta, SavedAssembly
-from cloudet.measure.centre_size_recipe import OppositeFaces, add_centre_sizes
-from cloudet.measure.editable_recipe import available_geometry, recipe_from_result
+from cloudet.data.survey.centre_size_recipe import OppositeFaces, add_centre_sizes
+from cloudet.data.survey.editable_recipe import available_geometry, recipe_from_result
 from cloudet.measure.measure_records import incompatible_assemblies, load_active_survey
 from cloudet.measure.survey_workflow import run_survey, save_survey_recipe
 from cloudet.data.solution_catalogue import rename_solution

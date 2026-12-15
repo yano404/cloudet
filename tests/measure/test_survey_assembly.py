@@ -18,8 +18,8 @@ from cloudet.core.block_plane_fit import FaceChart
 from cloudet.measure.face_covariance import FaceSourceEstimate, SharedFaceErrors, combine_face
 from cloudet.measure.construction_geometry import ConstructionGeometry
 from cloudet.measure import survey_assembly
-from cloudet.measure.measurement_errors import InvalidMeasurement
-from cloudet.measure.recipe_checks import check_recipe
+from cloudet.data.survey.measurement_errors import InvalidMeasurement
+from cloudet.data.survey.recipe_checks import check_recipe
 from cloudet.measure.survey_assembly import build_survey
 
 

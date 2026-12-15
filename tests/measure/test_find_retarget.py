@@ -19,10 +19,10 @@ from cloudet.data.settings import load_settings, save_settings
 from cloudet.data.registration_files import covariance_path, load_registration, transforms_path
 from cloudet.data.solutions import record_solution, save_solution
 from cloudet.data.operations.operation_replay import OperationStatus
-from cloudet.measure.editable_recipe import available_geometry
+from cloudet.data.survey.editable_recipe import available_geometry
 from cloudet.measure.measure_records import load_active_survey
 from cloudet.measure.survey_workflow import refit_after_switch, refit_stale, run_survey
-from cloudet.measure.measurement_errors import InvalidMeasurement
+from cloudet.data.survey.measurement_errors import InvalidMeasurement
 from cloudet.measure.timeline import measure_timeline
 from cloudet.measure.timeline_changes import retarget_measure_action, undo_measure_action
 from cloudet.measure.timeline_retarget import timeline_replacements

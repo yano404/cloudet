@@ -10,7 +10,7 @@ from cloudet.data.pose_files import active_adjustment_id
 from cloudet.data.registration_files import load_registration, registration_identity, transforms_path
 from cloudet.data.solution_catalogue import saved_solution_identity, solution_doc, solution_names
 from cloudet.data.solutions import load_solutions
-from cloudet.measure.measurement_errors import InvalidMeasurement
+from cloudet.data.survey.measurement_errors import InvalidMeasurement
 
 
 @dataclass(frozen=True)

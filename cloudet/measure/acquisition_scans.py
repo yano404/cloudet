@@ -6,7 +6,7 @@ from cloudet.data.cache_paths import scan_cache_dir
 from cloudet.data.cloud_identity import prepare_cloud_identity
 from cloudet.data.files import capture_reads, json_digest
 from cloudet.data.survey.point_inputs import PointFile, capture_point_files, point_files_version
-from cloudet.measure.measurement_errors import InvalidMeasurement
+from cloudet.data.survey.measurement_errors import InvalidMeasurement
 
 
 def _require_current(source, action):

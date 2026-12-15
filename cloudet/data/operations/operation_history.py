@@ -21,7 +21,7 @@ CATALOGUE_UPDATE_RECORD = "catalogue.input"
 RECIPE_START_RECORD = "measure.recipe.seed"
 RECIPE_UPDATE_RECORD = "measure.recipe.input"
 _INPUT_KINDS_REQUIRING_CONVERSION = (
-    CATALOGUE_START_RECORD, CATALOGUE_UPDATE_RECORD, RECIPE_START_RECORD, RECIPE_UPDATE_RECORD,
+    CATALOGUE_START_RECORD, CATALOGUE_UPDATE_RECORD, RECIPE_START_RECORD, RECIPE_UPDATE_RECORD, "measure.recipe.edit",
 )
 
 
@@ -205,8 +205,16 @@ def history_from_values(body):
 def history_needs_conversion(body):
     """Recognise earlier kinds without building the replay model on every open."""
     rows = body.get("operations")
-    return isinstance(rows, list) and any(isinstance(row, dict) and row.get("kind") in _INPUT_KINDS_REQUIRING_CONVERSION
-                                          for row in rows)
+    return isinstance(rows, list) and any(_action_needs_conversion(row) for row in rows)
+
+
+def _action_needs_conversion(row):
+    if not isinstance(row, dict):
+        return False
+    kind = row.get("kind")
+    values = row.get("values")
+    return kind in _INPUT_KINDS_REQUIRING_CONVERSION or (
+        kind == PROJECT_INPUT and isinstance(values, dict) and "recipe_changes" in values)
 
 
 def read_operation_history(root) -> OperationHistory | None:

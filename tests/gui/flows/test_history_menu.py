@@ -8,9 +8,9 @@ from cloudet.data.object_storage import load_objects
 from cloudet.data.files import FileVersion
 from cloudet.data.operations.operation_history import read_operation_history
 from cloudet.data.photogrammetry import load_photogrammetry, photogrammetry_path
-from cloudet.measure.editable_recipe import add_operation, recipe_from_result
 from cloudet.measure.measure_records import load_active_survey
-from cloudet.measure.survey_workflow import save_survey_recipe
+from cloudet.data.survey.build_commands import result_command
+from cloudet.measure.survey_workflow import save_survey_build
 from cloudet.register.photo_history import exclude_points_and_pairs
 from tests.data.test_photo_point_exclusions import paired_photo_points, two_photo_points
 from tests.measure.test_find_faces import find, search_project
@@ -55,9 +55,8 @@ def test_catalogue_edit_survives_reopen(qtbot, fitted):
 @pytest.mark.rendering
 def test_build_edit_survives_reopen(qtbot, fitted):
     root, before, faces = fitted
-    recipe = add_operation(recipe_from_result(before), action="offset", name="Allowance",
-                           choices={"plane": faces["right"]}, values={"distance_mm": 4.5})
-    save_survey_recipe(root, before, recipe)
+    command = result_command("offset", "Allowance", {"plane": faces["right"]}, {"distance_mm": 4.5})
+    save_survey_build(root, before, command)
 
     with open_window(qtbot, root) as window:
         assert window.edit_history.action.isEnabled()

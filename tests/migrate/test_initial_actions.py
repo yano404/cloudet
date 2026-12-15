@@ -12,9 +12,10 @@ from cloudet.data.operations.operation_history import PROJECT_SEED, operation_hi
 from cloudet.data.records import edit_entry
 from cloudet.data.scans import ScanSet, save_scans
 from cloudet.data.survey.paths import SURVEY_RECIPE
-from cloudet.measure.editable_recipe import add_operation, recipe_from_result
+from cloudet.data.survey.editable_recipe import add_operation, recipe_from_result
 from cloudet.measure.measure_records import load_active_survey
-from cloudet.measure.survey_workflow import run_survey, save_survey_recipe
+from cloudet.measure.survey_workflow import run_survey, save_survey_build
+from cloudet.data.survey.build_commands import BUILD_ACTION, result_command
 from cloudet.migrate.project_formats import migrate_project
 from cloudet.surfaces.catalogue_edits import edit_objects
 from tests.measure.test_measure_assembly import fitted
@@ -71,13 +72,12 @@ def test_seed_replays_existing_build(fitted):
     migrate_project(root, operation_history=True)
     assert run_survey(root).assembly.planes == before.planes
     measured = load_active_survey(root)
-    updated = add_operation(recipe_from_result(measured), action="offset", name="Allowance",
-                            choices={"plane": faces["right"]}, values={"distance_mm": 9.0})
-    save_survey_recipe(root, measured, updated)
+    command = result_command("offset", "Allowance", {"plane": faces["right"]}, {"distance_mm": 9.0})
+    save_survey_build(root, measured, command)
 
     seed, edit = read_operation_history(root).operations
 
-    assert (seed.kind, edit.kind) == (PROJECT_SEED, "measure.recipe.edit")
+    assert (seed.kind, edit.kind) == (PROJECT_SEED, BUILD_ACTION)
 
 
 def _save_named_recipe(fitted, names=None, *, independent=False):

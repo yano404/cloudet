@@ -14,13 +14,14 @@ from cloudet.data.records import InvalidRecord
 from cloudet.data.operations.operation_replay import OperationStatus
 
 from cloudet.measure.assembly_rows import assembly_rows
-from cloudet.measure.centre_size_recipe import OppositeFaces, add_centre_sizes
-from cloudet.measure.editable_recipe import add_operation, available_geometry, recipe_from_result
+from cloudet.data.survey.build_commands import centre_command, result_command
+from cloudet.data.survey.centre_size_recipe import OppositeFaces
+from cloudet.data.survey.editable_recipe import add_operation, available_geometry, recipe_from_result
 from cloudet.measure.measure_records import load_active_survey
-from cloudet.measure.recipe_operations import is_recipe_load, replay_recipe
+from cloudet.data.survey.recipe_operations import is_build_edit, is_recipe_load, replay_recipe
 from cloudet.measure.recipe_files import load_recipe
 from cloudet.data.survey.paths import SURVEY_RECIPE
-from cloudet.measure.survey_workflow import run_survey, save_survey_recipe, undo_build_action
+from cloudet.measure.survey_workflow import run_survey, save_survey_build, save_survey_recipe, undo_build_action
 from cloudet.measure.timeline import measure_timeline
 from tests.support.survey_testbed import opposing_faces_project
 
@@ -39,8 +40,7 @@ def _centre(fitted, *, nominal=None):
     opposite = None if nominal is not None else choices["right"]
     pairs = (OppositeFaces("x", choices["left"], opposite, nominal), OppositeFaces("y", None, None),
              OppositeFaces("z", None, None))
-    recipe = add_centre_sizes(recipe_from_result(record), "housing", "Housing", pairs)
-    save_survey_recipe(root, record, recipe)
+    save_survey_build(root, record, centre_command("housing", "Housing", pairs))
     run_survey(root)
     return {row.name: row for row in assembly_rows(load_active_survey(root))}
 
@@ -72,9 +72,8 @@ def test_nominal_width_needs_offset(fitted):
 def test_authored_ops_use_stable_ids(fitted):
     """Authored operations bind stable face ids."""
     root, record, choices = fitted
-    recipe = add_operation(recipe_from_result(record), action="offset", name="Clearance limit",
-                           choices={"plane": choices["left"]}, values={"distance_mm": 4.5})
-    save_survey_recipe(root, record, recipe)
+    command = result_command("offset", "Clearance limit", {"plane": choices["left"]}, {"distance_mm": 4.5})
+    save_survey_build(root, record, command)
     run_survey(root)
 
     assembled = load_active_survey(root).body["assembly"]
@@ -88,19 +87,15 @@ def test_dimensions_keep_entered_name(fitted):
     _centre(fitted)
     record = load_active_survey(root)
     choices = {choice.identity: choice for choice in available_geometry(record, {})}
-    recipe = add_operation(recipe_from_result(record), action="distance_points", name="Panel width",
-                           choices={"point_a": choices["centre:housing:x:near"],
-                                    "point_b": choices["centre:housing:x:far"]}, measurement=True)
-    save_survey_recipe(root, record, recipe)
+    operands = {"point_a": choices["centre:housing:x:near"], "point_b": choices["centre:housing:x:far"]}
+    save_survey_build(root, record, result_command("distance_points", "Panel width", operands, {}, measurement=True))
     run_survey(root)
 
     assert load_active_survey(root).body["assembly"]["measurements"][-1]["label"] == "Panel width"
 
 
 def _save_offset(root, record, choice, label):
-    recipe = add_operation(recipe_from_result(record), action="offset", name=label,
-                           choices={"plane": choice}, values={"distance_mm": 4.5})
-    save_survey_recipe(root, record, recipe)
+    save_survey_build(root, record, result_command("offset", label, {"plane": choice}, {"distance_mm": 4.5}))
 
 
 def test_rebuilds_without_recipe_projection(fitted):
@@ -253,7 +248,7 @@ def test_keeps_independent_edit(fitted):
     history = read_operation_history(root)
     replayed = replay_recipe(history, {"right"})
     outcomes = {row.identity: row.status for row in replayed.outcomes}
-    left, right = (item for item in history.operations if item.kind.startswith("measure.recipe"))
+    left, right = (item for item in history.operations if is_build_edit(item))
 
     assert outcomes[left.identity] is OperationStatus.UNAVAILABLE
     assert outcomes[right.identity] is OperationStatus.APPLIED
@@ -276,17 +271,13 @@ def test_keeps_referenced_centre_geometry(fitted):
     _centre(fitted)
     before = load_active_survey(root)
     choices = {choice.identity: choice for choice in available_geometry(before, {})}
-    recipe = add_operation(recipe_from_result(before), action="distance_points", name="Half width",
-                           choices={"point_a": choices["centre:housing:x:near"],
-                                    "point_b": choices["centre:housing:x:far"]}, measurement=True)
-    save_survey_recipe(root, before, recipe)
+    operands = {"point_a": choices["centre:housing:x:near"], "point_b": choices["centre:housing:x:far"]}
+    save_survey_build(root, before, result_command("distance_points", "Half width", operands, {}, measurement=True))
     saved = load_active_survey(root)
     previous = (root / SURVEY_RECIPE).read_bytes()
     pairs = tuple(OppositeFaces(axis, None, None) for axis in ("x", "y", "z"))
-    replacement = add_centre_sizes(recipe_from_result(saved), "housing", "Housing", pairs)
-
     with pytest.raises(ValueError, match="Build operand .* is unavailable"):
-        save_survey_recipe(root, saved, replacement)
+        save_survey_build(root, saved, centre_command("housing", "Housing", pairs))
 
     assert (root / SURVEY_RECIPE).read_bytes() == previous
 

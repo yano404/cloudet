@@ -7,9 +7,9 @@ import numpy as np
 from cloudet.core.constants import (
     MICROMETRES_PER_MILLIMETRE, MICRORADIANS_PER_DEGREE, MICRORADIANS_PER_RADIAN,
 )
-from cloudet.measure.editable_recipe import operation_identity
-from cloudet.measure.frame import ALIGNED_LABELS
-from cloudet.measure.ops import CONSTRUCTION_BY_OP, RECIPE_OPERAND_KEYS
+from cloudet.data.survey.editable_recipe import operation_identity
+from cloudet.data.survey.frame_ids import ALIGNED_LABELS
+from cloudet.data.survey.ops import CONSTRUCTION_BY_OP, RECIPE_OPERAND_KEYS
 
 
 ASSEMBLY_COMPONENTS = ("combined", "connection", "fit", "photogrammetry", "assumed_error")

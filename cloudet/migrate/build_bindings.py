@@ -1,8 +1,8 @@
 """Keep the identity of measured planes independent of the Build steps that use them."""
 
 from cloudet.data.operations.operation_controls import EDIT_OPERATION
-from cloudet.measure.ops import RECIPE_OPERAND_KEYS
-from cloudet.measure.recipe_checks import frame_ref_ids
+from cloudet.data.survey.ops import RECIPE_OPERAND_KEYS
+from cloudet.data.survey.recipe_checks import frame_ref_ids
 
 
 def _operand_names(changes):
@@ -14,12 +14,6 @@ def _operand_names(changes):
         for step in (*edit.get("add", {}).values(), *edit.get("edit", {}).values()):
             referenced.update(step[field] for field in RECIPE_OPERAND_KEYS.keys() & step.keys())
     return referenced
-
-
-def direct_face_bindings(recipe, delta):
-    """List the measured planes directly named by the changed recipe entries."""
-    aliases = recipe.get("faces", {})
-    return {alias: spec for alias, spec in aliases.items() if alias in _operand_names(delta)}
 
 
 def _declared_faces(values):

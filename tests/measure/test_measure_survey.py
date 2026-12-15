@@ -25,7 +25,7 @@ from cloudet.measure.measure_records import (
     select_recorded_solution,
 )
 from cloudet.measure.measure_survey import measure_survey
-from cloudet.measure.measurement_errors import InvalidMeasurement
+from cloudet.data.survey.measurement_errors import InvalidMeasurement
 from cloudet.measure.source_comparison import compare_survey
 from cloudet.measure.survey_workflow import refit_stale, run_survey
 from cloudet.migrate.project_formats import migrate_project

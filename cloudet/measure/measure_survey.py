@@ -7,7 +7,7 @@ import numpy as np
 
 from cloudet.data.registration_files import ACTIVE_SOLUTION
 from cloudet.core.calculation_errors import CalculationRefused
-from cloudet.measure.measurement_errors import InvalidMeasurement
+from cloudet.data.survey.measurement_errors import InvalidMeasurement
 from cloudet.core.pose_uncertainty import PoseCovariance, PoseStatus, twist_jacobian_point
 from cloudet.core.se3 import skew, transform_rows
 from cloudet.data.files import capture_reads, project_reader

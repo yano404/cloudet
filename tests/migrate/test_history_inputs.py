@@ -20,8 +20,8 @@ from cloudet.register.photo_history import undo_photo_registration
 from tests.support.reference_testbed import HELD, saved_reference_project
 from cloudet.register.photo_matching import match_project
 from cloudet.data.records import conversion_backup_path, record_input, write_record
-from cloudet.measure.measurement_errors import InvalidMeasurement
-from cloudet.measure.recipe_operations import recipe_edit_values, replay_recipe
+from cloudet.data.survey.measurement_errors import InvalidMeasurement
+from cloudet.data.survey.recipe_operations import replay_recipe
 from cloudet.measure.timeline import measure_timeline
 from cloudet.measure.timeline_retarget import require_timeline_action
 from cloudet.migrate.conversion_notice import project_conversion_notice
@@ -91,18 +91,16 @@ def test_keeps_the_original_bytes(recorded_project):
     assert conversion_backup_path(path, original).read_bytes() == original
 
 
-def test_keeps_recipe_delta_in_place(project_root):
+def test_keeps_imported_recipe_in_place(project_root):
     opposing_faces_project(project_root)
     starting = {"catalogue": object_catalogue_payload(load_objects(project_root)), "catalogue_saved": True, "recipe": {}}
     start = record_operation(PROJECT_SEED, values=starting)
-    prior = record_operation("measure.recipe.edit", values=recipe_edit_values({}, {"description": "before"}))
-    delta = recipe_edit_values({"description": "before"}, {"description": "from file"})
+    prior = record_operation("measure.recipe.load", values={"recipe": {"description": "before"}})
+    delta = {"fields": {"add": {}, "edit": {"description": "from file"}, "remove": []}, "sections": {}}
     imported = record_operation(RECIPE_UPDATE_RECORD, values={
         **delta, "source": "selected.json", "adjustment": "saved-adjustment",
     })
-    later = record_operation("measure.recipe.edit", values=recipe_edit_values(
-        {"description": "from file"}, {"description": "later"},
-    ))
+    later = record_operation("measure.recipe.load", values={"recipe": {"description": "later"}})
     history = OperationHistory((start, prior, imported, later))
     save_operation_history(project_root, history, expected_version=None)
 
@@ -111,7 +109,8 @@ def test_keeps_recipe_delta_in_place(project_root):
     revised = read_operation_history(project_root)
     assert [operation.identity for operation in revised.operations] == [operation.identity for operation in history.operations]
     assert revised.operations[2].created == imported.created
-    assert revised.operations[2].values == {"recipe_changes": delta, "source": "selected.json", "adjustment": "saved-adjustment"}
+    assert revised.operations[2].values == {"recipe": {"description": "from file"}, "source": "selected.json",
+                                            "adjustment": "saved-adjustment"}
     assert replay_recipe(revised.through(prior.identity), set()).state == {"description": "before"}
     assert replay_recipe(revised.through(imported.identity), set()).state == {"description": "from file"}
     assert replay_recipe(revised, set()).state == {"description": "later"}

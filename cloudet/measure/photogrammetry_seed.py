@@ -6,7 +6,7 @@ from math import cos
 import numpy as np
 from scipy.spatial import ConvexHull
 
-from cloudet.measure.measurement_errors import InvalidMeasurement
+from cloudet.data.survey.measurement_errors import InvalidMeasurement
 from cloudet.surfaces.face_collection import FaceSeed
 
 

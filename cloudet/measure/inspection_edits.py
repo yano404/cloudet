@@ -17,7 +17,7 @@ from cloudet.measure.face_point_rows import select_point_rows
 from cloudet.data.survey.face_partition import partition_face
 from cloudet.data.survey.face_scope import face_point_digest, face_vertex_regions, restricted_face
 from cloudet.measure.measure_records import load_active_survey
-from cloudet.measure.measurement_errors import InvalidMeasurement
+from cloudet.data.survey.measurement_errors import InvalidMeasurement
 
 
 class InspectionChange(Enum):

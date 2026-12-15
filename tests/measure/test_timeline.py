@@ -14,9 +14,8 @@ from cloudet.data.object_storage import load_objects, objects_version
 from cloudet.data.operations.operation_controls import DELETE_OPERATION, SUPPRESS_OPERATION
 from cloudet.data.operations.operation_history import operation_history_path, read_operation_history
 from cloudet.data.operations.operation_replay import OperationStatus
-from cloudet.measure.editable_recipe import (
-    add_operation, available_geometry, change_operation, operation_dependents, recipe_from_result,
-)
+from cloudet.data.survey.build_commands import geometry_command, result_command
+from cloudet.data.survey.editable_recipe import available_geometry, recipe_from_result
 from cloudet.data.survey.face_scope import face_point_digest
 from cloudet.data.survey.paths import SURVEY_RECIPE, result_path
 from cloudet.measure import timeline_changes
@@ -26,7 +25,7 @@ from cloudet.measure.measure_records import load_active_survey
 from cloudet.measure.timeline import measure_timeline, preview_measure_action
 from cloudet.measure.timeline_changes import change_measure_action, retarget_measure_action, undo_measure_action
 from cloudet.measure.timeline_retarget import timeline_replacements
-from cloudet.measure.survey_workflow import run_survey, save_survey_recipe
+from cloudet.measure.survey_workflow import run_survey, save_survey_build
 from cloudet.register.results import use_in_measure
 from cloudet.surfaces.catalogue_edits import edit_objects
 from tests.measure.test_find_faces import search_project
@@ -250,9 +249,8 @@ def test_rebinds_one_of_two_planes(fitted):
     root, record, faces = fitted
     _save_offset(root, record, faces["left"], "Datum")
     record = load_active_survey(root)
-    recipe = add_operation(recipe_from_result(record), action="angle_planes", name="Included angle",
-                           choices={"plane_a": faces["left"], "plane_b": faces["right"]}, measurement=True)
-    save_survey_recipe(root, record, recipe)
+    operands = {"plane_a": faces["left"], "plane_b": faces["right"]}
+    save_survey_build(root, record, result_command("angle_planes", "Included angle", operands, {}, measurement=True))
     history, rows = measure_timeline(root)
     request = root, history.history_version, rows[-1].operation.identity
     _, second = timeline_replacements(*request)
@@ -363,8 +361,8 @@ def test_retargets_a_photo_exclusion(fitted):
 def test_renames_a_different_construction(dependent_build):
     root, _, _ = dependent_build
     record = load_active_survey(root)
-    recipe = change_operation(recipe_from_result(record), "Clearance", rename="Limit")
-    save_survey_recipe(root, record, recipe)
+    command = geometry_command(recipe_from_result(record), "Clearance", name="Limit")
+    save_survey_build(root, record, command)
     history, rows = measure_timeline(root)
     request = root, history.history_version, rows[-1].operation.identity
     operand, = timeline_replacements(*request)
@@ -378,9 +376,7 @@ def test_renames_a_different_construction(dependent_build):
 def test_deletes_the_replacement_geometry(dependent_build):
     root, _, _ = dependent_build
     record = load_active_survey(root)
-    recipe = recipe_from_result(record)
-    change_operation(recipe, "Clearance", remove=operation_dependents(recipe, "Clearance"))
-    save_survey_recipe(root, record, recipe)
+    save_survey_build(root, record, geometry_command(recipe_from_result(record), "Clearance"))
     history, rows = measure_timeline(root)
     request = root, history.history_version, rows[-1].operation.identity
     operand, = timeline_replacements(*request)

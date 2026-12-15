@@ -4,7 +4,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from cloudet.measure.measurement_errors import InvalidMeasurement
+from cloudet.data.survey.measurement_errors import InvalidMeasurement
 from cloudet.core.plane import fit_plane_lsq
 from cloudet.data.object_faces import unique_photo_names
 from cloudet.data.photo_matches import current_matches

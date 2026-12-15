@@ -14,8 +14,9 @@ from cloudet.gui.measure.assembly_panes import BuildPane
 from cloudet.gui.measure.build_scene import BuildScene
 from cloudet.gui.measure.stages import MeasureStage
 from cloudet.measure.assembly_rows import assembly_rows
+from cloudet.data.survey.build_commands import geometry_command
 from cloudet.measure.build_geometry import built_shapes
-from cloudet.measure.editable_recipe import change_operation, operation_dependents, recipe_from_result
+from cloudet.data.survey.editable_recipe import operation_dependents, recipe_from_result
 from cloudet.measure.measure_export import measure_requirements
 
 
@@ -183,7 +184,7 @@ class BuildResultsView:
     def _rename(self, row):
         name = ask_text(self.window, "Rename geometry", row.name, row.name)
         if name:
-            self.save_recipe(change_operation(recipe_from_result(self.page.faces.record), row.identity, rename=name))
+            self.save_recipe(geometry_command(recipe_from_result(self.page.faces.record), row.identity, name=name))
 
     def _delete(self, row):
         recipe = recipe_from_result(self.page.faces.record)
@@ -192,4 +193,4 @@ class BuildResultsView:
         dialog = QMessageBox(QMessageBox.Warning, "Delete geometry", f"Delete {row.name}?{detail}",
                              QMessageBox.Yes | QMessageBox.Cancel, self.window)
         if self.window.dialogs.run(dialog) == QMessageBox.Yes:
-            self.save_recipe(change_operation(recipe, row.identity, remove=references))
+            self.save_recipe(geometry_command(recipe, row.identity))

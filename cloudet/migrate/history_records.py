@@ -18,7 +18,10 @@ from cloudet.data.operations.project_seed import register_baseline
 from cloudet.data.project_updates import project_update
 from cloudet.data.records import RecordFormat, read_record, record_input
 from cloudet.data.survey.paths import SURVEY_RECIPE
+from cloudet.data.survey.result_format import MEASURE_RESULTS
+from cloudet.migrate.build_receipts import survey_recipe_publications
 from cloudet.migrate.record_conversion import preview_conversion, publish_conversion
+from cloudet.migrate.build_history import convert_build_history
 
 
 @dataclass(frozen=True)
@@ -62,7 +65,7 @@ def migrate_operation_history(root, *, dry_run, preview=None):
     known = _known_register_inputs(previous)
     converted_inputs = {path: record.converted for path, record in (preview or {}).items()}
     register = register_baseline(root, include=known, converted=converted_inputs)
-    revised = _converted_history(previous, projected, register)
+    revised = convert_build_history(root, _converted_history(previous, projected, register))
     converted = {**document, "body": revised.record_values()}
     proof = record_input("operations", path.name, preview_conversion(path, OPERATION_HISTORY, converted, None, original).converted)
     attachments = _history_attachments(root, revised)
@@ -72,7 +75,13 @@ def migrate_operation_history(root, *, dry_run, preview=None):
     recipe_path = root / SURVEY_RECIPE
     recipe = _source_projection(root, recipe_path, RECIPE, preview)
     if recipe is not None:
-        changes.extend(_updated_projection(recipe_path, RECIPE, recipe, previous, revised, proof))
+        recipe_changes = _updated_projection(recipe_path, RECIPE, recipe, previous, revised, proof)
+        changes.extend(recipe_changes)
+        if recipe_changes:
+            old_bytes = _projection_bytes(recipe_path, preview)
+            new_bytes = preview_conversion(recipe_path, RECIPE, recipe_changes[0].document, None, old_bytes).converted
+            surveys = survey_recipe_publications(root, recipe_path, old_bytes, new_bytes, preview=preview)
+            changes.extend(_Publication(path, MEASURE_RESULTS, document) for path, document in surveys)
     targets = tuple(change.path for change in changes)
     if not dry_run:
         with project_update(root, targets):
@@ -144,6 +153,11 @@ def _source_projection(root, path, kind, preview):
         return read_record(path, kind, contents=planned.converted if planned is not None else None)
     except FileNotFoundError:
         return None
+
+
+def _projection_bytes(path, preview):
+    planned = (preview or {}).get(path)
+    return read_bytes(path) if planned is None else planned.converted
 
 
 def _require_matching_receipts(path, document, history):
