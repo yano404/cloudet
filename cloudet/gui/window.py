@@ -12,13 +12,12 @@ from PySide6.QtCore import QCoreApplication, QObject, Qt
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtWidgets import QApplication, QMainWindow
 
-from cloudet.gui.project_selection import ScanKey
 from cloudet.gui.project_state import ProjectState
+from cloudet.gui.project_notices import ProjectNotices
 from cloudet.gui.project_undo import catalogue_fit_after_undo, project_undo_actions, show_current_before_undo
 from cloudet.gui.project_workspaces import PROJECT_LAYOUTS, ProjectWorkspaces
 from cloudet.gui.common.docks import DockSet
 from cloudet.gui.common.catalogue_edits import CatalogueEdits
-from cloudet.gui.common.commands import command
 from cloudet.gui.common.edit_history import EditHistory
 from cloudet.gui.common.appearance import install_appearance
 from cloudet.gui.common.frame import (
@@ -27,7 +26,6 @@ from cloudet.gui.common.frame import (
 )
 from cloudet.gui.common.icons import app_icon
 from cloudet.gui.common.messages import WindowActions, WindowStatus
-from cloudet.gui.common.notices import StatusNotices
 from cloudet.gui.common.objects_model import ObjectsModel
 from cloudet.gui.common.position_visibility import PositionVisibility
 from cloudet.gui.common.preferences import DISPLAY_FIELDS, POINT_SIZE_FIELDS
@@ -75,9 +73,7 @@ class ProjectWindow(QMainWindow):
 
     def _build_window(self, projects, workspace_layout, dialogs):
         self.status_line = WindowStatus(self.statusBar())
-        self.notice_area = StatusNotices(self.statusBar())
-        self.sticker_warning = command(self, "", self._show_sticker_warning,
-                                       tip="Show the stickers in 3D. Click one of the red rings to rename it.")
+        self.project_notices = ProjectNotices(self)
         self.projects = projects if projects is not None else ProjectWindows(type(self), current=self)
         self.preferences = self.projects.preferences
         self.dockset = DockSet(self, PROJECT_LAYOUTS)
@@ -226,30 +222,15 @@ class ProjectWindow(QMainWindow):
 
     def _project_changed(self, fields) -> None:
         if fields & {"project", "read_problems"}:
-            self._show_read_problems()
+            self.project_notices.show_file_problems(self.project_state.view.read_problems)
         if fields & {"project", "pane_diagnostics"}:
             self.dockset.show_diagnostics(self.project_state.view.pane_diagnostics)
         if fields & {"project", "sticker_warning"}:
-            warning = self.project_state.view.sticker_warning
-            if warning is not None:
-                name = warning.name.replace("&", "&&")
-                self.sticker_warning.setText(f"{warning.count} stickers named {name} in {warning.scan}")
-            self.notice_area.set_notice_action("stickers", self.sticker_warning if warning is not None else None)
+            self.project_notices.show_duplicate_stickers(self.project_state.view.sticker_warning)
         if "mark" in fields and self.workspace == "mark" and self.mark_page is not None:
             self.mark_page.show_workspace_caption()
         if "registration" in fields:
             self.show_solution_caption()
-
-    def _show_sticker_warning(self):
-        warning = self.project_state.view.sticker_warning
-        if warning is not None:
-            self.guard(partial(self.navigate, "mark", "stickers", ScanKey(warning.scan)))
-
-    def _show_read_problems(self):
-        problems = {problem.record: problem.detail for problem in self.project_state.view.read_problems.values()}
-        text = "Could not read: " + ", ".join(problems) if problems else ""
-        details = "\n".join(f"{name}: {reason}" for name, reason in problems.items())
-        self.notice_area.set_notice_text("files", text, details=details)
 
     def show_solution_caption(self):
         """Show the active solution and, in Measure, the previously used name."""

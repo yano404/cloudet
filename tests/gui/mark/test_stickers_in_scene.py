@@ -17,6 +17,11 @@ from tests.support.window_actions import screen_point, tree_row, wait_for_result
 pytestmark = pytest.mark.rendering
 
 
+def _look_at_stickers(plotter):
+    plotter.camera_position = [(0.0, 0.0, 310.0), (0.0, 0.0, 12.0), (0.0, 1.0, 0.0)]
+    plotter.reset_camera_clipping_range()
+
+
 @pytest.fixture
 def duplicate_warning(tmp_path, qtbot):
     count = write_mark_scene(tmp_path)
@@ -69,6 +74,7 @@ def test_renaming_a_red_ring_is_undoable(qtbot, duplicate_warning, monkeypatch):
 
     monkeypatch.setattr(window.dialogs, "run", rename)
     plotter = window.view3d.plotter
+    _look_at_stickers(plotter)
     QTest.mouseClick(plotter, Qt.LeftButton, pos=screen_point(plotter, target.points[0]))
     wait_for_result(qtbot, lambda: model.plane(0).entity("circle", 0)["name"] == "S002", timeout=5_000)
 
@@ -166,8 +172,7 @@ def selectable_stickers(tmp_path, qtbot):
         model.select(0, "circle", 0)
         wait_for_result(qtbot, lambda: page.face.has_current_map and page.face.face_markers.currentIndex().isValid())
         plotter = window.view3d.plotter
-        plotter.camera_position = [(0., 0., 310.), (0., 0., 12.), (0., 1., 0.)]
-        plotter.reset_camera_clipping_range()
+        _look_at_stickers(plotter)
         yield page
 
 
