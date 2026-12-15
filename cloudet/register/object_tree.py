@@ -69,6 +69,7 @@ class TreeSummary:
     proposed: int = 0
 
     def text(self) -> str:
+        """Summarize the matching and proposed splits in the displayed tree."""
         return (f"Photogrammetry: {self.matched} of {self.points} points matched · {self.unmatched} without a "
                 f"sticker · {self.near_limit} near the limit · {self.excluded} excluded · {self.proposed} split(s) "
                 "proposed")
@@ -96,6 +97,7 @@ def catalogue_label_changes(previous, current):
 
 
 def proposal_words(pr: dict) -> tuple[str, str]:
+    """Describe a proposed split and list the photo points in each level."""
     levels = pr.get("levels", [])
     offsets = [level["offset_mm"] for level in levels]
     separation = max(offsets) - min(offsets) if offsets else 0.0
@@ -127,26 +129,30 @@ class _PhotoRows:
     def node(self, name: str) -> Node:
         self.summary.points += 1
         if name in self.used:
-            p = self.used[name]
+            pair = self.used[name]
             self.summary.matched += 1
-            scans = sorted(set(self.seen.get(p.marker, [])), key=lambda x: (len(x), x))
+            scans = sorted(set(self.seen.get(pair.marker, [])), key=lambda scan: (len(scan), scan))
             segment = self.layout.segments.get(name) if self.layout is not None else None
-            d = None if segment is None else segment.distance_mm
-            near = d is not None and d > self.near_mm
+            distance_mm = None if segment is None else segment.distance_mm
+            near = distance_mm is not None and distance_mm > self.near_mm
             self.summary.near_limit += near
-            node = Node(f"{name} ↔ {p.marker}", ", ".join(scans) or "no scan", "near limit" if near else "",
-                        f"matched to sticker {p.marker}" + (f", {d:.2f} mm apart" if d is not None else "")
-                        + (f" (near the {self.match_mm:g} mm limit)" if near else ""), ("photo", name, p.marker))
+            node = Node(
+                f"{name} ↔ {pair.marker}", ", ".join(scans) or "no scan", "near limit" if near else "",
+                f"matched to sticker {pair.marker}"
+                + (f", {distance_mm:.2f} mm apart" if distance_mm is not None else "")
+                + (f" (near the {self.match_mm:g} mm limit)" if near else ""),
+                ("photo", name, pair.marker),
+            )
             if near:
-                node.info = f"⚠ {d:.2f} mm · " + node.info
-            node.children = [Node(scan, "observation (scan frame)", data=("obs", scan, p.marker), scan=scan)
+                node.info = f"⚠ {distance_mm:.2f} mm · " + node.info
+            node.children = [Node(scan, "observation (scan frame)", data=("obs", scan, pair.marker), scan=scan)
                              for scan in scans]
             return node
         if name in self.excluded:
             self.summary.excluded += 1
-            p = self.excluded[name]
-            return Node(f"{name} — excluded", f"sticker {p.marker}", "excluded",
-                        f"the pair {name}–{p.marker} is excluded in photogrammetry_matches.json", ("photo", name, None))
+            pair = self.excluded[name]
+            return Node(f"{name} — excluded", f"sticker {pair.marker}", "excluded",
+                        f"the pair {name}–{pair.marker} is excluded in photogrammetry_matches.json", ("photo", name, None))
         self.summary.unmatched += 1
         hit = self.layout.nearest(name) if self.layout is not None and name in self.unmatched else None
         info = f"nearest {hit[1]:.0f} mm ({hit[0]})" if hit else "nearest: — (no registration or matching)"
@@ -158,38 +164,39 @@ def objects_tree(objects, photos, *, assigned_sources=None, matches=None, marker
                  show_unassigned_photo=False, near_mm=NEAR_LIMIT_MM, match_mm=PHOTO_MATCH_MM,
                  proposals=None, assigned_stickers=None) -> tuple[list[Node], TreeSummary]:
     """Build the objects and photogrammetry rows from their current inputs."""
-    used = {p.photo: p for p in (matches.used_pairs() if matches is not None else [])}
-    excluded = {p.photo: p for p in (matches.pairs if matches is not None else []) if p.excluded}
+    used = {pair.photo: pair for pair in (matches.used_pairs() if matches is not None else [])}
+    excluded = {pair.photo: pair for pair in (matches.pairs if matches is not None else []) if pair.excluded}
     seen: dict[str, list[str]] = {}
-    for o in markers.used() if markers is not None else ():
-        seen.setdefault(o.marker, []).append(o.scan)
+    for observation in markers.used() if markers is not None else ():
+        seen.setdefault(observation.marker, []).append(observation.scan)
     proposed = proposals if proposals is not None else {
-        p["face"]: p for p in objects.proposals if p.get("status") == "proposed"
+        proposal["face"]: proposal for proposal in objects.proposals if proposal.get("status") == "proposed"
     }
-    mark_by_face = {}
-    for fid, srcs in (assigned_sources or {}).items():
-        mark_by_face[fid] = sorted({s.scan for s in srcs}, key=lambda x: (len(x), x))
+    scans_by_face = {}
+    for face_id, sources in (assigned_sources or {}).items():
+        scans_by_face[face_id] = sorted({source.scan for source in sources}, key=lambda scan: (len(scan), scan))
     summary = TreeSummary(proposed=len(proposed))
     unmatched = frozenset(matches.unmatched_photo) if matches is not None else frozenset()
     photo_rows = _PhotoRows(used, excluded, seen, pairing, unmatched, near_mm, match_mm, summary)
     assigned_stickers = {} if assigned_stickers is None else assigned_stickers
 
-    def face_node(f) -> Node:
-        n = Node(f.name, "", data=("face", f.id))
-        scans = mark_by_face.get(f.id, [])
-        n.info = ("Mark: " + ", ".join(scans)) if scans else ""
-        if f.id in proposed:
-            n.flag, n.proposal = "proposed", proposed[f.id]
-            text, n.tip = proposal_words(proposed[f.id])
-            n.info = (text + (" · " + n.info if n.info else ""))
-        elif (f.made or {}).get("by") == "split":
-            n.info = f"split of {f.made.get('of')}" + (" · " + n.info if n.info else "")
-        n.children = [photo_rows.node(nm) for nm in f.photo]
-        shown = {used[name].marker for name in f.photo if name in used}
-        n.children.extend(_sticker_node(name, f.id, seen) for name in sorted(assigned_stickers.get(f.id, set()) - shown))
-        if not n.children:
-            n.children = [Node(NO_PHOTOGRAMMETRY, "", data=("face", f.id))]
-        return n
+    def face_node(face) -> Node:
+        node = Node(face.name, "", data=("face", face.id))
+        scans = scans_by_face.get(face.id, [])
+        node.info = ("Mark: " + ", ".join(scans)) if scans else ""
+        if face.id in proposed:
+            node.flag, node.proposal = "proposed", proposed[face.id]
+            text, node.tip = proposal_words(proposed[face.id])
+            node.info = text + (" · " + node.info if node.info else "")
+        elif (face.made or {}).get("by") == "split":
+            node.info = f"split of {face.made.get('of')}" + (" · " + node.info if node.info else "")
+        node.children = [photo_rows.node(name) for name in face.photo]
+        shown_stickers = {used[name].marker for name in face.photo if name in used}
+        remaining_stickers = assigned_stickers.get(face.id, set()) - shown_stickers
+        node.children.extend(_sticker_node(name, face.id, seen) for name in sorted(remaining_stickers))
+        if not node.children:
+            node.children = [Node(NO_PHOTOGRAMMETRY, "", data=("face", face.id))]
+        return node
 
     top = []
     for scope in objects.scopes():
