@@ -15,5 +15,5 @@ MEASURE_LAYOUT = PaneLayout("measure", (
 ), version=6, split=("measure_residuals", "measure_review"), tabify=False,
     width_groups=(
         {"measure_residuals": 300, "measure_review": 640},
-        {"measure_build": 330, "measure_timeline": 330},
+        {"measure_build": 390, "measure_timeline": 270},
     ))
