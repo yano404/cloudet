@@ -28,17 +28,22 @@ __all__ = ["Inputs"]
 
 
 class Inputs:
+    """Open the shared reference and photogrammetry records for editing."""
+
     def __init__(self, window):
         self.window = window
 
     @property
     def root(self) -> Path:
+        """Return the root of the currently open project."""
         return Path(self.window.project_state.view.root)
 
     def params(self):
+        """Return the registration settings from the current project view."""
         return self.window.project_state.view.settings.registration
 
     def scan_ids(self) -> list[str]:
+        """List scan IDs that can be used in the edit table."""
         return known_scan_ids(self.window.project_state.view.scans)
 
     def saved_references(self):
@@ -51,37 +56,40 @@ class Inputs:
     # ------------------------------------------------------------------ observation table
 
     def edit_table(self, kind: str = "cones", key: tuple | None = None) -> None:
+        """Open the requested tab and optionally select an observation."""
         self.window.files.require_editable()
-        dlg = TableDialog(self.window, self, kind)
+        dialog = TableDialog(self.window, self, kind)
         if key is not None:
-            dlg.select(key)
-        self.window.dialogs.run(dlg)
+            dialog.select(key)
+        self.window.dialogs.run(dialog)
 
     def save_points(self, base, rows, points, *, based_on: str) -> str:
+        """Save the table's photogrammetry edits against the version it loaded."""
         self.window.files.require_editable()
-        pts, edits = photo_edits.apply_photo_rows(base, rows, points)
+        updated_photo, edits = photo_edits.apply_photo_rows(base, rows, points)
         try:
             with files.project_writer(self.root):
-                path = photo_edits.save_point_table(self.root, pts, edits, based_on=based_on)
+                path = photo_edits.save_point_table(self.root, updated_photo, edits, based_on=based_on)
                 digest = photo_edits.photogrammetry_digest(self.root)
         except (OSError, ValueError) as e:
             raise UserError(f"photogrammetry not saved: {e}") from e
-        self.window.project_state.revise_catalogue(photo=pts, photo_digest=digest)
+        self.window.project_state.revise_catalogue(photo=updated_photo, photo_digest=digest)
         self.window.files.inputs_changed()
-        return (f"photogrammetry saved: {len(pts.points)} points, {len(edits)} change(s) in {path.parent.name}/"
+        return (f"photogrammetry saved: {len(updated_photo.points)} points, {len(edits)} change(s) in {path.parent.name}/"
                 f"{path.name}" + self._match_note())
 
     def save_cones(self, state, world, rows, parsed) -> str:
+        """Save cone readings with their reference coordinates and edit records."""
         self.window.files.require_editable()
         base = state.references if world is state.references else References(world.points, world.edits)
         try:
             probe_edits = []
-            new = reference_points.apply_cone_rows(base, rows, parsed, probe_edits=probe_edits)
-            mpath, rpath = save_reference_edit(self.root, state, new, probe_edits)
+            updated_references = reference_points.apply_cone_rows(base, rows, parsed, probe_edits=probe_edits)
+            observation_path, reference_path = save_reference_edit(self.root, state, updated_references, probe_edits)
         except (OSError, ValueError) as e:
             raise UserError(f"reference points not saved: {e}") from e
         self.window.files.inputs_changed(records=("markers",))
-        return f"reference points saved: {mpath.name} (the observations) and {rpath.parent.name}/{rpath.name}"
+        return f"reference points saved: {observation_path.name} (the observations) and {reference_path.parent.name}/{reference_path.name}"
 
     def _match_note(self) -> str:
         if (self.root / "registration" / "photogrammetry_matches.json").is_file():
@@ -91,11 +99,12 @@ class Inputs:
     # ------------------------------------------------------------------ Import… (cones)
 
     def import_cones(self) -> None:
+        """Choose files and dispatch them to the matching reference importer."""
         self.window.files.require_editable()
-        paths = [Path(p) for p in self.window.dialogs.open_files("Import reference points", "Tables (*.csv *.tsv *.txt);;All (*)")]
+        paths = [Path(path) for path in self.window.dialogs.open_files("Import reference points", "Tables (*.csv *.tsv *.txt);;All (*)")]
         if not paths:
             return
-        if all(is_polyworks_cones(p.name) for p in paths):
+        if all(is_polyworks_cones(path.name) for path in paths):
             self.import_polyworks(paths)
         elif len(paths) == 1:
             self.import_cones_text(paths[0].read_text(encoding="utf-8-sig"), paths[0].name)
@@ -103,72 +112,81 @@ class Inputs:
             raise UserError("Choose PolyWorks position exports together, or choose one reference table.")
 
     def import_polyworks(self, paths) -> None:
+        """Show the proposed scan mapping before saving position readings."""
         self.window.files.require_editable()
         try:
             preview = preview_polyworks(self.root, paths)
-            dlg = PolyWorksDialog(self.window, preview.proposals, preview.scans)
-            if self.window.dialogs.run(dlg) != QDialog.Accepted or not dlg.plan or not dlg.plan.observations:
+            dialog = PolyWorksDialog(self.window, preview.proposals, preview.scans)
+            if self.window.dialogs.run(dialog) != QDialog.Accepted or not dialog.plan or not dialog.plan.observations:
                 return
-            save_polyworks_import(self.root, preview, dlg.mappings(), dlg.plan.observations)
+            save_polyworks_import(self.root, preview, dialog.mappings(), dialog.plan.observations)
         except (OSError, ValueError) as error:
             raise UserError(str(error)) from error
         self.window.files.inputs_changed(records=("markers",))
-        self.window.status(f"Imported {len(dlg.plan.observations)} PolyWorks cone observations" +
-                        (f" · {' '.join(dlg.plan.notices)}" if dlg.plan.notices else ""), workspace="register")
+        self.window.status(f"Imported {len(dialog.plan.observations)} PolyWorks cone observations" +
+                        (f" · {' '.join(dialog.plan.notices)}" if dialog.plan.notices else ""), workspace="register")
 
     def import_cones_text(self, text: str, name: str) -> None:
         """Import probe readings or world coordinates after checking each row."""
         self.window.files.require_editable()
-        st = self.saved_references()
-        scans = self.scan_ids()
+        state = self.saved_references()
+        scan_ids = self.scan_ids()
         rows, per_scan = reference_points.parse_rows(text, source="file")
-        for r in rows:
-            r["source"] = r["source"].replace("file", name, 1)
+        for row in rows:
+            row["source"] = row["source"].replace("file", name, 1)
         probe_edits = []
         if per_scan:
-            keys = {(r["scan"].strip(), r["id"].strip()) for r in rows}
-            kept = References([RefPoint(p.name, None, [o for o in p.observations if (o.scan, p.name) not in keys])
-                               for p in st.references.points])
-            kw = dict(world=st.references, sticker_names=st.sticker_names, also=kept,
-                      default_sigma_mm=st.default_sigma_mm)
-            parsed, checks = reference_points.validate_cone_rows(rows, scans, **kw)
-            bad = {c.row for c in checks if c.level == "error"}
-            taken = [r for i, r in enumerate(rows) if i not in bad]
-            new = reference_points.apply_cone_rows(st.references, taken, parsed, remove_missing=False,
-                                                    probe_edits=probe_edits)
-            points = {r["id"].strip() for r in taken}
-            multi = sum(1 for p in new.points if p.name in points and len({o.scan for o in p.observations}) >= 2)
-            infos = sum(1 for c in checks if c.level == "info")
-            summary = (f"{name}: probe values per scan (a scan column), each scan's own frame. {len(taken)} rows "
-                       f"taken · {len(points)} cones · {multi} in ≥ 2 scans · {len(bad)} rows not taken"
-                       + (f" · {infos} without σ take the file's {st.default_sigma_mm:g} mm" if infos else "") + ".")
+            incoming_keys = {(row["scan"].strip(), row["id"].strip()) for row in rows}
+            retained_readings = References([
+                RefPoint(point.name, None, [
+                    reading for reading in point.observations if (reading.scan, point.name) not in incoming_keys
+                ])
+                for point in state.references.points
+            ])
+            parsed, checks = reference_points.validate_cone_rows(
+                rows, scan_ids, world=state.references, sticker_names=state.sticker_names,
+                also=retained_readings, default_sigma_mm=state.default_sigma_mm,
+            )
+            invalid_rows = {check.row for check in checks if check.level == "error"}
+            accepted_rows = [row for index, row in enumerate(rows) if index not in invalid_rows]
+            updated_references = reference_points.apply_cone_rows(
+                state.references, accepted_rows, parsed, remove_missing=False, probe_edits=probe_edits,
+            )
+            points = {row["id"].strip() for row in accepted_rows}
+            seen_in_multiple_scans = sum(
+                1 for point in updated_references.points
+                if point.name in points and len({reading.scan for reading in point.observations}) >= 2
+            )
+            default_sigma_count = sum(1 for check in checks if check.level == "info")
+            summary = (f"{name}: probe values per scan (a scan column), each scan's own frame. {len(accepted_rows)} rows "
+                       f"taken · {len(points)} cones · {seen_in_multiple_scans} in ≥ 2 scans · {len(invalid_rows)} rows not taken"
+                       + (f" · {default_sigma_count} without σ take the file's {state.default_sigma_mm:g} mm" if default_sigma_count else "") + ".")
             details = "\n".join(f"line {c.row + 2}: {c.text}" for c in checks if c.level != "info")
         else:
-            w, checks = import_table(text, source=name)
-            new = reference_points.import_world(st.references, w)
-            summary = f"{name}: world coordinates (no scan column). {len(w.points)} cones, used as none (estimated)."
+            world_points, checks = import_table(text, source=name)
+            updated_references = reference_points.import_world(state.references, world_points)
+            summary = f"{name}: world coordinates (no scan column). {len(world_points.points)} cones, used as none (estimated)."
             details = "\n".join(f"line {c.row}: {c.text}" for c in checks)
         if self.window.dialogs.run(LongMessage(self.window, "Import reference points", summary, details,
                                            ok="Import")) != QDialog.Accepted:
             return
         try:
-            mpath, _ = save_reference_edit(self.root, st, new, probe_edits, filename=name)
+            observation_path, _ = save_reference_edit(self.root, state, updated_references, probe_edits, filename=name)
         except (OSError, ValueError) as e:
             raise UserError(f"reference points not saved: {e}") from e
-        self.window.status(f"reference points imported from {name} into {mpath.name}", workspace="register")
+        self.window.status(f"reference points imported from {name} into {observation_path.name}", workspace="register")
         self.window.files.inputs_changed(records=("markers",))
 
 
     def read_photogrammetry(self) -> None:
+        """Choose a table of photogrammetry points to import."""
         self.window.files.require_editable()
         path = self.window.dialogs.open_file("Read photogrammetry", "Tables (*.csv *.tsv *.txt);;All (*)")
         if path:
             self.read_photogrammetry_file(path)
 
     def read_photogrammetry_file(self, path: str | Path) -> None:
-        """The vendor's CSV read and checked as ``cloudet photogrammetry <project> import`` does (its format and a
-        name twice refuse the file; the count, σ and duplicate coordinates are reported),
-        then written as that command writes it: the same registration/photogrammetry.json."""
+        """Validate the table like the CLI and confirm replacement before saving."""
         self.window.files.require_editable()
         path = Path(path)
         self.window.status_now(f"Reading photogrammetry from {path.name} …", workspace="register")
@@ -182,10 +200,10 @@ class Inputs:
                              default_sigma_mm=params.photogrammetry_sigma_mm)
         catalogue = self.window.project_state.view.catalogue
         based_on = catalogue.photo_digest
-        old = catalogue.photo
-        was = f", replacing its {len(old.points)} points" if old is not None else ""
+        saved_photo = catalogue.photo
+        replacement_note = f", replacing its {len(saved_photo.points)} points" if saved_photo is not None else ""
         edits = load_point_edits_safe(self.root)
-        head = (f"{path.name}: {lines[0]}. Saved to registration/photogrammetry.json{was}"
+        head = (f"{path.name}: {lines[0]}. Saved to registration/photogrammetry.json{replacement_note}"
                 + (f"; its {len(edits)} hand edit(s) recorded go with it" if edits else "") + ".")
         if self.window.dialogs.run(LongMessage(self.window, "Read photogrammetry", head, "\n".join(lines[1:]),
                                            ok="Save")) != QDialog.Accepted:
@@ -194,19 +212,20 @@ class Inputs:
         photos = photogrammetry.PhotoSet(points)
         try:
             with files.project_writer(self.root):
-                out, _ = photo_edits.save_imported_points(
+                saved_path, _ = photo_edits.save_imported_points(
                     self.root, photos, path, inputs=record_inputs(self.root, records), based_on=based_on,
                 )
                 digest = photo_edits.photogrammetry_digest(self.root)
         except photo_edits.TableChangedMeanwhile as error:
             raise UserError(str(error)) from error
         self.window.project_state.revise_catalogue(photo=photos, photo_digest=digest)
-        self.window.status(f"read {len(points)} photogrammetry points into {out.parent.name}/{out.name}"
+        self.window.status(f"read {len(points)} photogrammetry points into {saved_path.parent.name}/{saved_path.name}"
                         + self._match_note(), workspace="register")
         self.window.files.inputs_changed()
 
 
 def load_point_edits_safe(root) -> list:
+    """Read edits for the import preview when the saved table is readable."""
     try:
         return photo_edits.load_point_edits(root)
     except (OSError, ValueError):
