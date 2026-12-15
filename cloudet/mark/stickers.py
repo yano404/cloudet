@@ -25,6 +25,7 @@ different scans closer than ``match_mm`` are the same sticker.
 
 from __future__ import annotations
 
+from collections import Counter
 from dataclasses import dataclass, field
 import re
 from typing import Callable, Iterable
@@ -172,43 +173,43 @@ def circles_from_docs(
     ``planes/plane_*.json``. ``center`` is the :func:`marker_point`; circles
     without one are left out.
     """
-    out = []
-    for doc in docs:
-        plane_id = int(doc["plane_id"])
-        plane_name = str(doc.get("name", f"p{plane_id}"))
-        for c in (doc.get("fit") or {}).get("circles") or []:
-            if select is not None and not select(c):
+    circles = []
+    for plane_document in docs:
+        plane_id = int(plane_document["plane_id"])
+        plane_name = str(plane_document.get("name", f"p{plane_id}"))
+        for circle in (plane_document.get("fit") or {}).get("circles") or []:
+            if select is not None and not select(circle):
                 continue
-            top = marker_point(c)
-            if top is None:
+            dot_center = marker_point(circle)
+            if dot_center is None:
                 continue
-            name = c.get("name")
+            name = circle.get("name")
             name = name.strip() if isinstance(name, str) and name.strip() else None
-            ci = int(c.get("circle_index", 0))
-            label = f"{plane_name}/cir{ci}"
-            if c.get("name_auto"):
+            circle_index = int(circle.get("circle_index", 0))
+            label = f"{plane_name}/cir{circle_index}"
+            if circle.get("name_auto"):
                 name = None
-            dot = c["dot"]
-            out.append(
+            dot = circle["dot"]
+            circles.append(
                 StickerCircle(
                     scan=scan,
                     name=name,
-                    center=top,
+                    center=dot_center,
                     normal=tuple(float(x) for x in dot["normal"]),
                     offset_mm=float(dot["height_mm"]),
-                    fit_sigma_mm=_opt_float(c.get("center_sigma_mm")),
+                    fit_sigma_mm=_opt_float(circle.get("center_sigma_mm")),
                     source=label,
                     face_xyz=tuple(float(x) for x in dot["face_xyz"]),
                     offset_n=int(dot["n_dot"]),
                     offset_sigma_mm=_opt_float(dot.get("height_sigma_mm")),
-                    center_detect=detect_marker_point(c),
+                    center_detect=detect_marker_point(circle),
                     plane_id=plane_id,
-                    circle_index=ci,
-                    diameter_mm=_opt_float(c.get("diameter_mm")),
-                    merge_source=c.get("merge_source", ""),
+                    circle_index=circle_index,
+                    diameter_mm=_opt_float(circle.get("diameter_mm")),
+                    merge_source=circle.get("merge_source", ""),
                 )
             )
-    return out
+    return circles
 
 
 def is_marker_circle(c: dict) -> bool:
@@ -389,15 +390,18 @@ def _name_new_stickers(circles, names, auto, P, used_names, warnings, *, match_m
             )
 
 
-def _fitted_twice(circles, P, match_mm) -> list[str]:
+def _fitted_twice(circles, centers, match_mm) -> list[str]:
     """Warnings for two circles of one scan at one place (one sticker fitted twice)."""
     warnings: list[str] = []
     for i in range(len(circles)):
         for j in range(i + 1, len(circles)):
-            if circles[i].scan == circles[j].scan and np.linalg.norm(P[j] - P[i]) <= match_mm:
+            if circles[i].scan != circles[j].scan:
+                continue
+            separation = np.linalg.norm(centers[j] - centers[i])
+            if separation <= match_mm:
                 warnings.append(
                     f"{circles[i].scan}: {circles[i].source} and {circles[j].source} are "
-                    f"{np.linalg.norm(P[j] - P[i]):.2f} mm apart (one sticker fitted twice? delete one)"
+                    f"{separation:.2f} mm apart (one sticker fitted twice? delete one)"
                 )
     return warnings
 
@@ -443,21 +447,22 @@ def _observation_note(old, circle, keep_excluded):
     return circle.source
 
 
-def _sticker_rows(circles, by_name, P, auto, warnings, *, match_mm) -> list[dict]:
+def _sticker_rows(circles, by_name, centers, auto, warnings, *, match_mm) -> list[dict]:
     """One row per sticker name: its scans, the spread of its centres, whether it was named
     automatically; warns about a name used twice in a scan or centres far apart."""
     rows = []
-    for name, idx in by_name.items():
-        seen = [circles[i].scan for i in idx]
-        dup = sorted({s for s in seen if seen.count(s) > 1})
-        if dup:
-            warnings.append(f"{name}: used more than once in {', '.join(dup)}")
-        Q = P[idx]
-        spread = float(np.max(np.linalg.norm(Q[:, None] - Q[None], axis=-1))) if len(idx) > 1 else 0.0
+    for name, indices in by_name.items():
+        scan_counts = Counter(circles[index].scan for index in indices)
+        repeated_scans = sorted(scan for scan, count in scan_counts.items() if count > 1)
+        if repeated_scans:
+            warnings.append(f"{name}: used more than once in {', '.join(repeated_scans)}")
+        sticker_centers = centers[indices]
+        spread = (float(np.max(np.linalg.norm(sticker_centers[:, None] - sticker_centers[None], axis=-1)))
+                  if len(indices) > 1 else 0.0)
         if spread > match_mm:
             warnings.append(f"{name}: centers {spread:.2f} mm apart across scans (wrong name?)")
         rows.append(
-            {"name": name, "scans": sorted(set(seen)), "spread_mm": spread, "auto": any(auto[i] for i in idx)}
+            {"name": name, "scans": sorted(scan_counts), "spread_mm": spread, "auto": any(auto[i] for i in indices)}
         )
     rows.sort(key=lambda r: r["name"])
     return rows
