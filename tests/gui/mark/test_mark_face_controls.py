@@ -5,23 +5,21 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from PySide6.QtCore import Qt, QItemSelectionModel
+from PySide6.QtCore import QEvent, QItemSelectionModel, QPoint, QPointF, QRect, Qt
+from PySide6.QtGui import QMouseEvent
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QLineEdit
+from PySide6.QtWidgets import QApplication, QLineEdit
 
 from cloudet.gui.project_selection import CircleKey
 from cloudet.gui.common.record_items import SORT_ROLE
 from cloudet.gui.mark.marker_view_glyphs import BANDS_ROLE
 from tests.support.mark_face_testbed import fitted_face
 from tests.support.photo_testbed import make_photo_window, mark_window, photo_window, qapp  # noqa: F401 - fixtures
-from tests.support.window_actions import wait_for_result
+from tests.support.window_actions import tree_row, wait_for_result
 
 
 @pytest.mark.rendering
 def test_display_gear_commits_bin_once(mark_window, qapp, qtbot):
-    from PySide6.QtCore import QPoint, Qt
-    from PySide6.QtTest import QTest
-
     host = mark_window.mark_page
     fitted_face(qtbot, host)
     face = host.face
@@ -55,17 +53,11 @@ def test_display_gear_commits_bin_once(mark_window, qapp, qtbot):
 
 
 def map_pos(panel, u, v):
-    from PySide6.QtCore import QPointF
-
     view = panel.plots.map.getViewBox()
     return panel.plots.widget.mapFromScene(view.mapViewToScene(QPointF(u, v)))
 
 
 def drag_region(panel, start, end):
-    from PySide6.QtCore import QEvent, QPointF, Qt
-    from PySide6.QtGui import QMouseEvent
-    from PySide6.QtWidgets import QApplication
-
     viewport = panel.plots.widget.viewport()
     a, b = map_pos(panel, *start), map_pos(panel, *end)
     for kind, point, button, pressed in (
@@ -318,7 +310,6 @@ def test_undo_preserves_selected_region(mark_window, face_after_region_refit):
 @pytest.mark.rendering
 def test_undo_refuses_missing_plane(qtbot, mark_window, face_with_selected_region):
     """An independently removed plane invalidates the window's undo commands."""
-    from tests.support.window_actions import tree_row
 
     face = face_with_selected_region
     page = mark_window.mark_page
@@ -347,8 +338,6 @@ def test_undo_refuses_missing_plane(qtbot, mark_window, face_with_selected_regio
 @pytest.mark.rendering
 def test_review_gear_survives_dock_move(qtbot, photo_window, qapp):
     """Review display gears keep controls live when the dock moves."""
-    from PySide6.QtCore import QPoint, Qt
-    from PySide6.QtTest import QTest
 
     photo_window.show()
     photo_window.dockset.raise_("review")
@@ -385,7 +374,6 @@ def test_review_gear_survives_dock_move(qtbot, photo_window, qapp):
 @pytest.mark.rendering
 def test_long_heading_keeps_plots_visible(qtbot, photo_window, qapp):
     """Long review heading leaves room for plots in a narrow dock."""
-    from PySide6.QtCore import QPoint, QRect, Qt
 
     photo_window.show()
     photo_window.dockset.raise_("review")
