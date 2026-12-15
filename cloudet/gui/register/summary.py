@@ -187,43 +187,43 @@ class SummaryPanel:
             self.precheck_line.set_notice(f"Adjust stopped: {reason}" if reason else "", role="problem")
 
     def _build_settings(self) -> QWidget:
-        w = QWidget()
-        w.setObjectName("settings")
-        g = QGridLayout(w)
-        g.setContentsMargins(0, 4, 0, 4)
-        g.setHorizontalSpacing(4)
-        g.addWidget(QLabel("<b>SETTINGS OF THE NEXT ADJUST</b>"), 0, 0, 1, 3)
+        settings = QWidget()
+        settings.setObjectName("settings")
+        grid = QGridLayout(settings)
+        grid.setContentsMargins(0, 4, 0, 4)
+        grid.setHorizontalSpacing(4)
+        grid.addWidget(QLabel("<b>SETTINGS OF THE NEXT ADJUST</b>"), 0, 0, 1, 3)
         self.boxes: dict[str, QCheckBox] = {}
-        r = 1
+        row = 1
         for group, items in SETTING_BOXES.items():
             caption = QLabel(group)
             if group == "Hold σ":
                 caption.setToolTip("Keep selected uncertainties fixed while estimating the other observation weights.")
-            g.addWidget(caption, r, 0, Qt.AlignTop)
+            grid.addWidget(caption, row, 0, Qt.AlignTop)
             inner = QWidget()
-            il = QGridLayout(inner)
-            il.setContentsMargins(0, 0, 0, 0)
-            il.setHorizontalSpacing(4)
+            group_layout = QGridLayout(inner)
+            group_layout.setContentsMargins(0, 0, 0, 0)
+            group_layout.setHorizontalSpacing(4)
             for i, (name, label) in enumerate(items):
-                cb = QCheckBox(label)
+                checkbox = QCheckBox(label)
                 if name == "cone_position_shifts":
-                    cb.setAccessibleName(f"{group}: {label}")
-                    caption.setBuddy(cb)
-                cb.toggled.connect(lambda _on, n=name: self.window.guard(lambda: self._changed(n)))
+                    checkbox.setAccessibleName(f"{group}: {label}")
+                    caption.setBuddy(checkbox)
+                checkbox.toggled.connect(lambda _on, field=name: self.window.guard(lambda: self._changed(field)))
                 if name == "use_photogrammetry":
-                    il.addWidget(cb, 2, 0, 1, 2)
+                    group_layout.addWidget(checkbox, 2, 0, 1, 2)
                 else:
-                    il.addWidget(cb, i // 2, i % 2)
-                self.boxes[name] = cb
-            g.addWidget(inner, r, 1, 1, 2)
-            r += 1
-        g.addWidget(QLabel("Frame"), r, 0)
+                    group_layout.addWidget(checkbox, i // 2, i % 2)
+                self.boxes[name] = checkbox
+            grid.addWidget(inner, row, 1, 1, 2)
+            row += 1
+        grid.addWidget(QLabel("Frame"), row, 0)
         self.frame = QComboBox()
         self.frame.currentIndexChanged.connect(lambda _i: self.window.guard(lambda: self._changed("reference")))
-        g.addWidget(self.frame, r, 1, 1, 2)
+        grid.addWidget(self.frame, row, 1, 1, 2)
         self.frame.setToolTip("The frame of the next Adjust (recorded in the solution)")
         self._filling = False
-        return w
+        return settings
 
     # ------------------------------------------------------------------ settings
 
@@ -232,29 +232,30 @@ class SummaryPanel:
         params = self.window.project_state.view.settings.registration
         self._filling = True
         try:
-            for name, cb in self.boxes.items():
-                cb.setChecked(bool(getattr(params, name)))
+            for name, checkbox in self.boxes.items():
+                checkbox.setChecked(bool(getattr(params, name)))
             for name, tip in _HOLD_TIPS.items():
                 self.boxes[name].setEnabled(bool(params.variance_components))
                 self.boxes[name].setToolTip(tip if params.variance_components else f"{tip} Weight estimation is off.")
             self.frame.clear()
-            fixed = next((s.id for s in self.window.project_state.view.scans.enabled() if s.fixed), None) if self.window.project_state.view.scans else None
+            scans = self.window.project_state.view.scans
+            fixed = next((scan.id for scan in scans.enabled() if scan.fixed), None) if scans else None
             self.frame.addItem("photogrammetry", "photogrammetry")
             self.frame.addItem(f"scan ({fixed or 'none fixed'})", "")
-            for s in self.window.project_state.view.scans.enabled() if self.window.project_state.view.scans else ():
-                if s.id != fixed:
-                    self.frame.addItem(f"scan {s.id}", s.id)
-            i = self.frame.findData(params.reference)
-            self.frame.setCurrentIndex(i if i >= 0 else 1)
+            for scan in scans.enabled() if scans else ():
+                if scan.id != fixed:
+                    self.frame.addItem(f"scan {scan.id}", scan.id)
+            matching_frame = self.frame.findData(params.reference)
+            self.frame.setCurrentIndex(matching_frame if matching_frame >= 0 else 1)
         finally:
             self._filling = False
 
     def row_values(self) -> dict:
         """What the row says now: {field: value} of its boxes and its frame."""
-        vals = {name: cb.isChecked() for name, cb in self.boxes.items()}
+        values = {name: checkbox.isChecked() for name, checkbox in self.boxes.items()}
         if self.frame.currentData() is not None:
-            vals["reference"] = self.frame.currentData()
-        return vals
+            values["reference"] = self.frame.currentData()
+        return values
 
     def _changed(self, name: str) -> None:
         if self._filling:
