@@ -240,21 +240,18 @@ def _record_attachments(path, kind, payload):
     return files
 
 
+_PAYLOAD_UPGRADES = {
+    SETTINGS: lambda path, payload, _version: migrate_settings(path.parent, payload),
+    TRANSFORMS: lambda path, payload, _version: migrate_adjustment_settings(path.parent.parent, payload),
+    MARKERS: lambda _path, payload, _version: migrate_markers_doc(payload),
+    MATCHES: lambda path, payload, version: migrate_matching(path, payload, source_version=version),
+    MARK_PLANE: lambda _path, payload, _version: migrate_saved_plane(payload),
+    GROUP: lambda _path, payload, _version: migrate_group_doc(payload) if group_doc_needs_migrate(payload) else None,
+    RECIPE: lambda _path, payload, _version: migrate_recipe(payload) if recipe_needs_conversion(payload) else None,
+    GEOMETRY: lambda _path, payload, _version: migrate_geometry(payload) if geometry_needs_migrate(payload) else None,
+}
+
+
 def _upgraded_payload(path, kind, payload, *, source_version=None):
-    if kind is SETTINGS:
-        return migrate_settings(path.parent, payload)
-    if kind is TRANSFORMS:
-        return migrate_adjustment_settings(path.parent.parent, payload)
-    if kind is MARKERS:
-        return migrate_markers_doc(payload)
-    if kind is MATCHES:
-        return migrate_matching(path, payload, source_version=source_version)
-    if kind is MARK_PLANE:
-        return migrate_saved_plane(payload)
-    if kind is GROUP and group_doc_needs_migrate(payload):
-        return migrate_group_doc(payload)
-    if kind is RECIPE and recipe_needs_conversion(payload):
-        return migrate_recipe(payload)
-    if kind is GEOMETRY and geometry_needs_migrate(payload):
-        return migrate_geometry(payload)
-    return None
+    upgrade = _PAYLOAD_UPGRADES.get(kind)
+    return None if upgrade is None else upgrade(path, payload, source_version)
