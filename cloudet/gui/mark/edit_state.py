@@ -7,30 +7,34 @@ from collections import OrderedDict
 from collections.abc import Mapping, Sequence
 
 import numpy as np
+
+from cloudet.gui.common.widgets import plane_color
 from cloudet.gui.project_selection import CircleKey
 from cloudet.mark.plane_model import FrozenDict, ProjectModel, entity_indices, thaw
-from cloudet.gui.common.widgets import plane_color
 
-# Keys of the GUI caches that used to be stored in fit entries.
+# Derived display fields do not identify an entity's geometry.
 AUX_KEYS = frozenset(
     {"uv", "uv_basis", "uv_local_idx", "uv_samples", "uv_rect", "residual_hist", "selection_refit"}
 )
 _NOT_GEOMETRY = AUX_KEYS | {"name", "name_auto"}
 
+# Retain the most recently used entity display data across selections.
+_ENTITY_DISPLAY_CAPACITY = 64
 
-def _sig_default(v):
-    if isinstance(v, np.ndarray):
-        flat = v.reshape(-1)
-        return ["nd", list(v.shape), flat[:1].tolist(), flat[-1:].tolist()]
-    if isinstance(v, np.generic):
-        return v.item()
-    return str(v)
+
+def _signature_value(value):
+    if isinstance(value, np.ndarray):
+        flat = value.reshape(-1)
+        return ["nd", list(value.shape), flat[:1].tolist(), flat[-1:].tolist()]
+    if isinstance(value, np.generic):
+        return value.item()
+    return str(value)
 
 
 def entity_signature(entry: Mapping) -> str:
     """Content of a fitted entity that its derived data depends on (not its name)."""
-    core = {k: v for k, v in entry.items() if k not in _NOT_GEOMETRY}
-    return json.dumps(core, sort_keys=True, default=_sig_default)
+    geometry = {name: value for name, value in entry.items() if name not in _NOT_GEOMETRY}
+    return json.dumps(geometry, sort_keys=True, default=_signature_value)
 
 
 class EntityAux:
@@ -41,26 +45,28 @@ class EntityAux:
     right because the data is a function of that content.
     """
 
-    def __init__(self, max_entries: int = 64):
+    def __init__(self, max_entries: int = _ENTITY_DISPLAY_CAPACITY):
         self.max_entries = int(max_entries)
         self._slots: OrderedDict[tuple, dict] = OrderedDict()
 
     def slot(self, scope, entry: Mapping) -> dict:
+        """Return editable display data, keeping the entity in the cache."""
         key = (scope, entity_signature(entry))
-        s = self._slots.get(key)
-        if s is None:
-            s = self._slots[key] = {}
+        slot = self._slots.get(key)
+        if slot is None:
+            slot = self._slots[key] = {}
             while len(self._slots) > self.max_entries:
                 self._slots.popitem(last=False)
         else:
             self._slots.move_to_end(key)
-        return s
+        return slot
 
     def peek(self, scope, entry: Mapping) -> Mapping:
         """The slot of ``entry`` without creating it or touching the LRU order (read only; empty if none)."""
         return self._slots.get((scope, entity_signature(entry))) or {}
 
     def clear(self) -> None:
+        """Discard the cached display data."""
         self._slots.clear()
 
 
@@ -72,7 +78,7 @@ class MarkEdits:
         self._changed = changed
         self._saved = saved
         self._unreadable = unreadable
-        self._model_unsub = None
+        self._unsubscribe_model = None
         self._plane_views = (None, ())
         self._entity_aux = EntityAux()
         self._unreadable_reported = set()
@@ -82,14 +88,14 @@ class MarkEdits:
         self.close()
         model = ProjectModel(repository)
         self.project.bind_mark(model, saved=self._saved)
-        self._model_unsub = model.subscribe(self._on_model_changed)
+        self._unsubscribe_model = model.subscribe(self._on_model_changed)
         self._plane_views = (None, ())
         self._entity_aux = EntityAux()
         self._unreadable_reported = set()
 
     def close(self) -> None:
         """Stop forwarding notifications from the open scan's editing model."""
-        unsubscribe, self._model_unsub = self._model_unsub, None
+        unsubscribe, self._unsubscribe_model = self._unsubscribe_model, None
         if unsubscribe is not None:
             unsubscribe()
 
@@ -101,42 +107,45 @@ class MarkEdits:
     def planes(self) -> tuple[FrozenDict, ...]:
         """Frozen dict views of the open scan's planes (with ``visible`` / ``color``)."""
         model = self.project.mark
-        doc = None if model is None else model.doc()
-        cached_doc, views = self._plane_views
-        if doc is None:
+        document = None if model is None else model.doc()
+        cached_document, views = self._plane_views
+        if document is None:
             return ()
-        if cached_doc is doc:
+        if cached_document is document:
             return views
-        hidden = doc.view.hidden
+        hidden = document.view.hidden
         views = tuple(
             FrozenDict(
                 {
-                    **g.extras,
-                    "id": g.id,
-                    "name": g.name,
-                    "indices": g.indices,
-                    "clicked": g.clicked,
-                    "coarse_plane": g.coarse_plane,
-                    "fit": g.fit,
-                    "visible": g.id not in hidden,
-                    "color": plane_color(g.id),
+                    **plane.extras,
+                    "id": plane.id,
+                    "name": plane.name,
+                    "indices": plane.indices,
+                    "clicked": plane.clicked,
+                    "coarse_plane": plane.coarse_plane,
+                    "fit": plane.fit,
+                    "visible": plane.id not in hidden,
+                    "color": plane_color(plane.id),
                 }
             )
-            for g in doc.planes
+            for plane in document.planes
         )
-        self._plane_views = (doc, views)
+        self._plane_views = (document, views)
         return views
 
     @property
     def active_plane_id(self) -> int | None:
+        """Return the active plane's identifier for the open scan."""
         return None if self.project.mark is None else self.project.mark.view().active_plane_id
 
     @property
     def focus_kind(self) -> str:
+        """Identify whether focus is on plane or marker editing."""
         return "plane" if self.project.mark is None else self.project.mark.view().focus
 
     @property
     def circle_index(self) -> int:
+        """Return the edit view's current circle index."""
         return 0 if self.project.mark is None else self.project.mark.view().circle_index
 
     @property
@@ -157,41 +166,43 @@ class MarkEdits:
         self.project.select_mark_circle(CircleKey(*marker))
 
     def get_plane(self, gid):
-        for g in self.planes:
-            if g["id"] == gid:
-                return g
+        """Find the display record of a plane on the open scan."""
+        for plane in self.planes:
+            if plane["id"] == gid:
+                return plane
         return None
 
     def active_plane(self):
-        gid = self.active_plane_id
-        return None if gid is None else self.get_plane(gid)
+        """Return the active plane's display record, when available."""
+        plane_id = self.active_plane_id
+        return None if plane_id is None else self.get_plane(plane_id)
 
     # ------------------------------------------------------------------
     # fit edits (each is one model command)
     # ------------------------------------------------------------------
 
-    def _mutable_fit(self, gid: int, sid=None) -> dict:
+    def _mutable_fit(self, plane_id: int, scan_id=None) -> dict:
         """Shallow mutable copy of a plane's fit (entity lists are new lists)."""
-        fit = dict(self.project.mark.plane(gid, sid).fit or {})
-        for k, v in list(fit.items()):
-            if isinstance(v, list):
-                fit[k] = list(v)
+        fit = dict(self.project.mark.plane(plane_id, scan_id).fit or {})
+        for name, value in list(fit.items()):
+            if isinstance(value, list):
+                fit[name] = list(value)
         return fit
 
     def edit_entity(self, gid: int, kind: str, index: int, *, sid=None, **changes) -> None:
         """Replace fields of one entity; ``None`` removes a field."""
         fit = self._mutable_fit(gid, sid)
         key = f"{kind}_index"
-        ents = fit.get(f"{kind}s") or []
-        for k, e in enumerate(ents):
-            if int(e.get(key, k)) == int(index):
-                new = dict(e)
+        entities = fit.get(f"{kind}s") or []
+        for offset, entity in enumerate(entities):
+            if int(entity.get(key, offset)) == int(index):
+                updated = dict(entity)
                 for name, value in changes.items():
                     if value is None:
-                        new.pop(name, None)
+                        updated.pop(name, None)
                     else:
-                        new[name] = value
-                ents[k] = new
+                        updated[name] = value
+                entities[offset] = updated
                 break
         else:
             raise KeyError(f"plane {gid} has no {kind} {index}")
@@ -201,28 +212,28 @@ class MarkEdits:
         """Add an entity with the next free ``<kind>_index``; returns that index."""
         fit = self._mutable_fit(gid)
         fit.setdefault("plane", None)
-        ents = list(fit.get(f"{kind}s") or [])
+        entities = list(fit.get(f"{kind}s") or [])
         used = entity_indices(fit, kind)
         index = max(used) + 1 if used else 0
-        ents.append({**entry, f"{kind}_index": index})
-        fit[f"{kind}s"] = ents
+        entities.append({**entry, f"{kind}_index": index})
+        fit[f"{kind}s"] = entities
         self.project.mark.update_plane(gid, fit=fit)
         return index
 
     def remove_entities(self, gid: int, kind: str, indices: Sequence[int]) -> list[Mapping]:
-        """Drop selected markers and return the removed entries.
-        """
-        drop = {int(i) for i in indices}
+        """Drop selected markers and return the removed entries."""
+        removed_indices = {int(i) for i in indices}
         fit = self._mutable_fit(gid)
         key = f"{kind}_index"
-        ents = fit.get(f"{kind}s") or []
-        gone = [e for k, e in enumerate(ents) if int(e.get(key, k)) in drop]
-        if not gone:
+        entities = fit.get(f"{kind}s") or []
+        removed = [entity for offset, entity in enumerate(entities) if int(entity.get(key, offset)) in removed_indices]
+        if not removed:
             return []
-        keep = [e for k, e in enumerate(ents) if int(e.get(key, k)) not in drop]
-        fit[f"{kind}s"] = keep
+        fit[f"{kind}s"] = [
+            entity for offset, entity in enumerate(entities) if int(entity.get(key, offset)) not in removed_indices
+        ]
         self.project.mark.update_plane(gid, fit=fit)
-        return gone
+        return removed
 
     # ------------------------------------------------------------------
     # GUI-only derived data

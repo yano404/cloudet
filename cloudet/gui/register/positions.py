@@ -50,6 +50,7 @@ class PositionMembership:
                 stickers.setdefault(position, {}).setdefault(observation.marker, []).append(observation)
         return cls(cone_files(markers, scans), sticker_pairs(matches), stickers)
 
+
 class Positions:
     """Coordinate the Positions page and dispatch selection to its cards."""
 
@@ -57,24 +58,24 @@ class Positions:
         self.window = window
         self.edits = PositionEdits(window, self)
         self.page = QWidget()
-        lay = QVBoxLayout(self.page)
-        lay.setContentsMargins(0, 4, 0, 0)
-        t = QTreeView()
-        self.index = PositionTree(t, window.placed_view.colour)
-        t.setEditTriggers(QAbstractItemView.DoubleClicked | QAbstractItemView.EditKeyPressed)
+        layout = QVBoxLayout(self.page)
+        layout.setContentsMargins(0, 4, 0, 0)
+        tree = QTreeView()
+        self.index = PositionTree(tree, window.placed_view.colour)
+        tree.setEditTriggers(QAbstractItemView.DoubleClicked | QAbstractItemView.EditKeyPressed)
         self.index.model.edited.connect(self._position_edited)
-        t.setColumnWidth(0, 190)
-        t.setToolTip("Each scan with its overlaps. flag: ✓ used; ⚠ the adjustment in use's leave-one-out test "
-                     "below the project threshold; excluded: left out by a decision (why: on the card); not used: the ICP result or the "
-                     "settings; * the adjustment in use differs from the next Adjust (press Adjust).")
-        t.selectionModel().currentChanged.connect(self._selection_changed)
-        lay.addWidget(t, 1)
-        self.tree = t
+        tree.setColumnWidth(0, 190)
+        tree.setToolTip("Each scan with its overlaps. flag: ✓ used; ⚠ the adjustment in use's leave-one-out test "
+                        "below the project threshold; excluded: left out by a decision (why: on the card); not used: the ICP result or the "
+                        "settings; * the adjustment in use differs from the next Adjust (press Adjust).")
+        tree.selectionModel().currentChanged.connect(self._selection_changed)
+        layout.addWidget(tree, 1)
+        self.tree = tree
         self.compute_overlaps = command(window, "Compute overlaps", partial(window.guard, self.compute),
                                         tip="ICP between every overlapping pair of enabled scans (pairs computed before and "
                                             "unchanged are reused); the overlaps left out stay out")
         self.compute_btn = CommandButton(self.compute_overlaps)
-        lay.addWidget(self.compute_btn)
+        layout.addWidget(self.compute_btn)
         self.add_position = command(window, "New position…", partial(window.guard, self.edits.new_position))
         self.move_position = command(window, "Move to position…", partial(window.guard, self.edits.move_selected))
         self.move_position.setEnabled(False)
@@ -82,10 +83,10 @@ class Positions:
         self.position_buttons = (CommandButton(self.add_position), self.move_button)
         for button in self.position_buttons:
             button.setSizePolicy(QSizePolicy.Ignored, button.sizePolicy().verticalPolicy())
-        lay.addLayout(ActionRow(self.position_buttons, equal=True))
+        layout.addLayout(ActionRow(self.position_buttons, equal=True))
         self.summary = Notice(role="muted")
         self.summary.setMinimumHeight(self.summary.fontMetrics().height())
-        lay.addWidget(self.summary)
+        layout.addWidget(self.summary)
         self.rows = []
         self.by_pair = {}
         self.edges = None
@@ -142,25 +143,26 @@ class Positions:
         view = self.window.project_state.view
         scans = view.scans
         params = view.settings.registration
-        n_used = sum(r.used_next for r in self.rows)
-        n_ex = sum(r.excluded for r in self.rows)
-        n_diff = sum(r.differs for r in self.rows)
+        used_count = sum(row.used_next for row in self.rows)
+        excluded_count = sum(row.excluded for row in self.rows)
+        different_count = sum(row.differs for row in self.rows)
         counts = (f"{len(scans.positions)} positions · {len(scans)} scans · "
                   f"{sum(map(len, self.membership.files.values()))} cone values\n"
-                  f"overlaps: {len(self.rows)} · used {n_used} · unticked {n_ex} · by the rule {sum(r.by_rule for r in self.rows)}")
+                  f"overlaps: {len(self.rows)} · used {used_count} · unticked {excluded_count} · "
+                  f"by the rule {sum(row.by_rule for row in self.rows)}")
         self.summary.setToolTip(counts)
         missing = [p.name for p in scans.positions if not scans.members(p.id)]
         notices = [f"no scan: {', '.join(missing)}" if missing else "",
                    "No overlaps yet (Compute overlaps)." if not self.edges or not self.edges.records else "",
                    overlap_refresh_note(view.root, params) if params.use_edges else "Overlap use is off in the settings.",
-                   f"{n_diff} treated otherwise by the solution shown" if n_diff else ""]
+                   f"{different_count} treated otherwise by the solution shown" if different_count else ""]
         self.summary.setText("\n".join(filter(None, notices)))
 
-    def _edit_position(self, key, col, value):
+    def _edit_position(self, key, column, value):
         if not key or key[0] != "position":
             return
         position = key[1]
-        if col == 1:
+        if column == 1:
             visible = value in (Qt.Checked, Qt.Checked.value)
             if visible != self.window.position_visibility.includes(position):
                 self.window.position_visibility.set_visible(position, visible)
@@ -174,14 +176,17 @@ class Positions:
 
     @property
     def items(self):
+        """Return the current tree index for each position-browser key."""
         return {key: self.index.model.index_for_branch(branch) for key, branch in self.index.items.items()}
 
     @property
     def nodes(self):
+        """Return the current tree index for each branch."""
         return {branch: self.index.model.index_for_branch(branch) for branch in self.index.nodes}
 
     @property
     def look_result(self):
+        """Return the displayed overlap's face extraction."""
         return self.overlap_card.look_result
 
     def reflect_overlap(self, selection):
@@ -281,6 +286,7 @@ class Positions:
         self._changed(said + " — Pre-check runs again")
 
     def include(self, pair) -> None:
+        """Let the next adjustment use an overlap that was left out."""
         self.window.files.require_editable()
 
         try:
