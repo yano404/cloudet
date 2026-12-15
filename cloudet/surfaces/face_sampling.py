@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 import numpy as np
 
-from cloudet.core.local_planes import local_planes, voxel_key
+from cloudet.core.local_planes import fit_voxel_moments, local_planes, voxel_key
 from cloudet.core.picking import pick_plane_region
 from cloudet.core.plane import mad_sigma, robust_fit_plane
 from cloudet.core.plane_geometry import inplane_basis
@@ -75,13 +75,10 @@ def local_normals_ok_dense(points: np.ndarray, face_normal: np.ndarray, max_angl
     for i in range(3):
         for j in range(i + 1, 3):
             products[:, j, i] = products[:, i, j]
-    centres = sums / counts[:, None]
-    covariance = products / counts[:, None, None] - centres[:, :, None] * centres[:, None, :]
-    eigenvalues, eigenvectors = np.linalg.eigh(covariance)
-    planar = (counts >= min_points) & (np.sqrt(np.clip(eigenvalues[:, 0], 0, None)) <= max_rms_mm)
-    local_normals = eigenvectors[:, :, 0]
+    _, normals, rms = fit_voxel_moments(counts, sums, products)
+    planar = (counts >= min_points) & (rms <= max_rms_mm)
     lookup = np.zeros(grid_size, dtype=bool)
-    lookup[occupied] = planar & (np.abs(local_normals @ face_normal) >= np.cos(np.radians(max_angle_deg)))
+    lookup[occupied] = planar & (np.abs(normals @ face_normal) >= np.cos(np.radians(max_angle_deg)))
     return lookup[point_cells]
 
 
