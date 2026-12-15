@@ -19,7 +19,7 @@ from cloudet.register.constants import (
 )
 from cloudet.core.se3 import transform_point
 from cloudet.data.files import capture_reads, project_writer, read_bytes
-from cloudet.data.constants import PHOTO_MATCH_MM, PHOTO_SAME_POINT_MM
+from cloudet.data.constants import PHOTO_SAME_POINT_MM
 from cloudet.data.photo_matches import (
     MatchPair,
     MatchResult,
@@ -33,6 +33,7 @@ from cloudet.data.photo_matches import (
 )
 from cloudet.data.photogrammetry import PhotoPoint, PhotoSet, load_photogrammetry
 from cloudet.data.records import edit_timestamp, record_inputs
+from cloudet.register.photo_similarity import PhotoMatchOptions, fit_similarity, similarity_hypotheses
 
 __all__ = [
     "checked_pairs",
@@ -54,11 +55,6 @@ __all__ = [
 ]
 
 
-from cloudet.register.photo_similarity import (
-    fit_similarity,
-)
-
-
 def llp_sticker_points(markers, transforms: dict) -> dict[str, np.ndarray]:
     """``{sticker name: xyz}`` in the common frame: each used sticker
     observation moved by its scan's transform (``x_common = T @ x``), the
@@ -72,170 +68,148 @@ def llp_sticker_points(markers, transforms: dict) -> dict[str, np.ndarray]:
     return {m: np.mean(v, axis=0) for m, v in acc.items()}
 
 
-# a pair this close to the limit (share of it), or a point left out this close, is warned
-NEAR_LIMIT = 0.7
-# a second overlay with this share of the best one's matches: the layout may be symmetric
-# a point whose coordinates moved by more than this (mm) is not the point a pair was made for
+_NEAR_LIMIT_FRACTION = 0.7  # Flag pairs approaching or just beyond the matching tolerance.
+_REFINEMENT_ROUNDS = 10  # Maximum alternations of assignment and similarity fitting.
 
 
-def _triangles(P: np.ndarray, k: int):
-    """Triangles of each point with pairs of its ``k`` nearest neighbours:
-    ``(i, j, l)`` index triples, the vertices ordered by the length of the
-    side opposite them (shortest first), and the sorted side lengths."""
-    if len(P) < 3:
-        return np.zeros((0, 3), dtype=np.int64), np.zeros((0, 3))
-    _, nn = cKDTree(P).query(P, k=min(k + 1, len(P)))
-    tris = set()
-    for i, row in enumerate(nn):
-        nb = [int(j) for j in row[1:]]
-        for a in range(len(nb)):
-            for b in range(a + 1, len(nb)):
-                tris.add(tuple(sorted((i, nb[a], nb[b]))))
-    T = np.array(sorted(tris), dtype=np.int64).reshape(-1, 3)
-    # side opposite each vertex
-    opp = np.stack([np.linalg.norm(P[T[:, 1]] - P[T[:, 2]], axis=1),
-                    np.linalg.norm(P[T[:, 0]] - P[T[:, 2]], axis=1),
-                    np.linalg.norm(P[T[:, 0]] - P[T[:, 1]], axis=1)], axis=1)
-    order = np.argsort(opp, axis=1)
-    return np.take_along_axis(T, order, axis=1), np.take_along_axis(opp, order, axis=1)
+@dataclass(frozen=True)
+class _PairingData:
+    """Keep the same point indices through matching and result construction."""
+
+    sticker_names: tuple[str, ...]
+    photo_names: tuple[str, ...]
+    stickers: np.ndarray
+    photos: np.ndarray
+    fixed: tuple[tuple[int, int], ...]
+    retained: tuple[MatchPair, ...]
+    free_stickers: set[int]
+    free_photos: set[int]
+
+    @classmethod
+    def index_readings(cls, stickers, photos, fixed, retained):
+        """Index the names without changing their input order."""
+        sticker_names, photo_names = tuple(stickers), tuple(photos)
+        sticker_indices = {name: index for index, name in enumerate(sticker_names)}
+        photo_indices = {name: index for index, name in enumerate(photo_names)}
+        fixed_indices = tuple((sticker_indices[sticker], photo_indices[point]) for sticker, point in fixed)
+        held_stickers = {sticker_indices[pair.marker] for pair in retained if pair.marker in sticker_indices}
+        held_photos = {photo_indices[pair.photo] for pair in retained if pair.photo in photo_indices}
+        free_stickers = set(range(len(sticker_names))) - {i for i, _ in fixed_indices} - held_stickers
+        free_photos = set(range(len(photo_names))) - {j for _, j in fixed_indices} - held_photos
+        return cls(sticker_names, photo_names,
+                   np.array([stickers[name] for name in sticker_names], dtype=np.float64).reshape(-1, 3),
+                   np.array([photos[name] for name in photo_names], dtype=np.float64).reshape(-1, 3),
+                   fixed_indices, tuple(retained), free_stickers, free_photos)
+
+    def fit_chosen_pairs(self, pairs, *, fixed_scale):
+        """Fit a similarity to the chosen pairs of indices."""
+        return fit_similarity(self.photos[[photo for _, photo in pairs]], self.stickers[[sticker for sticker, _ in pairs]],
+                              fixed_scale=fixed_scale)
 
 
-def _assign(A: np.ndarray, B: np.ndarray, S: Similarity, tol: float, free_a, free_b) -> list[tuple[int, int, float]]:
-    """One-to-one ``(a, b, distance)`` of B (moved by S) to A within ``tol``,
-    nearest first, among the free indices."""
-    fa, fb = np.asarray(sorted(free_a), dtype=np.int64), np.asarray(sorted(free_b), dtype=np.int64)
-    if not len(fa) or not len(fb):
+def _assign(data, transform, tolerance_mm):
+    """Take the nearest one-to-one pairs among the unassigned readings."""
+    stickers = np.asarray(sorted(data.free_stickers), dtype=np.int64)
+    photos = np.asarray(sorted(data.free_photos), dtype=np.int64)
+    if not len(stickers) or not len(photos):
         return []
-    tree = cKDTree(A[fa])
-    moved = S.apply(B[fb])
-    cand = []
-    for jb, nbrs in enumerate(tree.query_ball_point(moved, tol)):
-        for ia in nbrs:
-            cand.append((float(np.linalg.norm(A[fa[ia]] - moved[jb])), int(fa[ia]), int(fb[jb])))
-    cand.sort()
-    used_a, used_b, out = set(), set(), []
-    for d, a, b in cand:
-        if a not in used_a and b not in used_b:
-            used_a.add(a)
-            used_b.add(b)
-            out.append((a, b, d))
-    return out
+    tree = cKDTree(data.stickers[stickers])
+    moved = transform.apply(data.photos[photos])
+    candidates = []
+    for point_index, neighbours in enumerate(tree.query_ball_point(moved, tolerance_mm)):
+        for sticker_index in neighbours:
+            distance = np.linalg.norm(data.stickers[stickers[sticker_index]] - moved[point_index])
+            candidates.append((float(distance), int(stickers[sticker_index]), int(photos[point_index])))
+    candidates.sort()
+    used_stickers, used_photos, pairs = set(), set(), []
+    for distance, sticker, point in candidates:
+        if sticker not in used_stickers and point not in used_photos:
+            used_stickers.add(sticker)
+            used_photos.add(point)
+            pairs.append((sticker, point, distance))
+    return pairs
 
 
-def _refine(A, B, S, tol, free_a, free_b, fixed, fixed_scale, rounds=10):
-    """Alternate one-to-one matching and the similarity of the matched (and fixed) pairs."""
-    pairs = []
-    for _ in range(rounds):
-        pairs = _assign(A, B, S, tol, free_a, free_b)
-        both = [(a, b) for a, b, _ in pairs] + list(fixed)
-        if len(both) < 3:
+def _refine(data, transform, options):
+    """Alternate one-to-one matching with a fit that includes the fixed pairs."""
+    for _ in range(_REFINEMENT_ROUNDS):
+        pairs = _assign(data, transform, options.tolerance_mm)
+        combined = [(i, j) for i, j, _ in pairs] + list(data.fixed)
+        if len(combined) < 3:
             break
-        new = fit_similarity(B[[b for _, b in both]], A[[a for a, _ in both]], fixed_scale=fixed_scale)
-        if (np.allclose(new.rotation, S.rotation, atol=1e-12) and np.allclose(new.translation, S.translation, atol=1e-9)
-                and abs(new.scale - S.scale) < 1e-12):
-            S = new
+        revised = data.fit_chosen_pairs(combined, fixed_scale=options.fixed_scale)
+        stable = (np.allclose(revised.rotation, transform.rotation, atol=1e-12)
+                  and np.allclose(revised.translation, transform.translation, atol=1e-9)
+                  and abs(revised.scale - transform.scale) < 1e-12)
+        transform = revised
+        if stable:
             break
-        S = new
-    return S, _assign(A, B, S, tol, free_a, free_b)
+    return transform, _assign(data, transform, options.tolerance_mm)
 
 
-def _hypotheses(A, B, tol_side, fixed_scale, k, max_hypotheses, seed):
-    """Similarities from triangles of A and B whose side ratios (and, with a
-    fixed scale, lengths) agree."""
-    ta, la = _triangles(A, k)
-    tb, lb = _triangles(B, k)
-    if not len(ta) or not len(tb):
-        return []
-
-    def usable(L, scale_tol):
-        c = L[:, 2]
-        return ((L[:, 0] / c > 0.25) & ((L[:, 1] - L[:, 0]) > 2 * scale_tol)
-                & ((L[:, 2] - L[:, 1]) > 2 * scale_tol))
-
-    ka = usable(la, tol_side)
-    # B's lengths are in its own units: its side tolerance in those units is
-    # unknown before the scale is; use the same share of its longest side.
-    rel = tol_side / np.median(la[:, 2])
-    kb = usable(lb, rel * np.median(lb[:, 2]))
-    ta, la, tb, lb = ta[ka], la[ka], tb[kb], lb[kb]
-    if not len(ta) or not len(tb):
-        return []
-    da = la[:, :2] / la[:, 2:]
-    db = lb[:, :2] / lb[:, 2:]
-    radius = 3.0 * tol_side / la[:, 2]  # ratio error from the sides' error
-    tree = cKDTree(db)
-    cand = []
-    for i, js in enumerate(tree.query_ball_point(da, radius)):
-        for j in js:
-            if fixed_scale and abs(la[i, 2] - lb[j, 2]) > 3.0 * tol_side:
-                continue
-            cand.append((i, j))
-    rng = np.random.default_rng(seed)
-    if len(cand) > max_hypotheses:
-        cand = [cand[k] for k in rng.choice(len(cand), max_hypotheses, replace=False)]
-    out = []
-    for i, j in cand:
-        try:
-            S = fit_similarity(B[tb[j]], A[ta[i]], fixed_scale=fixed_scale)
-        except ValueError:  # a flat triangle (a + b ≈ c) fixes no rotation
-            continue
-        if S.scale > 0 and np.all(np.linalg.norm(S.apply(B[tb[j]]) - A[ta[i]], axis=1) < 3.0 * tol_side):
-            out.append(S)
-    return out
-
-
-def _result(names_a, names_b, A, B, S, tol, pairs, fixed_pairs, kept, fixed_scale, best, second,
-            notes=None, near_mm=None) -> MatchResult:
-    """The result of a matching, with its warnings. ``kept``: pairs of the
-    previous matches carried over as they are (excluded ones, and fixed
-    ones that no longer resolve). ``notes``: (point, sticker) -> the note
-    the previous matches gave that pair (kept on the same pair)."""
-    notes = notes or {}
-    out_pairs = [MatchPair(names_b[b], names_a[a], photo_coordinate_tuple(B[b]), round(float(np.linalg.norm(S.apply(B[b]) - A[a])), 6),
-                           fixed=True, note=notes.get((names_b[b], names_a[a]), "")) for a, b in fixed_pairs]
-    out_pairs += [MatchPair(names_b[b], names_a[a], photo_coordinate_tuple(B[b]), round(d, 6),
-                            note=notes.get((names_b[b], names_a[a]), ""))
-                  for a, b, d in sorted(pairs, key=lambda t: names_b[t[1]])]
-    out_pairs += list(kept)
-    matched_a = {a for a, _, _ in pairs} | {a for a, _ in fixed_pairs}
-    matched_b = {b for _, b, _ in pairs} | {b for _, b in fixed_pairs}
-    held_a = {p.marker for p in kept}
-    held_b = {p.photo for p in kept}
-    left_a = [i for i in range(len(A)) if i not in matched_a and names_a[i] not in held_a]
-    left_b = [j for j in range(len(B)) if j not in matched_b and names_b[j] not in held_b]
-    near = tol * NEAR_LIMIT if near_mm is None else near_mm
-    warnings = []
-    for p in kept:
-        if not p.excluded:
-            warnings.append(f"{p.photo}–{p.marker} (fixed): {_unresolved_why(p, names_a, names_b, B)}; "
-                            "exclude it or fix it to another sticker")
-    for p in out_pairs:
-        if not p.excluded and p.distance_mm is not None and p.distance_mm > near:
-            warnings.append(f"{p.photo}–{p.marker}: {p.distance_mm:.2f} mm apart, near the limit {tol:g} mm")
-    if left_a and left_b:
-        tree = cKDTree(A[left_a])
-        d, ia = tree.query(S.apply(B[left_b]))
-        for jb, (dist, i) in enumerate(zip(d, ia)):
-            if dist <= tol / NEAR_LIMIT:
-                warnings.append(f"{names_b[left_b[jb]]} (not matched): {names_a[left_a[i]]} is {dist:.2f} mm away, "
-                                f"just beyond the limit {tol:g} mm")
-    if second >= SYMMETRY_SHARE * best and best > 0:
-        warnings.append(f"the layout may be symmetric: another overlay matches {second} points against {best} "
-                        "(check the pairs, or give 3 pairs by hand)")
+def _result(data, transform, options, matches, previous, competing) -> MatchResult:
+    """Describe matched, retained and unmatched points in their recorded order."""
+    notes = _notes(previous)
+    sticker_names, photo_names = data.sticker_names, data.photo_names
+    pairs = [
+        MatchPair(photo_names[j], sticker_names[i], photo_coordinate_tuple(data.photos[j]),
+                  round(float(np.linalg.norm(transform.apply(data.photos[j]) - data.stickers[i])), 6),
+                  fixed=True, note=notes.get((photo_names[j], sticker_names[i]), ""))
+        for i, j in data.fixed
+    ]
+    pairs += [
+        MatchPair(photo_names[j], sticker_names[i], photo_coordinate_tuple(data.photos[j]), round(distance, 6),
+                  note=notes.get((photo_names[j], sticker_names[i]), ""))
+        for i, j, distance in sorted(matches, key=lambda match: photo_names[match[1]])
+    ]
+    pairs.extend(data.retained)
+    left_stickers = sorted(data.free_stickers - {i for i, _, _ in matches})
+    left_photos = sorted(data.free_photos - {j for _, j, _ in matches})
+    best = len(matches) + len(data.fixed)
+    warnings = _pair_warnings(data, transform, options, pairs, (left_stickers, left_photos), (best, competing))
     return MatchResult(
-        similarity=S, pairs=out_pairs, tolerance_mm=tol, fixed_scale=fixed_scale,
-        unmatched_photo=sorted(names_b[j] for j in left_b), unmatched_markers=sorted(names_a[i] for i in left_a),
-        warnings=warnings, best_matches=best, second_matches=second,
+        similarity=transform, pairs=pairs, tolerance_mm=options.tolerance_mm, fixed_scale=options.fixed_scale,
+        unmatched_photo=sorted(photo_names[j] for j in left_photos),
+        unmatched_markers=sorted(sticker_names[i] for i in left_stickers),
+        warnings=warnings, best_matches=best, second_matches=competing,
     )
 
 
-def _unresolved_why(p: MatchPair, names_a, names_b, B) -> str:
-    if p.photo not in names_b:
-        return f"point {p.photo} not found"
-    if p.marker not in names_a:
-        return f"sticker {p.marker} not found"
-    xyz = B[names_b.index(p.photo)]
-    return f"point {p.photo} is not where it was ({np.linalg.norm(xyz - np.asarray(p.photo_xyz)):.3f} mm off)"
+def _pair_warnings(data, transform, options, pairs, unmatched, counts):
+    left_stickers, left_photos = unmatched
+    best, competing = counts
+    limit = options.tolerance_mm
+    near = limit * _NEAR_LIMIT_FRACTION if options.near_mm is None else options.near_mm
+    warnings = []
+    for pair in data.retained:
+        if not pair.excluded:
+            warnings.append(f"{pair.photo}–{pair.marker} (fixed): {_unresolved_why(pair, data)}; "
+                            "exclude it or fix it to another sticker")
+    for pair in pairs:
+        if not pair.excluded and pair.distance_mm is not None and pair.distance_mm > near:
+            warnings.append(f"{pair.photo}–{pair.marker}: {pair.distance_mm:.2f} mm apart, near the limit {limit:g} mm")
+    if left_stickers and left_photos:
+        tree = cKDTree(data.stickers[left_stickers])
+        distances, indices = tree.query(transform.apply(data.photos[left_photos]))
+        for point, (distance, sticker) in enumerate(zip(distances, indices)):
+            if distance <= limit / _NEAR_LIMIT_FRACTION:
+                photo_name = data.photo_names[left_photos[point]]
+                sticker_name = data.sticker_names[left_stickers[sticker]]
+                warnings.append(f"{photo_name} (not matched): {sticker_name} is {distance:.2f} mm away, "
+                                f"just beyond the limit {limit:g} mm")
+    if competing >= SYMMETRY_SHARE * best and best > 0:
+        warnings.append(f"the layout may be symmetric: another overlay matches {competing} points against {best} "
+                        "(check the pairs, or give 3 pairs by hand)")
+    return warnings
+
+
+def _unresolved_why(pair, data):
+    if pair.photo not in data.photo_names:
+        return f"point {pair.photo} not found"
+    if pair.marker not in data.sticker_names:
+        return f"sticker {pair.marker} not found"
+    point = data.photos[data.photo_names.index(pair.photo)]
+    return f"point {pair.photo} is not where it was ({np.linalg.norm(point - np.asarray(pair.photo_xyz)):.3f} mm off)"
 
 
 def _resolves(p: MatchPair, llp: dict, photo: dict) -> bool:
@@ -256,19 +230,6 @@ def _split_previous(previous: MatchResult | None, llp, photo):
         elif p.fixed:
             (fixed if _resolves(p, llp, photo) else kept).append(p)
     return fixed, kept
-
-
-@dataclass(frozen=True)
-class PhotoMatchOptions:
-    """Choose the search, scale and distance limits for photogrammetry pairing."""
-
-    tolerance_mm: float = PHOTO_MATCH_MM
-    sigma_mm: float = 0.3
-    fixed_scale: bool = False
-    neighbours: int = 7
-    max_hypotheses: int = 4000
-    seed: int = 0
-    near_mm: float | None = None
 
 
 def match_auto(
@@ -301,32 +262,23 @@ def match_auto(
             tolerance_mm=tolerance_mm, sigma_mm=sigma_mm, fixed_scale=fixed_scale, near_mm=near_mm,
             neighbours=neighbours, max_hypotheses=max_hypotheses, seed=seed,
         )
-    names_a, names_b = list(llp), list(photo)
-    A = np.array([llp[n] for n in names_a], dtype=np.float64).reshape(-1, 3)
-    B = np.array([photo[n] for n in names_b], dtype=np.float64).reshape(-1, 3)
-    ia, ib = {n: i for i, n in enumerate(names_a)}, {n: j for j, n in enumerate(names_b)}
-    fixed, kept = _split_previous(previous, llp, photo)
-    fixed_idx = [(ia[p.marker], ib[p.photo]) for p in fixed]
-    free_a = set(range(len(A))) - {a for a, _ in fixed_idx} - {ia[p.marker] for p in kept if p.marker in ia}
-    free_b = set(range(len(B))) - {b for _, b in fixed_idx} - {ib[p.photo] for p in kept if p.photo in ib}
-    tol_side = float(np.sqrt(2.0) * options.sigma_mm)
-
+    fixed, retained = _split_previous(previous, llp, photo)
+    data = _PairingData.index_readings(llp, photo, ((pair.marker, pair.photo) for pair in fixed), retained)
     scored = []
-    for S in _hypotheses(A, B, tol_side, options.fixed_scale, options.neighbours, options.max_hypotheses, options.seed):
-        hits = _assign(A, B, S, options.tolerance_mm, free_a, free_b)
-        scored.append((len(hits), S, frozenset((a, b) for a, b, _ in hits)))
+    for transform in similarity_hypotheses(data.stickers, data.photos, options):
+        hits = _assign(data, transform, options.tolerance_mm)
+        scored.append((len(hits), transform, frozenset((sticker, point) for sticker, point, _ in hits)))
     if not scored:
         raise ValueError("no layout match found (too few points, or triangles too regular); give 3 pairs by hand")
-    scored.sort(key=lambda t: -t[0])
-    best_n, best_S, best_set = scored[0]
-    second = _competing_overlay_size(best_set, scored[1:])
-    if best_n < 3:
-        raise ValueError(f"no layout match found (best overlay matches {best_n} points); give 3 pairs by hand")
-    S, pairs = _refine(A, B, best_S, options.tolerance_mm, free_a, free_b, fixed_idx, options.fixed_scale)
-    res = _result(names_a, names_b, A, B, S, options.tolerance_mm, pairs, fixed_idx, kept, options.fixed_scale,
-                  len(pairs) + len(fixed_idx), second, _notes(previous), options.near_mm)
-    res.edits = list(previous.edits) if previous else []
-    return res
+    scored.sort(key=lambda candidate: -candidate[0])
+    best_count, best_transform, best_pairs = scored[0]
+    competing = _competing_overlay_size(best_pairs, scored[1:])
+    if best_count < 3:
+        raise ValueError(f"no layout match found (best overlay matches {best_count} points); give 3 pairs by hand")
+    transform, pairs = _refine(data, best_transform, options)
+    result = _result(data, transform, options, pairs, previous, competing)
+    result.edits = list(previous.edits) if previous else []
+    return result
 
 
 def _competing_overlay_size(best, alternatives):
@@ -369,21 +321,14 @@ def match_from_pairs(
             raise ValueError(f"no sticker {m!r} in the registered stickers")
         if p not in photo:
             raise ValueError(f"no photogrammetry point {p!r}")
-    names_a, names_b = list(llp), list(photo)
-    A = np.array([llp[n] for n in names_a], dtype=np.float64).reshape(-1, 3)
-    B = np.array([photo[n] for n in names_b], dtype=np.float64).reshape(-1, 3)
-    ia, ib = {n: i for i, n in enumerate(names_a)}, {n: j for j, n in enumerate(names_b)}
-    retained, kept = _merge_fixed_pairs(previous, llp, photo, pairs)
-    fixed_idx = [(ia[marker], ib[point]) for marker, point in retained]
-    S = fit_similarity(B[[b for _, b in fixed_idx]], A[[a for a, _ in fixed_idx]], fixed_scale=options.fixed_scale)
-    free_a = set(range(len(A))) - {a for a, _ in fixed_idx} - {ia[p.marker] for p in kept if p.marker in ia}
-    free_b = set(range(len(B))) - {b for _, b in fixed_idx} - {ib[p.photo] for p in kept if p.photo in ib}
-    S, found = _refine(A, B, S, options.tolerance_mm, free_a, free_b, fixed_idx, options.fixed_scale)
-    res = _result(names_a, names_b, A, B, S, options.tolerance_mm, found, fixed_idx, kept, options.fixed_scale,
-                  len(found) + len(fixed_idx), 0, _notes(previous), options.near_mm)
-    res.edits = list(previous.edits) if previous else []
-    _record_manual_pins(res, previous, pairs, at)
-    return res
+    fixed, retained = _merge_fixed_pairs(previous, llp, photo, pairs)
+    data = _PairingData.index_readings(llp, photo, fixed, retained)
+    transform = data.fit_chosen_pairs(data.fixed, fixed_scale=options.fixed_scale)
+    transform, matches = _refine(data, transform, options)
+    result = _result(data, transform, options, matches, previous, 0)
+    result.edits = list(previous.edits) if previous else []
+    _record_manual_pins(result, previous, pairs, at)
+    return result
 
 
 def _merge_fixed_pairs(previous, stickers, photos, given):
