@@ -17,6 +17,7 @@ from cloudet.data.files import capture_reads, project_reader, project_writer, tr
 from cloudet.data.input_versions import measurement_version_changes
 from cloudet.data.object_storage import load_object_listing
 from cloudet.data.pose_files import lone_scan, read_project_pose_snapshot
+from cloudet.data.project_updates import project_update
 from cloudet.data.records import InvalidRecord, read_record, write_record
 from cloudet.data.registration_files import load_registration
 from cloudet.data.scans import load_scans
@@ -139,7 +140,7 @@ def save_measure_results(project, solution, body, reads: SurveyReadSet, *, sourc
     for entry in inputs:
         if "recipe_selection" in entry:
             entry["row_sources"] = {identity: list(source) for identity, source in sources.items()}
-    with track_publications(lambda _staged, _destination: reads.require_current()):
+    with project_update(project, (path,)), track_publications(lambda _staged, _destination: reads.require_current()):
         return write_record(path, MEASURE_RESULTS, body, root=project, inputs=inputs)
 
 

@@ -317,7 +317,7 @@ def test_undo_preserves_selected_region(mark_window, face_after_region_refit):
 
 @pytest.mark.rendering
 def test_undo_refuses_missing_plane(qtbot, mark_window, face_with_selected_region):
-    """The Edit menu retires a refit whose plane is no longer present."""
+    """An independently removed plane invalidates the window's undo commands."""
     from tests.support.window_actions import tree_row
 
     face = face_with_selected_region
@@ -337,16 +337,11 @@ def test_undo_refuses_missing_plane(qtbot, mark_window, face_with_selected_regio
     history = mark_window.edit_history
     model.delete_planes([fitted])
 
-    assert history.action.text() == "Undo"
+    assert history.action.isEnabled()
     history.action.trigger()
-    assert "can no longer be undone (the plane was deleted)" in mark_window.status_message(workspace="mark")
+    wait_for_result(qtbot, lambda: not history.action.isEnabled() and not history.redo_action.isEnabled())
+    assert "A plane affected by this edit has changed." in mark_window.status_message(workspace="mark")
     assert model.plane(other).name == "Side renamed"
-    assert history.action.text() == "Undo Plane name"
-
-    history.action.trigger()
-
-    assert model.plane(other).name == "Side"
-    assert mark_window.status_message(workspace="mark") == "Plane name restored"
 
 
 @pytest.mark.rendering

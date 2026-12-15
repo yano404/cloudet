@@ -57,6 +57,7 @@ class MarkUndo:
         def apply():
             with model.transaction():
                 for revision in revisions:
+                    self._carry_refit_region(page, revision, undo=undo)
                     revision.restore(model, undo=undo)
 
         if undo:
@@ -67,6 +68,18 @@ class MarkUndo:
                 changes[revision.scan] = page.sticker_recording.undo.track(revision.scan, revision.plane_ids)
         if self.window.workspace != "mark":
             page.stickers.save_all_scans()
+
+    def _carry_refit_region(self, page, revision, *, undo):
+        if self.window.workspace != "mark" or revision.scan != self.model.open_sid:
+            return
+        identity = page.edits.active_plane_id
+        before, after = revision.before.get(identity), revision.after.get(identity)
+        if before is None or after is None:
+            return
+        previous_fit, refitted = before.entity("plane", 0), after.entity("plane", 0)
+        if (previous_fit is not None and refitted is not None and previous_fit is not refitted
+                and "selection_refit" in refitted.get("reasons", ())):
+            page.edits.aux(previous_fit if undo else refitted)["uv_rect"] = page.face.region_bounds
 
 
 def _edit_label(revisions):

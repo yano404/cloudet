@@ -16,6 +16,7 @@ from cloudet.gui.measure.scene import SceneItem, SceneItemKind
 from cloudet.gui.measure import face_details, inspection_edits
 from cloudet.data.survey.editable_recipe import add_operation, available_geometry, recipe_from_result
 from cloudet.measure.measure_records import load_active_survey
+from cloudet.data.survey.paths import result_path
 from cloudet.measure.survey_workflow import run_survey, save_survey_recipe
 from cloudet.surfaces.catalogue_edits import edit_objects
 from cloudet.gui.project_selection import FaceInputKey, FaceKey
@@ -412,29 +413,34 @@ def inspected_region(fitted, qtbot):
     page = window.measure_page
     page.choose_stage(MeasureStage.INSPECT)
     qtbot.waitUntil(lambda: page.faces.map is not None and page.inspection.ready)
+    result = result_path(root, page.faces.record.solution.identity)
+    saved = result.read_bytes()
     view = page.faces.residuals
     view.select_region(-200., 0., -200., 200.)
     view.fit_region.click()
     qtbot.waitUntil(lambda: not window.job_queue.sequence.busy)
-    return root, page
+    return root, page, result, saved
 
 
 def test_region_fit_keeps_face_id(inspected_region):
     """Fitting a marked region keeps the face id."""
-    root, _ = inspected_region
+    root, _, _, _ = inspected_region
     face = load_objects(root).face("front")
     region, = face.decisions.scope
     assert 0 < len(region.region) < len(face.sources[0].region)
 
 
 def test_undo_restores_the_fit_scope(inspected_region, qtbot):
-    root, page = inspected_region
+    root, page, result, saved = inspected_region
     undo = page.window.edit_history.action
     qtbot.waitUntil(undo.isEnabled)
     undo.trigger()
     qtbot.waitUntil(lambda: not page.window.job_queue.sequence.busy)
 
     assert load_objects(root).face("front").decisions.scope is None
+    assert result.read_bytes() == saved
+    qtbot.waitUntil(lambda: page.inspection.ready and not page.window.job_queue.active
+                    and not page.window.job_queue.sequence.busy)
 
 
 def test_saved_tabs_keep_inspection_visible(fitted, qtbot):
