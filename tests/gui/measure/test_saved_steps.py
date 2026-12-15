@@ -15,7 +15,7 @@ from cloudet.gui.project_selection import ConstructionKey
 from cloudet.measure.history import changes
 from cloudet.surfaces.catalogue_edits import edit_objects
 from tests.measure.test_find_retarget import recorded_search, search_project
-from tests.measure.test_measure_assembly import fitted
+from tests.support.survey_testbed import fitted_survey
 from tests.measure.test_measure_history import opposing_project
 from tests.measure.test_timeline import dependent_build, switched_project
 from tests.support.register_testbed import open_window
@@ -23,8 +23,8 @@ from tests.support.window_actions import wait_for_result
 
 
 @pytest.mark.rendering
-def test_previous_row_shows_its_own_face(qtbot, fitted):
-    root, _, _ = fitted
+def test_previous_row_shows_its_own_face(qtbot, fitted_survey):
+    root, _, _ = fitted_survey
     edit_objects(root, "rename face", "left", "Boundary", workspace="measure")
     edit_objects(root, "rename face", "left", "Working face", workspace="measure")
 

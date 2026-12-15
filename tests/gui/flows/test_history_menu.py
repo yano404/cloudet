@@ -15,7 +15,7 @@ from cloudet.measure.survey_workflow import save_survey_build
 from cloudet.register.photo_history import exclude_points_and_pairs
 from tests.data.test_photo_point_exclusions import paired_photo_points, two_photo_points
 from tests.measure.test_find_faces import find, search_project
-from tests.measure.test_measure_assembly import fitted
+from tests.support.survey_testbed import fitted_survey
 from tests.support.register_testbed import open_window
 from tests.support.window_actions import wait_for_result
 
@@ -41,8 +41,8 @@ def test_undo_import_keeps_the_earlier_find(qtbot, search_project, monkeypatch):
 
 
 @pytest.mark.rendering
-def test_reopen_clears_saved_catalogue_edit(qtbot, fitted):
-    root, _, _ = fitted
+def test_reopen_clears_saved_catalogue_edit(qtbot, fitted_survey):
+    root, _, _ = fitted_survey
     with open_window(qtbot, root) as window:
         window.guard(lambda: window.register_panes.objects_tab.actions.edit("rename face", "right", "Toward probe"),
                      workspace="register")
@@ -55,8 +55,8 @@ def test_reopen_clears_saved_catalogue_edit(qtbot, fitted):
 
 
 @pytest.mark.rendering
-def test_reopen_keeps_build_result(qtbot, fitted):
-    root, before, faces = fitted
+def test_reopen_keeps_build_result(qtbot, fitted_survey):
+    root, before, faces = fitted_survey
     command = result_command("offset", "Allowance", {"plane": faces["right"]}, {"distance_mm": 4.5})
     save_survey_build(root, before, command)
 
@@ -81,8 +81,8 @@ def test_open_cannot_undo_a_cli_edit(qtbot, paired_photo_points):
 
 
 @pytest.mark.rendering
-def test_rename_can_be_redone(qtbot, fitted):
-    root, _, _ = fitted
+def test_rename_can_be_redone(qtbot, fitted_survey):
+    root, _, _ = fitted_survey
     with open_window(qtbot, root) as window:
         editor = window.register_panes.objects_tab.actions
         window.guard(lambda: editor.edit("rename face", "right", "Toward probe"), workspace="register")
@@ -97,8 +97,8 @@ def test_rename_can_be_redone(qtbot, fitted):
 
 
 @pytest.mark.rendering
-def test_next_edit_discards_redo(qtbot, fitted):
-    root, _, _ = fitted
+def test_next_edit_discards_redo(qtbot, fitted_survey):
+    root, _, _ = fitted_survey
     with open_window(qtbot, root) as window:
         editor = window.register_panes.objects_tab.actions
         window.guard(lambda: editor.edit("rename face", "right", "Toward probe"), workspace="register")
@@ -112,8 +112,8 @@ def test_next_edit_discards_redo(qtbot, fitted):
 
 
 @pytest.mark.rendering
-def test_refuses_an_external_record_change(qtbot, fitted):
-    root, _, _ = fitted
+def test_refuses_an_external_record_change(qtbot, fitted_survey):
+    root, _, _ = fitted_survey
     with open_window(qtbot, root) as window:
         editor = window.register_panes.objects_tab.actions
         window.guard(lambda: editor.edit("rename face", "right", "Toward probe"), workspace="register")
@@ -128,8 +128,8 @@ def test_refuses_an_external_record_change(qtbot, fitted):
 
 
 @pytest.mark.rendering
-def test_measure_can_undo_a_register_edit(qtbot, fitted):
-    root, _, _ = fitted
+def test_measure_can_undo_a_register_edit(qtbot, fitted_survey):
+    root, _, _ = fitted_survey
     with open_window(qtbot, root) as window:
         editor = window.register_panes.objects_tab.actions
         window.guard(lambda: editor.edit("rename face", "right", "Toward probe"), workspace="register")
