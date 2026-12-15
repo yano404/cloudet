@@ -11,10 +11,10 @@ from cloudet.data.record_validation import (
 from cloudet.data.records import RecordFormat, UnsupportedRecord, read_record, write_record
 
 
-def _as_body(doc):
-    body = {k: v for k, v in doc.items() if k not in ("version", "units")}
-    if "units" in doc and doc["units"] != "mm":
-        body["legacy_units"] = doc["units"]
+def _as_body(payload):
+    body = {key: value for key, value in payload.items() if key not in ("version", "units")}
+    if "units" in payload and payload["units"] != "mm":
+        body["legacy_units"] = payload["units"]
     return body
 
 
@@ -24,8 +24,8 @@ _COORDINATES = {"xyz": "xyz_mm", "face_xyz": "face_xyz_mm", "xyz_detect": "detec
 
 def _named_fields(row, keys, reverse):
     if reverse:
-        keys = {v: k for k, v in keys.items()}
-    return {keys.get(k, k): v for k, v in row.items()}
+        keys = {stored: domain for domain, stored in keys.items()}
+    return {keys.get(key, key): value for key, value in row.items()}
 
 
 def _coordinate_row(row, *, reverse):
@@ -36,8 +36,8 @@ _PRIMITIVE_FIELDS = {"normal": "normal_xyz", "d": "offset_mm", "point": "point_x
                      "center": "centre_xyz_mm", "xyz": "xyz_mm", "direction": "direction_xyz"}
 
 
-def _mark_geometry(doc, reverse):
-    result = _named_fields(doc, {"coarse_plane": "coarse_plane_normal_xyz_offset_mm", "clicked": "picked_xyz_mm"},
+def _mark_geometry(payload, reverse):
+    result = _named_fields(payload, {"coarse_plane": "coarse_plane_normal_xyz_offset_mm", "clicked": "picked_xyz_mm"},
                            reverse)
     fit = result.get("fit")
     if isinstance(fit, dict):
@@ -51,8 +51,8 @@ def _mark_geometry(doc, reverse):
     return result
 
 
-def _geometry_coordinates(doc, reverse):
-    result = dict(doc)
+def _geometry_coordinates(payload, reverse):
+    result = dict(payload)
     for key in ("planes", "lines", "points"):
         if isinstance(result.get(key), dict):
             result[key] = {name: _named_fields(row, _PRIMITIVE_FIELDS, reverse) if isinstance(row, dict) else row
@@ -75,8 +75,8 @@ _AXES = {
 }
 
 
-def _coordinates(doc, name, *, reverse=False):
-    result = dict(doc)
+def _coordinates(payload, name, *, reverse=False):
+    result = dict(payload)
     if name in ("cloudet.mark_group", "cloudet.mark_plane"):
         result = _mark_geometry(result, reverse)
     elif name == "cloudet.geometry":
@@ -97,7 +97,8 @@ def _coordinates(doc, name, *, reverse=False):
             if isinstance(row.get("world"), dict):
                 row["world"] = _coordinate_row(row["world"], reverse=reverse)
             if isinstance(row.get("observations"), list):
-                row["observations"] = [_coordinate_row(o, reverse=reverse) for o in row["observations"]]
+                row["observations"] = [_coordinate_row(observation, reverse=reverse)
+                                       for observation in row["observations"]]
             points.append(row)
         result["points"] = points
     return result
@@ -106,12 +107,12 @@ def _coordinates(doc, name, *, reverse=False):
 _PAYLOAD_VERSIONS: dict[str, tuple[int, ...]] = {}
 
 
-def _payload_body(name, doc):
-    body = _as_body(doc)
+def _payload_body(name, payload):
+    body = _as_body(payload)
     if name == "cloudet.recipe":
-        body["recipe_version"] = doc.get("version", 2)
+        body["recipe_version"] = payload.get("version", 2)
     elif name == "cloudet.markers":
-        body["observation_version"] = doc.get("version", MARKERS.version)
+        body["observation_version"] = payload.get("version", MARKERS.version)
     return _coordinates(body, name)
 
 

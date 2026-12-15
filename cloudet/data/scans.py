@@ -264,24 +264,24 @@ def _scan_from_json(payload: dict, index: int) -> Scan:
 
 def scans_payload(scans: ScanSet) -> dict:
     """Encode the scan catalogue and its stable position links."""
-    doc = {
+    payload = {
         "version": SCANS_VERSION,
         "units": "mm",
-        "scans": [_scan_to_json(s) for s in scans.scans],
+        "scans": [_scan_to_json(scan) for scan in scans.scans],
     }
     if scans.positions:
-        doc["positions"] = [asdict(position) for position in scans.positions]
-    return doc
+        payload["positions"] = [asdict(position) for position in scans.positions]
+    return payload
 
 
 def save_scans(project_dir: str | Path, scans: ScanSet) -> Path:
     """Publish the scans, keeping the stored catalogue if only the scans were supplied."""
-    doc = scans_payload(scans)
+    payload = scans_payload(scans)
     if not scans.positions and any(scan.position_id for scan in scans):
         saved = load_scans(project_dir)
         if saved is not None and saved.positions:
-            doc["positions"] = [asdict(position) for position in saved.positions]
-    return store_payload(scans_path(project_dir), SCANS, doc, root=project_dir)
+            payload["positions"] = [asdict(position) for position in saved.positions]
+    return store_payload(scans_path(project_dir), SCANS, payload, root=project_dir)
 
 
 def load_scans(project_dir: str | Path) -> ScanSet | None:
@@ -293,10 +293,10 @@ def load_scans(project_dir: str | Path) -> ScanSet | None:
     if not path.is_file():
         return None
     try:
-        doc = load_payload(path, SCANS)
+        payload = load_payload(path, SCANS)
     except UnsupportedRecord as error:
         raise UnsupportedRecord(f"{path}: unsupported scans version or format ({error})") from error
-    return scans_from_payload(path, doc)
+    return scans_from_payload(path, payload)
 
 
 def require_known_positions(
@@ -317,11 +317,11 @@ def scans_from_payload(path: Path, doc: dict) -> ScanSet:
     units = doc.get("units", "mm")
     if units != "mm":
         raise ValueError(f"{path}: unsupported units {units!r} (only 'mm')")
-    raw = doc.get("scans")
-    if not isinstance(raw, list):
+    scan_rows = doc.get("scans")
+    if not isinstance(scan_rows, list):
         raise ValueError(f"{path}: 'scans' must be a list")
-    return ScanSet([_scan_from_json(d, i) for i, d in enumerate(raw)],
-                   tuple(DevicePosition(**p) for p in doc.get("positions", ())))
+    return ScanSet([_scan_from_json(row, index) for index, row in enumerate(scan_rows)],
+                   tuple(DevicePosition(**position) for position in doc.get("positions", ())))
 
 
 def _relative_cloud_path(project_dir: str | Path, cloud: str | Path, *, pathmod=os.path) -> str:
