@@ -6,9 +6,10 @@ import pytest
 from PySide6.QtCore import Qt
 
 from cloudet.data import object_storage
-from cloudet.data.object_faces import Face, Obj, Source
+from cloudet.data.object_faces import Face, Obj, Source, SourceIdentity
+from cloudet.data.object_source_edits import move_scan_sources
 from cloudet.data.objects import Objects
-from cloudet.data.object_storage import load_objects, save_objects
+from cloudet.data.object_storage import load_objects, objects_path, save_objects
 from cloudet.gui.common.object_dialogs import face_options
 from cloudet.gui.measure.stages import MeasureStage
 from cloudet.gui.project_selection import FaceInputKey, FaceKey
@@ -128,8 +129,6 @@ def test_move_uses_chosen_face_id(qtbot, colliding_face_names, monkeypatch, face
 
 def test_round_trip_keeps_source_order(project, qtbot):
     """Sources keep catalogue order after a round trip."""
-    from cloudet.data.object_source_edits import move_scan_sources
-
     move_scan_sources(project, "top", "side", source_index=0)
     move_scan_sources(project, "side", "top", source_index=0)
     with open_window(qtbot, project) as window:
@@ -146,8 +145,6 @@ def test_round_trip_keeps_source_order(project, qtbot):
 
 def test_source_uses_catalogue_colour(measuring):
     """Scan source has the catalogue colour."""
-    from cloudet.data.object_faces import SourceIdentity
-
     browser = measuring.measure_page.browser
     source = browser.catalogue_index(FaceInputKey("top", SourceIdentity("pick", "a")))
     pixmap = source.data(Qt.DecorationRole).pixmap(11, 11).toImage()
@@ -227,8 +224,6 @@ def test_pages_reuse_saved_assignments(project, qtbot, monkeypatch):
 
 def test_unreadable_pick_keeps_notice(project, qtbot):
     """Unreadable pick keeps the browser notice."""
-    from cloudet.data.object_storage import objects_path
-
     pick, = objects_path(project).parent.joinpath("picks").glob("*.npy")
     np.save(pick, np.arange(10, 16, dtype=np.int64))
     with open_window(qtbot, project) as window:
@@ -242,8 +237,6 @@ def test_unreadable_pick_keeps_notice(project, qtbot):
 
 def test_reopening_checks_saved_picks(project, qtbot):
     """Opening again validates the region files once for all workspaces."""
-    from cloudet.data.object_storage import objects_path
-
     pick, = objects_path(project).parent.joinpath("picks").glob("*.npy")
     with open_window(qtbot, project) as window:
         window.set_workspace("measure")
@@ -279,8 +272,6 @@ def test_empty_measure_explains_what_to_add(tmp_path, qtbot):
 
 
 def test_new_face_name_sets_pick_target(measuring, qtbot):
-    from PySide6.QtCore import Qt
-
     window = measuring
     page = window.measure_page
     page.browser.choose_face("top")

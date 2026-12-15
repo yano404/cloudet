@@ -1,14 +1,18 @@
 """A Measure viewport Pick uses the shared work sequence and saves the fit."""
 
+from dataclasses import replace
+
 import numpy as np
 import pytest
 
-from cloudet.data.object_faces import Face
+from cloudet.data.object_faces import Face, Source
 from cloudet.data.objects import Objects
 from cloudet.data.object_storage import load_objects, save_objects
 from cloudet.data.operations.operation_history import read_operation_history
 from cloudet.gui.common.viewport import PointerRay
+from cloudet.gui.measure import pick_operations
 from cloudet.measure.measure_records import load_active_survey
+from cloudet.measure.pick_surface import RaySurface
 from cloudet.gui.project_selection import FaceKey
 from tests.support.register_testbed import open_window
 from tests.support.survey_testbed import placed_scan_project
@@ -60,8 +64,6 @@ def test_a_repeat_pick_keeps_one_face(projected_window, qtbot, monkeypatch):
 
 def test_new_display_points_update_ray(projected_window, qtbot, monkeypatch):
     """Replaced display points recompute the ray."""
-    from cloudet.gui.measure import pick_operations
-
     window = projected_window
     page = window.measure_page
     shown = page.viewport.placed.points
@@ -98,9 +100,6 @@ def projected_window(tmp_path, qtbot):
 
 
 def test_depth_replaces_only_the_last_pick(projected_window, qtbot, monkeypatch):
-    from cloudet.gui.measure import pick_operations
-    from cloudet.measure.pick_surface import RaySurface
-
     window = projected_window
     page = window.measure_page
     root = window.project_state.view.root
@@ -108,8 +107,6 @@ def test_depth_replaces_only_the_last_pick(projected_window, qtbot, monkeypatch)
     monkeypatch.setattr(window.view3d, "pointer_ray", lambda: ray)
     origin = load_objects(root)
     face = origin.face("u1")
-    from cloudet.data.object_faces import Source
-
     face.sources = [Source("pick", "first", region=np.array([1, 2]))]
     save_objects(root, origin)
     page.catalogue.adopt_saved_objects(origin)
@@ -120,8 +117,6 @@ def test_depth_replaces_only_the_last_pick(projected_window, qtbot, monkeypatch)
     monkeypatch.setattr(pick_operations, "find_ray_surfaces", lambda *_: candidates)
 
     def collect(root, selected, *args, **kwargs):
-        from dataclasses import replace
-
         fit = real(root, candidates[0], *args, **kwargs)
         index = np.array([10, 11, 12]) if selected is candidates[0] else np.array([20, 21, 22])
         return replace(fit, face=replace(fit.face, index=index, regions={}))

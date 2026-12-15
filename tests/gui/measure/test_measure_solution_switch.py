@@ -1,18 +1,18 @@
 """Use a different active adjustment and compare with the kept measurement."""
 
+import json
 from threading import Event
 
 import pytest
-
-from tests.support.window_actions import table_records
-from tests.support.window_actions import choose_measure_stage
 from PySide6.QtCore import Qt
+from PySide6.QtTest import QTest
 
 from cloudet.core.calculation_errors import CalculationRefused
-from cloudet.gui.measure import face_details
+from cloudet.gui.measure import face_details, inspection_view
 from cloudet.gui.measure.assembly_comparison import AssemblyComparisonTable
 from cloudet.gui.measure.stages import MeasureStage
 from cloudet.measure.assembly_history import AssemblyComparison, AssemblyDelta, SavedAssembly
+from cloudet.measure.inspection import InspectionIssue, InspectionResult, IssueKind
 from cloudet.data.survey.centre_size_recipe import OppositeFaces, add_centre_sizes
 from cloudet.data.survey.editable_recipe import available_geometry, recipe_from_result
 from cloudet.measure.measure_records import incompatible_assemblies, load_active_survey
@@ -21,6 +21,7 @@ from cloudet.data.solution_catalogue import rename_solution
 from cloudet.register.results import use_in_measure
 from tests.support.register_testbed import open_window
 from tests.support.survey_testbed import fixed_adjustment, opposing_scans_project
+from tests.support.window_actions import choose_measure_stage, table_records
 
 
 pytestmark = pytest.mark.rendering
@@ -207,11 +208,6 @@ def test_old_width_stays_while_fitting(measuring_another_solution):
 
 def test_export_uses_new_measurements(measuring_another_solution, qtbot, monkeypatch):
     """Build uses only the new measurement for export."""
-    import json
-
-    from PySide6.QtCore import Qt
-    from PySide6.QtTest import QTest
-
     (window, root, previous), resume = measuring_another_solution
     width = json.loads(previous.read_text())["body"]["assembly"]["measurements"][0]["value"]
     assembly = window.measure_page.assembly
@@ -251,9 +247,6 @@ def test_heading_names_previous_solution(measured, qtbot):
 
 def test_new_findings_open_inspect(measured, qtbot, monkeypatch):
     """New findings open inspect for the selected solution."""
-    from cloudet.gui.measure import inspection_view
-    from cloudet.measure.inspection import InspectionIssue, InspectionResult, IssueKind
-
     window, _, _ = measured
     page = window.measure_page
     page.choose_stage(MeasureStage.BUILD)

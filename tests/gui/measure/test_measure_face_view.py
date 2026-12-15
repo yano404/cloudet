@@ -9,8 +9,9 @@ from PySide6.QtCore import QPoint, Qt
 
 from tests.support.window_actions import choose_measure_stage, stage_caption
 from cloudet.cli import main
-from cloudet.data.object_faces import SourceIdentity
-from cloudet.data.object_storage import load_objects
+from cloudet.data.object_faces import Face, Source, SourceIdentity
+from cloudet.data.object_storage import load_objects, save_objects
+from cloudet.data.objects import Objects
 from cloudet.gui.measure.scene import SceneItem, SceneItemKind
 from cloudet.gui.measure import face_details, inspection_edits
 from cloudet.data.survey.editable_recipe import add_operation, available_geometry, recipe_from_result
@@ -18,7 +19,7 @@ from cloudet.measure.measure_records import load_active_survey
 from cloudet.measure.survey_workflow import run_survey, save_survey_recipe
 from cloudet.surfaces.catalogue_edits import edit_objects
 from cloudet.gui.project_selection import FaceInputKey, FaceKey
-from tests.support.survey_testbed import attach_coincident_mark, fixed_adjustment, picked_project
+from tests.support.survey_testbed import attach_coincident_mark, fixed_adjustment, picked_project, placed_scan_project
 from cloudet.gui.measure.stages import MeasureStage
 from tests.support.register_testbed import open_window
 
@@ -178,11 +179,6 @@ def test_review_keeps_selection_on_return(fitted, qtbot):
 
 def test_excluding_source_clears_highlight(tmp_path, qtbot):
     """Excluding the highlighted source does not highlight its replacement."""
-    from cloudet.data.object_faces import Face, Source
-    from cloudet.data.object_storage import save_objects
-    from cloudet.data.objects import Objects
-    from tests.support.survey_testbed import placed_scan_project
-
     clouds = placed_scan_project(tmp_path)
     sources = [Source("pick", name, region=np.arange(len(points))) for name, points in clouds.items()]
     save_objects(tmp_path, Objects(unassigned=[Face("panel", "Panel", sources=sources)]))

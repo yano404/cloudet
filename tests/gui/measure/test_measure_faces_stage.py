@@ -209,8 +209,6 @@ def test_missing_objects_links_to_register(tmp_path, qtbot):
 
 def test_return_reopens_last_stage(search_project, qtbot):
     """A return opens the last measure stage."""
-    from cloudet.gui.measure.stages import MeasureStage
-
     with open_window(qtbot, search_project) as window:
         window.set_workspace("measure")
         page = window.measure_page

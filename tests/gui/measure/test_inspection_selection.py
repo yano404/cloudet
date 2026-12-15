@@ -1,5 +1,6 @@
 """Apply inspection operations only to the face and fit shown in the issue."""
 
+from dataclasses import replace
 from threading import Event
 
 import numpy as np
@@ -9,17 +10,18 @@ from PySide6.QtWidgets import QMenu
 
 from cloudet.core.plane_opening import PlaneOpening
 from cloudet.data.object_storage import load_objects
+from cloudet.data.settings import load_settings, save_settings
 from cloudet.gui.common.selection import nearest_mark
 from cloudet.gui.measure.scene import SceneItem, SceneItemKind
 from cloudet.gui.measure import inspection_edits, inspection_view
 from cloudet.gui.measure.inspection_geometry import patch_scene
 from cloudet.gui.measure.stages import MeasureStage
 from cloudet.measure.face_selection_frame import FaceSelectionFrame
-from cloudet.measure.inspection import FacePatch, InspectionIssue, InspectionResult, IssueKind
+from cloudet.measure.inspection import FacePatch, InspectionIssue, InspectionResult, IssueKind, group_scan_issues
 from cloudet.measure.survey_workflow import run_survey
 from tests.support.register_testbed import open_window
 from tests.support.survey_testbed import opposing_faces_project
-from tests.support.window_actions import choose_measure_stage, stage_caption
+from tests.support.window_actions import choose_measure_stage, stage_caption, wait_for_result
 
 
 pytestmark = pytest.mark.rendering
@@ -326,8 +328,6 @@ def test_undo_read_error_offers_retry(approved_left, qtbot, monkeypatch):
 
 def test_undo_follows_cross_workspace_order(findings, qtbot):
     """Menu undo uses the order of register and measure edits."""
-    from tests.support.window_actions import wait_for_result
-
     page, root = findings
     window = page.window
     window.set_workspace("register")
@@ -355,11 +355,6 @@ def test_undo_follows_cross_workspace_order(findings, qtbot):
 
 def test_approval_restores_remaining_finding(tmp_path, qtbot, monkeypatch):
     """Approving a face restores the remaining individual finding."""
-    from dataclasses import replace
-
-    from cloudet.data.settings import load_settings, save_settings
-    from cloudet.measure.inspection import group_scan_issues
-
     opposing_faces_project(tmp_path)
     settings = load_settings(tmp_path)
     save_settings(tmp_path, replace(settings, rules=replace(settings.rules, inspect_scan_faces=2)))
