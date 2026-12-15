@@ -1,28 +1,37 @@
 from __future__ import annotations
 
+from dataclasses import replace
+
 import numpy as np
 import pytest
 
 from cloudet.cli import main
 from cloudet.core.se3 import make_transform, so3_exp
 from cloudet.data.formats import MATCHES, PHOTOGRAMMETRY
-from cloudet.data.markers import MarkerSet, Observation
+from cloudet.data.markers import MarkerSet, Observation, save_markers
 from cloudet.data.operations.operation_history import read_operation_history
 from cloudet.data.records import read_record
-from cloudet.data.scans import Scan, ScanSet
-from cloudet.register.report import _sticker_only_pairs
+from cloudet.data.scans import Scan, ScanSet, save_scans
 from cloudet.data.photogrammetry import load_photogrammetry, photogrammetry_path
 from cloudet.data.photo_matches import load_matches, matches_path
+from cloudet.data.settings import RegistrationParams
+from cloudet.register.registration_serialization import save_registration
+from cloudet.register.results import adjust_project
 from tests.support.project_records import read_project_json
 from tests.support.photo_network_testbed import write_photo_network
 
 
 @pytest.fixture
-def photo_import(tmp_path, capsys):
-    root, truth = write_photo_network(tmp_path / "p")
+def project_folder(tmp_path):
+    return tmp_path / "project"
+
+
+@pytest.fixture
+def photo_import(project_folder, capsys):
+    root, truth = write_photo_network(project_folder)
     points = load_photogrammetry(root).points
     photogrammetry_path(root).unlink()
-    csv = tmp_path / "photo.csv"
+    csv = project_folder.parent / "photo.csv"
     csv.write_text("name,x,y,z,sigma_mm\n" + "".join(
         f"{point.name},{point.xyz[0] / 1000},{point.xyz[1] / 1000},{point.xyz[2] / 1000},0.1\n"
         for point in points
@@ -104,23 +113,15 @@ def test_refuses_unknown_sticker_pair(fixed_photo_match, capsys):
     assert "nope" in capsys.readouterr().err
 
 
-def test_report_does_not_edit_registration(tmp_path, capsys):
-    """cloudet register --report FILE: the same report at any time (classes and
-    sticker sigmas, scan 1σ, edges, sticker residuals of stickers seen by 2+
-    scans, leave one out, sticker-only pair poses), from the saved
-    registration; nothing is recomputed or written to the project.
-
-    Register report describes the saved registration without changing it.
-    """
-    import os
-
-    root, _truth = write_photo_network(tmp_path / "p")
+def test_report_does_not_edit_registration(project_folder, capsys):
+    """Describe the saved registration without changing it."""
+    root, _truth = write_photo_network(project_folder)
     assert main(["register", str(root), "--adjust-only", "--no-edges"]) == 0
     tf = root / "registration" / "transforms.json"
-    before = (tf.read_text(), os.stat(tf).st_mtime_ns)
-    out = tmp_path / "report.txt"
+    before = (tf.read_text(), tf.stat().st_mtime_ns)
+    out = project_folder.parent / "report.txt"
     assert main(["register", str(root), "--report", str(out)]) == 0
-    assert (tf.read_text(), os.stat(tf).st_mtime_ns) == before
+    assert (tf.read_text(), tf.stat().st_mtime_ns) == before
     text = out.read_text()
     for section in ("Circles not exported", "Variance factors", "Scan pose", "Edges", "Sticker residuals",
                     "Leave one sticker out", "Sticker-only"):
@@ -128,7 +129,7 @@ def test_report_does_not_edit_registration(tmp_path, capsys):
     doc = read_project_json(out.with_suffix(".json"))
     assert {"not_exported", "classes", "scans", "edges", "sticker_rms_um", "loo", "sticker_only_vs_cones_edges"} <= set(doc)
     assert doc["common_stickers"] == 0  # every sticker of this network is seen by one scan only
-    assert main(["register", str(tmp_path / "none"), "--report", str(out)]) == 1
+    assert main(["register", str(project_folder.parent / "missing"), "--report", str(out)]) == 1
     capsys.readouterr()
 
 
@@ -143,32 +144,34 @@ def test_report_uses_saved_sticker_sigma(photo_match):
     assert normal["sigma_est_mm"] == pytest.approx(0.07 / normal["weight_scale"] ** 0.5)
 
 
-def test_sticker_rms_respects_reference_axes():
+def test_sticker_rms_respects_reference_axes(project_folder):
     rotation = so3_exp([0., np.pi / 2, 0.])
-    scans = ScanSet([Scan("a", "a.ply"), Scan("b", "b.ply")])
+    scans = ScanSet([Scan("a", "a.ply", fixed=True), Scan("b", "b.ply")])
     normal = np.array([0., 0., 1.])
     points = np.array([[0., 0., 0.], [100., 0., 0.], [0., 100., 0.], [100., 100., 0.]])
+    offset_mm = 0.3
     observations = []
-    seen = {}
     for index, point in enumerate(points):
         name = f"S{index}"
-        observations.extend([
-            Observation("a", name, tuple(point), kind="sticker", normal=tuple(normal),
-                        sigma_n_mm=0.1, sigma_t_mm=0.1),
-            Observation("b", name, tuple(rotation.T @ point), kind="sticker", normal=tuple(rotation.T @ normal),
-                        sigma_n_mm=0.1, sigma_t_mm=0.1),
-        ])
-        seen[name] = {"a", "b"}
-    reference = {"transforms": {"a": np.eye(4), "b": make_transform(rotation, [0, 0, 0.1])}}
-    pair, = _sticker_only_pairs(reference, scans, MarkerSet(observations), None, seen, seen)
+        for scan, axes in (("a", np.eye(3)), ("b", rotation.T)):
+            observations.append(Observation(scan, name, tuple(axes @ point), kind="sticker", normal=tuple(axes @ normal),
+                                            offset_mm=offset_mm, face_xyz=tuple(axes @ (point - offset_mm * normal))))
+    save_scans(project_folder, scans)
+    save_markers(project_folder, MarkerSet(observations))
+    result = adjust_project(project_folder, RegistrationParams(use_edges=False, variance_components=False))
+    reference = replace(result.adjustment, transforms={"a": np.eye(4), "b": make_transform(rotation, [0, 0, 0.1])})
+    save_registration(project_folder, replace(result, adjustment=reference), name="cones_edges")
+    report = project_folder.parent / "report.txt"
+    assert main(["register", str(project_folder), "--report", str(report)]) == 0
+    pair, = read_project_json(report.with_suffix(".json"))["sticker_only_vs_cones_edges"]
     assert (pair["normal_rms_um"], pair["tangent_rms_um"]) == pytest.approx((100, 0), abs=1e-6)
 
 
-def test_report_protects_unrelated_companion(tmp_path, capsys):
+def test_report_protects_unrelated_companion(project_folder, capsys):
     """Registration report preserves both outputs when its companion is unrelated."""
-    project, _ = write_photo_network(tmp_path / "project")
+    project, _ = write_photo_network(project_folder)
     assert main(["register", str(project), "--adjust-only", "--no-edges"]) == 0
-    report = tmp_path / "report.txt"
+    report = project_folder.parent / "report.txt"
     command = ["register", str(project), "--report", str(report)]
     assert main(command) == 0
     before = report.read_bytes()
