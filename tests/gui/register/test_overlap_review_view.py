@@ -18,7 +18,7 @@ from cloudet.gui.common.jobs import JobName
 from cloudet.gui.common.scene_content import CameraFit
 from cloudet.register import face_gap, overlap_residuals, overlap_review
 from cloudet.register.cylinder_surface import cylinder_review
-from cloudet.register.face_plot import legend_entries
+from cloudet.register.review_presentation import legend_entries
 from cloudet.register.overlap_faces import (
     FacesFound,
     OverlapFace,

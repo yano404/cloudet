@@ -15,7 +15,8 @@ from cloudet.data import cloud_identity
 from cloudet.data.block_cache import blocks_dir, build_blocks, load_blocks
 from cloudet.data.osfiles import list_dir
 from cloudet.register.face_gap import FaceGapOptions, face_gap_project
-from cloudet.register.face_plot import legend_entries, legend_rows
+from cloudet.register.face_plot import legend_rows
+from cloudet.register.review_presentation import legend_entries
 from cloudet.surfaces import face_crops
 from cloudet.surfaces.face_collection import FaceSeed, RegionOptions
 from cloudet.surfaces.face_crops import CropCache, read_crop

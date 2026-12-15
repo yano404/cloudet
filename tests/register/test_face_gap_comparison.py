@@ -10,7 +10,8 @@ from cloudet.core.pose_uncertainty import PoseCovariance, scan_block
 from cloudet.core.surface_sections import bin_medians_dense
 from cloudet.register.face_comparison import GapGrid, GapUncertainty, gap_summary
 from cloudet.register.face_descriptions import words
-from cloudet.register.face_plot import legend_entries, legend_rows
+from cloudet.register.face_plot import legend_rows
+from cloudet.register.review_presentation import legend_entries
 from cloudet.register.face_sections import face_gap_section
 from cloudet.surfaces.face_sampling import local_normals_exact, local_normals_ok_dense, pick_face
 from tests.support.face_gap_testbed import DOWN, NORTH, compare_to_reference, compare_two_scans, sample_plane, scene

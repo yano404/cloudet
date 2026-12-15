@@ -9,6 +9,7 @@ import pytest
 from cloudet.core.surface_sections import PLANE_STEPS_UM, moving_median, plane_step_um, step_line, thin
 from cloudet.data.pose_files import project_pose
 from cloudet.register.face_gap import ReviewPlacement, face_gap_project
+from cloudet.register.review_presentation import legend_entries
 from cloudet.register.face_sections import face_gap_section, shown_points
 from cloudet.surfaces.face_collection import FaceSeed
 from tests.support.face_gap_testbed import DOWN, NORTH, sample_half_plane, compare_two_scans, sample_plane, write_placed_clouds, scene
@@ -122,8 +123,6 @@ def test_zoom_shows_each_scans_support(project_clouds):
 
     The zoomed view draws each scans pick or its band points.
     """
-    # The plot writer selects the Matplotlib backend at import time.
-    from cloudet.register.face_plot import legend_entries
     root, write_clouds = project_clouds
     rng = np.random.default_rng(46)
     S = sample_half_plane(rng, 200_000, 50.0)

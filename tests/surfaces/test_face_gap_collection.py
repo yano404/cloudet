@@ -12,7 +12,7 @@ from cloudet.data.scans import Scan, ScanSet, save_scans
 from cloudet.register.cylinder_surface import cylinder_review
 from cloudet.register.face_comparison import spread_per_bin
 from cloudet.register.face_gap import face_gap_project
-from cloudet.register.face_plot import legend_entries
+from cloudet.register.review_presentation import legend_entries
 from cloudet.surfaces.face_collection import FaceSeed
 from cloudet.surfaces.face_sampling import band_points, datum_words
 from tests.support.face_gap_testbed import DOWN, NORTH, sample_half_plane, sample_plane, write_placed_clouds, scene
