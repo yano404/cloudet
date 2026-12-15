@@ -1,5 +1,8 @@
 """Defaults and limits used by this package."""
 
+# Minimum shared cones for a position whose cones may shift.
+MIN_SHARED_CONES_FOR_SHIFT = 6
+
 # Maximum angle between planes in an overlap cell (degrees).
 OVERLAP_FACE_DEG = 10.0
 

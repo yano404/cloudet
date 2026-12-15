@@ -10,6 +10,7 @@ from cloudet.data.markers import DEFAULT_CLASS, STICKER_CLASS
 from cloudet.data.scans import ScanSet
 from cloudet.register import adjustment_observations as obs_mod
 from cloudet.register.adjustment_types import AdjustOptions, SolverState, UndeterminedScans
+from cloudet.register.constants import MIN_SHARED_CONES_FOR_SHIFT
 from cloudet.register.observation_linearization import ObservationKind, class_order
 
 
@@ -96,7 +97,8 @@ def _cone_shift_positions(observations, position_of):
     for name, positions in stickers.items():
         if len(positions) > 1 or name in photo:
             tied.update(positions)
-    return {p for p in tied if sum(p in group for group in cones.values() if len(group) > 1) >= 6}
+    return {position for position in tied
+            if sum(position in group for group in cones.values() if len(group) > 1) >= MIN_SHARED_CONES_FOR_SHIFT}
 
 
 def _datum_scans(scans: ScanSet, photogrammetry_datum: bool) -> tuple[list[str], set[str], list[str]]:
@@ -117,8 +119,8 @@ def _datum_scans(scans: ScanSet, photogrammetry_datum: bool) -> tuple[list[str],
 def _linked(enabled, fixed, sighted, observations, photogrammetry_datum: bool, position_of) -> dict[str, int]:
     """Each scan's hops to the datum (a fixed scan, or the photogrammetry); raises when one is not linked."""
     by_marker: dict[str, set[str]] = {}
-    for s, m, _x in sighted:
-        by_marker.setdefault(m, set()).add(position_of[s])
+    for scan, marker, _point in sighted:
+        by_marker.setdefault(marker, set()).add(position_of[scan])
     hops = _hops(list(dict.fromkeys(position_of.values())), fixed, by_marker, observations,
                  from_photo=photogrammetry_datum, position_of=position_of)
     unlinked = [s for s in enabled if position_of[s] not in hops]
@@ -128,21 +130,20 @@ def _linked(enabled, fixed, sighted, observations, photogrammetry_datum: bool, p
     return {s: hops[position_of[s]] for s in enabled}
 
 
-def _unknowns(enabled, fixed, sighted, observations, o):
-    """The unknowns' columns: each free scan's twist (6), each marker's position (3), then each kind's
-    own (the photogrammetry's similarity). Returns (free scans, scan columns, marker names, marker
-    columns, width, the kinds' unknowns' names)."""
-    free = [s for s in enabled if s not in set(fixed)]
-    scan_col = {s: 6 * i for i, s in enumerate(free)}
-    marker_names = list(dict.fromkeys(m for _, m, _ in sighted))
-    marker_col = {m: 6 * len(free) + 3 * i for i, m in enumerate(marker_names)}
-    n = 6 * len(free) + 3 * len(marker_names)
+def _unknowns(enabled, fixed, sighted, observations, origin):
+    """Allocate columns to free poses, marker positions and observation-specific unknowns."""
+    fixed_positions = set(fixed)
+    free = [position for position in enabled if position not in fixed_positions]
+    scan_columns = {position: 6 * index for index, position in enumerate(free)}
+    marker_names = list(dict.fromkeys(marker for _, marker, _ in sighted))
+    marker_columns = {marker: 6 * len(free) + 3 * index for index, marker in enumerate(marker_names)}
+    width = 6 * len(free) + 3 * len(marker_names)
     extra_names = []
-    for ob in observations:
-        ob.start(o, n)
-        n += ob.extra_width()
-        extra_names += ob.extra_names()
-    return free, scan_col, marker_names, marker_col, n, extra_names
+    for observation in observations:
+        observation.start(origin, width)
+        width += observation.extra_width()
+        extra_names += observation.extra_names()
+    return free, scan_columns, marker_names, marker_columns, width, extra_names
 
 
 def _starting_poses(enabled, free, origin, initial_transforms, position_of):
@@ -168,27 +169,26 @@ def _starting_marker_points(marker_names, sighted, transforms, origin):
     }
 
 
-def _hops(enabled, fixed, by_marker, observations, *, from_photo: bool = False, position_of=None) -> dict[str, int]:
-    """Links from the reference to each scan: scans seeing one marker are linked, and so are the scans
-    an observation ties (an edge's two, the photogrammetry's sticker scans)."""
-    adj: dict[str, set[str]] = {s: set() for s in enabled}
+def _hops(enabled, fixed, by_marker, observations, *, from_photo: bool, position_of) -> dict[str, int]:
+    """Count the links from the datum to each position through shared observations."""
+    linked: dict[str, set[str]] = {position: set() for position in enabled}
     groups = list(by_marker.values())
-    for ob in observations:
-        groups += [{position_of.get(s, s) if position_of else s for s in group} for group in ob.ties(by_marker)]
+    for observation in observations:
+        groups += [{position_of.get(scan, scan) for scan in group} for group in observation.ties(by_marker)]
     for group in groups:
-        for a in group:
-            adj[a] |= group - {a}
-    hops = {s: 0 for s in fixed}
+        for position in group:
+            linked[position] |= group - {position}
+    hops = {position: 0 for position in fixed}
     if from_photo:  # the photogrammetry frame: the scans an observation anchors to it are one link from it
-        anchored = set().union(*(ob.datum_scans(by_marker) for ob in observations)) if observations else set()
-        hops = {s: 1 for s in enabled if s in anchored}
-    q = deque(hops)
-    while q:
-        a = q.popleft()
-        for b in adj[a]:
-            if b not in hops:
-                hops[b] = hops[a] + 1
-                q.append(b)
+        anchored = set().union(*(observation.datum_scans(by_marker) for observation in observations)) if observations else set()
+        hops = {position: 1 for position in enabled if position in anchored}
+    pending = deque(hops)
+    while pending:
+        position = pending.popleft()
+        for neighbour in linked[position]:
+            if neighbour not in hops:
+                hops[neighbour] = hops[position] + 1
+                pending.append(neighbour)
     return hops
 
 
