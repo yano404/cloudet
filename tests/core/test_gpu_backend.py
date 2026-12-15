@@ -144,9 +144,8 @@ def test_forced_cupy_runs_on_small_clouds():
     assert resolve_compute_backend("cupy", n_points=1000) == "cupy"
 
 
-@pytest.mark.skipif(not HAS_CUPY, reason="cupy not available")
 def test_robust_fit_fit_mask_matches_subset():
-    """fit_mask avoids host subset copy; same plane as points[mask] refit."""
+    """A CPU mask gives the same fit and inliers as the selected points."""
     points, init = _synthetic_plane(n_pts=40_000)
     fit_mask = np.ones(len(points), dtype=bool)
     fit_mask[::17] = False
