@@ -53,8 +53,9 @@ def prepare_adjustment(scans, markers, edges, *, photogrammetry, options: Adjust
         origin = np.asarray(options.origin, dtype=np.float64)
     free, pose_col, marker_names, marker_col, size, extra_names = _unknowns(poses, fixed_poses, sighted, observations, origin)
     scan_col = {s: pose_col[p] for s, p in position_of.items() if p in pose_col}
-    transforms, marker_points = _start(enabled, free, marker_names, sighted, origin,
-                                       None if options.photogrammetry_datum else options.initial_transforms, position_of)
+    initial_transforms = None if options.photogrammetry_datum else options.initial_transforms
+    transforms = _starting_poses(enabled, free, origin, initial_transforms, position_of)
+    marker_points = _starting_marker_points(marker_names, sighted, transforms, origin)
 
     shift_columns = {}
     if options.cone_position_shifts:
@@ -144,17 +145,27 @@ def _unknowns(enabled, fixed, sighted, observations, o):
     return free, scan_col, marker_names, marker_col, n, extra_names
 
 
-def _start(enabled, free, marker_names, sighted, o, initial_transforms, position_of):
-    """The starting poses (the identity, or ``initial_transforms`` for the free scans) in the frames
-    shifted to ``o``, and each marker where its observations put it from those poses."""
-    T = {s: np.eye(4) for s in enabled}
-    for s in free if initial_transforms is not None else ():  # the fixed scans stay at the identity
-        if s in initial_transforms:
-            T[s] = pose_in_shifted_frames(np.asarray(initial_transforms[s], dtype=np.float64), o)
-    T.update({s: T[p] for s, p in position_of.items() if s != p})
-    X = {m: np.mean([transform_point(T[ss], x - o) for ss, mm, x in sighted if mm == m], axis=0)
-         for m in marker_names}
-    return T, X
+def _starting_poses(enabled, free, origin, initial_transforms, position_of):
+    """Initialize each position's pose in the shifted coordinate frames."""
+    transforms = {scan: np.eye(4) for scan in enabled}
+    if initial_transforms is not None:
+        for scan in free:
+            if scan in initial_transforms:
+                initial = np.asarray(initial_transforms[scan], dtype=np.float64)
+                transforms[scan] = pose_in_shifted_frames(initial, origin)
+    transforms.update({scan: transforms[position] for scan, position in position_of.items() if scan != position})
+    return transforms
+
+
+def _starting_marker_points(marker_names, sighted, transforms, origin):
+    """Average each marker's observations in the common shifted frame."""
+    return {
+        marker: np.mean([
+            transform_point(transforms[scan], xyz - origin)
+            for scan, name, xyz in sighted if name == marker
+        ], axis=0)
+        for marker in marker_names
+    }
 
 
 def _hops(enabled, fixed, by_marker, observations, *, from_photo: bool = False, position_of=None) -> dict[str, int]:
