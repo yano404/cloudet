@@ -18,55 +18,19 @@ from cloudet.data.formats import MARK_PLANE, TRANSFORMS
 from cloudet.data.layout import scan_dir
 from cloudet.data.overlap_files import IcpResult
 from cloudet.data.registration_files import load_registration, load_transforms, transforms_path
-from cloudet.data.settings import RegistrationParams
 from cloudet.register.fitted_face_inputs import FacePlane, load_face_planes
 from cloudet.register.overlaps import EdgeRecord, EdgeSet
 from cloudet.register.photo_matching import match_project
 from cloudet.register.results import adjust_project
 from cloudet.register.saved_plane_review import evaluate_faces
 from cloudet.register.surface_error import estimate_delta
-from tests.support.photo_network_testbed import TRUE_POSES, write_photo_network
+from tests.support.face_gap_testbed import sample_fitted_plane, write_fitted_face_project
+from tests.support.photo_network_testbed import PHOTO_SETTINGS, TRUE_POSES, write_photo_network
 from tests.support.project_records import read_project_json, save_plane, write_project_record
-
-PARAMS = RegistrationParams(use_edges=False, variance_components=False)
-
-
-def _face(rng, centre, u, v, size=(200.0, 100.0), n=4000, noise=0.03):
-    """Points of a flat face (scan frame), a plane fit entry and its normal."""
-    u, v = np.asarray(u, float), np.asarray(v, float)
-    nrm = np.cross(u, v)
-    a = rng.uniform(-0.5, 0.5, (n, 2)) * size
-    pts = np.asarray(centre) + a[:, :1] * u + a[:, 1:] * v + rng.normal(0, noise, (n, 1)) * nrm
-    return pts, {"normal": nrm.tolist(), "d": float(-nrm @ np.asarray(centre)),
-                 "n_points": n, "status": "ok", "mad_sigma_mm": noise, "threshold_mm": 0.1,
-                 "inlier_local": np.arange(n)}
-
-
-def _project(tmp_path, *, photo=False):
-    """The photogrammetry test network (scans a, b, c), adjusted, with a face
-    group in Measure: a: two parallel faces (F_a1, F_a2), b and c: one each."""
-    root, _truth = write_photo_network(tmp_path)
-    if not photo:
-        (root / "registration" / "photogrammetry.json").unlink()
-    adjust_project(root, PARAMS)
-    if photo:
-        match_project(root, PARAMS)
-        adjust_project(root, PARAMS)
-    rng = np.random.default_rng(3)
-    faces = {"a": [((300.0, 1000.0, 700.0), (1, 0, 0), (0, 1, 0)), ((300.0, 1000.0, 760.0), (1, 0, 0), (0, 1, 0))],
-             "b": [((1000.0, 1000.0, 700.0), (1, 0, 0), (0, 1, 0))],
-             "c": [((1700.0, 1000.0, 700.0), (1, 0, 0), (0, 1, 0))]}
-    for sid, items in faces.items():
-        for gid, (c, u, v) in enumerate(items):
-            pts, plane = _face(rng, c, u, v)
-            save_plane(scan_dir(root, sid), gid, f"F_{sid}{gid + 1}", points=pts, indices=np.arange(len(pts)) + 10 * gid,
-                       coarse_plane=None, clicked=None, fit_summary={"plane": plane})
-    return root
-
 
 def test_loads_planes_from_saved_groups(tmp_path):
     """Face planes are read from saved scan groups."""
-    root = _project(tmp_path)
+    root = write_fitted_face_project(tmp_path)
     planes = load_face_planes(root)
     assert sorted(p.label for p in planes) == ["a/F_a1", "a/F_a2", "b/F_b1", "c/F_c1"]
     p = next(p for p in planes if p.label == "a/F_a1")
@@ -81,45 +45,45 @@ def test_one_scan_keeps_only_surface_error(tmp_path):
 
     A pair in one scan has no scan connection term but keeps the surface error.
     """
-    root = _project(tmp_path)
-    res = evaluate_faces(root, params=PARAMS)
+    root = write_fitted_face_project(tmp_path)
+    res = evaluate_faces(root, params=PHOTO_SETTINGS)
     pair = next(r for r in res.pairs if {r.a, r.b} == {"a/F_a1", "a/F_a2"})
     assert pair.same_scan and pair.pose_um == pytest.approx(0.0, abs=1e-6)
-    delta = PARAMS.face_sigma_mm
+    delta = PHOTO_SETTINGS.face_sigma_mm
     assert pair.fit_um >= np.sqrt(2) * delta * 1e3 * 0.999          # two faces, surface error each, not reduced by N
     assert abs(pair.gap_mm) == pytest.approx(60.0, abs=0.5)  # signed along n_B
     assert pair.photo_um is None
 
 
 def test_equal_names_keep_separate_errors(tmp_path):
-    root = _project(tmp_path)
+    root = write_fitted_face_project(tmp_path)
     rng = np.random.default_rng(12)
     for identity, noise in enumerate((0.05, 0.40)):
-        points, fit = _face(rng, (0., 0., 60. * identity), (1, 0, 0), (0, 1, 0), n=4, noise=noise)
+        points, fit = sample_fitted_plane(rng, (0., 0., 60. * identity), (1, 0, 0), (0, 1, 0), n=4, noise=noise)
         save_plane(scan_dir(root, "a"), identity, "Panel", points, np.arange(4), None, None, fit_summary={"plane": fit})
-    report = evaluate_faces(root, params=PARAMS)
+    report = evaluate_faces(root, params=PHOTO_SETTINGS)
     pair = next(pair for pair in report.pairs if pair.a_key == ("a", 0) and pair.b_key == ("a", 1))
-    expected = np.sqrt(2 * PARAMS.face_sigma_mm ** 2 + (0.05 ** 2 + 0.40 ** 2) / 4) * 1000
+    expected = np.sqrt(2 * PHOTO_SETTINGS.face_sigma_mm ** 2 + (0.05 ** 2 + 0.40 ** 2) / 4) * 1000
     assert pair.fit_um == pytest.approx(expected)
 
 
 def test_cross_scan_uses_worst_corner(tmp_path):
     """A pair across scans has a scan connection term evaluated at the worst corner."""
-    root = _project(tmp_path)
-    res = evaluate_faces(root, params=PARAMS)
+    root = write_fitted_face_project(tmp_path)
+    res = evaluate_faces(root, params=PHOTO_SETTINGS)
     pair = next(r for r in res.pairs if {r.a, r.b} == {"a/F_a1", "c/F_c1"})
     assert not pair.same_scan and pair.pose_um > 0
     assert pair.sigma_um == pytest.approx(np.hypot(pair.pose_um, pair.fit_um), rel=1e-6)
     assert pair.worst_point in ("centre", "corner 1", "corner 2", "corner 3", "corner 4")
-    centre_only = evaluate_faces(root, params=PARAMS, corners=False)
+    centre_only = evaluate_faces(root, params=PHOTO_SETTINGS, corners=False)
     same = next(r for r in centre_only.pairs if {r.a, r.b} == {"a/F_a1", "c/F_c1"})
     assert pair.pose_um >= same.pose_um - 1e-9
 
 
 def test_reports_dominant_error_over_limit(tmp_path):
     """Pairs over the limit say what dominates."""
-    root = _project(tmp_path)
-    res = evaluate_faces(root, params=PARAMS, limit_um=1.0)
+    root = write_fitted_face_project(tmp_path)
+    res = evaluate_faces(root, params=PHOTO_SETTINGS, limit_um=1.0)
     over = res.over_limit()
     assert over and all(r.sigma_um > 1.0 for r in over)
     assert all(r.dominant in ("scan connection", "plane fit", "photogrammetry") for r in over)
@@ -133,11 +97,11 @@ def test_photo_share_of_connection_error(tmp_path):
 
     The photogrammetry share of the scan connection.
     """
-    root = _project(tmp_path, photo=True)
-    res = evaluate_faces(root, params=PARAMS)
+    root = write_fitted_face_project(tmp_path, photo=True)
+    res = evaluate_faces(root, params=PHOTO_SETTINGS)
     pair = next(r for r in res.pairs if {r.a, r.b} == {"a/F_a1", "c/F_c1"})
     assert pair.photo_um is not None and 0 < pair.photo_um <= pair.pose_um + 1e-9
-    no_photo = evaluate_faces(root, params=replace(PARAMS, use_photogrammetry=False))
+    no_photo = evaluate_faces(root, params=replace(PHOTO_SETTINGS, use_photogrammetry=False))
     assert all(r.photo_um is None for r in no_photo.pairs)
 
 
@@ -152,7 +116,7 @@ def test_checks_json_coordinate_convention(tmp_path):
 
 
 def test_cli_evaluates_the_faces(tmp_path, capsys):
-    root = _project(tmp_path)
+    root = write_fitted_face_project(tmp_path)
     out = tmp_path / "faces.json"
     assert main(["evaluate-faces", str(root), "--limit-um", "1", "--json", str(out)]) == 0
     text = capsys.readouterr().out
@@ -229,9 +193,9 @@ def _delta_project(tmp_path, *, delta_faces, delta_regions, n_faces=40):
     off by N(0, delta_regions)."""
 
     root, _truth = write_photo_network(tmp_path)
-    adjust_project(root, PARAMS)
-    match_project(root, PARAMS)
-    adjust_project(root, PARAMS)
+    adjust_project(root, PHOTO_SETTINGS)
+    match_project(root, PHOTO_SETTINGS)
+    adjust_project(root, PHOTO_SETTINGS)
     rng = np.random.default_rng(7)
     gid = {s: 0 for s in TRUE_POSES}
 
@@ -310,7 +274,7 @@ def test_compare_omits_aligning_edge(tmp_path, monkeypatch):
     """
 
     root = _delta_project(tmp_path, delta_faces=0.3, delta_regions=0.0, n_faces=6)  # 6 faces: the edge's 6 dof
-    params = replace(PARAMS, icp_shared_sigma_mm=0.0, use_edges=True)
+    params = replace(PHOTO_SETTINGS, icp_shared_sigma_mm=0.0, use_edges=True)
     T = load_transforms(root)
     planes = {(p.scan, p.plane): p for p in load_face_planes(root)}
     T0 = np.linalg.inv(T["b"]) @ T["a"]                    # a's frame -> b's frame
@@ -375,7 +339,7 @@ def test_photo_share_uses_saved_covariance(tmp_path, monkeypatch):
     """
 
 
-    root = _project(tmp_path, photo=True)
+    root = write_fitted_face_project(tmp_path, photo=True)
     adjust_mod = importlib.import_module("cloudet.register.adjust")
 
     def no_adjust(*a, **k):
@@ -383,9 +347,9 @@ def test_photo_share_uses_saved_covariance(tmp_path, monkeypatch):
 
     monkeypatch.setattr(adjust_mod, "adjust", no_adjust)
     monkeypatch.setattr(inputs_mod, "adjust", no_adjust)
-    res = evaluate_faces(root, params=PARAMS)
+    res = evaluate_faces(root, params=PHOTO_SETTINGS)
     assert res.photogrammetry and any(p.photo_um for p in res.pairs)
     (root / "registration" / "covariance_perfect_photogrammetry.npz").unlink()
-    res = evaluate_faces(root, params=PARAMS)
+    res = evaluate_faces(root, params=PHOTO_SETTINGS)
     assert not res.photogrammetry and all(p.photo_um is None for p in res.pairs)
     assert any("photogrammetry share not given" in n for n in res.notes)

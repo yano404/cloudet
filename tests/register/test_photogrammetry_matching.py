@@ -1,8 +1,12 @@
 from __future__ import annotations
 
+from dataclasses import replace
 import json
+
 import numpy as np
 import pytest
+
+from cloudet.core.se3 import make_transform, so3_exp
 from cloudet.data.formats import MATCHES
 from tests.support.project_records import write_project_record
 from cloudet.data.files import content_digest
@@ -12,10 +16,7 @@ from cloudet.data.photo_matches import load_matches, matches_path, save_matches
 from cloudet.data.records import format_backup_path
 from cloudet.data.solutions import check_solution, load_solution_entry, record_solution, save_solution
 from cloudet.register.photo_matching import PhotoMatchOptions, llp_sticker_points, match_auto, match_from_pairs
-from cloudet.core.se3 import so3_exp
-from cloudet.data.markers import MarkerSet
-from dataclasses import replace
-from cloudet.data.markers import save_markers
+from cloudet.data.markers import MarkerSet, Observation, load_markers, save_markers
 from cloudet.register.photo_matching import match_project
 from cloudet.register.results import adjust_project
 from cloudet.migrate.project_formats import migrate_project
@@ -192,9 +193,6 @@ def test_warns_near_match_limit():
 
 def test_llp_has_one_sticker_per_name():
     """Llp points are the stickers in the common frame one per name."""
-    from cloudet.data.markers import MarkerSet, Observation
-    from cloudet.core.se3 import make_transform
-
     T = {"a": np.eye(4), "b": make_transform(so3_exp([0.0, 0.0, 0.1]), [10.0, 0.0, 0.0])}
     xb = np.linalg.inv(T["b"]) @ np.array([1.0, 2.0, 3.0, 1.0])
     ms = MarkerSet([
@@ -407,6 +405,4 @@ def test_unobserved_stickers_are_reported(tmp_path):
 
 
 def saved_photo_markers(root):
-    from cloudet.data.markers import load_markers
-
     return load_markers(root)

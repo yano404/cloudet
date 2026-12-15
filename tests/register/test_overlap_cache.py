@@ -112,8 +112,6 @@ def test_cache_validates_its_inputs(overlap_copy, monkeypatch):
     os.utime(root / "ply" / "c.ply", ns=(st.st_atime_ns, st.st_mtime_ns + 10**9))
     compute_edges(root, OVERLAP_SETTINGS)
     assert calls == []  # touched, not changed: the same cloud
-    from cloudet.core.plyio import read_ply_xyz
-
     write_ply_xyz(root / "ply" / "c.ply", read_ply_xyz(root / "ply" / "c.ply") + 1e-9)  # changed
     compute_edges(root, OVERLAP_SETTINGS)
     assert len(calls) == 2  # a-c and b-c only
@@ -202,8 +200,6 @@ def test_absolute_paths_require_migration(project, tmp_path, monkeypatch):
 
 def test_rejects_too_few_inliers(project):
     """Overlap acceptance rejects too few inliers."""
-    from dataclasses import replace
-
     _, overlaps = project
     accepted, reason = overlaps.records[("a", "b")].acceptance(replace(OVERLAP_SETTINGS, min_inliers=10**9))
     assert not accepted and "inliers" in reason
@@ -211,8 +207,6 @@ def test_rejects_too_few_inliers(project):
 
 def test_block_threshold_can_unlink_scans(project):
     """Adjustment refuses scans unlinked by the block threshold."""
-    from dataclasses import replace
-
     root, _ = project
     with pytest.raises(ValueError, match="not linked"):
         adjust_project(root, replace(OVERLAP_SETTINGS, min_blocks=10**6), save=False)
@@ -220,8 +214,6 @@ def test_block_threshold_can_unlink_scans(project):
 
 def test_shared_noise_raises_rotation_sigma(project):
     """Shared overlap noise increases the rotation uncertainty."""
-    from dataclasses import replace
-
     root, _ = project
     no_delta = adjust_project(root, replace(OVERLAP_SETTINGS, icp_shared_sigma_mm=0.0, variance_components=False), save=False)
     with_delta = adjust_project(root, replace(OVERLAP_SETTINGS, icp_shared_sigma_mm=0.2, variance_components=False), save=False)
@@ -233,8 +225,6 @@ def test_cancelled_run_leaves_stale_edges(overlap_copy):
 
     Edges left after a cancelled run are stale.
     """
-    from cloudet.core.plyio import read_ply_xyz
-
     root = overlap_copy
     assert not edge_freshness(root, OVERLAP_SETTINGS).stale
     write_ply_xyz(root / "ply" / "b.ply", read_ply_xyz(root / "ply" / "b.ply") + 1e-9)

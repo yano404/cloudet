@@ -7,8 +7,13 @@ import json
 import numpy as np
 import pytest
 
-from cloudet.register.overlap_analysis import check_overlap_points, write_overlap
+from cloudet.cli import main
+from cloudet.core.plyio import write_ply_xyz
 from cloudet.core.pose_uncertainty import PoseCovariance
+from cloudet.data.pose_files import load_pose_covariance
+from cloudet.data.scans import load_scans, resolve_cloud_path
+from cloudet.register.overlap_analysis import check_overlap_points, write_overlap
+from tests.support.face_gap_testbed import write_fitted_face_project
 
 
 def _plane_points(rng, n, size=(2000.0, 1000.0), noise=0.01):
@@ -116,19 +121,15 @@ def test_overlap_summary_lists_the_pair(exported_overlap):
 @pytest.fixture
 def project_with_registered_plane(tmp_path):
     """Put scans of one plane in their separate saved frames."""
-    from cloudet.core.plyio import write_ply_xyz
-    from cloudet.data.pose_files import load_pose_covariance
-    from cloudet.data.scans import load_scans, resolve_cloud_path
-
-    import tests.register.test_registration_faces as tf
-
-    root = tf._project(tmp_path)
-    T = load_pose_covariance(root).transforms
+    root = write_fitted_face_project(tmp_path)
+    transforms = load_pose_covariance(root).transforms
+    scans = load_scans(root)
     rng = np.random.default_rng(6)
-    for sid in ("a", "b"):
+    for scan_id in ("a", "b"):
         world = _plane_points(rng, 100_000, size=(600.0, 600.0)) + [1000.0, 1000.0, 700.0]
-        local = (world - T[sid][:3, 3]) @ T[sid][:3, :3]
-        scan = next(s for s in load_scans(root).scans if s.id == sid)
+        transform = transforms[scan_id]
+        local = (world - transform[:3, 3]) @ transform[:3, :3]
+        scan = next(scan for scan in scans.scans if scan.id == scan_id)
         path = resolve_cloud_path(root, scan)
         path.parent.mkdir(parents=True, exist_ok=True)
         write_ply_xyz(path, local)
@@ -136,8 +137,6 @@ def project_with_registered_plane(tmp_path):
 
 
 def test_cli_checks_the_selected_pair(tmp_path, capsys, project_with_registered_plane):
-    from cloudet.cli import main
-
     root = project_with_registered_plane
     out = tmp_path / "out"
     assert main(["check-overlap", str(root), "--pair", "a", "b", "--out", str(out)]) == 0
@@ -151,8 +150,6 @@ def test_cli_checks_the_selected_pair(tmp_path, capsys, project_with_registered_
 
 def test_cli_explains_missing_overlaps(tmp_path, capsys, project_with_registered_plane):
     """Cli explains when no overlaps are saved."""
-    from cloudet.cli import main
-
     root = project_with_registered_plane
     assert main(["check-overlap", str(root), "--all-edges", "--out", str(tmp_path / "out")]) == 0
     assert "no ICP edges" in capsys.readouterr().out
@@ -178,8 +175,6 @@ def test_crossing_surface_stays_out():
 
 def test_exports_protect_record_folders(project_with_registered_plane, capsys):
     """Overlap exports refuse a project records folder."""
-    from cloudet.cli import main
-
     root = project_with_registered_plane
     destination = root / "registration"
     previous = set(destination.iterdir())

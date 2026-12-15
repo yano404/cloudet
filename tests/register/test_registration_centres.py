@@ -8,16 +8,15 @@ from dataclasses import replace
 import numpy as np
 import pytest
 
-from cloudet.data.settings import RegistrationParams
+from cloudet.cli import main
+from cloudet.data.markers import MarkerSet, Observation, load_markers, markers_path, save_markers
+from cloudet.data.photogrammetry import PhotoSet, load_photogrammetry, save_photogrammetry
 from cloudet.register.centres import compare_centres, format_comparison
-from cloudet.data.markers import MarkerSet, Observation, load_markers, save_markers
 from cloudet.register.photo_matching import match_project
 from cloudet.register.report import centre_differences, registration_report
 from cloudet.register.results import adjust_project
 
-from tests.support.photo_network_testbed import TRUE_POSES, write_photo_network
-
-PARAMS = RegistrationParams(use_edges=False, variance_components=False)
+from tests.support.photo_network_testbed import PHOTO_SETTINGS, TRUE_POSES, write_photo_network
 
 
 def _with_detect(root, shift):
@@ -31,8 +30,8 @@ def _with_detect(root, shift):
 
 def _matched(tmp_path):
     root, _truth = write_photo_network(tmp_path)
-    adjust_project(root, PARAMS)
-    match_project(root, PARAMS)
+    adjust_project(root, PHOTO_SETTINGS)
+    match_project(root, PHOTO_SETTINGS)
     return root
 
 
@@ -49,7 +48,7 @@ def test_local_scatter_appears_in_scan_fit(tmp_path):
     """A centre that scatters in the face shows in the per scan fit."""
     root = _matched(tmp_path)
     _with_detect(root, lambda o, rng: _in_face(o, rng.normal(scale=0.6, size=3)))
-    c = compare_centres(root, PARAMS)
+    c = compare_centres(root, PHOTO_SETTINGS)
     assert set(c.per_scan) == {"a", "b", "c"} and all(x["loo"] and x["n"] == 10 for x in c.per_scan.values())
     for x in c.per_scan.values():
         assert x["detect"]["face_rms_um"] > 2 * x["rim"]["face_rms_um"]
@@ -69,7 +68,7 @@ def test_common_shift_needs_common_frame(tmp_path):
     root = _matched(tmp_path)
     v = np.array([3.0, 0.0, 0.0])
     _with_detect(root, lambda o, rng: v if o.scan == "b" else np.zeros(3))
-    c = compare_centres(root, PARAMS)
+    c = compare_centres(root, PHOTO_SETTINGS)
     for r_rim, r_det in zip(*[[r for r in c.rows if r["way"] == "per scan" and r["scan"] == "b" and r["method"] == m]
                               for m in ("rim", "detect")]):
         assert r_det["normal_um"] == pytest.approx(r_rim["normal_um"], abs=1e-3)
@@ -92,7 +91,7 @@ def test_reports_missing_detect_centres(compared_marker_centres):
     root, markers = compared_marker_centres
     save_markers(root, MarkerSet([replace(row, xyz_detect=None) if row.scan == "c" else row
                                   for row in markers.observations]))
-    comparison = compare_centres(root, PARAMS)
+    comparison = compare_centres(root, PHOTO_SETTINGS)
     assert "c" not in comparison.per_scan
     assert sum("no Detect centre" in notice for notice in comparison.left_out) == 10
 
@@ -102,7 +101,7 @@ def test_needs_both_centres(compared_marker_centres):
     root, markers = compared_marker_centres
     save_markers(root, MarkerSet([replace(row, xyz_detect=None) for row in markers.observations]))
     with pytest.raises(ValueError, match="both centres"):
-        compare_centres(root, PARAMS)
+        compare_centres(root, PHOTO_SETTINGS)
 
 
 def test_report_lists_both_centres(tmp_path):
@@ -118,8 +117,6 @@ def test_report_lists_both_centres(tmp_path):
 
 
 def test_cli_compares_the_centres(tmp_path, capsys):
-    from cloudet.cli import main
-
     root = _matched(tmp_path)
     _with_detect(root, lambda o, rng: _in_face(o, rng.normal(scale=0.3, size=3)))
     out = tmp_path / "centres.json"
@@ -139,8 +136,6 @@ def test_stale_matches_block_comparison(tmp_path):
 
     Matches that no longer fit the points stop the comparison.
     """
-    from cloudet.data.photogrammetry import PhotoSet, load_photogrammetry, save_photogrammetry
-
     root = _matched(tmp_path)
     _with_detect(root, lambda o, rng: np.zeros(3))
     ps = load_photogrammetry(root)
@@ -148,7 +143,7 @@ def test_stale_matches_block_comparison(tmp_path):
     shifted = [replace(p, name=names[(k + 1) % len(names)]) for k, p in enumerate(ps.points)]
     save_photogrammetry(root, PhotoSet(shifted, sigma_mm=ps.sigma_mm))
     with pytest.raises(ValueError, match="Match again"):
-        compare_centres(root, PARAMS)
+        compare_centres(root, PHOTO_SETTINGS)
 
 
 def test_local_comparison_survives_no_frame(compared_marker_centres):
@@ -156,7 +151,7 @@ def test_local_comparison_survives_no_frame(compared_marker_centres):
     root, markers = compared_marker_centres
     save_markers(root, MarkerSet([row for row in markers.observations if row.kind == "sticker"],
                                  sigma_mm=markers.sigma_mm))
-    result = compare_centres(root, PARAMS)
+    result = compare_centres(root, PHOTO_SETTINGS)
     assert set(result.per_scan) == {"a", "b", "c"} and not result.common
     assert any(warning.startswith("common frame:") for warning in result.left_out)
     assert all(row["way"] == "per scan" for row in result.rows)
@@ -164,17 +159,15 @@ def test_local_comparison_survives_no_frame(compared_marker_centres):
 
 def test_local_fit_uses_photo_scale(tmp_path):
     """The per scan fit uses the photogrammetry scale."""
-    from cloudet.data.photogrammetry import PhotoSet, load_photogrammetry, save_photogrammetry
-
     root = _matched(tmp_path)
     _with_detect(root, lambda o, rng: np.zeros(3))
-    base = compare_centres(root, PARAMS)
+    base = compare_centres(root, PHOTO_SETTINGS)
     ps = load_photogrammetry(root)
     save_photogrammetry(root, PhotoSet([replace(p, xyz=tuple(1.01 * np.asarray(p.xyz))) for p in ps.points],
                                        sigma_mm=ps.sigma_mm))
     (root / "registration" / "photogrammetry_matches.json").unlink()
-    match_project(root, PARAMS)
-    scaled = compare_centres(root, PARAMS)
+    match_project(root, PHOTO_SETTINGS)
+    scaled = compare_centres(root, PHOTO_SETTINGS)
     assert scaled.scale == pytest.approx(base.scale / 1.01, rel=1e-4)
     for sid, x in base.per_scan.items():
         assert scaled.per_scan[sid]["rim"]["face_rms_um"] == pytest.approx(x["rim"]["face_rms_um"], rel=0.05)
@@ -182,9 +175,6 @@ def test_local_fit_uses_photo_scale(tmp_path):
 
 def test_export_protects_saved_input(compared_marker_centres, capsys):
     """Centres export refuses a saved input."""
-    from cloudet.cli import main
-    from cloudet.data.markers import markers_path
-
     root, _ = compared_marker_centres
     destination = markers_path(root)
     previous = destination.read_bytes()
@@ -201,11 +191,11 @@ def unassigned_cone():
 
 def test_common_frame_omits_unassigned(compared_marker_centres, unassigned_cone):
     root, markers = compared_marker_centres
-    expected = compare_centres(root, PARAMS).common
+    expected = compare_centres(root, PHOTO_SETTINGS).common
     assert expected
     save_markers(root, replace(markers, observations=[*markers.observations, unassigned_cone]))
 
-    assert compare_centres(root, PARAMS).common == expected
+    assert compare_centres(root, PHOTO_SETTINGS).common == expected
 
 
 def test_leave_out_omits_unassigned(compared_marker_centres, unassigned_cone):
@@ -217,8 +207,8 @@ def test_leave_out_omits_unassigned(compared_marker_centres, unassigned_cone):
                      xyz_detect=None)
     rows = [*markers.observations, shared]
     save_markers(root, replace(markers, observations=rows))
-    expected = registration_report(root, PARAMS)["loo"]
+    expected = registration_report(root, PHOTO_SETTINGS)["loo"]
     assert expected["n_obs"] == 2
     save_markers(root, replace(markers, observations=[*rows, unassigned_cone]))
 
-    assert registration_report(root, PARAMS)["loo"] == expected
+    assert registration_report(root, PHOTO_SETTINGS)["loo"] == expected
