@@ -207,13 +207,13 @@ def markers_doc(markers: MarkerSet) -> dict:
         error = observation.dot_point_error()
         if error:
             raise ValueError(f"{observation.scan}/{observation.marker}: {error}")
-    doc: dict = {"version": MARKERS_VERSION, "units": "mm"}
+    document: dict = {"version": MARKERS_VERSION, "units": "mm"}
     if markers.sigma_mm is not None:
-        doc["sigma_mm"] = float(markers.sigma_mm)
-    doc["observations"] = [_obs_to_json(o) for o in markers.observations]
+        document["sigma_mm"] = float(markers.sigma_mm)
+    document["observations"] = [_obs_to_json(observation) for observation in markers.observations]
     if markers.retired_stickers:
-        doc["retired_stickers"] = [_obs_to_json(row) for row in markers.retired_stickers]
-    return doc
+        document["retired_stickers"] = [_obs_to_json(observation) for observation in markers.retired_stickers]
+    return document
 
 
 def _retired_stickers(previous, current):
@@ -248,17 +248,17 @@ class ChangedMeanwhile(ValueError):
 
 def manual_digest(observations) -> str:
     """Fingerprint hand-entered observations in file order for save conflicts."""
-    doc = markers_doc(MarkerSet(list(observations)))["observations"]
-    for row in doc:
+    rows = markers_doc(MarkerSet(list(observations)))["observations"]
+    for row in rows:
         row.pop("reading_id", None)
-    return json_digest(doc)
+    return json_digest(rows)
 
 
 def manual_digest_now(project_dir: str | Path) -> str:
     """:func:`manual_digest` of the hand-entered observations markers.json holds now."""
     markers = load_markers(project_dir)
     observed = markers.observations if markers is not None else []
-    entered = [observation for observation in observed if observation.kind != "sticker"]
+    entered = [observation for observation in observed if observation.kind != STICKER_CLASS]
     return manual_digest(entered)
 
 
@@ -270,12 +270,12 @@ def load_markers(project_dir: str | Path, *, scans=None) -> MarkerSet | None:
     """
     path = markers_path(project_dir)
     try:
-        doc = load_payload(path, MARKERS)
+        payload = load_payload(path, MARKERS)
     except FileNotFoundError:
         return None
     except UnsupportedRecord as error:
         raise UnsupportedRecord(f"{path}: unsupported markers version or format ({error})") from error
-    markers = markers_from_payload(path, doc)
+    markers = markers_from_payload(path, payload)
     require_known_positions(project_dir, (marker.position_id for marker in markers), scans=scans)
     return markers
 
@@ -285,17 +285,17 @@ def markers_from_payload(path: Path, doc: dict) -> MarkerSet:
     units = doc.get("units", "mm")
     if units != "mm":
         raise ValueError(f"{path}: unsupported units {units!r} (only 'mm')")
-    raw = doc.get("observations")
-    if not isinstance(raw, list):
+    rows = doc.get("observations")
+    if not isinstance(rows, list):
         raise ValueError(f"{path}: 'observations' must be a list")
     sigma = doc.get("sigma_mm")
     observations = [_sticker_without_dot_point_unused(_obs_from_json(row, index))
-                    for index, row in enumerate(raw)]
-    retired = doc.get("retired_stickers", [])
-    if not isinstance(retired, list):
+                    for index, row in enumerate(rows)]
+    retired_rows = doc.get("retired_stickers", [])
+    if not isinstance(retired_rows, list):
         raise ValueError(f"{path}: 'retired_stickers' must be a list")
     return MarkerSet(observations, sigma_mm=None if sigma is None else float(sigma),
-                     retired_stickers=tuple(_obs_from_json(row, index) for index, row in enumerate(retired)))
+                     retired_stickers=tuple(_obs_from_json(row, index) for index, row in enumerate(retired_rows)))
 
 
 UNUSED_STICKER_NOTE = "not used, export the stickers again"
