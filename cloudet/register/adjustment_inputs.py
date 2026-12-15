@@ -130,16 +130,16 @@ def accepted_edges(edges: EdgeSet | None, params: RegistrationParams, *, exclusi
     ``{pair: (accepted, why)}`` for every pair. The pairs of ``exclusions`` are left out: required, so that no
     caller picks edges without the overlaps left out by a decision (:func:`exclusions_for`)."""
     status: dict[tuple[str, str], tuple[bool, str]] = {}
-    use = []
-    for p, rec in (edges.records.items() if edges else ()):
-        ok, why = edge_acceptance(rec, params, exclusions, positions=positions)
-        status[p] = (ok, why)
-        if ok:
-            result = rec.result
+    used_edges = []
+    for pair, record in (edges.records.items() if edges else ()):
+        accepted, reason = edge_acceptance(record, params, exclusions, positions=positions)
+        status[pair] = (accepted, reason)
+        if accepted:
+            result = record.result
             information = (result.with_shared_sigma(params.icp_shared_sigma_mm)
                            if params.icp_shared_sigma_mm > 0 else None)
-            use.append(edge_from_icp(rec.source, rec.target, result, information=information))
-    return use, status
+            used_edges.append(edge_from_icp(record.source, record.target, result, information=information))
+    return used_edges, status
 
 
 PHOTO_REFERENCE = "photogrammetry"
@@ -197,26 +197,26 @@ def _resolve_reference(scans: ScanSet, reference: str) -> ScanSet:
 def _photo_initial(root: Path, matches, anchor: str):
     """Choose the starting photogrammetry similarity in the anchor scan's exported frame."""
     try:
-        doc = load_registration(root)
+        saved_registration = load_registration(root)
     except (OSError, ValueError):
-        doc = None
+        saved_registration = None
     similarity = matches.similarity
-    sim = ((doc or {}).get("photogrammetry") or {}).get("similarity")
+    saved_similarity = ((saved_registration or {}).get("photogrammetry") or {}).get("similarity")
 
     try:  # matched since the adjustment in use (another CSV, other pairs): the matching's is the newer
-        newer = matches_path(root).stat().st_mtime_ns > transforms_path(root).stat().st_mtime_ns
+        matches_newer = matches_path(root).stat().st_mtime_ns > transforms_path(root).stat().st_mtime_ns
     except OSError:
-        newer = False
+        matches_newer = False
     same_matching = matches.original_pair_version and solved_matching_frame(
-        doc, matching_pair_values(match_document(matches)), matches.original_pair_version)
-    if sim and (not newer or same_matching):
-        similarity = Similarity(np.asarray(sim["rotation"], float), np.asarray(sim["translation"], float),
-                                float(sim["scale"]))
-    T = ((doc or {}).get("transforms") or {}).get(anchor)
-    if T is not None:
-        K = np.linalg.inv(np.asarray(T, dtype=np.float64))
-        similarity = Similarity(rotate_vector(K, similarity.rotation), transform_point(K, similarity.translation),
-                                similarity.scale)
+        saved_registration, matching_pair_values(match_document(matches)), matches.original_pair_version)
+    if saved_similarity and (not matches_newer or same_matching):
+        similarity = Similarity(np.asarray(saved_similarity["rotation"], float),
+                                np.asarray(saved_similarity["translation"], float), float(saved_similarity["scale"]))
+    anchor_to_registered = ((saved_registration or {}).get("transforms") or {}).get(anchor)
+    if anchor_to_registered is not None:
+        registered_to_anchor = np.linalg.inv(np.asarray(anchor_to_registered, dtype=np.float64))
+        similarity = Similarity(rotate_vector(registered_to_anchor, similarity.rotation),
+                                transform_point(registered_to_anchor, similarity.translation), similarity.scale)
     return similarity
 
 
@@ -286,21 +286,23 @@ def _read_adjustment_inputs(root, params, exclude, exclude_edges, require_overla
     markers = resolve_position_cones(load_markers(root), scans)
     if message := pending_export_message(root):
         raise ValueError(message)
-    multiple_positions = len(set(scans.position_representatives().values())) > 1
+    representatives = scans.position_representatives()
+    multiple_positions = len(set(representatives.values())) > 1
     required = params if require_overlaps and params.use_edges and multiple_positions else None
     edges = load_edges(root, included_scans, required_for=required, exclude_scans=excluded) or EdgeSet()
-    use, status = accepted_edges(edges, params, exclusions=exclusions, positions=scans.position_representatives())
+    used_edges, status = accepted_edges(edges, params, exclusions=exclusions, positions=representatives)
     if not params.use_edges:
-        use = []
-        status = {p: (False, "edges not used") if ok else (ok, why) for p, (ok, why) in status.items()}
+        used_edges = []
+        status = {pair: (False, "edges not used") if accepted else (accepted, reason)
+                  for pair, (accepted, reason) in status.items()}
     if excluded:
-        use = [e for e in use if e.source not in excluded and e.target not in excluded]
-        status = {p: (False, "scan left out") if ok and set(p) & set(excluded) else (ok, why)
-                  for p, (ok, why) in status.items()}
+        used_edges = [edge for edge in used_edges if edge.source not in excluded and edge.target not in excluded]
+        status = {pair: (False, "scan left out") if accepted and set(pair) & set(excluded) else (accepted, reason)
+                  for pair, (accepted, reason) in status.items()}
     photo = None
     if params.use_stickers:  # it is tied to the scans through the stickers only
         photo = photogrammetry_observations(root, params, markers, anchor=anchor)
-    return AdjustmentInputs(scans, _markers_in_use(with_sticker_sigmas(markers, params), params), use,
+    return AdjustmentInputs(scans, _markers_in_use(with_sticker_sigmas(markers, params), params), used_edges,
                             edges.centers or None, photo, status, excluded, datum, exclusions)
 
 
@@ -332,23 +334,25 @@ def in_use(root: str | Path, params: RegistrationParams, name: str = ACTIVE_SOLU
     """The settings and the scans left out of the adjustment in use (``transforms.json``; ``name``: a kept one's,
     ``transforms_<name>.json``), for the computations that adjust it again; ``params`` where it records none."""
     try:
-        doc = load_registration(root, name)
+        registration = load_registration(root, name)
     except UnsupportedRecord:
         raise
     except (OSError, ValueError):
-        doc = None
-    if not doc:
+        registration = None
+    if not registration:
         return params, ()
 
     names = {f.name for f in fields(PositionRegistrationParams)}
-    saved = {k: v for k, v in registration_values(doc.get("params") or {}).items() if k in names}
+    saved = {key: value for key, value in registration_values(registration.get("params") or {}).items()
+             if key in names}
     if params.cone_position_shifts:
         saved.setdefault("cone_position_shifts", False)
     for _key, name, _label in OBSERVATION_KINDS[:3]:  # adjusted before the kinds were a choice: all used
         saved.setdefault(name, True)
     if "reference" not in saved:  # adjusted before the reference was a choice: the scan it held fixed
-        saved["reference"] = next((s for s, d in (doc.get("scans") or {}).items() if d.get("fixed")), "")
-    return with_registration_changes(params, saved), tuple(doc.get("excluded_scans") or ())
+        saved["reference"] = next((scan for scan, row in (registration.get("scans") or {}).items()
+                                  if row.get("fixed")), "")
+    return with_registration_changes(params, saved), tuple(registration.get("excluded_scans") or ())
 
 
 def edge_exclusions_in_use(root: str | Path, name: str = ACTIVE_SOLUTION):
@@ -356,10 +360,10 @@ def edge_exclusions_in_use(root: str | Path, name: str = ACTIVE_SOLUTION):
     before they were kept; ``name``: a kept one's), for the computations that adjust it again; None without an
     adjustment (they then take the project's record). A transforms.json that cannot be read raises (not taken
     as none)."""
-    doc = load_registration(root, name)
-    if not doc:
+    registration = load_registration(root, name)
+    if not registration:
         return None
-    return exclusions_from_doc(doc.get("excluded_edges") or [])
+    return exclusions_from_doc(registration.get("excluded_edges") or [])
 
 
 def exclusions_for(root: str | Path, name: str = ACTIVE_SOLUTION) -> list:
@@ -382,12 +386,12 @@ def edge_pairs_in_use(root: str | Path, params: RegistrationParams) -> set[froze
     """The scan pairs whose ICP edge the adjustment in use used (its ``transforms.json`` says;
     without one, those ``params`` would accept)."""
     try:
-        doc = load_registration(root)
+        registration = load_registration(root)
     except (OSError, ValueError):
-        doc = None
-    if doc and "edges" in doc:
-        return {frozenset((e["source"], e["target"])) for e in doc["edges"] if e.get("used")}
-    return {frozenset((e.source, e.target)) for e in adjustment_inputs(root, params).edges}
+        registration = None
+    if registration and "edges" in registration:
+        return {frozenset((edge["source"], edge["target"])) for edge in registration["edges"] if edge.get("used")}
+    return {frozenset((edge.source, edge.target)) for edge in adjustment_inputs(root, params).edges}
 
 
 def with_sticker_sigmas(markers: MarkerSet | None, params: RegistrationParams) -> MarkerSet | None:
