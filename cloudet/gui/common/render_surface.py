@@ -43,6 +43,8 @@ def create_render_view(parent, **options):
         raise error_type(reason)
 
     class RenderView(QtInteractor):
+        """Keep toolkit callbacks within the canvas's drawable lifetime."""
+
         def __init__(self, *args, **kwargs):
             self._closing_canvas = False
             self._visibility = None
@@ -50,6 +52,7 @@ def create_render_view(parent, **options):
             self._visibility = _RenderVisibility(self)
 
         def render(self):
+            """Queue a render on the Qt thread while the canvas is drawable."""
             # Qt delivers to the canvas thread without PyVistaQt's extra Darwin emitter thread.
             if self._can_draw():
                 self.render_signal.emit()
@@ -58,31 +61,38 @@ def create_render_view(parent, **options):
             return not self._closing_canvas and (self._visibility is None or self._visibility.ready)
 
         def paintEvent(self, event):  # noqa: N802 (Qt)
+            """Forward a Qt paint event only while the surface is drawable."""
             if self._can_draw():
                 super().paintEvent(event)
 
         def resizeEvent(self, event):  # noqa: N802 (Qt)
+            """Resize the interactor while its resources are still attached."""
             if not self._closing_canvas:
                 super().resizeEvent(event)
 
         def CreateTimer(self, caller, event):  # noqa: N802 (VTK)
+            """Allow VTK interaction timers to start before shutdown."""
             if not self._closing_canvas:
                 super().CreateTimer(caller, event)
 
         def TimerEvent(self):  # noqa: N802 (VTK)
+            """Forward queued interaction events only while drawing is possible."""
             if self._can_draw():
                 super().TimerEvent()
 
         def CursorChangedEvent(self, caller, event):  # noqa: N802 (VTK)
+            """Allow cursor updates while the interactor is still attached."""
             if not self._closing_canvas:
                 super().CursorChangedEvent(caller, event)
 
         def ShowCursor(self):  # noqa: N802 (VTK)
+            """Apply a deferred cursor update only to a drawable surface."""
             # VTK defers cursor updates until after the observer has returned.
             if self._can_draw():
                 super().ShowCursor()
 
         def close(self):
+            """Disable callbacks before releasing the interactor's resources."""
             if self._closing_canvas:
                 return
             self._closing_canvas = True
@@ -94,6 +104,7 @@ def create_render_view(parent, **options):
             super().close()
 
         def Finalize(self):  # noqa: N802 (VTK)
+            """Share the close path when the render window finalizes first."""
             # QVTK's close event may arrive after BasePlotter has finalized the same window.
             if not self._closing_canvas:
                 self.close()
@@ -111,10 +122,12 @@ def _create_offscreen_view(view_type, parent, **options):
 
     class OffscreenView(view_type):
         def setAttribute(self, attribute, on=True):  # noqa: N802 (Qt)
+            """Allow QWidget attributes except direct painting on a native window."""
             if attribute != Qt.WA_PaintOnScreen:
                 super().setAttribute(attribute, on)
 
         def winId(self):  # noqa: N802 (Qt)
+            """Supply a null handle to the offscreen interactor."""
             # QVTK needs an ID only to attach to the native widget. Calling
             # QWidget.winId here forces native ancestors that Qt offscreen
             # cannot reliably reparent when the dock floats.
@@ -122,6 +135,7 @@ def _create_offscreen_view(view_type, parent, **options):
 
     class OffscreenWindow(render_window_type):
         def SetWindowInfo(self, _info):  # noqa: N802 (VTK)
+            """Keep this render window unattached to a Qt native surface."""
             pass
 
     window = OffscreenWindow()
@@ -139,6 +153,8 @@ def _create_offscreen_view(view_type, parent, **options):
 
 
 class _RenderVisibility(QObject):
+    """Suspend drawing during hiding and native surface replacement."""
+
     def __init__(self, plotter):
         super().__init__(plotter)
         self.plotter = plotter
@@ -151,6 +167,7 @@ class _RenderVisibility(QObject):
         plotter.installEventFilter(self)
 
     def stop(self):
+        """Disconnect visibility events and stop rendering before teardown."""
         self.plotter.removeEventFilter(self)
         self._set_visible(False)
 
@@ -166,6 +183,7 @@ class _RenderVisibility(QObject):
             self.plotter.iren.interactor.SetEnableRender(visible)
 
     def eventFilter(self, obj, event):  # noqa: N802 (Qt)
+        """Track when Qt can display this surface, preserving normal event delivery."""
         kind = event.type()
         if kind == QEvent.Hide or (kind == QEvent.PlatformSurface and
                                   event.surfaceEventType() == QPlatformSurfaceEvent.SurfaceAboutToBeDestroyed):

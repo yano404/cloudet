@@ -4,9 +4,18 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import numpy as np
 import pytest
 
 pytest.importorskip("PySide6")
+
+from PySide6.QtWidgets import QLabel, QWidget
+
+from cloudet.core.calculation_errors import SurfaceExtractionRefused
+from cloudet.gui.common import render_surface, viewport
+from cloudet.gui.common.errors import UserError
+from cloudet.gui.common.messages import WindowActions
+from cloudet.gui.mark.plane_actions import pick_refusal
 
 CONFTEST = (Path(__file__).with_name("conftest.py")).read_text(encoding="utf-8")
 
@@ -93,9 +102,6 @@ def test_x():
 
 def test_refusal_uses_status_line():
     """A status line refusal is shown without a dialog."""
-    from cloudet.gui.common.errors import UserError
-    from cloudet.gui.common.messages import WindowActions
-
     messages = []
     actions = WindowActions(None, messages.append, lambda: False)
 
@@ -108,8 +114,6 @@ def test_refusal_uses_status_line():
 
 def test_unexpected_action_error_is_reported(ui_errors):
     """A status line action reports an unexpected failure."""
-    from cloudet.gui.common.messages import WindowActions
-
     messages = []
     actions = WindowActions(None, messages.append, lambda: False)
 
@@ -120,10 +124,6 @@ def test_unexpected_action_error_is_reported(ui_errors):
 
 def test_unseedable_pick_is_refused():
     """A spot that cannot seed a pick is a refusal."""
-    from cloudet.core.calculation_errors import SurfaceExtractionRefused
-    from cloudet.gui.common.errors import UserError
-    from cloudet.gui.mark.plane_actions import pick_refusal
-
     with pytest.raises(UserError, match="nothing picked here: too few neighbor points"):
         with pick_refusal():
             raise SurfaceExtractionRefused("too few neighbor points: 185 < 200")
@@ -131,9 +131,6 @@ def test_unseedable_pick_is_refused():
 
 def test_unexpected_pick_errors_propagate():
     """A pick does not consume unexpected errors."""
-    from cloudet.gui.mark.plane_actions import pick_refusal
-    import numpy as np
-
     with pytest.raises(np.linalg.LinAlgError):  # a ValueError, but a bug: still reported
         with pick_refusal():
             np.linalg.inv(np.zeros((3, 3)))
@@ -147,17 +144,11 @@ def test_unexpected_pick_errors_propagate():
 
 def test_a_refusal_is_still_a_value_error():
     """Code that catches ValueError keeps catching the refusals."""
-    from cloudet.gui.common.errors import UserError
-
     assert issubclass(UserError, ValueError)
 
 
 def test_failed_view_releases_plotter(qtbot, monkeypatch, ui_errors):
     """Incomplete viewport releases the plotter."""
-    from PySide6.QtWidgets import QLabel, QWidget
-
-    from cloudet.gui.common import render_surface, viewport
-
     class FailingPlotter(QWidget):
         released = False
 
@@ -170,7 +161,6 @@ def test_failed_view_releases_plotter(qtbot, monkeypatch, ui_errors):
 
     plotter = FailingPlotter()
     monkeypatch.setattr(render_surface, "create_render_view", lambda *_args, **_kwargs: plotter)
-    monkeypatch.setattr(render_surface, "_RenderVisibility", lambda _plotter: None)
     view = viewport.View3D(None)
     qtbot.addWidget(view)
 
