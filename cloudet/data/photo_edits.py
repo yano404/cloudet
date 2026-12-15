@@ -8,8 +8,7 @@ from pathlib import Path
 
 import numpy as np
 
-from cloudet.data.files import file_digest as digest_file
-from cloudet.data.files import project_writer
+from cloudet.data.files import file_digest, project_writer
 from cloudet.data.records import edit_timestamp
 from cloudet.data.operations.operation_updates import record_operation
 from cloudet.data.operations.project_seed import publish_project_actions
@@ -41,17 +40,17 @@ class TableChangedMeanwhile(ValueError):
 
 def photogrammetry_digest(root: str | Path) -> str:
     """The SHA-256 of photogrammetry.json as it is now ("" without one)."""
-    p = photogrammetry_path(root)
-    return digest_file(p) if p.is_file() else ""
+    path = photogrammetry_path(root)
+    return file_digest(path) if path.is_file() else ""
 
 
 def load_point_edits(root: str | Path) -> list:
     """The hand edits photogrammetry.json keeps (``edits``; none in a file the CLI wrote)."""
-    p = photogrammetry_path(root)
-    if not p.is_file():
+    path = photogrammetry_path(root)
+    if not path.is_file():
         return []
-    doc = load_payload(p, PHOTOGRAMMETRY)
-    return list(doc.get("edits") or []) if isinstance(doc, dict) else []
+    payload = load_payload(path, PHOTOGRAMMETRY)
+    return list(payload.get("edits") or []) if isinstance(payload, dict) else []
 
 
 def read_points_text(text: str, *, units: str = "mm") -> list[PhotoPoint]:
@@ -62,95 +61,94 @@ def read_points_text(text: str, *, units: str = "mm") -> list[PhotoPoint]:
     return points
 
 
-def _text(v: float) -> str:
-    return repr(float(v))
+def _coordinate_text(value: float) -> str:
+    return repr(float(value))
 
 
-def _sigmas(p: PhotoPoint) -> list[str]:
-    if p.covariance is not None:
-        return [f"{math.sqrt(v):g}" for v in np.diag(np.asarray(p.covariance, float))]
-    if p.sigma_mm is not None:
-        return [f"{p.sigma_mm:g}"] * 3
+def _sigma_cells(point: PhotoPoint) -> list[str]:
+    if point.covariance is not None:
+        return [f"{math.sqrt(variance):g}" for variance in np.diag(np.asarray(point.covariance, float))]
+    if point.sigma_mm is not None:
+        return [f"{point.sigma_mm:g}"] * 3
     return ["", "", ""]
 
 
 def point_rows(points: PhotoSet | None, *, source: str = "photogrammetry.json") -> list[dict]:
     """The points as the table's text rows (each with its point, kept when the row is not changed)."""
-    out = []
-    for p in points.points if points is not None else ():
-        sx, sy, sz = _sigmas(p)
-        out.append({"name": p.name, "x": _text(p.xyz[0]), "y": _text(p.xyz[1]), "z": _text(p.xyz[2]),
-                    "sx": sx, "sy": sy, "sz": sz, "use": "true" if p.use else "false", "note": p.note,
-                    "source": source, "point": p})
-    return out
+    rows = []
+    for point in points.points if points is not None else ():
+        sigma_x, sigma_y, sigma_z = _sigma_cells(point)
+        rows.append({"name": point.name, "x": _coordinate_text(point.xyz[0]),
+                     "y": _coordinate_text(point.xyz[1]), "z": _coordinate_text(point.xyz[2]),
+                     "sx": sigma_x, "sy": sigma_y, "sz": sigma_z,
+                     "use": "true" if point.use else "false", "note": point.note, "source": source, "point": point})
+    return rows
 
 
-def _unchanged(edited_row: dict) -> PhotoPoint | None:
+def _unchanged_photo_point(edited_row: dict) -> PhotoPoint | None:
     """The row's point when the row still reads as it did (then kept as it is)."""
     original_point = edited_row.get("point")
     if original_point is None:
         return None
-    sx, sy, sz = _sigmas(original_point)
+    original_sigmas = _sigma_cells(original_point)
     same = (edited_row.get("name", "").strip() == original_point.name
-            and [edited_row.get(k, "").strip() for k in ("sx", "sy", "sz")] == [sx, sy, sz]
+            and [edited_row.get(key, "").strip() for key in ("sx", "sy", "sz")] == original_sigmas
             and edited_row.get("note", "") == original_point.note
             and photo_use(edited_row.get("use", "")) == original_point.use)
     if not same:
         return None
     try:
-        xyz = [float(edited_row[k]) for k in ("x", "y", "z")]
+        xyz = [float(edited_row[key]) for key in ("x", "y", "z")]
     except (KeyError, ValueError):
         return None
     return original_point if xyz == list(original_point.xyz) else None
 
 
 def validate_photo_rows(rows: list[dict], *, default_sigma_mm: float | None = None,
-               file_sigma_mm: float | None = None) -> tuple[list[PhotoPoint | None], list[PointCheck]]:
-    """Each row's point (None for a row with an error) and every row's checks: no name, a name twice, a value that
-    is not a number, σ for some axes only or not > 0 (errors); two names for one point (notices); no σ: the file's or the setting's default (said, not a notice)."""
-    out: list[PhotoPoint | None] = []
+                        file_sigma_mm: float | None = None) -> tuple[list[PhotoPoint | None], list[PointCheck]]:
+    """Read each point and report invalid rows, nearby points and defaults used."""
+    points: list[PhotoPoint | None] = []
     checks: list[PointCheck] = []
-    seen: dict[str, int] = {}
-    for i, row in enumerate(rows):
+    row_by_name: dict[str, int] = {}
+    for row_index, row in enumerate(rows):
         try:
-            point = _unchanged(row)
+            point = _unchanged_photo_point(row)
             if point is None:
                 previous = row.get("point")
-                axes = [row.get(key, "").strip() for key in ("sx", "sy", "sz")]
-                covariance = previous.covariance if previous is not None and axes == _sigmas(previous) else None
+                sigma_cells = [row.get(key, "").strip() for key in ("sx", "sy", "sz")]
+                covariance = previous.covariance if previous is not None and sigma_cells == _sigma_cells(previous) else None
                 point = photo_point_from_cells(row, editing=True, retained_covariance=covariance)
-        except ValueError as e:
-            checks.append(PointCheck(i, "error", str(e)))
-            out.append(None)
+        except ValueError as error:
+            checks.append(PointCheck(row_index, "error", str(error)))
+            points.append(None)
             continue
-        if point.name in seen:
-            checks.append(PointCheck(i, "error", f"{point.name}: the name is in row {seen[point.name] + 1} too"))
-            out.append(None)
+        if point.name in row_by_name:
+            checks.append(PointCheck(row_index, "error", f"{point.name}: the name is in row {row_by_name[point.name] + 1} too"))
+            points.append(None)
             continue
-        seen[point.name] = i
-        out.append(point)
+        row_by_name[point.name] = row_index
+        points.append(point)
         if point.sigma_mm is None and point.covariance is None:
-            default_sigma, where = (file_sigma_mm, "file") if file_sigma_mm is not None else (default_sigma_mm, "setting")
-            checks.append(PointCheck(i, "info",
-                                     f"σ: default {default_sigma:g} mm ({where})"
+            default_sigma, source = (file_sigma_mm, "file") if file_sigma_mm is not None else (default_sigma_mm, "setting")
+            checks.append(PointCheck(row_index, "info",
+                                     f"σ: default {default_sigma:g} mm ({source})"
                                      if default_sigma is not None else "σ: no default"))
-    good = [p for p in out if p is not None]
-    for pair in nearby_photo_points(good):
-        checks.append(PointCheck(seen[pair.first], "notice", pair.proximity_warning()))
-    return out, sorted(checks, key=lambda c: (c.row, c.level != "error"))
+    for pair in nearby_photo_points([point for point in points if point is not None]):
+        checks.append(PointCheck(row_by_name[pair.first], "notice", pair.proximity_warning()))
+    return points, sorted(checks, key=lambda check: (check.row, check.level != "error"))
 
 
-def _json(p: PhotoPoint | None) -> dict | None:
-    if p is None:
+def _point_edit_values(point: PhotoPoint | None) -> dict | None:
+    if point is None:
         return None
-    d = {"xyz": list(p.xyz), "use": p.use}
-    if p.sigma_mm is not None:
-        d["sigma_mm"] = p.sigma_mm
-    if p.covariance is not None:
-        d["covariance"] = [list(row) for row in p.covariance]
-    if p.note:
-        d["note"] = p.note
-    return d
+    values = {"xyz": list(point.xyz), "use": point.use}
+    if point.sigma_mm is not None:
+        values["sigma_mm"] = point.sigma_mm
+    if point.covariance is not None:
+        values["covariance"] = [list(row) for row in point.covariance]
+    if point.note:
+        values["note"] = point.note
+    return values
 
 
 def apply_photo_rows(base: PhotoSet | None, rows: list[dict], points: list[PhotoPoint | None], *,
@@ -158,20 +156,21 @@ def apply_photo_rows(base: PhotoSet | None, rows: list[dict], points: list[Photo
     """The points the checked rows make (:func:`validate_photo_rows`; ValueError when a row has an error), in the rows'
     order, the file's default σ kept; and the edits: each point added, changed or removed (when, the value
     before, ``why``: typed / pasted / read from a file)."""
-    if any(p is None for p in points):
+    if any(point is None for point in points):
         raise ValueError("rows with an error cannot be saved: fix them first")
     at = at or edit_timestamp()
-    old = {p.name: p for p in (base.points if base is not None else ())}
-    new = {p.name: p for p in points}
+    previous = {point.name: point for point in (base.points if base is not None else ())}
+    current = {point.name: point for point in points}
     edits = []
-    for name in old.keys() - new.keys():
-        edits.append({"at": at, "op": "remove point", "target": name, "before": _json(old[name]), "after": None})
-    for p in points:
-        b = old.get(p.name)
-        if b is not None and b == p:
+    for name in previous.keys() - current.keys():
+        edits.append({"at": at, "op": "remove point", "target": name,
+                      "before": _point_edit_values(previous[name]), "after": None})
+    for point in points:
+        before = previous.get(point.name)
+        if before is not None and before == point:
             continue
-        edits.append({"at": at, "op": "set point", "target": p.name, "before": _json(b), "after": _json(p),
-                      "why": why})
+        edits.append({"at": at, "op": "set point", "target": point.name, "before": _point_edit_values(before),
+                      "after": _point_edit_values(point), "why": why})
     return PhotoSet(list(points), sigma_mm=None if base is None else base.sigma_mm), edits
 
 
