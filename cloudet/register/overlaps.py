@@ -84,11 +84,11 @@ class EdgeRecord:
         """Whether the edge enters the adjustment, and why not."""
         if self.status != "ok" or self.result is None:
             return False, self.message or self.status.replace("_", " ")
-        r = self.result
-        if r.n_blocks < params.min_blocks:
-            return False, f"{r.n_blocks} blocks < {params.min_blocks}"
-        if r.n_inliers < params.min_inliers:
-            return False, f"{r.n_inliers} inliers < {params.min_inliers}"
+        result = self.result
+        if result.n_blocks < params.min_blocks:
+            return False, f"{result.n_blocks} blocks < {params.min_blocks}"
+        if result.n_inliers < params.min_inliers:
+            return False, f"{result.n_inliers} inliers < {params.min_inliers}"
         return True, ""
 
 
@@ -100,7 +100,8 @@ class EdgeSet:
     centers: dict[str, np.ndarray] = field(default_factory=dict)
 
     def accepted(self, params: RegistrationParams) -> list[EdgeRecord]:
-        return [r for r in self.records.values() if r.acceptance(params)[0]]
+        """Return the saved pairs that meet the adjustment requirements."""
+        return [record for record in self.records.values() if record.acceptance(params)[0]]
 
 
 def overlap_conditions(params: RegistrationParams) -> dict:
@@ -202,22 +203,23 @@ def _browser_records(root: Path, ids: frozenset[str], contents: bytes) -> EdgeSe
 
 
 def _records_for_index(root, folder, doc, ids, attachments) -> EdgeSet:
-    out = EdgeSet(centers={k: np.asarray(v, float) for k, v in doc.get("centers", {}).items() if k in ids})
+    centers = {scan: np.asarray(center, float) for scan, center in doc.get("centers", {}).items() if scan in ids}
+    overlaps = EdgeSet(centers=centers)
     pairs = doc.get("pairs", [])
     older_name_counts = previous_overlap_name_counts(pairs)
     for row in pairs:
         source, target = row["source"], row["target"]
         if source not in ids or target not in ids:
             continue
-        rec = EdgeRecord(source, target, row["status"], int(row.get("overlap_points", 0)), row.get("message", ""))
-        if rec.status == "ok":
+        record = EdgeRecord(source, target, row["status"], int(row.get("overlap_points", 0)), row.get("message", ""))
+        if record.status == "ok":
             try:
-                rec.result, rec.result_file = read_indexed_overlap(root, folder, row, older_name_counts, attachments)
+                record.result, record.result_file = read_indexed_overlap(root, folder, row, older_name_counts, attachments)
             except (OSError, KeyError, ValueError, BadZipFile):
-                rec.status, rec.message = "failed", "cached result missing"
-                rec.attachment_valid = False
-        out.records[(source, target)] = rec
-    return out
+                record.status, record.message = "failed", "cached result missing"
+                record.attachment_valid = False
+        overlaps.records[(source, target)] = record
+    return overlaps
 
 
 @dataclass
@@ -234,6 +236,7 @@ class EdgeFreshness:
 
     @property
     def stale(self) -> bool:
+        """Report whether the overlap index is absent or more pairs need computation."""
         return not self.computed or bool(self.todo)
 
 
@@ -309,74 +312,76 @@ def _compute_edges(root, params, *, force, progress, cancelled, expected_conditi
     scans = load_scans(root)
     if scans is None:
         raise FileNotFoundError(f"no scans.json in {root}")
-    enabled = scans.enabled()
-    by_id = {s.id: s for s in enabled}
-    published, current = indexed_edges(root, scans)
+    enabled_scans = {scan.id: scan for scan in scans.enabled()}
+    published_index, published_overlaps = indexed_edges(root, scans)
     if cancelled is not None and cancelled():
-        return current
+        return published_overlaps
 
-    sources = {sid: capture_overlap_cloud(root, scan) for sid, scan in by_id.items()}
-    fps = {sid: source.identity for sid, source in sources.items()}
+    sources = {scan_id: capture_overlap_cloud(root, scan) for scan_id, scan in enabled_scans.items()}
+    fingerprints = {scan_id: source.identity for scan_id, source in sources.items()}
     conditions = overlap_conditions(params)
     key = edge_key(conditions)
     pending = edges_dir(root) / _PENDING_FOLDER
-    index, saved = overlap_resume_input(root, scans, key, published, current) if not force else (None, EdgeSet())
-    reuse = reusable_edges(index, fps, key, saved.records)
+    index, saved = (overlap_resume_input(root, scans, key, published_index, published_overlaps)
+                    if not force else (None, EdgeSet()))
+    reuse = reusable_edges(index, fingerprints, key, saved.records)
     clouds: dict[str, np.ndarray] = {}
 
     def prepare_points(scan):
         if scan.id not in clouds:
             prepare_overlap_points(root, scan, params.voxel_mm, sources[scan.id])
 
-    if index is published and published is not None and _published_overlaps_ready(published, reuse, fps, key):
+    if (index is published_index and published_index is not None
+            and _published_overlaps_ready(published_index, reuse, fingerprints, key)):
         with project_reader(root):
             _require_overlap_inputs(root, sources, catalogue_version, saved_conditions)
-        prepare_review_geometry(root, by_id, current, prepare_points, progress, cancelled)
+        prepare_review_geometry(root, enabled_scans, published_overlaps, prepare_points, progress, cancelled)
         if progress and not (cancelled is not None and cancelled()):
             progress("The saved overlaps are up to date.", 1.0)
-        return current
-    pairs = list(itertools.combinations(by_id, 2))
-    todo = reuse.todo
-    def cloud(sid: str) -> np.ndarray:
-        if sid not in clouds:
+        return published_overlaps
+    pairs = list(itertools.combinations(enabled_scans, 2))
+    pending_pairs = reuse.todo
+
+    def cloud(scan_id: str) -> np.ndarray:
+        if scan_id not in clouds:
             if progress:
-                progress(f"reading {sid}", done / max(len(todo), 1))
-            clouds[sid] = prepare_overlap_points(root, by_id[sid], params.voxel_mm, sources[sid])
-        return clouds[sid]
+                progress(f"reading {scan_id}", completed_count / max(len(pending_pairs), 1))
+            clouds[scan_id] = prepare_overlap_points(root, enabled_scans[scan_id], params.voxel_mm, sources[scan_id])
+        return clouds[scan_id]
 
-    out = EdgeSet()
-    done = 0
-    for sid in fps:
-        if sid in reuse.centers:
-            out.centers[sid] = np.asarray(reuse.centers[sid], float)
+    overlaps = EdgeSet()
+    completed_count = 0
+    for scan_id in fingerprints:
+        if scan_id in reuse.centers:
+            overlaps.centers[scan_id] = np.asarray(reuse.centers[scan_id], float)
         else:
-            out.centers[sid] = cloud(sid).mean(axis=0)
-    out.records.update((pair, replace(reuse.pairs[pair])) for pair in pairs if pair in reuse.pairs)
+            overlaps.centers[scan_id] = cloud(scan_id).mean(axis=0)
+    overlaps.records.update((pair, replace(reuse.pairs[pair])) for pair in pairs if pair in reuse.pairs)
 
-    if todo:
-        _start_pending_overlaps(root, pending, out, fps, conditions)
-    for source, target in todo:
+    if pending_pairs:
+        _start_pending_overlaps(root, pending, overlaps, fingerprints, conditions)
+    for source, target in pending_pairs:
         if cancelled is not None and cancelled():
-            return current
+            return published_overlaps
         if progress:
-            progress(f"ICP {source} → {target}", done / len(todo))
+            progress(f"ICP {source} → {target}", completed_count / len(pending_pairs))
         record = _compute_pair(source, target, cloud(source), cloud(target), params, prior=reuse.prior.get((source, target)))
-        out.records[(source, target)] = record
+        overlaps.records[(source, target)] = record
         with project_writer(root):
-            for sid in (source, target):
-                verify_overlap_cloud(sid, sources[sid])
+            for scan_id in (source, target):
+                verify_overlap_cloud(scan_id, sources[scan_id])
             _store_pair_result(pending, record)
-            write_overlap_index(root, pending, out, fps, conditions)
-        done += 1
+            write_overlap_index(root, pending, overlaps, fingerprints, conditions)
+        completed_count += 1
     if cancelled is not None and cancelled():
-        return current
+        return published_overlaps
     with project_writer(root):
         _require_overlap_inputs(root, sources, catalogue_version, saved_conditions)
-        _publish_overlaps(root, pending, out, sources, conditions)
-    prepare_review_geometry(root, by_id, out, prepare_points, progress, cancelled)
+        _publish_overlaps(root, pending, overlaps, sources, conditions)
+    prepare_review_geometry(root, enabled_scans, overlaps, prepare_points, progress, cancelled)
     if progress:
         progress("edges done", 1.0)
-    return out
+    return overlaps
 
 
 def _start_pending_overlaps(root, pending, overlaps, fingerprints, conditions):
