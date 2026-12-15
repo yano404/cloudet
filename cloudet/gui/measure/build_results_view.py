@@ -23,6 +23,9 @@ from cloudet.measure.measure_export import measure_requirements
 from cloudet.measure.measure_records import save_survey_export
 
 
+_EXPORT_COLUMN = 3  # Marks appear after the name, value and uncertainty.
+
+
 class BuildResultsView:
     """Present constructions and their shared selection in the catalogue and 3D."""
 
@@ -40,6 +43,7 @@ class BuildResultsView:
         self.pending = ""
         self.survey = None
         self.page.browser.model.export_changed.connect(self._change_export)
+        self.page.browser.tree.clicked.connect(self._choose_from_browser)
         self.page.browser.tree.doubleClicked.connect(self._edit_from_browser)
 
     def adopt_survey(self, record, retained):
@@ -215,6 +219,11 @@ class BuildResultsView:
         )
         tree = self.page.browser.tree
         action_menu(tree, tree.viewport().mapToGlobal(point), choices)
+
+    def _choose_from_browser(self, index):
+        key = index.data(KEY_ROLE)
+        if isinstance(key, ConstructionKey) and index.column() != _EXPORT_COLUMN:
+            self.page.assembly.choose_construction_operand(key.identity)
 
     def _edit_from_browser(self, index):
         key = index.data(KEY_ROLE)

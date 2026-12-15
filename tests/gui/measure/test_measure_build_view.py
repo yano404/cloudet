@@ -325,6 +325,20 @@ def test_selection_highlights_its_step(recorded_steps):
 
 
 
+def test_picks_an_already_selected_result(recorded_steps, qtbot):
+    window, _ = recorded_steps
+    page = window.measure_page
+    tree = page.browser.tree
+    index = _result(page, "Clearance")
+    tree.setCurrentIndex(index)
+    tree.scrollTo(index)
+    page.assembly.actions.constructions["offset"].click()
+
+    qtbot.mouseClick(tree.viewport(), Qt.LeftButton, pos=tree.visualRect(index).center())
+
+    assert page.assembly.actions.apply_button.isEnabled()
+
+
 def test_renames_the_selected_result(recorded_steps, qtbot, monkeypatch):
     window, _ = recorded_steps
     page = window.measure_page

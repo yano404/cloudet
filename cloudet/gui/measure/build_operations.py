@@ -254,10 +254,16 @@ class BuildOperations:
     def present_construction(self, identity):
         """Highlight the producing step and supply a requested construction operand."""
         self.page.timeline.show_result_selection(identity)
-        if self.draft is not None:
-            choice = next((choice for choice in self._geometry() if choice.identity == identity and choice.face_id is None), None)
-            if choice is not None:
-                self._choose_operand(choice)
+        self.choose_construction_operand(identity)
+
+    def choose_construction_operand(self, identity):
+        """Offer a constructed result to the active worksheet."""
+        if self.page.stage is not MeasureStage.BUILD or self.draft is None:
+            return
+        choice = next((choice for choice in self._geometry()
+                       if choice.identity == identity and choice.face_id is None), None)
+        if choice is not None:
+            self._choose_operand(choice)
 
     def _choose_operand(self, choice):
         draft = self.draft

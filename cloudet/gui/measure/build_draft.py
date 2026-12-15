@@ -131,6 +131,8 @@ class BuildDraft:
         slot = self.active_slot
         if choice.kind not in self.possible_kinds():
             return False
+        if choice == self.selected_operand:
+            return False
         if self.edit is None and any(previous == choice for index, previous in enumerate(self.operands) if index != slot):
             return False
         if self.command == "centre" and choice.face_id is None:
