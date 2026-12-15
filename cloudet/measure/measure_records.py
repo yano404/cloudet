@@ -8,8 +8,9 @@ import numpy as np
 
 from cloudet.core.plane import Plane
 from cloudet.data.face_acquisition import face_acquisition_path, read_acquisition_index
+from cloudet.data.formats import RECIPE
 from cloudet.data.operations.find_history import FIND_SELECTION_CHANGED
-from cloudet.data.operations.operation_history import OperationHistoryChanged
+from cloudet.data.operations.operation_history import OperationHistoryChanged, read_operation_history
 from cloudet.data.survey.paths import SURVEY_RECIPE, result_path
 from cloudet.data.survey.point_inputs import PROJECT_POINT_FILE_VERSION, point_files_version
 from cloudet.data.files import capture_reads, project_reader, track_publications
@@ -21,8 +22,7 @@ from cloudet.data.registration_files import load_registration
 from cloudet.data.scans import load_scans
 from cloudet.measure.acquisition_scans import AcquisitionScans
 from cloudet.measure.acquisition_inputs import acquisition_find_selection_changed
-from cloudet.measure.recipe_files import replay_project_recipe
-from cloudet.data.survey.recipe_operations import recipe_projection_differs
+from cloudet.data.survey.recipe_operations import recipe_projection_differs, replay_recipe
 from cloudet.core.block_plane_fit import FaceChart, MIN_NORMAL_PROJECTION
 from cloudet.measure.face_selection_frame import FaceSelectionFrame
 from cloudet.data.survey.measurement_errors import InvalidMeasurement
@@ -180,38 +180,50 @@ def load_active_survey(project) -> RecordedSurvey | None:
 def _check_survey(project, record):
     changed = _changed_inputs(project, record.inputs)
     try:
-        if _saved_find_selection_changed(project, record):
-            changed = (*changed, FIND_SELECTION_CHANGED)
-        if not changed and _saved_build_recipe_changed(project, record):
+        with capture_reads(isolated=True):
+            history = read_operation_history(project)
+        if reason := _saved_find_change(project, record, history, changed):
+            changed = (*changed, reason)
+        if not changed and _saved_build_recipe_changed(project, record, history):
             changed = ("Build steps changed",)
     except (OSError, InvalidRecord, OperationHistoryChanged):
-        # Rebuilding must verify the operation log; its damage does not make the saved values unreadable.
-        pass
+        changed = (*changed, "Operation history could not be read.")
     return RecordedSurvey(record.solution, record.body, record.inputs, changed)
 
 
-def _saved_build_recipe_changed(project, record):
+def _saved_build_recipe_changed(project, record, history):
     selected = next((version["recipe_selection"] for version in record.inputs if "recipe_selection" in version), None)
     if selected != SURVEY_RECIPE.as_posix():
         return False
-    _, replayed = replay_project_recipe(project, read_catalogue=load_object_listing)
-    if replayed is None or not replayed.outcomes or not replayed.state.get("faces"):
+    if history is None:
+        recipe = Path(project) / SURVEY_RECIPE
+        if recipe.is_file() and any(entry["role"] == "operations" for entry in read_record(recipe, RECIPE)["inputs"]):
+            raise OperationHistoryChanged("The saved recipe refers to a missing operation history.")
+        return False
+    objects = load_object_listing(project)
+    faces = set() if objects is None else {face.id for _, face in objects.faces()}
+    replayed = replay_recipe(history, faces)
+    if not replayed.outcomes or not replayed.state.get("faces"):
         return False
     previous = record.body["assembly"]["recipe"]
     return recipe_projection_differs(previous, replayed.state)
 
 
-def _saved_find_selection_changed(project, record):
+def _saved_find_change(project, record, history, changed):
     adjustment = record.solution.identity
     path = face_acquisition_path(project, adjustment).relative_to(project).as_posix()
-    if not any(entry.get("path") == path and entry.get("present", True) for entry in record.inputs):
-        return False
+    if Path(path).name in changed or not any(entry.get("path") == path and entry.get("present", True)
+                                             for entry in record.inputs):
+        return ""
     try:
         index = read_acquisition_index(project, adjustment)
     except (OSError, InvalidRecord):
-        # The saved provenance already marks an unreadable or changed acquisition.
-        return False
-    return index is not None and acquisition_find_selection_changed(project, index.acquisition)
+        return "Saved Find results could not be read."
+    if index is None:
+        return "Saved Find results could not be read."
+    if history is None and index.acquisition.derived_find_version is not None:
+        raise OperationHistoryChanged("The saved Find selection refers to a missing operation history.")
+    return FIND_SELECTION_CHANGED if acquisition_find_selection_changed(history, index.acquisition) else ""
 
 
 def _changed_inputs(project, inputs):

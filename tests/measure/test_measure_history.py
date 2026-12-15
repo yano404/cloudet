@@ -12,12 +12,14 @@ from cloudet.data.operations.operation_history import operation_history_path
 from cloudet.data.photogrammetry import PhotoPoint, PhotoSet, photogrammetry_path, save_photogrammetry
 from cloudet.data.registration_files import load_registration, transforms_path
 from cloudet.data.object_storage import load_objects, save_objects
+from cloudet.data.survey.build_commands import result_command
+from cloudet.data.survey.editable_recipe import available_geometry
 from cloudet.core.plyio import read_ply_xyz, write_ply_xyz
 from cloudet.measure.assembly_rows import assembly_rows
 from cloudet.measure.find_faces import find_faces
 from cloudet.measure.measure_records import compare_measure_results, load_active_survey
 from cloudet.measure.survey_calculation import SurveyPlan, calculate_survey
-from cloudet.measure.survey_workflow import refit_after_switch, run_survey
+from cloudet.measure.survey_workflow import refit_after_switch, run_survey, save_survey_build
 from cloudet.register.results import use_in_measure
 from tests.support.survey_testbed import fixed_adjustment, opposing_scans_project, photogrammetry_search_project, picked_project
 
@@ -154,13 +156,37 @@ def test_damaged_index_marks_saved_fit_stale(damaged_search_index):
     assert load_active_survey(project).outdated_inputs == ("face_acquisition.json",)
 
 
-def test_automatic_fit_survives_a_bad_log(searched_project):
+@pytest.fixture
+def damaged_find_history(searched_project):
     before = load_active_survey(searched_project)
     log = operation_history_path(searched_project)
     assert log.is_file()
     log.write_bytes(b"{")
 
-    assert load_active_survey(searched_project).body == before.body
+    return searched_project, before
+
+
+def test_automatic_fit_survives_a_bad_log(damaged_find_history):
+    project, before = damaged_find_history
+
+    assert load_active_survey(project).body == before.body
+
+
+def test_bad_log_stales_automatic_fit(damaged_find_history):
+    project, _ = damaged_find_history
+
+    assert load_active_survey(project).outdated_inputs == ("Operation history could not be read.",)
+
+
+def test_missing_log_stales_saved_geometry(opposing_project):
+    run_survey(opposing_project)
+    before = load_active_survey(opposing_project)
+    plane = next(choice for choice in available_geometry(before, {}) if choice.identity == "left")
+    command = result_command("offset", "Limit", {"plane": plane}, {"distance_mm": 2.0})
+    save_survey_build(opposing_project, before, command)
+    operation_history_path(opposing_project).unlink()
+
+    assert load_active_survey(opposing_project).outdated_inputs == ("Operation history could not be read.",)
 
 
 def test_switch_reacquires_automatic_faces(searched_project):

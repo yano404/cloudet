@@ -69,7 +69,8 @@ def load_current_acquisition(root, solution, versions, *, listing=False, only=No
     if index is None:
         return None
     saved = index.acquisition
-    selection_changed = result_key is None and acquisition_find_selection_changed(root, saved)
+    with capture_reads(isolated=True):
+        selection_changed = result_key is None and acquisition_find_selection_changed(read_operation_history(root), saved)
     changed_scans = _changed_mark_scans(saved.mark_claims, versions.mark_claims)
     # A bad attachment on one scan must not invalidate previously found regions on other scans.
     partial = bool(changed_scans) and changed_scans <= versions.unreadable_mark_scans
@@ -86,11 +87,9 @@ def load_current_acquisition(root, solution, versions, *, listing=False, only=No
     return replace(saved, faces=faces)
 
 
-def acquisition_find_selection_changed(root, acquisition):
+def acquisition_find_selection_changed(history, acquisition):
     """Tell whether a saved acquisition uses a superseded Find selection."""
-    # The result depends on the effective selection, not unrelated operations.
-    with capture_reads(isolated=True):
-        selection = derived_find_selection(read_operation_history(root), acquisition.solution)
+    selection = derived_find_selection(history, acquisition.solution)
     if selection is None:
         return acquisition.derived_find_version is not None
     return not selection.matches(acquisition.derived_find_version, acquisition.result_key)
