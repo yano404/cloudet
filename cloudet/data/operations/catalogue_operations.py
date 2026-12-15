@@ -15,14 +15,18 @@ from cloudet.data.operations.catalogue_scan_moves import (
     MOVE_MEASURED_POINTS, SCAN_MOVE_COMMANDS, apply_measured_point_move, apply_scan_source_move,
 )
 from cloudet.data.operations.catalogue_splits import SPLIT_COMMANDS, apply_split_command, split_receipt_faces, track_replayed_split
-from cloudet.data.operations.inspection_evidence import inspection_replay_evidence, verify_inspection_vertices
+from cloudet.data.operations.inspection_evidence import (
+    inspection_replay_evidence, record_inspection_point_steps, verify_inspection_vertices,
+)
 from cloudet.data.operations.operation_controls import EDIT_OPERATION
 from cloudet.data.files import json_digest
 from cloudet.data.object_face_records import face_source_records, split_face_records, stored_object_faces
 from cloudet.data.object_faces import Face
 from cloudet.data.objects import Objects, assumed_face_error
 from cloudet.data.operations.catalogue_records import object_catalogue_payload, objects_from_payload
-from cloudet.data.operations.operation_history import PROJECT_SEED, Operation, OperationHistory, is_project_input
+from cloudet.data.operations.operation_history import (
+    CATALOGUE_START_RECORD, CATALOGUE_UPDATE_RECORD, PROJECT_SEED, Operation, is_project_input,
+)
 from cloudet.data.operations.operation_replay import OperationUnavailable, replay_operations
 from cloudet.data.operations.operation_updates import record_operation
 from cloudet.data.records import edit_timestamp
@@ -288,7 +292,8 @@ def prepare_catalogue_operation(history, before, after, action, *, inputs):
         operation = replace(action, values={**context, **action.values})
     else:
         operation = _catalogue_operation(f"{_CATALOGUE_ACTION}{action}", before, after, context)
-    replayed = replay_catalogue_operations(OperationHistory((*history.operations, operation)),
+    operation = record_inspection_point_steps(history, operation)
+    replayed = replay_catalogue_operations(history.appending((operation,)),
                                             base=inputs.base, regions=regions)
     if json_digest(replayed.state) != json_digest(after):
         raise ValueError("The recorded edit does not reproduce the proposed catalogue.")
@@ -296,14 +301,22 @@ def prepare_catalogue_operation(history, before, after, action, *, inputs):
 
 
 def _historical_faces(operation):
-    if operation.kind == PROJECT_SEED or is_catalogue_input(operation) and "catalogue" in operation.values:
+    if operation.kind == CATALOGUE_START_RECORD:
+        yield from stored_object_faces(operation.values["document"])
+    elif operation.kind == PROJECT_SEED or is_catalogue_input(operation) and "catalogue" in operation.values:
         yield from stored_object_faces(operation.values["catalogue"])
+    elif operation.kind == CATALOGUE_UPDATE_RECORD:
+        yield from _historical_delta_faces(operation.values)
     elif is_catalogue_input(operation) or operation.kind.startswith(_CATALOGUE_ACTION) and not is_catalogue_command(operation):
-        changes = _catalogue_delta(operation)
-        for side in ("before", "after"):
-            yield from (entry["face"] for entry in changes["faces"][side].values() if entry is not None)
-        for edits in changes["edits"].values():
-            yield from split_face_records(edits)
+        yield from _historical_delta_faces(_catalogue_delta(operation))
+
+
+def _historical_delta_faces(changes):
+    for side in ("before", "after"):
+        yield from (entry["face"] for entry in changes.get("faces", {}).get(side, {}).values()
+                    if entry is not None)
+    for edits in changes.get("edits", {}).values():
+        yield from split_face_records(edits)
 
 
 def retained_catalogue_regions(history, additions=()):

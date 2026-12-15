@@ -70,8 +70,6 @@ class MeasurePage(QWidget):
         """Connect the completed page to project changes and shared selection."""
         window = self.window
         self.edits.bind_face_visibility_key()
-        window.catalogue_edits.subscribe("measure", self.catalogue.adopt_undo, fitted=self.faces.show_record,
-                                         reload_fit=self.catalogue.refresh_undo_fits)
         window.project_state.subscribe(self._shared_choice_changed)
 
     def _shared_choice_changed(self, parts):
@@ -245,11 +243,11 @@ class MeasurePage(QWidget):
         self.update_face_stage()
         self.viewport.refresh_scene()
 
-    def run_edit(self, status, steps):
+    def run_edit(self, status, steps, *, label=None):
         """Start a saved Measure edit with the shared input guard."""
         self.window.files.require_editable()
         self.window.status_now(status, workspace="measure")
-        self.window.run_steps(status, steps, workspace="measure")
+        self.window.edit_history.start_edit_work(status, steps, workspace="measure", label=label)
 
     @property
     def objects(self):

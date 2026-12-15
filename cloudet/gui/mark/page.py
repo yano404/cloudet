@@ -57,8 +57,9 @@ class MarkPage(QWidget):
 
     def run_mark_operation(self, steps, *, completed=None):
         """Submit a work sequence through the Mark edit boundary."""
-        self.window().run_steps("mark operation", steps, workspace="mark", snapshot=self.mark_operation_snapshot,
-                                completed=completed)
+        window = self.window()
+        window.run_steps("mark operation", window.edit_history.mark_steps(steps), workspace="mark",
+                         snapshot=self.mark_operation_snapshot, completed=completed)
 
     def __init__(self, window):
         super().__init__(window.pages)

@@ -6,6 +6,8 @@ import shutil
 import warnings
 from collections.abc import Iterator
 from contextlib import contextmanager
+from contextvars import ContextVar
+from dataclasses import dataclass, field
 from pathlib import Path
 from stat import S_IFMT
 from uuid import uuid4
@@ -13,9 +15,108 @@ from uuid import uuid4
 from cloudet.data.files import (
     PROJECT_UPDATE_DIR, PROJECT_UPDATE_MANIFEST, InterruptedProjectUpdate,
     active_project_targets, copy_atomic, file_digest, json_digest, project_writer, publish_generation,
-    read_json, track_project_update, track_publications, write_json_atomic,
+    read_json, remove_file, track_project_update, track_publications, write_atomic, write_json_atomic,
 )
 from cloudet.data.osfiles import glob_files, is_os_junk
+
+_captured_edit = ContextVar("captured_project_edit", default=None)
+
+
+@dataclass(frozen=True)
+class _FileRevision:
+    digest: str | None
+    contents: bytes | None
+
+
+@dataclass
+class ProjectEdit:
+    """The published records before and after a single editable action."""
+
+    root: Path
+    _files: dict[Path, tuple[_FileRevision, _FileRevision]] = field(default_factory=dict)
+
+    @property
+    def changed_paths(self):
+        """Identify the changed records for refresh and restoration."""
+        return tuple(self._files)
+
+    def versions_of(self, path):
+        """Return the previous and updated bytes of a record changed by this action."""
+        revisions = self._files.get(Path(path).resolve())
+        return None if revisions is None else tuple(revision.contents for revision in revisions)
+
+    def include_publication(self, edit):
+        """Merge successive publications of the same action in their commit order."""
+        self._files = self._merged_files(edit)
+
+    def _merged_files(self, edit):
+        if edit.root != self.root:
+            raise ValueError("Cannot combine edits of different projects.")
+        merged = dict(self._files)
+        for target, (before, after) in edit._files.items():
+            earlier = merged.get(target)
+            if earlier is not None:
+                if earlier[1].digest != before.digest:
+                    raise InterruptedProjectUpdate(f"{target.name} changed between the action's publications.")
+                before = earlier[0]
+            if before.digest == after.digest:
+                merged.pop(target, None)
+            else:
+                merged[target] = (before, after)
+        return merged
+
+    def restore_records(self, *, undo, versions=None):
+        """Restore one side of the edit after verifying the entire other side."""
+        with project_writer(self.root):
+            if versions is not None:
+                versions.require_unchanged_records()
+            for target, (before, after) in self._files.items():
+                expected = after if undo else before
+                if target.resolve() != target or _existing_digest(target) != expected.digest:
+                    raise InterruptedProjectUpdate(f"{target.name} changed since the action was recorded.")
+            with project_update(self.root, self.changed_paths):
+                for target, (before, after) in self._files.items():
+                    restored = before if undo else after
+                    if restored.contents is None:
+                        remove_file(target)
+                    else:
+                        write_atomic(target, lambda handle: handle.write(restored.contents), sync=True)
+        return self.changed_paths
+
+
+@contextmanager
+def capture_project_edit(root, *, excluded=()):
+    """Collect the recoverable writes committed by one edit without keeping files on disk."""
+    edit = ProjectEdit(Path(root).resolve())
+    token = _captured_edit.set((edit, frozenset(path.resolve() for path in excluded)))
+    try:
+        yield edit
+    finally:
+        _captured_edit.reset(token)
+
+
+def _published_edit(root, journal, records, versions, tracked):
+    context = _captured_edit.get()
+    if context is None:
+        return None
+    capture, excluded = context
+    if capture.root != root:
+        return None
+    changed = {}
+    for target, relative in tracked.items():
+        if target in excluded:
+            continue
+        before = versions[relative][0]
+        after = _existing_digest(target)
+        if before == after:
+            continue
+        backup = records[relative]
+        changed[target] = (
+            _FileRevision(before, (journal / backup).read_bytes() if backup is not None else None),
+            _FileRevision(after, target.read_bytes() if after is not None else None),
+        )
+    return capture, capture._merged_files(ProjectEdit(root, changed))
+
 
 def _record_path(root: Path, relative: str) -> Path:
     target = (root / relative).resolve()
@@ -203,8 +304,12 @@ def project_update(project: str | Path, targets: tuple[Path, ...], *, move_folde
                     target.parent.mkdir(parents=True, exist_ok=True)
                 if renames:
                     publish_generation(renames)
+                captured = _published_edit(root, journal, records, versions, tracked)
                 write_json_atomic(journal / PROJECT_UPDATE_MANIFEST, {**manifest, "complete": True}, sync=True)
             except BaseException:
                 _recover(root)
                 raise
         _finish(journal)
+        if captured is not None:
+            capture, revisions = captured
+            capture._files = revisions

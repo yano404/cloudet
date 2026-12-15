@@ -5,21 +5,17 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 
-from cloudet.core.calculation_errors import CalculationRefused
 from cloudet.data.device_positions import position_record_paths, position_update_paths
-from cloudet.data.files import file_digest_if_present, project_writer, remove_file
+from cloudet.data.files import file_digest_if_present, project_writer
 from cloudet.data.markers import load_markers
 from cloudet.data.operations.operation_history import read_operation_history
-from cloudet.data.operations.operation_updates import publish_operations, undo_operation
 from cloudet.data.records import edit_timestamp
 from cloudet.data.operations.project_seed import publish_project_actions
 from cloudet.data.operations.register_inputs import RegisterInput, register_input_action
-from cloudet.data.scans import ScanSet, load_scans, save_scans, scans_path
+from cloudet.data.scans import ScanSet, load_scans, save_scans
 from cloudet.register.polyworks_cones import apply_mappings, propose_polyworks_mappings
-from cloudet.register.position_history import (
-    IMPORT_CONES, cone_import_positions, is_cone_file_import, prepare_position_edit, restore_position_assignments,
-)
-from cloudet.register.reference_history import probe_action_values, restore_probe_readings
+from cloudet.register.position_history import IMPORT_CONES, cone_import_positions, prepare_position_edit
+from cloudet.register.reference_history import probe_action_values
 from cloudet.register.reference_points import apply_polyworks_cones, load_reference_points, save_reference_points
 
 
@@ -81,38 +77,3 @@ def save_polyworks_import(root: str | Path, preview: PolyWorksPreview, mappings,
             if scans != preview.scans:
                 save_scans(root, scans)
             save_reference_points(root, refs, based_on=state.based_on)
-
-
-def undo_polyworks_import(root, identity):
-    """Restore the recorded positions and readings without reading the export again."""
-    with undo_operation(root, identity, is_cone_file_import) as undo:
-        restored, updated, references, version = polyworks_undo_values(
-            root, undo.history, undo.original, restored_at=undo.reversal.created)
-        with publish_operations(root, undo.history, (undo.reversal,), position_update_paths(root)):
-            save_reference_points(root, references, based_on=version)
-            if restored.exists or updated.scans or updated.positions:
-                save_scans(root, updated)
-            else:
-                remove_file(scans_path(root))
-
-
-def polyworks_undo_values(root, history, action, *, restored_at=None):
-    """Check whether the imported positions and readings can still be restored together."""
-    scans = load_scans(root)
-    restored = restore_position_assignments(history, action, scans)
-    updated = restored.with_scans(scans)
-    state = load_reference_points(root)
-    references = restore_probe_readings(history, action, state.references, restored_at=restored_at)
-    _require_positions_unused(root, scans, updated, references)
-    return restored, updated, references, state.based_on
-
-
-def _require_positions_unused(root, scans, updated, references):
-    removed = {position.id for position in scans.positions} - {position.id for position in updated.positions}
-    if not removed:
-        return
-    markers = load_markers(root, scans=scans)
-    stickers = (row for row in (*markers.observations, *markers.retired_stickers) if row.kind == "sticker") if markers else ()
-    readings = (reading for point in references.points for reading in point.observations)
-    if any(row.position_id in removed for row in (*readings, *stickers)):
-        raise CalculationRefused("A cone or sticker still uses a position from this import.")

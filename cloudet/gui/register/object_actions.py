@@ -5,7 +5,7 @@ from functools import partial
 from cloudet.data.files import project_writer
 from cloudet.data.settings import load_settings
 from cloudet.surfaces import catalogue_edits
-from cloudet.register.matching import rematch_project
+from cloudet.register.photo_matching import match_project
 from cloudet.data.objects import Objects
 from cloudet.gui.common.errors import UserError
 from cloudet.gui.common.object_dialogs import ask_text
@@ -54,11 +54,11 @@ class ObjectActions:
         title = "Matching photogrammetry points to stickers …"
         self.window.status_now(title, workspace="register")
         root = self.window.project_state.view.root
-        self.window.run_steps(title, self._match_steps(root), workspace="register")
+        self.window.edit_history.start_edit_work(title, self._match_steps(root), workspace="register", label="Match to stickers")
 
     def _match_steps(self, root):
         try:
-            result, _undo = yield partial(_match_current_inputs, root)
+            result = yield partial(_match_current_inputs, root)
         except (OSError, ValueError) as error:
             self.window.status(f"Points could not be matched: {error}", workspace="register")
             return
@@ -69,4 +69,4 @@ class ObjectActions:
 def _match_current_inputs(root):
     with project_writer(root):
         settings = load_settings(root)
-        return rematch_project(root, settings.registration, near_mm=settings.rules.photo_near_mm)
+        return match_project(root, settings.registration, near_mm=settings.rules.photo_near_mm)

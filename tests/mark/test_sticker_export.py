@@ -172,10 +172,10 @@ def test_undo_updates_unrelated_sigma(excluded_observation):
     before = MarkerSet([restored, unrelated])
     after = MarkerSet([unrelated])
     undo = StickerUndo()
-    edit = undo.track(circle.scan, [SimpleNamespace(id=circle.plane_id)])
+    edit = undo.track(circle.scan, [circle.plane_id])
     undo.planes_saved(circle.scan, "removed")
     undo.published({circle.scan: "removed"}, [circle.scan], before, after)
-    undo.restore(edit, after, lambda: None)
+    undo.restore((edit,), after, lambda: None)
     undo.planes_saved(circle.scan, "restored")
 
     previous, restored_observations = undo.previous(after, {circle.scan: "restored"}, [circle.scan])

@@ -57,22 +57,6 @@ class MeasureCatalogue:
             self.page.faces.show_record(None)
         self.window.project_state.publish_objects(objects)
 
-    def adopt_undo(self, restored, _message):
-        """Show the assignments restored by Undo and return to its face."""
-        self.adopt_saved_objects(restored.objects, refitting=restored.refit is not None)
-        if restored.face is not None:
-            self.page.browser.choose_face(restored.face)
-
-    def refresh_undo_fits(self, restored):
-        """Reopen an undone approval or reload the fits after other catalogue edits."""
-        if restored.approval_version is not None and restored.face is not None:
-            updated = yield from self.page.inspection.refresh_reopened_approval(
-                restored.face, restored.approval_version, restored.objects.saved_version,
-            )
-            if updated:
-                return self.page.inspection.notice
-        self.page.faces.reload()
-
     def require_version(self):
         """Use the displayed version, refusing a write against a different revision."""
         view = self.window.project_state.view

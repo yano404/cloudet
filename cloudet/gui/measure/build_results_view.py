@@ -186,7 +186,8 @@ class BuildResultsView:
         else:
             marked.discard(identity)
         ordered = [row.identity for row in export_choices(record, include_helpers=True) if row.identity in marked]
-        self.page.run_edit("Save export selection", self._save_mark_steps(record, ordered))
+        self.window.status_now("Saving export selection …", workspace="measure")
+        self.window.run_steps("Save export selection", self._save_mark_steps(record, ordered), workspace="measure")
 
     def _save_mark_steps(self, record, ordered):
         root = self.window.project_state.view.root

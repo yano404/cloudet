@@ -106,7 +106,6 @@ class ObjectsTab:
         self.model.rows_reconciled.connect(self.tree_selection.present_rows)
         self.tree.setContextMenuPolicy(Qt.CustomContextMenu)
         self.tree.customContextMenuRequested.connect(self.scene_actions.browser_context)
-        window.catalogue_edits.subscribe("register", self._restore_catalogue)
 
     def _object_commands(self):
         window = self.window
@@ -214,9 +213,6 @@ class ObjectsTab:
         if completed is not None:
             self._completion = _ObjectCompletion(completed, state.view.input_revision, include_precheck=False)
         state.publish_objects(objects)
-
-    def _restore_catalogue(self, restored, message):
-        self.publish_object_edit(restored.objects, completed=message)
 
     def _read_objects(self, request):
         previous = self._cached

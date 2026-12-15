@@ -333,8 +333,8 @@ class FaceDetails:
             return
         self.window.status_now(f"Measuring {title} with the new assumption …", workspace="measure")
         root = self.project.view.root
-        self.window.run_steps("Measure face assumption", self._assume_and_refit(root, face.id, sigma_mm, objects_version),
-                              workspace="measure")
+        self.window.edit_history.start_edit_work("Measure face assumption", self._assume_and_refit(root, face.id, sigma_mm, objects_version),
+                              workspace="measure", label="Set face uncertainty")
 
     def _assume_and_refit(self, root, face_id, sigma_mm, objects_version):
         try:

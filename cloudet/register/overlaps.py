@@ -17,8 +17,7 @@ import numpy as np
 from cloudet.core.calculation_errors import CalculationRefused
 
 from cloudet.data.settings import RegistrationParams, load_settings
-from cloudet.data.operations.operation_updates import record_operation
-from cloudet.data.operations.project_seed import publish_project_actions
+from cloudet.data.project_updates import project_update
 from cloudet.data.files import (
     FileLock,
     FileVersion,
@@ -29,7 +28,7 @@ from cloudet.data.files import (
 )
 from cloudet.register.icp import IcpOptions, pair_icp
 from cloudet.register.overlap_cache import (
-    OVERLAP_COMPUTE_ACTION, capture_overlap_cloud, edge_key, prepare_overlap_points, prepare_review_geometry,
+    capture_overlap_cloud, edge_key, prepare_overlap_points, prepare_review_geometry,
     reusable_edges, scan_cloud_identity, verify_overlap_cloud,
 )
 from cloudet.register.overlap_grid import estimate_overlap
@@ -373,9 +372,7 @@ def _compute_edges(root, params, *, force, progress, cancelled, expected_conditi
         return current
     with project_writer(root):
         _require_overlap_inputs(root, sources, catalogue_version, saved_conditions)
-        operation = record_operation(OVERLAP_COMPUTE_ACTION, targets=tuple(f"scan:{scan_id}" for scan_id in fps),
-                                     values={"settings": conditions, "source_clouds": fps})
-        _publish_overlaps(root, pending, out, sources, conditions, operation)
+        _publish_overlaps(root, pending, out, sources, conditions)
     prepare_review_geometry(root, by_id, out, prepare_points, progress, cancelled)
     if progress:
         progress("edges done", 1.0)
@@ -420,17 +417,17 @@ def _store_pair_result(folder, record):
     record.result_file = destination
 
 
-def _publish_overlaps(root, pending, overlaps, sources, conditions, operation):
+def _publish_overlaps(root, pending, overlaps, sources, conditions):
     folder = edges_dir(root)
     records = tuple(record for record in overlaps.records.values()
                     if record.result is not None and (record.result_file is None or record.result_file.parent != folder))
     changed = tuple(folder / overlap_attachment_name(record.source, record.target) for record in records)
     targets = (folder / "index.json", *changed)
-    with publish_project_actions(root, (operation,), targets) as provenance:
+    with project_update(root, targets):
         for record in records:
             _store_pair_result(folder, record)
         fingerprints = {sid: source.identity for sid, source in sources.items()}
-        write_overlap_index(root, folder, overlaps, fingerprints, conditions, inputs=(provenance,))
+        write_overlap_index(root, folder, overlaps, fingerprints, conditions)
         for sid, source in sources.items():
             verify_overlap_cloud(sid, source)
     try:

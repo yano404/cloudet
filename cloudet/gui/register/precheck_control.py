@@ -6,7 +6,6 @@ from functools import partial
 from cloudet.data.sticker_export_status import pending_export_message
 from cloudet.gui.common.jobs import JobName, JobOptions
 from cloudet.gui.project_state import NetworkCheck
-from cloudet.register.network_recording import run_recorded_precheck
 from cloudet.register.precheck import precheck
 
 
@@ -70,10 +69,9 @@ class PrecheckControl:
         self._submitted_versions = versions
         finish = self._announce("Pre-check: running …", announce=announce, explicit=explicit)
         self.state.update(network_check=replace(view.network_check, checking=True, problem=""))
-        calculate = run_recorded_precheck if explicit and not self.window.files.read_only else precheck
         self.window.job_queue.submit(
             JobName.PRECHECK,
-            lambda job: calculate(view.root, params, face_cache=self.face_cache, cancelled=job.cancelled),
+            lambda job: precheck(view.root, params, face_cache=self.face_cache, cancelled=job.cancelled),
             lambda result: self._publish(result, versions, finish=finish),
             options=JobOptions(
                 inputs=self.state.request(JobName.PRECHECK, versions=versions),

@@ -137,6 +137,20 @@ def test_window_adjust_matches_calculation(window_with_pending_adjustment):
 
 
 @pytest.mark.rendering
+def test_undo_marks_the_pending_fit_stale(window, qtbot):
+    panes = window.register_panes
+    window.guard(lambda: panes.scans_tab.exclude(("a", "b"), "independent third overlap"), workspace="register")
+    wait_for_result(qtbot, lambda: panes.summary.buttons["Adjust"].isEnabled() and not window.job_queue.active)
+    panes.summary.buttons["Adjust"].click()
+    wait_for_result(qtbot, lambda: window.project_state.view.pending is not None and not window.job_queue.active)
+
+    window.edit_history.action.trigger()
+    wait_for_result(qtbot, lambda: not window.job_queue.sequence.busy)
+
+    assert "Inputs changed since this Adjust" in panes.summary.solution.text()
+
+
+@pytest.mark.rendering
 def test_return_updates_adjustment_summary(window, qtbot):
     """Returning to register updates the adjustment summary."""
     panes = window.register_panes

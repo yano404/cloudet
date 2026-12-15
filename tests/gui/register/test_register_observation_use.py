@@ -21,7 +21,7 @@ from cloudet.data.references import load_references
 from cloudet.gui.common.jobs import JobName
 from cloudet.gui.window import ProjectWindow
 from cloudet.register.precheck import changes
-from tests.support.adjustment_window_testbed import qapp, walls  # noqa: E402,F401 - fixtures
+from tests.support.adjustment_window_testbed import walls
 from tests.support.register_testbed import open_window
 from tests.support.window_actions import wait_for_result
 
@@ -162,7 +162,7 @@ def test_objects_refresh_keeps_save_notice(window, qtbot):
     assert "T1" in message and "next Adjust" in message
 
 
-def test_undo_explains_replaced_cone(window):
+def test_undo_refuses_replaced_cone(window, qtbot):
     pane = window.register_panes.table
     pane.set_kind("cone")
     _tick(window, ("cone", "a", "T1"), False)
@@ -172,11 +172,11 @@ def test_undo_explains_replaced_cone(window):
             for row in current]
     save_markers(root, replace(current, observations=rows))
 
-    window.edit_history.refresh_undo()
+    window.edit_history.action.trigger()
+    _wait_for_observations(qtbot, window)
 
-    action = window.edit_history.action
-    assert not action.isEnabled()
-    assert "measurement changed" in action.toolTip()
+    assert not window.edit_history.action.isEnabled()
+    assert "changed outside this window" in window.status_message(workspace="register")
 
 
 def test_sticker_needs_silver_dot_for_use(window):
@@ -277,7 +277,7 @@ def changed_observation(qtbot, walls, tmp_path, request):
         index.model().setData(index, "Check this measurement", Qt.EditRole)
         _wait_for_observations(qtbot, window)
         assert _shown_decision(window, key) == (Qt.Unchecked, "Check this measurement")
-    return root, kind, key, before, unused
+        yield window, root, kind, key, before, unused
 
 
 def _shown_decision(window, key):
@@ -291,33 +291,41 @@ def _wait_for_observations(qtbot, window):
 
 
 def _undo_decision(qtbot, window):
-    root = window.project_state.view.root
-    latest = read_operation_history(root).latest_undo_candidate()
+    latest = read_operation_history(window.project_state.view.root).operations[-1]
     action = window.edit_history.action
     assert action.isEnabled() and action.text() != "Undo"
     action.trigger()
     _wait_for_observations(qtbot, window)
-    assert read_operation_history(root).operations[-1].targets == (latest.identity,)
+    remaining = read_operation_history(window.project_state.view.root)
+    assert remaining is None or all(step.identity != latest.identity for step in remaining.operations)
 
 
-def test_reopening_keeps_note_undo(qtbot, changed_observation):
-    root, kind, key, _, unchecked = changed_observation
+def test_reopening_clears_note_undo(qtbot, changed_observation):
+    current, root, kind, key, _, _ = changed_observation
+    assert current.close()
     with open_window(qtbot, root) as window:
         window.register_panes.table.set_kind(kind)
 
-        _undo_decision(qtbot, window)
-
-        assert _shown_decision(window, key) == unchecked
+        assert not window.edit_history.action.isEnabled()
+        assert _shown_decision(window, key) == (Qt.Unchecked, "Check this measurement")
 
 
 def test_repeated_undo_restores_use(qtbot, changed_observation):
-    root, kind, key, before, _ = changed_observation
-    with open_window(qtbot, root) as window:
-        window.register_panes.table.set_kind(kind)
-        _undo_decision(qtbot, window)
-    with open_window(qtbot, root) as window:
-        window.register_panes.table.set_kind(kind)
+    window, _, _, key, before, unchecked = changed_observation
 
-        _undo_decision(qtbot, window)
+    _undo_decision(qtbot, window)
+    assert _shown_decision(window, key) == unchecked
+    _undo_decision(qtbot, window)
 
-        assert _shown_decision(window, key) == before
+    assert _shown_decision(window, key) == before
+
+
+def test_redo_reapplies_note(qtbot, changed_observation):
+    window, _, _, key, _, unchecked = changed_observation
+    _undo_decision(qtbot, window)
+    assert _shown_decision(window, key) == unchecked
+
+    window.edit_history.redo_action.trigger()
+    _wait_for_observations(qtbot, window)
+
+    assert _shown_decision(window, key) == (Qt.Unchecked, "Check this measurement")

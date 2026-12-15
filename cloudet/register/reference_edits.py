@@ -1,14 +1,11 @@
 """Publish confirmed probe and world-coordinate edits with their operation."""
 
-from cloudet.data.device_positions import cone_update_paths
 from cloudet.data.files import project_writer
 from cloudet.data.operations.operation_history import read_operation_history
-from cloudet.data.operations.operation_updates import publish_operations, record_operation, undo_operation
-from cloudet.data.operations.register_inputs import RegisterInput, register_input_action, register_undo_prefixes
-from cloudet.register.reference_history import (
-    probe_action_values, restore_probe_readings, restore_world_positions, world_action_values,
-)
-from cloudet.register.reference_points import load_reference_points, save_reference_points
+from cloudet.data.operations.operation_updates import record_operation
+from cloudet.data.operations.register_inputs import RegisterInput, register_input_action
+from cloudet.register.reference_history import probe_action_values, world_action_values
+from cloudet.register.reference_points import save_reference_points
 
 
 _LABELS = {"register.cones.edit": "Edit reference points", "register.cones.import": "Import reference points"}
@@ -41,19 +38,3 @@ def save_reference_edit(root, state, references, probe_edits, *, filename=None):
             imports = register_input_action({RegisterInput.PROBES: probe_inputs, RegisterInput.WORLD: world_inputs})
             actions = (*imports, record_operation(kind, targets=targets, values=values))
         return save_reference_points(root, references, based_on=state.based_on, operations=actions)
-
-
-def undo_reference_edit(root, identity):
-    """Rebuild the affected reference values without the last confirmed action."""
-    with undo_operation(root, identity, is_reference_edit) as undo:
-        register_undo_prefixes(undo.history, undo.original)
-        state = load_reference_points(root)
-        restored = restore_reference_values(undo.history, undo.original, state.references, restored_at=undo.reversal.created)
-        with publish_operations(root, undo.history, (undo.reversal,), cone_update_paths(root)):
-            save_reference_points(root, restored, based_on=state.based_on)
-
-
-def restore_reference_values(history, action, references, *, restored_at=None):
-    """Restore the affected probe readings and world values without publishing them."""
-    readings = restore_probe_readings(history, action, references, restored_at=restored_at)
-    return restore_world_positions(history, action, readings, restored_at=restored_at)

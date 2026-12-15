@@ -226,7 +226,9 @@ def _find_scope(root, inputs, reuse):
     if not reuse:
         return None, None
     history = read_operation_history(root)
-    derived = derived_find_selection(history, inputs.solution)
+    saved = load_face_acquisition(root, inputs.solution, listing=True)
+    derived = derived_find_selection(history, inputs.solution,
+                                     previously_derived=saved is not None and saved.derived_find_version is not None)
     return (derived.targets, derived) if derived is not None else (edited_find_scope(history, inputs.solution), None)
 
 

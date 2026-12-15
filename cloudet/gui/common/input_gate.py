@@ -1,6 +1,7 @@
 """Limit application input to the owner of a pending operation."""
 
 from PySide6.QtCore import QEvent, QObject
+from PySide6.QtGui import QAction
 from PySide6.QtWidgets import QApplication, QWidget
 
 
@@ -46,6 +47,8 @@ class InputGate(QObject):
         QApplication.instance().removeEventFilter(self)
 
     def _owns(self, obj) -> bool:
+        if isinstance(obj, QAction):
+            obj = obj.parent()
         if not isinstance(obj, QWidget):
             return False  # QWindow-level events reach the widget next
         modal = QApplication.activeModalWidget()

@@ -9,14 +9,13 @@ from cloudet.data.operations.project_seed import publish_project_actions
 from cloudet.data.overlap_exclusions import exclusions_doc
 from cloudet.data.registration_files import covariance_path, load_registration, perfect_photogrammetry_path, transforms_path
 from cloudet.data import solution_catalogue
-from cloudet.data.solution_catalogue import check_solution_name, next_solution_id
+from cloudet.data.solution_catalogue import check_solution_name, next_solution_id, solution_names_path
 from cloudet.data.solutions import SavedSolution, record_solution, save_solution, solutions_dir
 from cloudet.register.adjustment_inputs import observation_kinds
 from cloudet.register.registration_serialization import save_registration
 
 
-def keep_solution(root: str | Path, res, versions: dict, *, name: str = "", note: str = "",
-                  adjustment_action=None) -> tuple[SavedSolution, str]:
+def keep_solution(root: str | Path, res, versions: dict, *, name: str = "", note: str = "") -> tuple[SavedSolution, str]:
     """Save an adjustment (:class:`cloudet.register.results.RegistrationResult`) as a solution: kept
     (transforms_<id>.json, not the one in use), then its record — once the record is written it is saved — then its
     name. Returns (the solution, why the name was not given: "" when it was). ``versions``: the inputs' versions
@@ -30,19 +29,21 @@ def keep_solution(root: str | Path, res, versions: dict, *, name: str = "", note
                                   values={"name": name, "note": note, "versions": versions})
         targets = (transforms_path(root, sid), covariance_path(root, sid), perfect_photogrammetry_path(root, sid),
                    solutions_dir(root) / f"{sid}.json")
-        actions = (action,) if adjustment_action is None else (adjustment_action, action)
-        with publish_project_actions(root, actions, targets) as provenance:
+        if name:
+            targets = (*targets, solution_names_path(root))
+        name_failure = ""
+        with publish_project_actions(root, (action,), targets) as provenance:
             published = replace(res, inputs=(*res.inputs, provenance))
             save_registration(root, published, name=sid)
             doc = load_registration(root, sid)
             sol = _kept_solution(published, doc, sid, versions, note, transforms_path(root, sid).name)
             save_solution(root, sol, inputs=published.inputs)
-        if name:
-            try:
-                solution_catalogue.initialize_solution_name(root, sid, name, inputs=(provenance,))
-            except (OSError, ValueError) as e:
-                return sol, str(e)
-        return sol, ""
+            if name:
+                try:
+                    solution_catalogue.initialize_solution_name(root, sid, name, inputs=(provenance,))
+                except (OSError, ValueError) as error:
+                    name_failure = str(error)
+        return sol, name_failure
 
 
 def _kept_solution(result, doc, identity, versions, note, transforms):

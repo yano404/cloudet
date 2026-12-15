@@ -1,6 +1,6 @@
 """Check the original vertices of an inspection when its preceding actions change."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import partial
 
 import numpy as np
@@ -15,7 +15,8 @@ from cloudet.data.operations.catalogue_records import objects_from_payload
 from cloudet.data.operations.catalogue_scan_moves import MOVE_MEASURED_POINTS, require_moved_mark_planes
 from cloudet.data.operations.catalogue_splits import REGION_SPLIT
 from cloudet.data.operations.find_history import is_find_action, timeline_find_key
-from cloudet.data.operations.operation_controls import effective_actions
+from cloudet.data.operations.operation_controls import deleted_actions, effective_actions
+from cloudet.data.operations.operation_history import OperationHistory
 from cloudet.data.operations.operation_replay import OperationUnavailable
 from cloudet.data.survey.face_scope import contains_recorded_vertices, face_vertex_regions, restricted_face
 from cloudet.data.survey.point_claims import FacePointClaims, merge_found_face_sources
@@ -73,19 +74,80 @@ def _depends_on_vertices(operation):
     )
 
 
+_INPUT_VERSION = "preceding_point_steps"
+
+
+def _changes_point_steps(operation):
+    return ((operation.kind.startswith("catalogue.") and operation.kind not in _UNCHANGED_REGIONS)
+            or is_find_action(operation) or "catalogue" in operation.values or "catalogue_changes" in operation.values)
+
+
+def _point_step_version(version, operation):
+    if not _changes_point_steps(operation):
+        return version
+    values = {key: value for key, value in operation.values.items() if key != _INPUT_VERSION}
+    return json_digest((version, operation.identity, operation.kind, operation.targets, values,
+                        operation.creates, operation.suppressed))
+
+
+def point_steps_version(history):
+    """Identify the preceding steps that set a face's point ownership."""
+    version = ""
+    omitted = deleted_actions(history)
+    for operation in effective_actions(history).values():
+        if operation.identity not in omitted:
+            version = _point_step_version(version, operation)
+    return version
+
+
+def record_inspection_point_steps(history, operation):
+    """Bind a selected region to the point-owning steps the operator saw."""
+    if needs_inspection_point_version(operation):
+        return _with_point_step_version(operation, point_steps_version(history))
+    return operation
+
+
+def needs_inspection_point_version(operation):
+    """Recognize a point-dependent action without its saved ownership evidence."""
+    return _depends_on_vertices(operation) and _INPUT_VERSION not in operation.values
+
+
+def _with_point_step_version(operation, version):
+    return replace(operation, values={**operation.values, _INPUT_VERSION: version})
+
+
+def bind_unversioned_inspections(history):
+    """Keep the point ownership that earlier inspections read before a timeline edit."""
+    if not any(needs_inspection_point_version(operation) for operation in history.operations):
+        return history
+    version = ""
+    operations = []
+    for operation in history.operations:
+        if needs_inspection_point_version(operation):
+            operation = _with_point_step_version(operation, version)
+        operations.append(operation)
+        version = _point_step_version(version, operation)
+    return OperationHistory(tuple(operations))
+
+
 def inspection_replay_evidence(history, acquisitions):
     """Identify inspections whose earlier ownership or Find may have changed."""
     effective = effective_actions(history)
+    deleted = deleted_actions(history)
     changed = False
+    version = ""
     evidence = {}
     for operation in history.operations:
         surviving = effective.get(operation.identity)
-        if changed and surviving is not None and _depends_on_vertices(surviving):
-            adjustment = surviving.values.get("adjustment")
-            prefix = history.timeline_prefix(operation.identity, include_selected=False)
-            key = None if adjustment is None else timeline_find_key(prefix, adjustment)
-            evidence[operation.identity] = InspectionEvidence(adjustment, key, acquisitions.get((adjustment, key)))
-        if (operation.kind.startswith("catalogue.") and operation.kind not in _UNCHANGED_REGIONS) or is_find_action(operation):
+        if surviving is not None and surviving.identity not in deleted:
+            recorded = surviving.values.get(_INPUT_VERSION)
+            if _depends_on_vertices(surviving) and (changed if recorded is None else recorded != version):
+                adjustment = surviving.values.get("adjustment")
+                prefix = history.timeline_prefix(operation.identity, include_selected=False)
+                key = None if adjustment is None else timeline_find_key(prefix, adjustment)
+                evidence[operation.identity] = InspectionEvidence(adjustment, key, acquisitions.get((adjustment, key)))
+            version = _point_step_version(version, surviving)
+        if _changes_point_steps(operation):
             changed |= operation != surviving
     return evidence
 

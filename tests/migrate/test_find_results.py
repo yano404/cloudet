@@ -8,8 +8,8 @@ from cloudet.data.face_acquisition import AcquiredFace, FaceAcquisition, prepare
 from cloudet.data.object_faces import Source
 from cloudet.data.objects import Objects
 from cloudet.data.operations.catalogue_records import object_catalogue_payload
-from cloudet.data.operations.find_history import find_result_key, timeline_find_key
-from cloudet.data.operations.operation_controls import EDIT_OPERATION, UNDO_OPERATION, effective_actions
+from cloudet.data.operations.find_history import is_find_action, find_result_key, timeline_find_key
+from cloudet.data.operations.operation_controls import EDIT_OPERATION, effective_actions
 from cloudet.data.operations.operation_history import (
     FIND_ACTION, PROJECT_SEED, OperationHistory, read_operation_history, save_operation_history,
 )
@@ -61,7 +61,7 @@ def test_keeps_search_keys(recorded_search):
 
     history, rows = measure_timeline(project)
     assert [action.identity for action in history.operations if action.identity in {seed.identity, recorded.identity, edit.identity}] == [
-        seed.identity, recorded.identity, edit.identity,
+        seed.identity, recorded.identity,
     ]
     search, = rows
     assert saved_acquired_face_count(project, ADJUSTMENT, find_result_key(search.operation)) == 1
@@ -75,14 +75,11 @@ def test_recalls_prior_acquisition(recorded_search):
     save_operation_history(project, OperationHistory((seed, recorded)), expected_version=None)
     migrate_project(project)
     history = read_operation_history(project)
-    earlier = history.timeline_prefix(recorded.identity, include_selected=False)
-    assert timeline_find_key(earlier, ADJUSTMENT) is None
 
-    undo = record_operation(UNDO_OPERATION, targets=(recorded.identity,))
-    revised = OperationHistory((*history.operations, undo))
+    revised = history.replacing(recorded.identity, None)
 
     assert timeline_find_key(revised, ADJUSTMENT) == PREVIOUS_KEY
-    assert revised.latest_undo_candidate() is None
+    assert all(not is_find_action(action) for action in effective_actions(revised).values())
 
 
 def test_refuses_unverifiable_count(recorded_search):

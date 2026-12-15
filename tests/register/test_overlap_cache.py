@@ -431,15 +431,12 @@ def test_faces_follow_the_open_project(overlap_copy):
 
     assert np.median(second.found.points[:, 0]) - np.median(first.found.points[:, 0]) == pytest.approx(7000.0)
 
-def test_computed_index_cites_the_action(overlap_copy):
+def test_computing_preserves_the_steps(overlap_copy):
     save_settings(overlap_copy, replace(load_settings(overlap_copy), registration=OVERLAP_SETTINGS))
-    before = len(read_operation_history(overlap_copy).operations)
+    before = read_operation_history(overlap_copy)
     compute_edges(overlap_copy, OVERLAP_SETTINGS, force=True)
 
-    action, = read_operation_history(overlap_copy).operations[before:]
-    document = read_record(overlap_copy / "registration" / "edges" / "index.json", EDGES)
-    assert action.kind == "register.overlaps.compute"
-    assert any(item.get("operation") == action.identity for item in document["inputs"])
+    assert read_operation_history(overlap_copy) == before
 
 
 def test_ready_index_is_reused_without_write(overlap_copy):

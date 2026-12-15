@@ -57,7 +57,7 @@ def publish_project_actions(root, actions, targets):
         require_committed_update(root)
         previous = read_operation_history(root)
         additions = (*starting_operations(root, previous), *actions)
-        with publish_operations(root, previous, additions, targets) as provenance:
+        with publish_operations(root, previous, (previous or OperationHistory()).appending(additions), targets) as provenance:
             yield provenance
 
 

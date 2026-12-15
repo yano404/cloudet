@@ -6,11 +6,10 @@ from dataclasses import replace
 import pytest
 
 from cloudet.data.formats import OBJECTS, store_payload
-from cloudet.data.object_storage import load_objects, undo_catalogue_action
+from cloudet.data.object_storage import load_objects
 from cloudet.data.operations.catalogue_changes import catalogue_changes
 from cloudet.data.operations.catalogue_operations import record_catalogue_command, replay_catalogue_operations
 from cloudet.data.operations.catalogue_records import object_catalogue_payload, objects_path
-from cloudet.data.operations.operation_controls import UNDO_OPERATION
 from cloudet.data.operations.operation_history import (
     CATALOGUE_UNDO_RECORD, PROJECT_SEED, OperationHistory, read_operation_history, save_operation_history,
 )
@@ -55,23 +54,10 @@ def test_preserves_the_saved_state(renamed_faces):
 
     history = read_operation_history(root)
     assert [(action.identity, action.created) for action in history.operations] == [
-        (action.identity, action.created) for action in actions
+        (action.identity, action.created) for action in actions[:2]
     ]
     assert object_catalogue_payload(load_objects(root)) == catalogue
-    converted = history.operations[-1]
-    assert converted.kind == UNDO_OPERATION and converted.targets == (actions[-2].identity,)
     assert migrate_project(root) == []
-
-
-def test_offers_the_remaining_rename(renamed_faces):
-    root, actions, catalogue = renamed_faces
-    save_recorded_faces(root, actions, catalogue)
-    migrate_project(root)
-
-    next_action = read_operation_history(root).latest_undo_candidate()
-    assert next_action.identity == actions[1].identity
-    undo_catalogue_action(root, next_action.identity)
-    assert load_objects(root).face("left").name == "Left"
 
 
 def test_refuses_an_unmatched_delta(renamed_faces):

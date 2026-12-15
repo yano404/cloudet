@@ -1,6 +1,7 @@
 """Present measurements and constructed geometry in separate branches."""
 
 import pytest
+from PySide6.QtCore import Qt
 
 from cloudet.gui.measure.build_catalogue import BuildSection
 from cloudet.gui.measure.scene import SceneItem, SceneItemKind
@@ -36,3 +37,22 @@ def test_omits_a_centre_without_faces(with_width):
 
 def test_explains_the_missing_centres(with_width):
     assert with_width.construction_warning.text() == "Housing centre y, Housing centre z: no opposite faces"
+
+def test_recipe_controls_live_in_timeline(assembly):
+    window, _ = assembly
+    page = window.measure_page
+    assert page.timeline.isAncestorOf(page.assembly.file_operations.recipe_controls)
+
+
+def test_export_selection_keeps_undo(assembly, with_width, qtbot):
+    window, _ = assembly
+    undo = window.edit_history.action
+    label = undo.text()
+    assert undo.isEnabled()
+    width = with_width.catalogue_index(ConstructionKey("centre:housing:x:size")).siblingAtColumn(3)
+
+    assert with_width.proxy.setData(width, Qt.Unchecked, Qt.CheckStateRole)
+    qtbot.waitUntil(lambda: not window.job_queue.sequence.busy)
+
+    assert undo.text() == label
+    assert undo.isEnabled()

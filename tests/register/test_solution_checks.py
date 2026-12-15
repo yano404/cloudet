@@ -11,10 +11,8 @@ from PySide6.QtCore import Qt
 
 from cloudet.core.se3 import translate
 from cloudet.data.checks import leave_one_out_path
-from cloudet.data.formats import CHECK
 from cloudet.data.markers import MarkerSet, Observation
 from cloudet.data.operations.operation_history import read_operation_history
-from cloudet.data.records import read_record
 from cloudet.data.scans import Scan, ScanSet
 from cloudet.data.settings import RegistrationParams
 from cloudet.register.adjust import PairEdge
@@ -83,13 +81,10 @@ def test_check_is_saved_for_selected_run(checked_saved_run):
 
 
 @pytest.mark.rendering
-def test_saved_check_cites_its_operation(checked_saved_run):
-    _, root, _, _, kept = checked_saved_run
-    adjustment = json.loads(kept)["body"]["adjustment_id"]
-    action = read_operation_history(root).operations[-1]
-    assert action.kind == "register.check"
-    assert any(entry.get("operation") == action.identity
-               for entry in read_record(leave_one_out_path(root, adjustment), CHECK)["inputs"])
+def test_saved_check_leaves_undo_available(checked_saved_run):
+    window, root, _, _, _ = checked_saved_run
+    assert read_operation_history(root).operations[-1].kind == "register.solution.keep"
+    assert window.edit_history.action.text() == "Undo Save solution"
 
 
 @pytest.mark.rendering

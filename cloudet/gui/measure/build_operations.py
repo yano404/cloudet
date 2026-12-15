@@ -314,6 +314,5 @@ class BuildOperations:
             self.wants_display_axes = show_frame
         self.page.faces.show_record(record)
         if save is not None:
-            self.window.edit_history.refresh_undo()
             self.page.timeline.refresh_timeline()
         self.window.status("Build changes saved." if save is not None else "Measurements updated.", workspace="measure")

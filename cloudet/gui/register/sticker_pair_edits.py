@@ -7,7 +7,7 @@ from PySide6.QtWidgets import QMessageBox
 from cloudet.data.files import project_writer
 from cloudet.gui.common.object_dialogs import ask_text
 from cloudet.register.match_layout import LONG_PAIR_MM, PairSegment
-from cloudet.register.matching import edit_project_match
+from cloudet.register.matching import change_project_match
 from cloudet.register.object_tree import require_browser_inputs
 
 
@@ -74,7 +74,7 @@ class StickerPairEdits:
         try:
             with project_writer(browser.root):
                 require_browser_inputs(browser)
-                matches, _undo = edit_project_match(browser.root, operation, photo, marker=sticker, reason=reason)
+                matches = change_project_match(browser.root, operation, photo, marker=sticker, reason=reason)
         except (OSError, ValueError) as error:
             self.window.status(f"Pair could not be changed. {error}", workspace="register")
             return

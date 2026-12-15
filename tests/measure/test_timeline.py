@@ -23,7 +23,7 @@ from cloudet.measure.find_faces import find_faces
 from cloudet.measure.inspection_edits import accept_face, fit_in_region, move_measured_face_points, separate_face
 from cloudet.measure.measure_records import load_active_survey
 from cloudet.measure.history.rows import measure_timeline, preview_measure_action
-from cloudet.measure.history.changes import change_measure_action, retarget_measure_action, undo_measure_action
+from cloudet.measure.history.changes import change_measure_action, retarget_measure_action
 from cloudet.measure.history.retarget import timeline_replacements
 from cloudet.measure.survey_workflow import run_survey, save_survey_build
 from cloudet.register.results import use_in_measure
@@ -221,16 +221,6 @@ def test_cancel_restores_published_records(dependent_build, monkeypatch):
 
     assert result is None
     assert [path.read_bytes() for path in paths] == before
-
-
-def test_undo_restores_the_deleted_step(dependent_build):
-    root, history, rows = dependent_build
-    change_measure_action(root, history.history_version, rows[0].operation.identity, DELETE_OPERATION)
-    deletion = read_operation_history(root).operations[-1]
-
-    restored = undo_measure_action(root, deletion.identity)
-
-    assert "Allowance" in restored.record.body["assembly"]["planes"]
 
 
 def test_unsuppress_reapplies_dependants(dependent_build):

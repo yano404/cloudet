@@ -7,26 +7,24 @@ import pytest
 
 from cloudet.core.calculation_errors import CalculationRefused
 from cloudet.data import project_updates
-from cloudet.data.markers import MarkerSet, Observation, save_markers
 from cloudet.data.formats import SCANS, SETTINGS, SOLUTION, TRANSFORMS
 from cloudet.data.operations.operation_history import PROJECT_SEED, operation_history_path, read_operation_history
 from cloudet.data.records import read_record
 from cloudet.data.operations.operation_updates import record_operation
 from cloudet.data.operations.project_seed import publish_project_actions
-from cloudet.data.photo_matches import load_matches, match_document, matches_path, save_matches
+from cloudet.data.photo_matches import load_matches, match_document
 from cloudet.data.registration_files import registration_dir, transforms_path
 from cloudet.data.scans import DevicePosition, Scan, ScanSet, load_scans, save_scans, scans_path
 from cloudet.data.operations.settings_edits import save_settings_changes
 from cloudet.data.settings import load_settings, save_settings
 from cloudet.data.solution_catalogue import rename_solution
 from cloudet.data.solutions import solutions_dir
-from cloudet.register.matching import edit_project_match, rematch_project
-from cloudet.register.pair_edits import change_match
-from cloudet.register.photo_history import replay_photo_registration, undo_photo_registration
-from cloudet.register.network_recording import run_recorded_precheck
+from cloudet.register.matching import change_project_match
+from tests.support.edit_testbed import recorded_edit
+from cloudet.register.photo_history import replay_photo_registration
 from cloudet.register.photo_matching import LLP_POINT_SIGMA_MM, match_project
 from cloudet.register.position_edits import edit_position, move_scans
-from cloudet.register.position_history import RENAME_POSITION, replay_position_edits, undo_position_edit
+from cloudet.register.position_history import RENAME_POSITION, replay_position_edits
 from cloudet.register.precheck import precheck
 from cloudet.register.results import adjust_project, adjustment_with_inputs, use_in_measure
 from cloudet.register.solution_commands import keep_solution
@@ -54,16 +52,10 @@ def added_actions(placed_network):
     return lambda: read_operation_history(placed_network).operations[offset:]
 
 
-def test_only_explicit_precheck_is_recorded(placed_network, added_actions):
-    computed = precheck(placed_network, HELD)
+def test_precheck_preserves_saved_steps(placed_network, added_actions):
+    precheck(placed_network, HELD)
+
     assert not added_actions()
-
-    run_recorded_precheck(placed_network, HELD)
-
-    action, = added_actions()
-    assert action.kind == "register.precheck"
-    assert action.values["result"]["ok"] == computed.ok
-    assert action.values["inputs"]
 
 
 def test_first_position_preserves_its_seed(project_folder):
@@ -82,12 +74,6 @@ def named_scan(project_folder):
     return project_folder
 
 
-def undo_latest_position(root):
-    """Undo the last saved action after loading its identity from disk."""
-    action = read_operation_history(root).latest_undo_candidate()
-    undo_position_edit(root, action.identity)
-
-
 def test_replays_assignments(named_scan):
     position = edit_position(named_scan, None, "West")
     edit_position(named_scan, position, "Near")
@@ -100,108 +86,28 @@ def test_replays_assignments(named_scan):
 
 def test_undo_revisits_prior_assignments(named_scan):
     initial = load_scans(named_scan)
-    position = edit_position(named_scan, None, "West")
+    position, create = recorded_edit(named_scan, edit_position, None, "West")
     created = load_scans(named_scan)
-    edit_position(named_scan, position, "Near")
+    _, rename = recorded_edit(named_scan, edit_position, position, "Near")
     renamed = load_scans(named_scan)
-    move_scans(named_scan, position, ("left",))
+    _, move = recorded_edit(named_scan, move_scans, position, ("left",))
 
-    for expected in (renamed, created, initial):
-        undo_latest_position(named_scan)
+    for edit, expected in ((move, renamed), (rename, created), (create, initial)):
+        edit.restore_records(undo=True)
         assert load_scans(named_scan) == expected
 
 
-def test_undo_keeps_unassigned_scan(named_scan):
+def test_undo_refuses_an_added_scan(named_scan):
     position = edit_position(named_scan, None, "West")
-    move_scans(named_scan, position, ("left",))
+    _, edit = recorded_edit(named_scan, move_scans, position, ("left",))
     updated = load_scans(named_scan)
     extra = Scan("right", "right.ply", label="New reading")
     save_scans(named_scan, replace(updated, scans=[*updated.scans, extra]))
 
-    undo_latest_position(named_scan)
+    with pytest.raises(CalculationRefused, match="scans.json changed"):
+        edit.restore_records(undo=True)
 
-    scans = load_scans(named_scan)
-    assert scans.get("right") == extra
-    assert scans.get("left").position_id == ""
-
-
-@pytest.mark.parametrize("existing", [False, True])
-def test_undo_keeps_later_membership(named_scan, existing):
-    datum = edit_position(named_scan, None, "Datum")
-    target = edit_position(named_scan, None, "Other")
-    move_scans(named_scan, target, ("left",))
-    current = load_scans(named_scan)
-    extra_position = DevicePosition("new", "Extra")
-    extra = Scan("right", "right.ply", position_id=datum if existing else extra_position.id)
-    positions = current.positions if existing else (*current.positions, extra_position)
-    save_scans(named_scan, replace(current, scans=[*current.scans, extra], positions=positions))
-
-    undo_latest_position(named_scan)
-
-    restored = load_scans(named_scan)
-    assert restored.get("right") == extra
-    assert restored.get("left").position_id == ""
-    assert restored.positions == tuple(position if position.id != target else
-                                       replace(position, history=position.history[:-1]) for position in positions)
-
-
-def test_new_scan_bounds_position_undo(named_scan):
-    target = edit_position(named_scan, None, "Other")
-    move_scans(named_scan, target, ("left",))
-    current = load_scans(named_scan)
-    extra_position = DevicePosition("new", "Extra")
-    extra = Scan("right", "right.ply", position_id=extra_position.id)
-    imported = replace(current, scans=[*current.scans, extra], positions=(*current.positions, extra_position))
-    save_scans(named_scan, imported)
-    edit_position(named_scan, target, "Renamed")
-
-    undo_latest_position(named_scan)
-    with pytest.raises(CalculationRefused, match="Recorded inputs were replaced.*Device positions"):
-        undo_latest_position(named_scan)
-
-    assert load_scans(named_scan) == imported
-
-
-def test_undo_refuses_changed_membership(named_scan):
-    target = edit_position(named_scan, None, "Other")
-    datum = edit_position(named_scan, None, "Datum")
-    move_scans(named_scan, target, ("left",))
-    current = load_scans(named_scan)
-    save_scans(named_scan, replace(current, scans=[replace(current.get("left"), position_id=datum)]))
-    files = (scans_path(named_scan), operation_history_path(named_scan))
-    before = [path.read_bytes() for path in files]
-
-    with pytest.raises(CalculationRefused, match="Scan left changed position"):
-        undo_latest_position(named_scan)
-
-    assert [path.read_bytes() for path in files] == before
-
-
-def test_undo_keeps_a_position_in_use(named_scan):
-    target = edit_position(named_scan, None, "Other")
-    current = load_scans(named_scan)
-    save_scans(named_scan, replace(current, scans=[replace(current.get("left"), position_id=target)]))
-    files = (scans_path(named_scan), operation_history_path(named_scan))
-    before = [path.read_bytes() for path in files]
-
-    with pytest.raises(CalculationRefused, match="A scan still uses this position"):
-        undo_latest_position(named_scan)
-
-    assert [path.read_bytes() for path in files] == before
-
-
-def test_undo_keeps_external_choices(named_scan):
-    position = edit_position(named_scan, None, "West")
-    move_scans(named_scan, position, ("left",))
-    current = load_scans(named_scan)
-    save_scans(named_scan, replace(current, positions=(DevicePosition(position, "External name"),)))
-    files = (scans_path(named_scan), operation_history_path(named_scan))
-    before = [path.read_bytes() for path in files]
-
-    with pytest.raises(CalculationRefused, match="outside the recorded operations"):
-        undo_latest_position(named_scan)
-
-    assert [path.read_bytes() for path in files] == before
+    assert load_scans(named_scan).get("right") == extra
 
 
 def test_undo_keeps_previous_name(named_scan):
@@ -213,62 +119,39 @@ def test_undo_keeps_previous_name(named_scan):
     with publish_project_actions(named_scan, (old_action,), (scans_path(named_scan),)):
         save_scans(named_scan, replace(previous, positions=(earlier,)))
 
-    edit_position(named_scan, "side", "Near")
-    undo_latest_position(named_scan)
+    _, edit = recorded_edit(named_scan, edit_position, "side", "Near")
+    edit.restore_records(undo=True)
 
     assert load_scans(named_scan).positions == (earlier,)
-    assert not read_operation_history(named_scan).undone_ids.intersection({old_action.identity})
-
-
-def test_undo_refuses_referenced_place(named_scan):
-    position = edit_position(named_scan, None, "West")
-    reading = Observation("left", "Observation 1", (1., 2., 3.), position_id=position)
-    save_markers(named_scan, MarkerSet([reading]))
-
-    with pytest.raises(CalculationRefused, match="still uses this position"):
-        undo_latest_position(named_scan)
-
-    assert load_scans(named_scan).positions[0].id == position
+    assert read_operation_history(named_scan).operations[-1] == old_action
 
 
 def test_undo_removes_first_saved_record(project_folder):
-    edit_position(project_folder, None, "West")
+    _, edit = recorded_edit(project_folder, edit_position, None, "West")
 
-    undo_latest_position(project_folder)
+    edit.restore_records(undo=True)
 
     assert load_scans(project_folder) is None
 
 
-def test_kept_solution_cites_its_adjustment(placed_network, added_actions):
+def test_kept_solution_cites_its_inputs(placed_network, added_actions):
     pending, versions = adjustment_with_inputs(placed_network, HELD)
-    action, = added_actions()
+    assert not added_actions()
     saved, message = keep_solution(placed_network, pending, versions, name="Baseline")
     assert not message
 
     record = read_record(solutions_dir(placed_network) / f"{saved.id}.json", SOLUTION)
-    assert action.kind == "register.adjust"
-    assert any(entry.get("operation") == action.identity for entry in record["inputs"])
-
-
-def test_adjust_records_active_scan_poses(placed_network, added_actions):
-    adjust_project(placed_network, HELD)
-    seed = read_operation_history(placed_network).operations[0]
     action, = added_actions()
+    assert action.kind == "register.solution.keep"
+    assert {entry["path"] for entry in record["inputs"]} >= {entry["path"] for entry in pending.inputs}
+
+
+def test_adjust_does_not_add_a_step(placed_network, added_actions):
+    adjust_project(placed_network, HELD)
     registration = read_record(transforms_path(placed_network), TRANSFORMS)
 
-    assert seed.kind == PROJECT_SEED
-    assert action.kind == "register.adjust"
-    assert action.targets == tuple(registration["body"]["transforms"])
-    assert any(entry.get("operation") == action.identity for entry in registration["inputs"])
-
-
-def test_matching_undo_is_recorded(placed_network, added_actions):
-    _, undo = rematch_project(placed_network, HELD)
-    undo(placed_network)
-
-    computed, restored = added_actions()
-    assert computed.kind == "register.match.compute"
-    assert restored.targets == (computed.identity,)
+    assert registration["body"]["transforms"]
+    assert not added_actions()
 
 
 def test_replay_recreates_the_recorded_pairs(placed_network):
@@ -281,25 +164,11 @@ def test_replay_recreates_the_recorded_pairs(placed_network):
 def test_undo_restores_the_computed_pairs(placed_network):
     original = match_project(placed_network, HELD)
     pair = original.used_pairs()[0]
-    _, undo = edit_project_match(placed_network, "exclude", pair.photo, marker=pair.marker, reason="Check the photo")
-    undo(placed_network)
+    _, edit = recorded_edit(placed_network, change_project_match, "exclude", pair.photo,
+                            marker=pair.marker, reason="Check the photo")
+    edit.restore_records(undo=True)
 
     assert match_document(load_matches(placed_network)) == match_document(original)
-
-
-def test_saved_checkpoint_can_be_undone(project_folder):
-    root = saved_reference_project(project_folder)
-    current = load_matches(root)
-    pair = current.used_pairs()[0]
-    revised = change_match(current, "exclude", pair.photo, marker=pair.marker, reason="Check the photo")
-    entry = record_operation("register.match.exclude", targets=(f"photo:{pair.photo}",), values={
-        "matching": {"before": match_document(current), "after": match_document(revised)},
-    })
-    with publish_project_actions(root, (entry,), (matches_path(root),)):
-        save_matches(root, revised)
-    undo_photo_registration(root, entry.identity)
-
-    assert match_document(load_matches(root)) == match_document(current)
 
 
 @pytest.mark.parametrize("photo_sigma", [0.05, 0.5])
@@ -329,9 +198,7 @@ def test_rename_records_the_solution(placed_network, added_actions):
 
     rename_solution(placed_network, saved.id, "After")
 
-    assert [action.kind for action in added_actions()] == [
-        "register.adjust", "register.solution.keep", "register.solution.rename",
-    ]
+    assert [action.kind for action in added_actions()] == ["register.solution.keep", "register.solution.rename"]
 
 
 @pytest.mark.parametrize("saved_elsewhere", (False, True))

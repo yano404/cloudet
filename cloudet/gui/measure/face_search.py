@@ -120,7 +120,7 @@ class FaceSearch(QObject):
             if acquisition is not None and not job.cancelled():
                 run_survey(root, cancelled=job.cancelled, progress=partial(self.fitting.emit, request))
             return acquisition
-        return calculate
+        return lambda job: self.window.edit_history.run_job(request.selection[0], calculate, job)
 
     def _show_fitting(self, request, done, total):
         if self.work.accepts(request):
@@ -133,8 +133,7 @@ class FaceSearch(QObject):
             if self.window.workspace == "measure":
                 self.page.faces.reload(after_find=True)
                 self.page.timeline.refresh_timeline()
-                self.window.edit_history.refresh_undo()
-        self.page.update_face_stage()
+            self.page.update_face_stage()
 
     def _preview(self, request, identity, result, outlines):
         if self.work.accepts(request):

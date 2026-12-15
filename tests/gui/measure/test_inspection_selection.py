@@ -250,6 +250,8 @@ def test_undo_on_the_new_part_joins_the_face(findings, qtbot):
     qtbot.waitUntil(lambda: not page.window.job_queue.sequence.busy)
 
     assert [face.id for _, face in load_objects(root).faces()] == ["left", "right"]
+    qtbot.waitUntil(lambda: page.inspection.ready and not page.window.job_queue.active
+                    and not page.window.job_queue.sequence.busy)
 
 
 def test_approval_keeps_other_findings(findings, qtbot, monkeypatch):
@@ -331,7 +333,8 @@ def test_undo_follows_cross_workspace_order(findings, qtbot):
     page, root = findings
     window = page.window
     window.set_workspace("register")
-    window.register_panes.objects_tab.actions.edit("rename face", "right", "Right side")
+    rename = window.register_panes.objects_tab.actions
+    window.guard(lambda: rename.edit("rename face", "right", "Right side"), workspace="register")
     window.set_workspace("measure")
     panel = page.inspection.panel
     wait_for_result(qtbot, lambda: page.inspection.ready and _findings(panel) == 3)
@@ -344,6 +347,7 @@ def test_undo_follows_cross_workspace_order(findings, qtbot):
     wait_for_result(qtbot, lambda: not window.job_queue.sequence.busy)
     assert not load_objects(root).face("left").decisions.excluded_scans
     assert load_objects(root).face("right").name == "Right side"
+    assert window.edit_history.action.text().startswith("Undo Rename")
 
     window.edit_history.action.trigger()
     wait_for_result(qtbot, lambda: page.objects.face("right").name == "Right"

@@ -101,7 +101,7 @@ class PickOperations:
             self.last_pick = None
         self.window.status_now("Picking the surface from the visible scans …", workspace="measure")
         steps = self._steps(view, destination, objects_version, hidden, replacement)
-        self.window.run_steps("Measure Pick", steps, workspace="measure")
+        self.window.edit_history.start_edit_work("Measure Pick", steps, workspace="measure", label="Pick points")
 
     def _steps(self, view, destination, objects_version, hidden, replacement):
         ray, root = view.ray, view.root

@@ -4,7 +4,7 @@ from dataclasses import replace
 
 import pytest
 
-from cloudet.data.files import track_publications
+from cloudet.data.files import InterruptedProjectUpdate, track_publications
 from cloudet.data.markers import MarkerSet, Observation, load_markers, markers_path, save_markers
 from cloudet.data.operations.operation_history import OperationHistory, operation_history_path, read_operation_history
 from cloudet.data.records import previous_record_path
@@ -13,11 +13,12 @@ from cloudet.data.scans import load_scans, scans_path
 from cloudet.register.reference_points import (
     apply_cone_rows, load_reference_points, parse_rows, reference_observation_rows, save_reference_points, validate_cone_rows,
 )
-from cloudet.register.position_edits import edit_position, move_cone_file, move_scans, undo_cone_file_move
+from cloudet.register.position_edits import edit_position, move_cone_file, move_scans
+from tests.support.edit_testbed import recorded_edit
 from cloudet.register.polyworks_cones import apply_mappings, read_polyworks_cones
-from cloudet.register.polyworks_import import preview_polyworks, save_polyworks_import, undo_polyworks_import
+from cloudet.register.polyworks_import import preview_polyworks, save_polyworks_import
 from cloudet.register.reference_history import replay_probe_values
-from cloudet.register.use_switch import set_note, undo_observation
+from cloudet.register.use_switch import set_note
 from tests.support.probe_testbed import reference_and_marker_exports
 
 
@@ -133,34 +134,34 @@ def moved_probe_file(repeat_probe_file):
     destination = edit_position(root, None, "Right station")
     move_scans(root, destination, ["scan_6"])
     positions = load_scans(root).positions
-    move_cone_file(root, "", name, destination)
-    action = read_operation_history(root).latest_undo_candidate()
-    return root, original, positions, action.identity
+    _, edit = recorded_edit(root, move_cone_file, "", name, destination)
+    return root, original, positions, edit
 
 
 def test_undo_restores_probe_ownership(moved_probe_file):
-    root, original, positions, identity = moved_probe_file
+    root, original, positions, edit = moved_probe_file
 
-    undo_cone_file_move(root, identity)
+    edit.restore_records(undo=True)
 
     assert [row for row in load_markers(root) if row.marker == "T7"] == original
     assert load_scans(root).positions == positions
 
 
-def test_undo_keeps_an_independent_note(moved_probe_file):
-    root, original, _, identity = moved_probe_file
+def test_undo_keeps_an_outside_note(moved_probe_file):
+    root, original, _, edit = moved_probe_file
     state = load_reference_points(root)
     state.references.change_reading("T7", "scan_6", original[0].reading_id, note="new reason")
     save_reference_points(root, state.references, based_on=state.based_on)
 
-    undo_cone_file_move(root, identity)
+    with pytest.raises(InterruptedProjectUpdate, match="markers.json changed"):
+        edit.restore_records(undo=True)
 
     reading = next(row for row in load_markers(root) if row.reading_id == original[0].reading_id)
     assert reading.note == "new reason"
 
 
 def test_failed_undo_keeps_move_records(moved_probe_file):
-    root, _, _, identity = moved_probe_file
+    root, _, _, edit = moved_probe_file
     markers = markers_path(root)
     paths = (markers, previous_record_path(markers), references_path(root), scans_path(root), operation_history_path(root))
     before = {path: path.read_bytes() for path in paths}
@@ -173,7 +174,7 @@ def test_failed_undo_keeps_move_records(moved_probe_file):
             raise OSError("scan publication failed")
 
     with track_publications(stop_scan_write), pytest.raises(OSError, match="scan publication failed"):
-        undo_cone_file_move(root, identity)
+        edit.restore_records(undo=True)
 
     assert {path: path.read_bytes() for path in paths} == before
 
@@ -197,8 +198,8 @@ def _confirm_import(root, path):
     preview = preview_polyworks(root, [path])
     scans, chosen = apply_mappings(preview.scans, preview.proposals)
     readings = read_polyworks_cones(chosen, scans)
-    save_polyworks_import(root, preview, chosen, readings.observations)
-    return read_operation_history(root).latest_undo_candidate().identity
+    _, edit = recorded_edit(root, save_polyworks_import, preview, chosen, readings.observations)
+    return edit
 
 
 @pytest.fixture
@@ -207,23 +208,23 @@ def confirmed_file(reference_and_marker_exports):
     path = root / "markers_位置 6.txt"
     path.write_text("P1-T6,1,2,3\nP2-T6,1,2,4\n", encoding="utf-8")
     before = load_scans(root)
-    identity = _confirm_import(root, path)
-    return root, path, before, identity
+    edit = _confirm_import(root, path)
+    return root, path, before, edit
 
 
 def test_import_undo_without_source(confirmed_file):
-    root, path, _, identity = confirmed_file
+    root, path, _, edit = confirmed_file
     path.unlink()
 
-    undo_polyworks_import(root, identity)
+    edit.restore_records(undo=True)
 
     assert not [row for row in load_markers(root) if row.marker == "T6"]
 
 
 def test_import_undo_restores_positions(confirmed_file):
-    root, _, before, identity = confirmed_file
+    root, _, before, edit = confirmed_file
 
-    undo_polyworks_import(root, identity)
+    edit.restore_records(undo=True)
 
     assert load_scans(root) == before
 
@@ -232,9 +233,9 @@ def test_reimport_undo_restores_values(confirmed_file):
     root, path, _, _ = confirmed_file
     before = [row for row in load_markers(root) if row.marker == "T6"]
     path.write_text("P1-T6,1,2,6\nP2-T6,1,2,4\n", encoding="utf-8")
-    identity = _confirm_import(root, path)
+    edit = _confirm_import(root, path)
 
-    undo_polyworks_import(root, identity)
+    edit.restore_records(undo=True)
 
     assert [row for row in load_markers(root) if row.marker == "T6"] == before
 
@@ -242,13 +243,14 @@ def test_reimport_undo_restores_values(confirmed_file):
 def test_reimport_undo_keeps_note(confirmed_file):
     root, path, _, _ = confirmed_file
     path.write_text("P1-T6,1,2,6\nP2-T6,1,2,4\n", encoding="utf-8")
-    identity = _confirm_import(root, path)
+    edit = _confirm_import(root, path)
     state = load_reference_points(root)
     reading = state.references.point("T6").observations[0]
     state.references.change_reading("T6", "scan_6", reading.reading_id, note="reviewed after import")
     save_reference_points(root, state.references, based_on=state.based_on)
 
-    undo_polyworks_import(root, identity)
+    with pytest.raises(InterruptedProjectUpdate, match="markers.json changed"):
+        edit.restore_records(undo=True)
 
     kept = next(row for row in load_markers(root) if row.reading_id == reading.reading_id)
     assert kept.note == "reviewed after import"
@@ -299,9 +301,9 @@ def test_replay_tracks_note_after_move(imported_then_moved):
 
 def test_replay_tracks_undone_note(imported_then_moved):
     root, imported, _ = imported_then_moved
-    set_note(root, ("cone", "scan_5", "T6", imported.reading_id), "after moving")
-    action = read_operation_history(root).latest_undo_candidate()
-    undo_observation(root, action.identity)
+    key = ("cone", "scan_5", "T6", imported.reading_id)
+    _, edit = recorded_edit(root, set_note, key, "after moving")
+    edit.restore_records(undo=True)
 
     history = read_operation_history(root)
     probe = replay_probe_values(history, (imported.reading_id,))[imported.reading_id]["reading"]

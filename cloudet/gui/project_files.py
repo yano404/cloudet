@@ -316,6 +316,11 @@ class ProjectFiles(QObject):
         catalogue = read_project_catalogue(view.root, self.read_for_view, view.catalogue, records) if records else view.catalogue
         self.refresh_from_disk(precheck=precheck, saved_settings=saved_settings, catalogue=catalogue,
                                input_revision=view.input_revision + 1)
+        pending = self.state.view.pending
+        if pending is not None:
+            changed = self.state.registration_versions()[1] != pending.record_versions
+            if changed != pending.inputs_changed:
+                self.state.update(pending=replace(pending, inputs_changed=changed))
 
     def edit_inputs(self, edit):
         """Adopt the records and versions written by one registration input edit."""

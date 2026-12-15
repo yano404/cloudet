@@ -11,8 +11,6 @@ from cloudet.data.registration_files import ACTIVE_SOLUTION
 from cloudet.data.settings import RegistrationParams, load_settings
 from cloudet.data.files import capture_reads, project_writer
 from cloudet.data.input_versions import InputSnapshot
-from cloudet.data.operations.operation_updates import record_operation
-from cloudet.data.operations.project_seed import publish_project_actions
 from cloudet.data.records import record_inputs
 from cloudet.register.adjustment_types import AdjustmentCancelled
 
@@ -120,17 +118,10 @@ def leave_one_out(
                 return None
             if options.mode is CheckMode.SCREEN:
                 _carry_exact_rows(out, check_for_adjustment(root, adjustment_id), rules)
-            _publish_check(root, check_path, out, record_inputs(root, records), options)
+            store_payload(check_path, CHECK, out, root=root, inputs=record_inputs(root, records))
     return out
 
 
-
-def _publish_check(root, path, output, inputs, options):
-    action = record_operation("register.check", targets=(f"adjustment:{output['adjustment_id']}",),
-                              values={"refits": options.mode.name.lower(), "classes": options.kinds,
-                                      "thresholds": output["thresholds"], "inputs": inputs})
-    with publish_project_actions(root, (action,), (path,)) as provenance:
-        store_payload(path, CHECK, output, root=root, inputs=(*inputs, provenance))
 
 def _nothing_cancelled():
     return False

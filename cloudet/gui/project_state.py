@@ -29,6 +29,8 @@ class PendingAdjustment:
     result: RegistrationResult
     document: dict
     versions: dict
+    record_versions: tuple
+    inputs_changed: bool = False
 
 
 @dataclass(frozen=True)

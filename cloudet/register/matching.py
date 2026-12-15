@@ -7,7 +7,6 @@ from pathlib import Path
 import numpy as np
 
 from cloudet.data.files import project_writer
-from cloudet.data.operations.operation_history import read_operation_history
 from cloudet.data.operations.operation_updates import record_operation
 from cloudet.data.operations.project_seed import publish_project_actions
 from cloudet.data.markers import load_markers
@@ -17,27 +16,13 @@ from cloudet.data.registration_files import load_transforms
 from cloudet.register.match_layout import pair_distance, photo_in_alignment
 from cloudet.register.object_report_inputs import photogrammetry_similarity
 from cloudet.register.pair_edits import MatchEditTime
-from cloudet.register.photo_history import apply_match_edit, undo_photo_registration
-from cloudet.register.photo_matching import llp_sticker_points, match_project
+from cloudet.register.photo_history import apply_match_edit
+from cloudet.register.photo_matching import llp_sticker_points
 
-__all__ = ["change_project_match", "edit_project_match", "rematch_project"]
-
-
-def rematch_project(root, params, *, near_mm=None):
-    """Calculate matching and identify the saved action the operator can undo."""
-    with project_writer(root):
-        matches = match_project(root, params, near_mm=near_mm)
-        identity = read_operation_history(root).operations[-1].identity
-    return matches, _undo_match(identity)
+__all__ = ["change_project_match"]
 
 
-def _undo_match(identity):
-    def undo(root):
-        return undo_photo_registration(root, identity).matches
-    return undo
-
-
-def edit_project_match(root, op, photo, *, reason, marker=None, reason_required=True):
+def change_project_match(root, op, photo, *, reason, marker=None, reason_required=True):
     """Write a hand edit, refusing a link to measurements that no longer match."""
     with project_writer(root):
         matches = load_matches(root)
@@ -51,7 +36,7 @@ def edit_project_match(root, op, photo, *, reason, marker=None, reason_required=
         updated = apply_match_edit(matches, operation)
         with publish_project_actions(root, (operation,), (matches_path(root),)) as provenance:
             save_matches(root, updated, inputs=(provenance,))
-    return updated, _undo_match(operation.identity)
+    return updated
 
 
 def _validated_pair_measurement(root, matches, operation, photo, marker):
@@ -89,10 +74,3 @@ def _measure_link(root, matches, pair, *, require_placement=False):
     if not np.isfinite(distance):
         raise ValueError(f"Cannot measure the distance between {pair.photo} and {pair.marker}.")
     return point.xyz, distance
-
-
-def change_project_match(root: str | Path, op: str, photo: str, *, reason: str, marker: str | None = None,
-                         reason_required: bool = True):
-    """Save a hand change, measuring new links in the current alignment frame."""
-    matches, _ = edit_project_match(root, op, photo, reason=reason, marker=marker, reason_required=reason_required)
-    return matches

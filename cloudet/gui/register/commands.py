@@ -40,7 +40,7 @@ class RegistrationCommands:
             res, versions = result
 
             doc = results.registration_doc(res)
-            self.window.project_state.update(pending=PendingAdjustment(res, doc, versions))
+            self.window.project_state.update(pending=PendingAdjustment(res, doc, versions, key[1]))
             kinds = adjusted_kinds_text(res.adjustment)
             self.window.status(f"Adjusted (not saved) · {len(res.adjustment.scans)} scans · {kinds}", workspace="register")
 

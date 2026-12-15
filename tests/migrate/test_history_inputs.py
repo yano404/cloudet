@@ -4,7 +4,8 @@ import pytest
 
 from cloudet.data.files import read_bytes
 from cloudet.data.formats import OBJECTS, store_payload
-from cloudet.data.object_storage import load_objects, undo_catalogue_action
+from cloudet.data.object_storage import load_objects
+from cloudet.data.project_updates import capture_project_edit
 from cloudet.data.operations.catalogue_changes import catalogue_changes
 from cloudet.data.operations.catalogue_operations import record_catalogue_command, replay_catalogue_operations
 from cloudet.data.operations.catalogue_records import object_catalogue_payload, objects_from_payload, objects_path
@@ -17,7 +18,6 @@ from cloudet.data.operations.register_inputs import RegisterInput, register_inpu
 from cloudet.data.photo_edits import save_imported_points
 from cloudet.data.photo_matches import matches_path
 from cloudet.data.photogrammetry import PhotoPoint, PhotoSet, load_photogrammetry, save_photogrammetry
-from cloudet.register.photo_history import undo_photo_registration
 from tests.support.reference_testbed import HELD, saved_reference_project
 from cloudet.register.photo_matching import match_project
 from cloudet.data.records import conversion_backup_path, record_input, write_record
@@ -65,14 +65,6 @@ def test_input_applies_at_its_recorded_step(recorded_project):
     base = objects_path(root).parent
     before = replay_catalogue_operations(history.through(original.operations[1].identity), base=base).state
     assert objects_from_payload(before, base).face("right").name == "Right"
-    assert load_objects(root).face("right").name == "Imported right"
-
-
-def test_undo_keeps_an_imported_value(recorded_project):
-    root, _, original = recorded_project
-    migrate_project(root)
-    undo_catalogue_action(root, original.operations[1].identity)
-
     assert load_objects(root).face("right").name == "Imported right"
 
 
@@ -143,9 +135,9 @@ def test_undo_restores_the_converted_points(recorded_project):
     save_photogrammetry(root, earlier)
     migrate_project(root)
 
-    save_imported_points(root, PhotoSet([PhotoPoint("P3", (10., 11., 12.))]), "points.csv")
-    action = read_operation_history(root).latest_undo_candidate()
-    undo_photo_registration(root, action.identity)
+    with capture_project_edit(root) as edit:
+        save_imported_points(root, PhotoSet([PhotoPoint("P3", (10., 11., 12.))]), "points.csv")
+    edit.restore_records(undo=True)
 
     assert load_photogrammetry(root) == earlier
 
@@ -165,8 +157,8 @@ def test_import_undo_keeps_an_older_matching(recorded_project, tmp_path):
     migrate_project(root)
     saved_match = matches_path(root).read_bytes()
 
-    save_imported_points(root, PhotoSet([PhotoPoint("New", (10., 11., 12.))]), "points.csv")
-    identity = read_operation_history(root).latest_undo_candidate().identity
-    undo_photo_registration(root, identity)
+    with capture_project_edit(root) as edit:
+        save_imported_points(root, PhotoSet([PhotoPoint("New", (10., 11., 12.))]), "points.csv")
+    edit.restore_records(undo=True)
 
     assert (load_photogrammetry(root), matches_path(root).read_bytes()) == (original, saved_match)

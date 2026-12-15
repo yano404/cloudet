@@ -9,7 +9,7 @@ from cloudet.data.operations.operation_history import read_operation_history
 from cloudet.gui.common.objects_model import ObjectsModel
 from cloudet.gui.project_selection import FaceKey, ObjectKey, PhotoPointKey, ReferenceConeKey
 from cloudet.gui.project_state import ProjectState
-from tests.support.photo_testbed import qapp
+from tests.support.project_records import sample_name_rules
 from tests.support.window_actions import table_rows, wait_for_result
 from tests.support.photo_testbed import make_photo_window
 from tests.support.register_view_testbed import window
@@ -66,7 +66,7 @@ def test_creating_from_names_requires_a_rule(window, objects_without_name_rules)
 @pytest.fixture
 def named_rail(window, objects_without_name_rules):
     window.dialogs.run = accept_dialog(text="Rail")
-    objects_without_name_rules.actions.new_object()
+    objects_without_name_rules.add_object_command.trigger()
     return objects_without_name_rules
 
 
@@ -139,7 +139,6 @@ def test_preview_respects_manual_assignments(window, rail_with_manually_placed_p
 @pytest.fixture
 def objects_from_rules(qtbot, window, rail_with_manually_placed_photo_points):
     from cloudet.data.settings import load_settings
-    from tests.support.project_records import sample_name_rules
 
     tab, dialog, photos, face_id = rail_with_manually_placed_photo_points
     root = window.project_state.view.root
@@ -256,21 +255,22 @@ def test_pattern_save_keeps_measure_rules(pattern_with_a_repeated_symbol):
 
 
 @pytest.mark.rendering
-def test_undo_label_survives_reopening(window, named_rail, make_photo_window):
+def test_undo_clears_on_reopening(window, named_rail, make_photo_window):
     before = window.edit_history.action.text()
     window.close()
 
     reopened = make_photo_window()
 
-    assert reopened.edit_history.action.text() == before == "Undo New object"
+    assert before == "Undo New object"
+    assert not reopened.edit_history.action.isEnabled()
 
 
 @pytest.mark.rendering
 def test_rail_can_be_created_after_undo(qtbot, window, named_rail):
     root = window.project_state.view.root
     rail, = load_objects(root).objects
-    window.edit_history.undo()
-    wait_for_result(qtbot, lambda: not window.project_state.view.catalogue.objects.objects)
+    window.edit_history.action.trigger()
+    wait_for_result(qtbot, lambda: load_objects(root) is None)
     named_rail.add_object_command.trigger()
 
     recreated, = load_objects(root).objects
@@ -284,9 +284,10 @@ def test_rule_can_recreate_owner_after_undo(qtbot, window, objects_from_rules):
     catalogue = load_objects(root)
     marker = "ZBL1D21"
     owner = catalogue.owner(catalogue.face_of_photo(marker).id)
-    window.edit_history.undo()
+    window.edit_history.action.trigger()
     wait_for_result(qtbot, lambda: window.project_state.view.catalogue.objects.face_of_photo(marker) is None)
     window.name_rules.edit()
+    window.name_rules.dialog.fill(sample_name_rules())
     window.name_rules.dialog.apply_button.click()
 
     catalogue = load_objects(root)

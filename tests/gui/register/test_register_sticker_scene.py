@@ -247,9 +247,9 @@ def test_matching_runs_off_the_window_thread(qtbot, face_view, monkeypatch):
         began.set()
         assert release.wait(10)
         matches = load_matches(root)
-        return matches, lambda _root: None
+        return matches
 
-    monkeypatch.setattr(object_actions, "rematch_project", match)
+    monkeypatch.setattr(object_actions, "match_project", match)
     try:
         button(browser.page, "Match to stickers").click()
         wait_for_result(qtbot, began.is_set)

@@ -1,4 +1,4 @@
-"""Save and undo an observation's use without replacing unrelated measurements."""
+"""Save decisions about the use of Register observations."""
 
 from __future__ import annotations
 
@@ -11,22 +11,18 @@ from cloudet.data.device_positions import cone_update_paths
 from cloudet.data.files import file_digest, file_digest_if_present, json_digest, project_writer
 from cloudet.data.markers import ChangedMeanwhile, MarkerSet, load_markers, markers_path, save_markers
 from cloudet.data.operations.operation_history import read_operation_history
-from cloudet.data.operations.operation_updates import publish_operations, undo_operation
 from cloudet.data.operations.project_seed import publish_project_actions
-from cloudet.data.operations.register_inputs import recorded_observation_key
 from cloudet.data.overlap_exclusions import (
     add_edge_exclusion, exclusions_path, load_edge_exclusions, overlap_exclusion, overlap_pair_label,
     remove_edge_exclusion, save_edge_exclusions,
 )
 from cloudet.data.records import previous_record_path
 from cloudet.register.matching import change_project_match
-from cloudet.register.observation_history import (
-    ObservationChoice, is_observation_decision, record_observation_choice, restore_observation_choice,
-)
+from cloudet.register.observation_history import ObservationChoice, record_observation_choice
 from cloudet.register.reference_points import load_reference_points, save_reference_points
 
 
-__all__ = ["set_note", "set_overlap_use", "set_use", "undo_observation"]
+__all__ = ["set_note", "set_overlap_use", "set_use"]
 
 
 @dataclass(frozen=True)
@@ -111,25 +107,6 @@ def _save_choice(root, decision, field, choice):
                                         source_version=decision.source_version)
     with publish_project_actions(root, actions, decision.paths):
         return decision.store(choice)
-
-
-def undo_observation(root, identity):
-    """Remove one decision from replay and publish the restored selection and note."""
-    with undo_operation(root, identity, is_observation_decision) as undo:
-        decision, choice = _previous_observation_choice(root, undo.history, undo.original)
-        with publish_operations(root, undo.history, (undo.reversal,), decision.paths):
-            decision.store(choice)
-
-
-def check_observation_undo(root, history, action):
-    """Check the saved measurement and choice without changing their values."""
-    _previous_observation_choice(root, history, action)
-
-
-def _previous_observation_choice(root, history, action):
-    decision = _decision_input(root, recorded_observation_key(action))
-    choice = restore_observation_choice(history, action, decision.key, decision.choice, decision.source_version)
-    return decision, choice
 
 
 def _decision_input(root, key):

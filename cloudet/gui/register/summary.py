@@ -263,7 +263,12 @@ class SummaryPanel:
         name = label.removeprefix("solution ") if doc else "—"
         pending = window.project_state.view.pending
         settings_changed = pending is not None and pending.result.params != window.project_state.view.settings.registration
-        notice = f' · <span style="color:{CAUTION_COLOUR}">Settings changed since this Adjust</span>' if settings_changed else ""
+        message = ""
+        if pending is not None and pending.inputs_changed:
+            message = "Inputs changed since this Adjust"
+        elif settings_changed:
+            message = "Settings changed since this Adjust"
+        notice = f' · <span style="color:{CAUTION_COLOUR}">{message}</span>' if message else ""
         self.solution.setText(f"Solution shown: <b>{escape(name)}</b>{notice}")
         self.solution.setToolTip("<br>".join(map(escape, sol_lines)))
         self.convergence.setVisible(bool(doc and doc.get("converged") is False))

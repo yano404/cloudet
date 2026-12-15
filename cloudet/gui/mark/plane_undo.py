@@ -1,0 +1,64 @@
+"""Adopt Mark plane changes into the project's Undo stack."""
+
+from functools import partial
+
+from cloudet.core.calculation_errors import CalculationRefused
+from cloudet.mark.plane_revision import plane_revisions
+
+
+class MarkUndo:
+    """Restore edited planes and the sticker decisions saved with them."""
+
+    def __init__(self, window):
+        self.window = window
+
+    @property
+    def model(self):
+        """Identify the Mark session currently owned by the window."""
+        return self.window.project_state.mark
+
+    def before(self):
+        """Read the current edit state without copying point arrays."""
+        model = self.model
+        return None if model is None else (model, model.edited_scans())
+
+    def record_plane_edit(self, start, *, title=None):
+        """Record only geometry changes within the same open Mark session."""
+        if start is None or self.model is not start[0] or self.window.mark_page is None:
+            return
+        revisions = plane_revisions(start[1], self.model.edited_scans())
+        if revisions:
+            page = self.window.mark_page
+            changes = {revision.scan: page.sticker_recording.undo.track(revision.scan, revision.plane_ids) for revision in revisions}
+            action = partial(self._restore_plane_edit, self.model, page, revisions, changes)
+            self.window.edit_history.record_memory(title or _edit_label(revisions), action)
+
+    def _restore_plane_edit(self, model, page, revisions, changes, *, undo):
+        if self.model is not model:
+            raise CalculationRefused("The Mark editing session was closed.")
+        def apply():
+            with model.transaction():
+                for revision in revisions:
+                    revision.restore(model, undo=undo)
+
+        if undo:
+            page.sticker_recording.restore_edits(tuple(changes.values()), apply)
+        else:
+            apply()
+            for revision in revisions:
+                changes[revision.scan] = page.sticker_recording.undo.track(revision.scan, revision.plane_ids)
+        if self.window.workspace != "mark":
+            page.stickers.save_all_scans()
+
+
+def _edit_label(revisions):
+    deleted = any(revision.before.keys() - revision.after.keys() for revision in revisions)
+    added = any(revision.after.keys() - revision.before.keys() for revision in revisions)
+    if deleted:
+        return "Merge planes" if added else "Delete planes"
+    if added:
+        return "Add plane"
+    if any(revision.before[identity].name != revision.after[identity].name
+           for revision in revisions for identity in revision.plane_ids):
+        return "Rename plane"
+    return "Edit plane"

@@ -14,11 +14,9 @@ from PySide6.QtWidgets import QApplication, QMainWindow
 
 from cloudet.gui.project_state import ProjectState
 from cloudet.gui.project_notices import ProjectNotices
-from cloudet.gui.project_undo import catalogue_fit_after_undo, project_undo_actions, show_current_before_undo
+from cloudet.gui.project_undo import new_project_undo
 from cloudet.gui.project_workspaces import PROJECT_LAYOUTS, ProjectWorkspaces
 from cloudet.gui.common.docks import DockSet
-from cloudet.gui.common.catalogue_edits import CatalogueEdits
-from cloudet.gui.common.edit_history import EditHistory
 from cloudet.gui.common.appearance import install_appearance
 from cloudet.gui.common.frame import (
     ViewMenu, WindowToolbar,
@@ -88,7 +86,6 @@ class ProjectWindow(QMainWindow):
         self.dialogs = WindowDialogs(self, self._project_root) if dialogs is None else dialogs
         self.files = ProjectFiles(self)
         self.lifetime.files.callback(self.files.presence.close)
-        self.catalogue_edits = CatalogueEdits(self, catalogue_fit_after_undo)
         self.name_rules = NameRulesEditor(self)
         self.lifetime.detach.callback(self.name_rules.close)
         self.registration = RegistrationCommands(self)
@@ -188,7 +185,8 @@ class ProjectWindow(QMainWindow):
         self.project_actions = add_project_actions(self.project_menu, self.projects)
         self.workspaces.install_file_commands(self.project_menu)
         self.project_menu.setToolTipsVisible(True)
-        self.edit_history = EditHistory(self, project_undo_actions(self), partial(show_current_before_undo, self))
+        self.edit_history = new_project_undo(self)
+        self.lifetime.detach.callback(self.edit_history.release_commands)
         self.view_controls = ViewMenu(self, self.dockset, lambda: self.guard(self.reset_layout))
         add_window_menu(self)
         self._update_workspace_menu(self.workspace)
@@ -267,13 +265,15 @@ class ProjectWindow(QMainWindow):
             return False
         scope = self.workspaces.command_scope(workspace)
         status = partial(self.status, workspace=workspace) if self.workspaces.includes(workspace) else None
-        return self.actions.run(fn, status_line=status, scope=scope, completing=completing, on_blocked=self._show_busy)
+        undo = getattr(self, "edit_history", None)
+        run = partial(undo.perform, fn) if undo is not None and not completing else fn
+        return self.actions.run(run, status_line=status, scope=scope, completing=completing, on_blocked=self._show_busy)
 
     def run_steps(self, name, steps, *, workspace, snapshot=None, completed=None):
         """Start a window operation with the page's guard and input revision."""
         if snapshot is None:
             snapshot = lambda: self.project_state.view.input_revision
-        self.job_queue.sequence.start(name, steps, snapshot=snapshot,
+        self.job_queue.sequence.start(name, self.edit_history.steps(steps), snapshot=snapshot,
                                       apply=partial(self.guard, workspace=workspace, completing=True), completed=completed)
 
     def _show_busy(self):

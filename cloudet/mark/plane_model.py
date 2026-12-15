@@ -110,6 +110,10 @@ class ProjectModel:
             return None
         return self._docs.get(sid)
 
+    def edited_scans(self) -> dict[str, ScanDoc]:
+        """Return the currently loaded immutable document snapshots."""
+        return dict(self._docs)
+
     def unreadable(self, sid: str) -> dict[int, str]:
         """The planes of ``sid`` that cannot be read (id -> why): the loaded doc's, else what the repository
         finds ({} for a repository that cannot say)."""

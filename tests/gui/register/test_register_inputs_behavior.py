@@ -132,19 +132,15 @@ def test_new_position_is_saved_with_an_id(register, monkeypatch):
     assert position.history
 
 
-def test_undo_is_available_after_reopening(root, qtbot, monkeypatch):
-    """The restored project can undo its latest device position edit."""
-    before = load_scans(root)
+def test_reopening_clears_the_position_edit(root, qtbot, monkeypatch):
+    """Reopening keeps the saved position and resets the window's Undo."""
     with open_window(qtbot, root) as window:
         choose_text(monkeypatch, window, "Another stand")
         button(tab(window.register_panes.tabs, "Positions"), "New position…").click()
 
     with open_window(qtbot, root) as window:
-        undo = window.edit_history.action
-        assert undo.isEnabled()
-        assert undo.text() == "Undo New position"
-        undo.trigger()
-        assert load_scans(root) == before
+        assert not window.edit_history.action.isEnabled()
+        assert any(position.name == "Another stand" for position in load_scans(root).positions)
 
 
 @pytest.mark.parametrize(("label", "destination"), [("Datum", "datum"), ("Not in a position", "")])

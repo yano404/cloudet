@@ -10,7 +10,7 @@ Cloudet separates point and pose calculations, persistent project data, the thre
 | `cloudet.mark` | Picking and fitting scan features, plane edits and sticker export |
 | `cloudet.register` | Observations, overlaps, adjustment, and diagnostic comparisons |
 | `cloudet.measure` | Face fitting and source comparison, geometry construction, uncertainty propagation and quantity export |
-| `cloudet.migrate` | Explicit project format and Mark record conversion, with recovery copies |
+| `cloudet.migrate` | Explicit project format and Mark record conversion, with recovery copies. Replays Register inputs to verify conversions. |
 | `cloudet.gui` | Windows, workspaces, shared views and dispatch of user operations |
 | `cloudet.cli` | Argument parsing and dispatch to application or project operations |
 
@@ -37,13 +37,13 @@ The inputs include the scan point files, photogrammetry measurements, saved Mark
 
 Use `data.operations.operation_updates.record_operation` to create an action and `publish_project_actions` to save it alongside the files it changes. Use `publish_operations` when the operation already read the history and needs to publish against that version. Both paths commit their changes under the project writer and roll back a partial update.
 
-`data.operations.operation_replay.replay_operations` applies the effective operations in order. The object catalogue, Build recipe, photo table, sticker matches and individual observation decisions use replay to restore their state. Position edits use `register.position_history`. Cone imports, moves and decisions on individual readings use the same projection of the recorded readings. Undo checks the affected fields against the recorded result and keeps unrelated scans, assignments and readings. Saved Register calculations keep the input versions for comparison with the current project.
+`data.operations.operation_replay.replay_operations` applies the current steps in order. The object catalogue, Build recipe, photo table, sticker matches and individual observation decisions use replay to reproduce their state. Position edits use `register.position_history`. Cone imports, moves and decisions on individual readings use the same projection of the recorded readings. Saved Register calculations keep the input versions for comparison with the current project.
 
 Build records the command, its result or target ID and the operands and values the operator chose. The command definition in `data.survey.build_commands` supplies both recipe replay and the worksheet used to edit a Timeline row. Load recipe records one complete recipe. Project conversion resolves older recipe differences to commands and refreshes survey input receipts when the recipe values are preserved.
 
-Find records the selected faces and calculation inputs. It stores point regions and the index that gives the Timeline its face count under the result key. If the first explicit Find replaces an acquisition, the history retains that earlier result as an input so Undo can restore it. A solution's automatic Find can inherit an edited selection from another solution and become outdated when that selection changes. Result keys use the calculation kind, its values, its input versions and its calculation version. Measure uses the same fit, comparison and assembly sequence for a saved run, a Build edit and a Timeline preview. A preview reads the recorded state at the selected step without publishing it.
+Find records the selected faces and calculation inputs. It stores point regions and the index that gives the Timeline its face count under the result key. If the first explicit Find replaces an acquisition, the history retains that earlier result as an input for the preceding state. A solution's automatic Find can inherit an edited selection from another solution and become outdated when that selection changes. Result keys use the calculation kind, its values, its input versions and its calculation version. Measure uses the same fit, comparison and assembly sequence for a saved run, a Build edit and a Timeline preview. A preview reads the recorded state at the selected step without publishing it.
 
-Edit › Undo selects the latest action. For an undoable action, it appends an Undo record referring to that action and rebuilds the affected state under the project writer. Edit, Suppress and Delete in the Measure Timeline also append records referring to an earlier action. The action keeps its identity, so dependent operations can still refer to it. Replay reports any action whose operands have become unavailable. Mark's unsaved edits stay in the shared in-memory history until Save.
+Edit in the Measure Timeline replaces a step's values and keeps its identity. Suppress toggles the step's state; Delete removes the step. Replay reports any dependent step whose operands have become unavailable. The project window holds a single Qt Undo and Redo stack for Mark, Register and Measure. A command restores the records or Mark edits affected by a single action. The stack expires when the project closes or a change from another writer is detected.
 
 ## Computation and views
 
@@ -105,5 +105,5 @@ Every worker callback receives one `JobContext`. The callback may query `cancell
 | Register catalogue and photo pairing | `gui.register.object_actions`, `gui.register.object_scene_edits`, `gui.register.sticker_pair_edits` |
 | Adjust and Review | `gui.register.commands`, `register.adjust`, `gui.register.review_operations` |
 | Measure assignments, inspection and results | `gui.measure.catalogue_loading`, `gui.measure.face_search`, `gui.measure.inspection_edits`, `gui.measure.build_operations` |
-| Restoring a project edit | `gui.common.edit_history`, `gui.project_undo`, `data.operations.operation_replay` |
+| Restoring a project edit | `gui.common.undo_stack`, `gui.project_undo`, `data.project_updates` |
 | Explicit conversion of earlier records | `migrate.mark_plane_conversion`, `migrate.project_formats` |

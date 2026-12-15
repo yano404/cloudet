@@ -6,9 +6,6 @@ import numpy as np
 import pytest
 from cloudet.cli import main
 from cloudet.data.formats import PHOTOGRAMMETRY, store_payload
-from cloudet.data.operations.operation_history import PROJECT_SEED, OperationHistory, read_operation_history, save_operation_history
-from cloudet.data.operations.operation_updates import record_operation
-from cloudet.data.operations.project_seed import publish_project_actions
 from cloudet.data.photo_edits import (
     apply_photo_rows, photogrammetry_digest, point_rows, save_imported_points, save_point_table, validate_photo_rows,
 )
@@ -18,147 +15,34 @@ from cloudet.data.photo_tables import (
     photogrammetry_warnings,
     read_photogrammetry_csv,
 )
-from cloudet.register.photo_history import undo_photo_registration
+from cloudet.data.project_updates import capture_project_edit
 from cloudet.data.photogrammetry import (
-    PhotoPoint,
-    PhotoSet,
-    load_photogrammetry,
-    photogrammetry_path,
-    photogrammetry_payload,
-    photogrammetry_update_paths,
-    save_photogrammetry,
+    PhotoPoint, PhotoSet, load_photogrammetry, photogrammetry_path, save_photogrammetry,
 )
-from cloudet.data.records import previous_record_path
 from tests.support.project_records import read_project_json, write_project_record
 
 
 def test_first_import_can_be_reversed(tmp_path):
-    project = tmp_path
     points = PhotoSet([PhotoPoint("P1", (1.0, 2.0, 3.0))])
-    save_imported_points(project, points, "survey.csv")
-    history = read_operation_history(project)
+    with capture_project_edit(tmp_path) as edit:
+        save_imported_points(tmp_path, points, "survey.csv")
 
-    undo_photo_registration(project, history.latest_undo_candidate().identity)
-
-    assert load_photogrammetry(project) is None
-
-
-def test_recorded_absence_allows_first_undo(tmp_path):
-    seed = record_operation(PROJECT_SEED, values={"register": {}, "input_versions": {"photogrammetry": {"path": None}}})
-    save_operation_history(tmp_path, OperationHistory((seed,)), expected_version=None)
-    record_older_import(tmp_path, PhotoSet([PhotoPoint("P1", (1., 2., 3.))]))
-    history = read_operation_history(tmp_path)
-
-    undo_photo_registration(tmp_path, history.latest_undo_candidate().identity)
+    edit.restore_records(undo=True)
 
     assert load_photogrammetry(tmp_path) is None
 
 
 def test_undo_restores_previous_row_order(tmp_path):
-    project = tmp_path
     original = PhotoSet([PhotoPoint("P1", (1.0, 2.0, 3.0)), PhotoPoint("P2", (4.0, 5.0, 6.0))], sigma_mm=0.4)
-    save_imported_points(project, original, "initial.csv")
+    save_imported_points(tmp_path, original, "initial.csv")
     edited, changes = apply_photo_rows(original, [], [PhotoPoint("P2", (9.0, 5.0, 6.0)), original.points[0]])
-    save_point_table(project, edited, changes, based_on=photogrammetry_digest(project))
-    save_imported_points(project, PhotoSet([PhotoPoint("P3", (1.0, 2.0, 3.0))]), "revision.csv")
-    history = read_operation_history(project)
+    save_point_table(tmp_path, edited, changes, based_on=photogrammetry_digest(tmp_path))
+    with capture_project_edit(tmp_path) as edit:
+        save_imported_points(tmp_path, PhotoSet([PhotoPoint("P3", (1.0, 2.0, 3.0))]), "revision.csv")
 
-    undo_photo_registration(project, history.latest_undo_candidate().identity)
+    edit.restore_records(undo=True)
 
-    assert load_photogrammetry(project) == edited
-
-
-@pytest.fixture
-def old_renamed_table(tmp_path):
-    project = tmp_path
-    points = PhotoSet([PhotoPoint(f"P{index}", (index, index, index)) for index in range(1, 5)])
-    save_imported_points(project, points, "initial.csv")
-    edited, changes = apply_photo_rows(points, [], [
-        points.points[0], PhotoPoint("Renamed", (2, 2, 2)), *points.points[2:],
-    ])
-    rename = record_operation("register.photo.edit", values={"changes": changes})
-    with publish_project_actions(project, (rename,), photogrammetry_update_paths(project)) as provenance:
-        save_photogrammetry(project, edited, edits=changes, inputs=(provenance,))
-    return project, edited
-
-
-def record_older_import(project, points):
-    imported = record_operation("register.photo.import", values={"points": photogrammetry_payload(points)})
-    with publish_project_actions(project, (imported,), photogrammetry_update_paths(project)) as provenance:
-        save_photogrammetry(project, points, inputs=(provenance,))
-    return imported
-
-
-@pytest.fixture
-def imported_after_old_rename(old_renamed_table):
-    project, edited = old_renamed_table
-    replacement = PhotoSet([PhotoPoint("P5", (1, 2, 3))])
-    return project, record_older_import(project, replacement), edited, replacement
-
-
-def test_undo_recovers_the_prior_point_order(imported_after_old_rename):
-    project, imported, edited, _ = imported_after_old_rename
-
-    undo_photo_registration(project, imported.identity)
-
-    assert load_photogrammetry(project) == edited
-
-
-def test_undo_refuses_unverifiable_order(imported_after_old_rename):
-    project, imported, _, replacement = imported_after_old_rename
-    previous_record_path(photogrammetry_path(project)).unlink()
-
-    with pytest.raises(ValueError, match="point order could not be verified"):
-        undo_photo_registration(project, imported.identity)
-
-    assert load_photogrammetry(project) == replacement
-
-
-def test_later_backup_cannot_verify_order(old_renamed_table):
-    project, edited = old_renamed_table
-    first_order = [0, 2, 3, 1]
-    second_order = [3, 2, 1, 0]
-    first = PhotoSet([edited.points[index] for index in first_order])
-    second = PhotoSet([edited.points[index] for index in second_order])
-    first_import = record_older_import(project, first)
-    second_import = record_older_import(project, second)
-    undo_photo_registration(project, second_import.identity)
-    expected_history = read_operation_history(project)
-
-    with pytest.raises(ValueError, match="point order could not be verified"):
-        undo_photo_registration(project, first_import.identity)
-
-    assert (load_photogrammetry(project), read_operation_history(project)) == (first, expected_history)
-
-
-def test_undo_refuses_an_incomplete_start(tmp_path):
-    earlier = PhotoSet([PhotoPoint("P1", (1., 2., 3.))])
-    current = PhotoSet([PhotoPoint("P2", (4., 5., 6.))])
-    save_photogrammetry(tmp_path, earlier)
-    seed = record_operation(PROJECT_SEED, values={"catalogue": {"objects": [], "unassigned": []}})
-    save_operation_history(tmp_path, OperationHistory((seed,)), expected_version=None)
-    save_imported_points(tmp_path, current, "points.csv")
-    history = read_operation_history(tmp_path)
-
-    with pytest.raises(ValueError, match="earlier photogrammetry table could not be verified"):
-        undo_photo_registration(tmp_path, history.latest_undo_candidate().identity)
-
-    assert (load_photogrammetry(tmp_path), read_operation_history(tmp_path)) == (current, history)
-
-
-def test_undo_verifies_the_earlier_values(tmp_path):
-    first = PhotoSet([PhotoPoint("P1", (1., 2., 3.))])
-    changed = PhotoSet([PhotoPoint("P1", (4., 5., 6.))])
-    latest = PhotoSet([PhotoPoint("P2", (7., 8., 9.))])
-    save_imported_points(tmp_path, first, "first.csv")
-    save_photogrammetry(tmp_path, changed)
-    save_imported_points(tmp_path, latest, "second.csv")
-    history = read_operation_history(tmp_path)
-
-    with pytest.raises(ValueError, match="earlier photogrammetry values could not be verified"):
-        undo_photo_registration(tmp_path, history.latest_undo_candidate().identity)
-
-    assert load_photogrammetry(tmp_path) == latest
+    assert load_photogrammetry(tmp_path) == edited
 
 
 def test_points_file_round_trip(tmp_path):

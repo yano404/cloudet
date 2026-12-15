@@ -1,6 +1,6 @@
 """Publish edited timeline actions and their updated Measure records together."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from cloudet.data.face_acquisition import (
@@ -12,16 +12,16 @@ from cloudet.data.object_storage import (
 )
 from cloudet.data.objects import Objects
 from cloudet.data.operations.catalogue_operations import replay_catalogue_operations
-from cloudet.data.operations.catalogue_records import projected_catalogue_regions
+from cloudet.data.operations.catalogue_records import projected_catalogue_regions, read_catalogue_projection
 from cloudet.data.operations.operation_controls import (
-    DELETE_OPERATION, EDIT_OPERATION, SUPPRESS_OPERATION, is_timeline_change,
+    DELETE_OPERATION, EDIT_OPERATION, SUPPRESS_OPERATION,
 )
-from cloudet.data.operations.operation_history import OperationHistory, read_operation_history
 from cloudet.data.operations.operation_replay import OperationStatus
-from cloudet.data.operations.operation_updates import publish_operations, record_operation, undo_operation
+from cloudet.data.operations.operation_updates import publish_operations
 from cloudet.data.pose_files import active_adjustment_id
 from cloudet.data.records import previous_record_path
 from cloudet.data.registration_files import load_registration
+from cloudet.data.survey.export_preferences import export_preferences_path
 from cloudet.data.survey.paths import result_path, SURVEY_RECIPE
 from cloudet.measure.measure_records import load_active_survey
 from cloudet.data.survey.measurement_errors import InvalidMeasurement
@@ -29,7 +29,10 @@ from cloudet.measure.recipe_files import require_recipe_projection, store_recipe
 from cloudet.data.survey.recipe_operations import replay_recipe
 from cloudet.measure.survey_reads import RecipeLocation
 from cloudet.measure.survey_workflow import run_survey
-from cloudet.data.operations.find_history import derived_find_selection, find_adjustments, is_find_action, timeline_find_key
+from cloudet.data.operations.find_history import (
+    derived_find_selection, find_adjustments, is_find_action, pin_revised_find_scope, timeline_find_key,
+)
+from cloudet.data.operations.inspection_evidence import bind_unversioned_inspections, record_inspection_point_steps
 from cloudet.measure.find_recording import select_find_result
 from cloudet.measure.history.rows import timeline_rows
 from cloudet.measure.history.retarget import (
@@ -56,11 +59,27 @@ def change_measure_action(root, version, identity, kind, values=None, *, cancell
     """Apply a confirmed timeline edit to the version the operator examined."""
     root = Path(root).resolve(strict=True)
     with project_writer(root):
-        history, _ = require_timeline_action(root, version, identity)
-        if kind not in (DELETE_OPERATION, EDIT_OPERATION, SUPPRESS_OPERATION):
-            raise InvalidMeasurement("Choose a timeline edit, suppression or deletion.")
-        change = record_operation(kind, targets=(identity,), values=values)
-        return _commit_if_running(root, history, change, cancelled=cancelled)
+        history, action = require_timeline_action(root, version, identity)
+        revised = _changed_step(history, action, kind, values)
+        return _commit_if_running(root, history, revised, cancelled=cancelled)
+
+
+def _changed_step(history, action, kind, values):
+    bound = bind_unversioned_inspections(history)
+    action = bound.through(action.identity).operations[-1]
+    if kind == DELETE_OPERATION:
+        replacement = None
+    elif kind == EDIT_OPERATION:
+        replacement = replace(action, targets=values["targets"], values=values["values"])
+        if is_find_action(action):
+            replacement = pin_revised_find_scope(action, replacement)
+        prefix = bound.timeline_prefix(action.identity, include_selected=False)
+        replacement = record_inspection_point_steps(prefix, replacement)
+    elif kind == SUPPRESS_OPERATION and type(values.get("suppressed")) is bool:
+        replacement = replace(action, suppressed=values["suppressed"])
+    else:
+        raise InvalidMeasurement("Choose a timeline edit, suppression or deletion.")
+    return bound.replacing(action.identity, replacement)
 
 
 def retarget_measure_action(root, version, identity, location, destination, *, cancelled=None):
@@ -94,20 +113,9 @@ def retarget_measure_action(root, version, identity, location, destination, *, c
             find.require_find_inputs()
             revised = find.operation
             values = {"targets": list(revised.targets), "values": revised.values}
-        edit = record_operation(EDIT_OPERATION, targets=(identity,), values=values)
+        updated = _changed_step(history, action, EDIT_OPERATION, values)
         acquisition = None if find is None else find.acquisition
-        return _commit_if_running(root, history, edit, acquisition=acquisition, regions=regions, cancelled=should_stop)
-
-
-def undo_measure_action(root, identity, *, cancelled=None):
-    """Put a timeline change back, or undo the selected explicit Find."""
-    root = Path(root).resolve(strict=True)
-    with undo_operation(root, identity, _can_undo_timeline) as undo:
-        return _commit_if_running(root, undo.history, undo.reversal, cancelled=cancelled)
-
-
-def _can_undo_timeline(operation):
-    return is_find_action(operation) or is_timeline_change(operation)
+        return _commit_if_running(root, history, updated, acquisition=acquisition, regions=regions, cancelled=should_stop)
 
 
 def _project_timeline(root, history, objects, *, regions=None, acquisitions=None):
@@ -121,9 +129,9 @@ def _project_timeline(root, history, objects, *, regions=None, acquisitions=None
     return _TimelineProjection(document, recipe.state)
 
 
-def _commit_if_running(root, history, operation, *, acquisition=None, regions=None, cancelled=None):
+def _commit_if_running(root, history, revised, *, acquisition=None, regions=None, cancelled=None):
     try:
-        return _commit_timeline_change(root, history, operation, acquisition=acquisition,
+        return _commit_timeline_change(root, history, revised, acquisition=acquisition,
                                        regions=regions, cancelled=cancelled)
     except InterruptedError:
         if cancelled is not None and cancelled():
@@ -136,12 +144,11 @@ def _check_cancelled(cancelled):
         raise InterruptedError("Timeline change stopped")
 
 
-def _commit_timeline_change(root, history, operation, *, acquisition=None, regions=None, cancelled=None):
+def _commit_timeline_change(root, history, revised, *, acquisition=None, regions=None, cancelled=None):
     _check_cancelled(cancelled)
     adjusted = active_adjustment_id(root, load_registration(root))
     objects = load_objects(root) or Objects()
     before = _project_timeline(root, history, objects)
-    revised = OperationHistory((*history.operations, operation))
     inputs = {} if regions is None else dict(regions)
     available = dict(inputs)
     acquisitions = None if acquisition is None else {(acquisition.solution, acquisition.result_key): acquisition}
@@ -149,10 +156,11 @@ def _commit_timeline_change(root, history, operation, *, acquisition=None, regio
     retained = None if acquisition is None else prepare_acquisition_write(root, acquisition, active=False)
     targets = [] if retained is None else list(retained.paths)
     catalogue_changed = json_digest(before.document) != json_digest(after.document)
-    if catalogue_changed:
+    path = objects_path(root)
+    save_catalogue = catalogue_changed or _refresh_catalogue_receipt(path, revised)
+    if save_catalogue:
         if json_digest(object_catalogue_payload(objects)) != json_digest(before.document):
             raise InvalidMeasurement("The catalogue has changes outside the saved actions. Read it again before editing.")
-        path = objects_path(root)
         regions = {**inputs, **projected_catalogue_regions(path, after.document, available)}
         targets.extend((path, previous_record_path(path), *catalogue_region_paths(root, regions)))
     location = RecipeLocation.capture(root / SURVEY_RECIPE)
@@ -168,12 +176,12 @@ def _commit_timeline_change(root, history, operation, *, acquisition=None, regio
     selection_unchanged = derived_find_selection(history, adjusted) == derived_find_selection(revised, adjusted)
     refit = adjusted is not None and selection_unchanged and (catalogue_changed or recipe_changed or adjusted in finds)
     if refit:
-        targets.append(result_path(root, adjusted))
+        targets.extend((result_path(root, adjusted), export_preferences_path(root)))
     _check_cancelled(cancelled)
-    with publish_operations(root, history, (operation,), tuple(targets)) as provenance:
+    with publish_operations(root, history, revised, tuple(targets)) as provenance:
         if retained is not None:
             retained.store(root, inputs=(provenance,))
-        if catalogue_changed:
+        if save_catalogue:
             store_catalogue_projection(root, after.document, inputs=(provenance,), regions=regions)
         if recipe_changed:
             location.require_current()
@@ -189,6 +197,17 @@ def _commit_timeline_change(root, history, operation, *, acquisition=None, regio
                          replay_catalogue_operations(revised, base=objects_path(root).parent), record)
     skipped = sum(row.status is OperationStatus.UNAVAILABLE for row in rows)
     return TimelineChangeResult(objects, record, skipped)
+
+
+def _refresh_catalogue_receipt(path, revised):
+    _, receipt = read_catalogue_projection(path)
+    if receipt is None:
+        return False
+    try:
+        recorded = revised.through(receipt["operation"])
+    except ValueError:
+        return True
+    return recorded.history_version != receipt["history_version"]
 
 
 def _changed_find_results(root, before, after, acquisition):

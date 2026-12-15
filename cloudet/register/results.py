@@ -6,7 +6,7 @@ from __future__ import annotations
 import os
 import shutil
 from contextlib import contextmanager
-from dataclasses import asdict, dataclass, replace
+from dataclasses import dataclass
 from pathlib import Path
 
 from cloudet.data.project_updates import project_update, recover_project_update
@@ -15,7 +15,6 @@ from cloudet.data.settings import RegistrationParams, load_settings
 from cloudet.data.input_versions import InputSnapshot
 from cloudet.data.operations.operation_updates import record_operation
 from cloudet.data.operations.project_seed import publish_project_actions
-from cloudet.data.overlap_exclusions import exclusions_doc
 from cloudet.data.pose_files import active_adjustment_id, read_pose_snapshot
 from cloudet.data.solution_catalogue import keep_in_use, measure_solution, next_solution_id, solution_doc, solution_names_path
 from cloudet.data.solutions import solutions_dir
@@ -110,23 +109,22 @@ def adjust_project(
             recover_project_update(root)
             recover_previous(root)
             out.snapshot.require_current()
-            action = _adjustment_action(out)
             if not out.adjustment.converged:
                 # Keep the result for diagnosis without replacing Measure's adjustment.
                 # Load recovery and saved solution operations on the paths that manage their records.
-                solution, _ = keep_solution(root, out, out.snapshot.versions(), adjustment_action=action)
+                solution, _ = keep_solution(root, out, out.snapshot.versions())
                 out.saved_solution_id = solution.id
                 return out
             active = transforms_path(root).is_file()
-            with publish_project_actions(root, (action,), _switch_targets(root, active, None)) as provenance:
+            with project_update(root, _switch_targets(root, active, None)):
                 if active:
                     _retain_current_adjustment(root)
-                save_registration(root, replace(out, inputs=(*out.inputs, provenance)))
+                save_registration(root, out)
     return out
 
 
 def adjustment_with_inputs(root: str | Path, params: RegistrationParams) -> tuple[RegistrationResult, dict]:
-    """Record an adjustment with its inputs before the operator chooses whether to keep it."""
+    """Calculate an adjustment and verify the inputs before showing the result."""
     root = Path(root)
     with project_writer(root), capture_reads() as checked_records:
         if load_settings(root).registration != params:
@@ -134,19 +132,7 @@ def adjustment_with_inputs(root: str | Path, params: RegistrationParams) -> tupl
         result = _compute_adjustment(root, params)
         snapshot = InputSnapshot(root, checked_records)
         snapshot.require_current()
-        operation = _adjustment_action(result)
-        with publish_project_actions(root, (operation,), ()) as provenance:
-            result.inputs = (*result.inputs, provenance)
         return result, snapshot.versions()
-
-
-def _adjustment_action(result):
-    adjustment = result.adjustment
-    return record_operation("register.adjust", targets=tuple(adjustment.transforms), values={
-        "settings": asdict(result.params), "inputs": list(result.inputs),
-        "excluded_edges": exclusions_doc(result.edge_exclusions), "excluded_scans": list(result.excluded),
-        "converged": adjustment.converged, "iterations": adjustment.iterations,
-    })
 
 
 def _compute_adjustment(root, params, *, exclude=(), exclude_edges=None) -> RegistrationResult:

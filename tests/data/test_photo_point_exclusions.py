@@ -20,6 +20,7 @@ from cloudet.data.settings import RegistrationParams
 from cloudet.register.adjustment_inputs import photogrammetry_observations
 from cloudet.register.object_tree import load_objects_browser, require_browser_inputs
 from cloudet.register.photo_history import exclude_points_and_pairs
+from tests.support.edit_testbed import recorded_edit
 
 
 @pytest.fixture
@@ -35,8 +36,8 @@ def test_exclusions_undo_in_sequence(two_photo_points):
     first = _exclude_point(project, "A")
     second = _exclude_point(project, "B")
 
-    second(project)
-    first(project)
+    second.restore_records(undo=True)
+    first.restore_records(undo=True)
 
     assert {point.name for point in load_photogrammetry(project).used()} == {"A", "B"}
 
@@ -49,8 +50,8 @@ def test_undo_preserves_later_point_edit(two_photo_points):
     photo.points[0] = replace(photo.points[0], xyz=(1., 2., 4.))
     save_photogrammetry(project, photo)
 
-    with pytest.raises(CalculationRefused, match="points changed outside the recorded"):
-        undo(project)
+    with pytest.raises(CalculationRefused, match="photogrammetry.json changed"):
+        undo.restore_records(undo=True)
     assert load_photogrammetry(project).get("A") == photo.points[0]
 
 
@@ -80,9 +81,9 @@ def paired_photo_points(two_photo_points):
 
 
 def _exclude_point(root, name):
-
     version = FileVersion.from_stat(photogrammetry_path(root).stat())
-    return exclude_points_and_pairs(root, (name,), expected_version=version)
+    _, edit = recorded_edit(root, exclude_points_and_pairs, (name,), expected_version=version)
+    return edit
 
 
 def test_exclude_keeps_other_observation(paired_photo_points):
@@ -98,8 +99,8 @@ def test_undo_restores_pairs_in_reverse(paired_photo_points):
     """Two exclusions restore their pairs in reverse order."""
     root = paired_photo_points
     first, second = _exclude_point(root, "A"), _exclude_point(root, "B")
-    second(root)
-    first(root)
+    second.restore_records(undo=True)
+    first.restore_records(undo=True)
 
     assert {pair.photo for pair in load_matches(root).used_pairs()} == {"A", "B"}
     assert {point.name for point in load_photogrammetry(root).used()} == {"A", "B"}
@@ -114,7 +115,7 @@ def test_conflicting_pair_edit_blocks_undo(paired_photo_points):
     history = read_operation_history(root)
     saved = photogrammetry_path(root).read_bytes()
 
-    with pytest.raises(CalculationRefused, match="sticker matching changed outside"):
-        undo(root)
+    with pytest.raises(CalculationRefused, match="photogrammetry_matches.json changed"):
+        undo.restore_records(undo=True)
 
     assert (photogrammetry_path(root).read_bytes(), read_operation_history(root)) == (saved, history)

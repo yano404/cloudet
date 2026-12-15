@@ -24,7 +24,8 @@ from cloudet.measure.measure_records import load_active_survey
 from cloudet.measure.survey_workflow import refit_after_switch, refit_stale, run_survey
 from cloudet.data.survey.measurement_errors import InvalidMeasurement
 from cloudet.measure.history.rows import measure_timeline
-from cloudet.measure.history.changes import retarget_measure_action, undo_measure_action
+from cloudet.measure.history.changes import retarget_measure_action
+from tests.support.edit_testbed import delete_measure_step
 from cloudet.measure.history.retarget import timeline_replacements
 from cloudet.register.results import use_in_measure
 from tests.measure.test_find_faces import changed_cloud, find, manually_claimed_mark, search_project
@@ -182,23 +183,11 @@ def test_undo_drops_the_inherited_search(recorded_search):
     refit_after_switch(root, "shifted", "placed")
     assert load_face_acquisition(root, "shifted").faces["top"].sources
 
-    undo_measure_action(root, request[2])
+    delete_measure_step(root, request[2])
     record = refit_stale(root, "shifted")
 
     assert record.is_current
     assert load_face_acquisition(root, "shifted").faces == {}
-
-
-def test_undo_restores_the_previous_scope(edited_inactive_search):
-    root, _ = edited_inactive_search
-    refit_stale(root, "shifted")
-    revision = read_operation_history(root).latest_undo_candidate()
-
-    undo_measure_action(root, revision.identity)
-    record = refit_stale(root, "shifted")
-
-    assert record.is_current
-    assert load_face_acquisition(root, "shifted").faces["top"].sources
 
 
 def test_scope_survives_a_solution_switch(edited_inactive_search):
@@ -242,7 +231,7 @@ def test_undo_restores_the_inherited_plane(inherited_side):
     run_survey(root)
     _, _, local = _latest_request(root)
 
-    undo_measure_action(root, local)
+    delete_measure_step(root, local)
     restored = refit_stale(root, "shifted")
 
     assert restored.face("side").plane is not None
@@ -254,7 +243,7 @@ def test_refit_accepts_restored_selection(inherited_side):
     run_survey(root)
     _, _, local = _latest_request(root)
 
-    undo_measure_action(root, local)
+    delete_measure_step(root, local)
     restored = refit_stale(root, "shifted")
 
     assert restored.is_current

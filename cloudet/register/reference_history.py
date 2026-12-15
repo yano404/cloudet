@@ -1,6 +1,6 @@
 """Replay confirmed probe measurements without reopening their source files."""
 
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from uuid import uuid4
 
 from cloudet.core.calculation_errors import CalculationRefused
@@ -9,15 +9,10 @@ from cloudet.data.markers import markers_from_payload
 from cloudet.data.operations.operation_history import PROJECT_SEED, Operation
 from cloudet.data.operations.operation_replay import replay_operations
 from cloudet.data.operations.register_inputs import (
-    RegisterInput, recorded_observation_key, register_input_values, register_undo_prefixes,
+    RegisterInput, recorded_observation_key, register_input_values,
 )
-from cloudet.data.records import edit_entry
-from cloudet.data.references import (
-    RefPoint, reference_reading_from_payload, reference_reading_payload, references_from_payload, world_from_payload,
-    world_payload,
-)
+from cloudet.data.references import reference_reading_payload, references_from_payload, world_payload
 from cloudet.register.observation_history import is_observation_decision
-from cloudet.register.position_history import is_cone_file_move
 from cloudet.register.reference_points import reference_state_from_records
 
 
@@ -138,100 +133,6 @@ def _replay_world_position(history, identity, baseline):
     return replay_operations(baseline, relevant, dict.fromkeys((action.kind for action in edits), apply_value)).state
 
 
-def _world_changes_after_undo(history, action):
-    after, before = register_undo_prefixes(history, action)
-    restored = {}
-    seed = _world_values(_seed_references(before))
-    for identity in action.values["world_positions"]:
-        current = _replay_world_position(after, identity, seed.get(identity))
-        earlier = _replay_world_position(before, identity, seed.get(identity))
-        if current != earlier:
-            restored[identity] = current, earlier
-    return restored
-
-
-def restore_probe_readings(history, action, references, *, restored_at=None):
-    """Restore the readings changed by the action, keeping independently edited fields."""
-    affected = action.values.get("probe_readings", action.values.get("cone_placements", ()))
-    if not affected:
-        return references
-    changes = _probe_changes_after_undo(history, action, affected)
-    points = [replace(point, observations=list(point.observations)) for point in references.points]
-    positions = action.values.get("prior_probe_order", {})
-    edits = list(references.edits)
-    pending = []
-    for identity, (expected, previous) in changes.items():
-        matches = [(point, index, row) for point in points for index, row in enumerate(point.observations)
-                   if row.reading_id == identity]
-        if len(matches) != int(expected is not None):
-            raise CalculationRefused("A probe reading changed outside the recorded operations.")
-        restored = _restore_reading(matches, expected, previous, positions.get(identity))
-        if restored is not None:
-            pending.append(restored)
-        if restored_at is not None:
-            value = expected if expected is not None else previous
-            edits.append(edit_entry("undo probe edit", value["marker"], expected, previous, restored_at))
-    _insert_readings(points, pending)
-    return replace(references, edits=edits, points=[point for point in points if point.observations or point.world])
-
-
-def _probe_changes_after_undo(history, action, affected):
-    after, before = register_undo_prefixes(history, action)
-    current_values = replay_probe_values(after, affected)
-    previous_values = replay_probe_values(before, affected)
-    changes = {}
-    for identity in affected:
-        current = current_values[identity]
-        earlier = previous_values[identity]
-        if is_cone_file_move(action) and any(value is None or "scan" not in value["reading"]
-                                            for value in (current, earlier)):
-            raise CalculationRefused("The earlier cone-file placement could not be verified.")
-        if current != earlier:
-            changes[identity] = current, earlier
-    return changes
-
-
-def _restore_reading(matches, expected, previous, order):
-    if not matches:
-        return order, previous
-    point, index, reading = matches[0]
-    actual = _reading_value(point.name, reading)
-    if actual["marker"] != expected["marker"]:
-        raise CalculationRefused("A probe changed name outside the recorded operations.")
-    if previous is None:
-        if actual != expected:
-            raise CalculationRefused("A probe from the import changed outside the recorded operations.")
-        point.observations.pop(index)
-        return None
-    values = dict(actual["reading"])
-    fields = set(expected["reading"]) | set(previous["reading"])
-    for field in fields:
-        saved, earlier = expected["reading"].get(field), previous["reading"].get(field)
-        if saved == earlier:
-            continue
-        if values.get(field) != saved:
-            raise CalculationRefused(f"A recorded field of {point.name} changed outside the recorded operations.")
-        if field in previous["reading"]:
-            values[field] = earlier
-        else:
-            values.pop(field, None)
-    if previous["marker"] == point.name:
-        point.observations[index] = reference_reading_from_payload(values)
-        return None
-    point.observations.pop(index)
-    return order, {"marker": previous["marker"], "reading": values}
-
-
-def _insert_readings(points, pending):
-    for (point_index, reading_index), values in sorted(pending, key=lambda entry: entry[0]):
-        name = values["marker"]
-        point = next((point for point in points if point.name == name), None)
-        if point is None:
-            point = RefPoint(name)
-            points.insert(point_index, point)
-        point.observations.insert(reading_index, reference_reading_from_payload(values["reading"]))
-
-
 def _world_values(references):
     return {point.name: world_payload(point.world) for point in references.points if point.world is not None}
 
@@ -250,23 +151,3 @@ def world_action_values(history, before, after):
             inputs[name] = previous
         changes[name] = updated
     return {"world_positions": changes}, inputs or None
-
-
-def restore_world_positions(history, action, references, *, restored_at=None):
-    """Restore the world positions changed by the action from the recorded history."""
-    if not action.values["world_positions"]:
-        return references
-    changes = _world_changes_after_undo(history, action)
-    current = _world_values(references)
-    points = {point.name: point for point in references.points}
-    edits = list(references.edits)
-    for name, (expected, previous) in changes.items():
-        if current.get(name) != expected:
-            raise CalculationRefused(f"The world position of {name} changed outside the recorded operations.")
-        world = world_from_payload(previous) if previous is not None else None
-        point = points.get(name, RefPoint(name))
-        points[name] = replace(point, world=world)
-        if restored_at is not None:
-            edits.append(edit_entry("undo world position", name, expected, previous, restored_at))
-    return replace(references, edits=edits, points=[point for point in points.values()
-                                                  if point.observations or point.world])

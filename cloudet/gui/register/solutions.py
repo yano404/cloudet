@@ -342,8 +342,8 @@ class SolutionsTab:
         title = f'Choosing "{chosen}" for Measure …'
         self.window.status_now(title, workspace="register")
         read = self.window.files.prepare_registration_read()
-        self.window.run_steps(title, self._switch_steps(root, sid, read, f'Measure now uses "{chosen}".{kept}'),
-                              workspace="register")
+        self.window.edit_history.start_edit_work(title, self._switch_steps(root, sid, read, f'Measure now uses "{chosen}".{kept}'),
+                              workspace="register", label="Choose solution")
 
     def _switch_steps(self, root, identity, read, message):
         try:

@@ -1,6 +1,7 @@
 """Carry saved sticker decisions through Undo of a saved Mark edit."""
 
 from dataclasses import dataclass, replace
+from weakref import WeakSet
 
 from cloudet.core.calculation_errors import CalculationRefused
 from cloudet.data.markers import MarkerSet, STICKER_CLASS
@@ -35,13 +36,13 @@ class StickerUndo:
     """Track the exported part of a plane edit until its inverse is saved."""
 
     def __init__(self):
-        self.edits = []
+        self.edits = WeakSet()
         self.restores = {}
 
-    def track(self, scan, originals):
+    def track(self, scan, identities):
         """Remember which exported observations an edit can replace."""
-        edit = StickerEdit(scan, frozenset(plane.id for plane in originals))
-        self.edits.append(edit)
+        edit = StickerEdit(scan, frozenset(identities))
+        self.edits.add(edit)
         return edit
 
     def planes_saved(self, scan, generation):
@@ -53,16 +54,17 @@ class StickerUndo:
             if edit.scan == scan:
                 self.restores[edit] = generation
 
-    def restore(self, edit, markers, apply):
-        """Restore the planes and queue the decisions for their next export."""
-        if edit.published is not None:
-            earlier = (pending for pending in self.restores if pending.scan == edit.scan)
-            if edit.observations(markers) != edit.published:
+    def restore(self, edits, markers, apply):
+        """Verify every affected scan before restoring their planes together."""
+        for edit in edits:
+            if edit.published is not None and edit.observations(markers) != edit.published:
+                earlier = (pending for pending in self.restores if pending.scan == edit.scan)
                 edit.require_published(self._with_restores(markers, earlier))
         apply()
-        self.edits.remove(edit)
-        if edit.published is not None:
-            self.restores[edit] = None
+        for edit in edits:
+            self.edits.remove(edit)
+            if edit.published is not None:
+                self.restores[edit] = None
 
     def previous(self, markers, generations, scans):
         """Provide earlier observations only for the inverse being written."""

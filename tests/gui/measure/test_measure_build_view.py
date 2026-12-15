@@ -274,12 +274,6 @@ def test_constructions_use_the_browser(assembly, qtbot):
     assert window.dockset.docks["measure_browser"].isAncestorOf(page.assembly.file_operations.export_button)
 
 
-def test_recipe_controls_live_in_timeline(assembly):
-    window, _ = assembly
-    page = window.measure_page
-    assert page.timeline.isAncestorOf(page.assembly.file_operations.recipe_controls)
-
-
 def test_scene_picks_only_quantities(recorded_steps):
     window, _ = recorded_steps
     scene = window.measure_page.assembly.results.scene(lambda points: points)
@@ -441,6 +435,7 @@ def test_edit_replays_the_following_steps(recorded_steps, qtbot):
     window, root = recorded_steps
     before = load_active_survey(root).body["assembly"]["planes"]
     page = _open_clearance(window, qtbot)
+    actions = tuple(step.identity for step in page.timeline.history.operations)
 
     page.viewport.choose_scene_item(SceneItem(SceneItemKind.FACE, "right"))
     page.assembly.actions.parameters_by_key["distance_mm"].setValue(9.0)
@@ -453,7 +448,7 @@ def test_edit_replays_the_following_steps(recorded_steps, qtbot):
     }
     assert before["Allowance"]["d"] != after["Allowance"]["d"]
     assert before["Right flange"]["d"] == after["Right flange"]["d"]
-    assert page.timeline.history.operations[-1].kind == "history.edit"
+    assert tuple(step.identity for step in page.timeline.history.operations) == actions
     assert page.timeline.preview is None
     window.edit_history.action.trigger()
     qtbot.waitUntil(lambda: not window.job_queue.sequence.busy)

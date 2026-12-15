@@ -1,42 +1,39 @@
-"""Undo a catalogue edit without reverting another face."""
+"""Restore the catalogue changes published by a window command."""
 
 import pytest
 
+from cloudet.data.files import InterruptedProjectUpdate
 from cloudet.data.object_faces import Face
-from cloudet.data.object_storage import load_objects, save_objects, undo_catalogue_action
+from cloudet.data.object_storage import load_objects, save_objects
 from cloudet.data.objects import Objects
-from cloudet.data.operations.operation_history import read_operation_history
+from cloudet.data.project_updates import capture_project_edit
 from cloudet.surfaces.catalogue_edits import edit_objects
 
 
 @pytest.fixture
 def renamed(tmp_path):
     save_objects(tmp_path, Objects(unassigned=[Face("top", "Top"), Face("side", "Side")]))
-    project = tmp_path
-    edit_objects(project, "rename face", "top", "Lid")
-    return project, read_operation_history(project).operations[-1].identity
+    with capture_project_edit(tmp_path) as edit:
+        edit_objects(tmp_path, "rename face", "top", "Lid")
+    return tmp_path, edit
 
 
-def test_restores_one_face_only(renamed):
-    """Restores one face while keeping the next edit."""
-    root, action = renamed
-    edit_objects(root, "rename face", "side", "Other side")
+def test_restores_previous_face_name(renamed):
+    root, edit = renamed
 
-    restored = undo_catalogue_action(root, action)
+    edit.restore_records(undo=True)
 
-    assert restored.face("top").name == "Top"
-    assert restored.face("side").name == "Other side"
+    assert load_objects(root).face("top").name == "Top"
 
 
-def test_refuses_edits_outside_history(renamed):
-    """Refuse to overwrite an edit made outside the saved actions."""
-    root, action = renamed
+def test_refuses_an_external_face_rename(renamed):
+    root, edit = renamed
     catalogue = load_objects(root)
-    catalogue.rename_face("top", "Top plate")
+    catalogue.rename_face("side", "Other side")
     saved = save_objects(root, catalogue)
     original = saved.read_bytes()
 
-    with pytest.raises(ValueError, match="changes outside the saved actions"):
-        undo_catalogue_action(root, action)
+    with pytest.raises(InterruptedProjectUpdate, match="objects.json changed"):
+        edit.restore_records(undo=True)
 
     assert saved.read_bytes() == original

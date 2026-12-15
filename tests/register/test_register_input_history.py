@@ -4,15 +4,15 @@ from dataclasses import replace
 
 import pytest
 
-from cloudet.core.calculation_errors import CalculationRefused
+from cloudet.data.files import InterruptedProjectUpdate
+from tests.support.edit_testbed import recorded_edit
 from cloudet.data.markers import load_markers, save_markers
 from cloudet.data.operations.operation_history import is_register_input, read_operation_history
 from cloudet.data.operations.register_inputs import RegisterInput, register_input_values
 from cloudet.data.references import RefPoint, References, World
 from cloudet.data.scans import ScanSet, load_scans, save_scans
 from cloudet.register.position_edits import edit_position
-from cloudet.register.position_history import position_undo_values, undo_position_edit
-from cloudet.register.reference_edits import save_reference_edit, undo_reference_edit
+from cloudet.register.reference_edits import save_reference_edit
 from cloudet.register.reference_points import import_world, load_reference_points, save_reference_points
 from cloudet.register.use_switch import set_note
 from tests.support.probe_testbed import reference_and_marker_exports
@@ -21,24 +21,22 @@ from tests.support.probe_testbed import reference_and_marker_exports
 @pytest.fixture
 def changed_position(tmp_path):
     save_scans(tmp_path, ScanSet())
-    position = edit_position(tmp_path, None, "Near")
+    position, created = recorded_edit(tmp_path, edit_position, None, "Near")
     saved = load_scans(tmp_path)
     renamed = replace(saved.positions[0], name="Changed on disk")
     save_scans(tmp_path, replace(saved, positions=(renamed,)))
-    return tmp_path, position
+    return tmp_path, position, created
 
 
 def test_position_conflict_blocks_undo(changed_position):
-    root, _ = changed_position
-    history = read_operation_history(root)
-    original = history.latest_undo_candidate()
+    _, _, created = changed_position
 
-    with pytest.raises(CalculationRefused, match="changed outside the recorded operations"):
-        position_undo_values(root, history, original)
+    with pytest.raises(InterruptedProjectUpdate, match="scans.json changed"):
+        created.restore_records(undo=True)
 
 
 def test_edit_records_one_import(changed_position):
-    root, position = changed_position
+    root, position, _ = changed_position
     edit_position(root, position, "Confirmed")
     earlier, edited = read_operation_history(root).operations[-2:]
 
@@ -48,25 +46,21 @@ def test_edit_records_one_import(changed_position):
 
 
 def test_undo_keeps_the_imported_position(changed_position):
-    root, position = changed_position
-    edit_position(root, position, "Confirmed")
-    edited = read_operation_history(root).latest_undo_candidate()
+    root, position, _ = changed_position
+    _, edit = recorded_edit(root, edit_position, position, "Confirmed")
 
-    undo_position_edit(root, edited.identity)
+    edit.restore_records(undo=True)
 
     assert load_scans(root).positions[0].name == "Changed on disk"
 
 
 def test_import_blocks_earlier_undo(changed_position):
-    root, position = changed_position
-    edit_position(root, position, "Confirmed")
-    history = read_operation_history(root)
-    changed = history.latest_undo_candidate()
-    undo_position_edit(root, changed.identity)
-    older = read_operation_history(root).latest_undo_candidate()
+    root, position, created = changed_position
+    _, edit = recorded_edit(root, edit_position, position, "Confirmed")
+    edit.restore_records(undo=True)
 
-    with pytest.raises(CalculationRefused, match="Recorded inputs were replaced.*Device positions"):
-        undo_position_edit(root, older.identity)
+    with pytest.raises(InterruptedProjectUpdate, match="scans.json changed"):
+        created.restore_records(undo=True)
 
 
 def test_undo_keeps_imported_world(reference_and_marker_exports):
@@ -79,10 +73,9 @@ def test_undo_keeps_imported_world(reference_and_marker_exports):
     save_reference_points(root, state.references, based_on=state.based_on)
     state = load_reference_points(root)
     project = import_world(state.references, References([RefPoint("T1", World((1.0, 2.0, 5.0)))]))
-    save_reference_edit(root, state, project, [], filename="world.csv")
-    action = read_operation_history(root).latest_undo_candidate()
+    _, edit = recorded_edit(root, save_reference_edit, state, project, [], filename="world.csv")
 
-    undo_reference_edit(root, action.identity)
+    edit.restore_records(undo=True)
 
     assert load_reference_points(root).references.point("T1").world.xyz == (1.0, 2.0, 4.0)
 

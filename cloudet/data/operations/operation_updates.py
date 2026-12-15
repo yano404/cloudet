@@ -1,18 +1,16 @@
 """Publish operation history and its derived project records together."""
 
 from contextlib import contextmanager
-from dataclasses import dataclass
 from uuid import uuid4
 
 from cloudet.data.files import capture_reads, project_writer, read_bytes
-from cloudet.data.operations.operation_controls import UNDO_OPERATION
+from cloudet.data.operations.operation_controls import is_operation_control
 from cloudet.data.operations.operation_history import (
-    Operation, OperationHistory, OperationHistoryChanged, operation_history_path, read_operation_history,
+    Operation, OperationHistoryChanged, operation_history_path, read_operation_history,
     save_operation_history,
 )
-from cloudet.data.operations.operation_replay import OperationStatus
 from cloudet.data.project_updates import project_update
-from cloudet.data.records import edit_timestamp, record_input
+from cloudet.data.records import UnsupportedRecord, edit_timestamp, record_input
 
 
 def record_operation(kind, *, targets=(), values=None, creates=()):
@@ -20,41 +18,11 @@ def record_operation(kind, *, targets=(), values=None, creates=()):
     return Operation(uuid4().hex, kind, edit_timestamp(), targets, {} if values is None else values, creates)
 
 
-@dataclass(frozen=True)
-class OperationUndo:
-    """The current history and the one action to remove from its projection."""
-
-    history: OperationHistory
-    original: Operation
-    reversal: Operation
-
-    @property
-    def revised(self):
-        """The history from which the project will be rebuilt."""
-        return OperationHistory((*self.history.operations, self.reversal))
-
-    def require_applied(self, outcomes, message):
-        """Refuse to undo an action that did not contribute to the current result."""
-        if not any(item.identity == self.original.identity and item.status is OperationStatus.APPLIED for item in outcomes):
-            raise OperationHistoryChanged(message)
-
-
 @contextmanager
-def undo_operation(root, identity, eligible):
-    """Lock and validate a saved action before projecting and publishing its inverse."""
-    with project_writer(root):
-        history = read_operation_history(root) or OperationHistory()
-        original = next((operation for operation in history.operations if operation.identity == identity), None)
-        if original is None or not eligible(original) or original.suppressed or identity in history.undone_ids:
-            raise OperationHistoryChanged("This action is no longer available to undo.")
-        yield OperationUndo(history, original, record_operation(UNDO_OPERATION, targets=(identity,)))
-
-
-@contextmanager
-def publish_operations(root, previous, operations, targets):
-    """Roll back the projected records if appending the operations fails."""
-    prefix = () if previous is None else previous.operations
-    history = OperationHistory((*prefix, *operations))
+def publish_operations(root, previous, history, targets):
+    """Publish the current operation sequence and its projected records together."""
+    if any(is_operation_control(operation) for operation in history.operations):
+        raise UnsupportedRecord("The operation history needs conversion. Run cloudet migrate.")
     expected = None if previous is None else previous.history_version
     with project_writer(root):
         current = read_operation_history(root)

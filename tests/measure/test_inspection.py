@@ -17,7 +17,6 @@ from cloudet.data.object_storage import (
     load_objects,
     objects_version,
     save_objects,
-    undo_catalogue_action,
 )
 from cloudet.data.operations.catalogue_picks import record_measured_pick
 from cloudet.data.rules import RuleValues
@@ -43,6 +42,7 @@ from cloudet.measure.review_projection import read_face_plots
 from cloudet.measure.review_sources import review_sources
 from cloudet.measure.survey_workflow import run_survey
 
+from tests.support.edit_testbed import delete_measure_step, recorded_edit
 from tests.support.project_records import save_plane
 from tests.support.survey_testbed import (
     attach_coincident_mark,
@@ -147,10 +147,10 @@ def test_undo_scope_restores_vertices(fitted_project):
     """Undo scope restores the previous vertices."""
     root = fitted_project
     record = load_active_survey(root)
-    edit = fit_in_region(root, "front", record, rectangle_contains((-200., 0., -200., 200.)),
-                         expected_version=objects_version(root))
+    _, edit = recorded_edit(root, fit_in_region, "front", record, rectangle_contains((-200., 0., -200., 200.)),
+                            expected_version=objects_version(root))
 
-    undo_catalogue_action(root, edit.operation_id)
+    edit.restore_records(undo=True)
 
     effective = measured_faces(root, record.solution.identity, load_objects(root))[0][1]
     np.testing.assert_array_equal(effective.picks()[0].region, np.arange(2500))
@@ -164,8 +164,8 @@ def repeated_scope(fitted_project):
                           expected_version=objects_version(root))
     vertices = first.objects.face("front").decisions.scope[0].region
     run_survey(root)
-    second = fit_in_region(root, "front", load_active_survey(root), lambda uv: uv[:, 1] > np.median(uv[:, 1]),
-                           expected_version=objects_version(root))
+    _, second = recorded_edit(root, fit_in_region, "front", load_active_survey(root),
+                              lambda uv: uv[:, 1] > np.median(uv[:, 1]), expected_version=objects_version(root))
     return root, vertices, second
 
 
@@ -180,7 +180,7 @@ def test_replaces_scope_on_the_same_scan(repeated_scope):
 def test_replaced_scope_retains_vertices(repeated_scope):
     root, vertices, second = repeated_scope
 
-    undo_catalogue_action(root, second.operation_id)
+    second.restore_records(undo=True)
 
     scope = load_objects(root).face("front").decisions.scope[0].region
     np.testing.assert_array_equal(scope, vertices)
@@ -350,14 +350,14 @@ def test_split_keeps_outside_scope(fitted_project):
     assert np.isin(outside, left).all()
     assert np.intersect1d(left, right).size == 0
 
-    undo_catalogue_action(root, fit.operation_id)
+    delete_measure_step(root, fit.operation_id)
 
     effective = measured_faces(root, record.solution.identity, load_objects(root))
     rows = np.concatenate([face.picks()[0].region for _, face in effective])
     np.testing.assert_array_equal(np.sort(rows), np.arange(2500))
 
 
-def test_undo_scope_keeps_later_exclusion(fitted_project):
+def test_removing_scope_keeps_exclusion(fitted_project):
     root = fitted_project
     record = load_active_survey(root)
     scope = fit_in_region(root, "front", record, rectangle_contains((-200., 0., -200., 200.)),
@@ -365,7 +365,8 @@ def test_undo_scope_keeps_later_exclusion(fitted_project):
     reason = FaceExclusion("Outside the surface")
     exclude_scan(root, "front", "scan", reason, expected_version=objects_version(root))
 
-    choices = undo_catalogue_action(root, scope.operation_id).face("front").decisions
+    delete_measure_step(root, scope.operation_id)
+    choices = load_objects(root).face("front").decisions
 
     assert choices.scope is None
     assert choices.excluded_scans == {"scan": reason}
@@ -388,11 +389,11 @@ def split_with_excluded_mark(tmp_path):
     run_survey(tmp_path)
     record = load_active_survey(tmp_path)
 
-    result = separate_face(tmp_path, "front", record, lambda uv: uv[:, 1] < 0,
-                           expected_version=objects_version(tmp_path))
+    result, edit = recorded_edit(tmp_path, separate_face, "front", record, lambda uv: uv[:, 1] < 0,
+                                 expected_version=objects_version(tmp_path))
 
     moved = load_objects(tmp_path).face(result.face_to_select).picks()[0].region
-    return tmp_path, record.solution.identity, exclusion.operation_id, result, moved
+    return tmp_path, record.solution.identity, exclusion.operation_id, result, moved, edit
 
 
 def fitted_vertices(root, solution, identity):
@@ -404,49 +405,49 @@ def fitted_vertices(root, solution, identity):
 
 def test_split_keeps_mark_plane_excluded(split_with_excluded_mark):
     """Splitting keeps an excluded mark plane out of the fit."""
-    root, solution, _, _, moved = split_with_excluded_mark
+    root, solution, _, _, moved, _edit = split_with_excluded_mark
 
     np.testing.assert_array_equal(fitted_vertices(root, solution, "front"), np.setdiff1d(np.arange(1900), moved))
 
 
-def test_undo_exclusion_keeps_unmoved_points(split_with_excluded_mark):
+def test_drop_exclusion_keeps_unmoved_points(split_with_excluded_mark):
     """Undoing a mark exclusion keeps only the unmoved vertices."""
-    root, solution, exclusion, _, moved = split_with_excluded_mark
+    root, solution, exclusion, _, moved, _edit = split_with_excluded_mark
 
-    undo_catalogue_action(root, exclusion)
+    delete_measure_step(root, exclusion)
 
     np.testing.assert_array_equal(fitted_vertices(root, solution, "front"), np.setdiff1d(np.arange(2500), moved))
 
 
 def test_undo_split_restores_vertices(split_with_excluded_mark):
     """Undoing a split restores the original vertices."""
-    root, solution, _, split, _ = split_with_excluded_mark
+    root, solution, _, _, _, edit = split_with_excluded_mark
 
-    undo_catalogue_action(root, split.operation_id)
+    edit.restore_records(undo=True)
 
     np.testing.assert_array_equal(fitted_vertices(root, solution, "front"), np.arange(1900))
 
 
-def test_undo_split_keeps_restored_mark(split_with_excluded_mark):
+def test_drop_split_keeps_restored_mark(split_with_excluded_mark):
     """Undoing a split keeps a mark exclusion already undone."""
-    root, solution, exclusion, split, _ = split_with_excluded_mark
-    undo_catalogue_action(root, exclusion)
+    root, solution, exclusion, split, _, _edit = split_with_excluded_mark
+    delete_measure_step(root, exclusion)
 
-    undo_catalogue_action(root, split.operation_id)
+    delete_measure_step(root, split.operation_id)
 
     np.testing.assert_array_equal(fitted_vertices(root, solution, "front"), np.arange(2500))
 
 
 def test_undo_split_keeps_added_vertices(split_with_excluded_mark):
     """Undoing a split keeps a part with new vertices."""
-    root, _, _, split, _ = split_with_excluded_mark
+    root, _, _, split, _, edit = split_with_excluded_mark
     objects = load_objects(root)
     part = objects.face(split.face_to_select)
     part.sources = [Source("pick", "scan", region=np.arange(2500))]
     save_objects(root, objects)
 
-    with pytest.raises(ValueError, match="changes outside the saved actions"):
-        undo_catalogue_action(root, split.operation_id)
+    with pytest.raises(ValueError, match="objects.json changed"):
+        edit.restore_records(undo=True)
 
 
 def test_rectangle_fits_tilted_plane(fitted_project):

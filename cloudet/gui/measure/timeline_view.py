@@ -269,7 +269,7 @@ class TimelineView(QWidget):
         view = self.window.project_state.view
         request = _TimelineRequest(view.root, self.history.history_version, row.operation.identity, row.number)
         steps = self._build_edit_steps(request) if is_build_edit(row.operation) else self._retarget_steps(request)
-        self.window.run_steps("Edit Measure operation", steps, workspace="measure")
+        self.window.edit_history.start_edit_work("Edit Measure operation", steps, workspace="measure", label="Edit operation")
 
     def _build_edit_steps(self, request):
         self.reads.cancel(stop_running=True)
@@ -296,7 +296,8 @@ class TimelineView(QWidget):
         self.window.files.require_writable()
         title = "Applying Build changes …"
         self.window.status_now(title, workspace="measure")
-        self.window.run_steps(title, self._edit_build_steps(edit, command), workspace="measure")
+        self.window.edit_history.start_edit_work(title, self._edit_build_steps(edit, command), workspace="measure",
+                                   label="Edit construction")
 
     def _edit_build_steps(self, edit, command):
         values = edit.edit_values(command)
@@ -352,7 +353,9 @@ class TimelineView(QWidget):
         root = self.window.project_state.view.root
         version = self.history.history_version
         self.show_current_state(reload=False)
-        self.page.run_edit("Updating the Measure timeline …", self._change_steps(root, version, row, kind, values))
+        labels = {DELETE_OPERATION: "Delete operation", SUPPRESS_OPERATION: "Change suppression"}
+        self.page.run_edit("Updating the Measure timeline …", self._change_steps(root, version, row, kind, values),
+                           label=labels.get(kind, "Edit operation"))
 
     def _change_steps(self, root, version, row, kind, values):
         updated = yield CancellableStep(

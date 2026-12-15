@@ -4,18 +4,15 @@ from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 
 from cloudet.core.calculation_errors import CalculationRefused
-from cloudet.data.files import remove_file
 from cloudet.data.formats import SCANS
-from cloudet.data.markers import load_markers
 from cloudet.data.operations.operation_history import PROJECT_SEED, read_operation_history
 from cloudet.data.operations.operation_replay import OperationStatus, OperationUnavailable, replay_operations
-from cloudet.data.operations.operation_updates import publish_operations, record_operation, undo_operation
+from cloudet.data.operations.operation_updates import record_operation
 from cloudet.data.operations.project_seed import publish_project_actions
 from cloudet.data.operations.register_inputs import (
-    RegisterInput, register_input_action, register_input_values, register_undo_prefixes,
+    RegisterInput, register_input_action, register_input_values,
 )
-from cloudet.data.references import load_references
-from cloudet.data.scans import DevicePosition, ScanSet, load_scans, save_scans, scans_from_payload, scans_path
+from cloudet.data.scans import DevicePosition, ScanSet, save_scans, scans_from_payload, scans_path
 
 CREATE_POSITION = "register.position.create"
 RENAME_POSITION = "register.position.rename"
@@ -76,16 +73,6 @@ def _replays_position_edit(action):
 def is_position_edit(action):
     """Identify a position edit that only writes the scan catalogue."""
     return _replays_position_edit(action) and action.kind in (CREATE_POSITION, RENAME_POSITION, MOVE_SCANS)
-
-
-def is_cone_file_move(action):
-    """Identify a cone-file move with recorded scan and observation assignments."""
-    return action.kind == MOVE_CONE_FILE and _replays_position_edit(action)
-
-
-def is_cone_file_import(action):
-    """Identify a cone-file import with confirmed position and probe choices."""
-    return action.kind == IMPORT_CONES and _replays_position_edit(action)
 
 
 def position_action_label(action):
@@ -216,97 +203,3 @@ def save_position_edit(root, scans, kind, *, targets=(), values, creates=()):
     action, updated, records = prepare_position_edit(history, scans, kind, targets=targets, values=values, creates=creates)
     with publish_project_actions(root, (*register_input_action(records), action), (scans_path(root),)):
         save_scans(root, updated)
-
-
-def _restore_scan_choices(saved, original, earlier):
-    restored = dict(saved)
-    for identity in original.keys() | earlier.keys():
-        previous = earlier.get(identity)
-        expected = original.get(identity)
-        if previous == expected:
-            continue
-        if saved.get(identity) != expected:
-            raise CalculationRefused(f"Scan {identity} changed position outside the recorded operations.")
-        if previous is None:
-            restored.pop(identity, None)
-        else:
-            restored[identity] = previous
-    return restored
-
-
-def _restore_position(current, after, before):
-    if before is None:
-        if current != after:
-            raise CalculationRefused(f"{after.name} changed outside the recorded operations.")
-        return None
-    if before.name != after.name and current.name != after.name:
-        raise CalculationRefused(f"{after.name} was renamed outside the recorded operations.")
-    cutoff = len(after.history)
-    if current.history[:cutoff] != after.history:
-        raise CalculationRefused(f"The history of {after.name} changed outside the recorded operations.")
-    name = before.name if before.name != after.name else current.name
-    return replace(current, name=name, history=(*before.history, *current.history[cutoff:]))
-
-
-def _restore_position_catalogue(saved, original, earlier):
-    expected = {position.id: position for position in original}
-    previous = {position.id: position for position in earlier}
-    changed = {identity for identity in expected.keys() | previous.keys()
-               if expected.get(identity) != previous.get(identity)}
-    if changed - {position.id for position in saved}:
-        raise CalculationRefused("A position changed outside the recorded operations and is now missing.")
-    restored = [(_restore_position(position, expected[position.id], previous.get(position.id))
-                 if position.id in changed else position) for position in saved]
-    return tuple(position for position in restored if position is not None)
-
-
-def restore_position_assignments(history, action, scans):
-    """Restore only the scan and position choices owned by the selected action."""
-    after, before = register_undo_prefixes(history, action)
-    original = replay_position_edits(after)
-    if original is None:
-        raise CalculationRefused("The recorded position choices could not be reconstructed.")
-    if not any(item.identity == action.identity and item.status is OperationStatus.APPLIED for item in original.outcomes):
-        raise CalculationRefused("The earlier position choices are not known. They were kept.")
-    earlier = replay_position_edits(before)
-    if earlier is None:
-        raise CalculationRefused("The earlier position choices could not be reconstructed.")
-    live = PositionAssignments.from_scans(scans)
-    memberships = _restore_scan_choices(live.memberships, original.state.memberships, earlier.state.memberships)
-    positions = _restore_position_catalogue(live.positions, original.state.positions, earlier.state.positions)
-    removed = {position.id for position in live.positions} - {position.id for position in positions}
-    if set(memberships.values()) & removed:
-        raise CalculationRefused("A scan still uses this position. Move it before undoing the position.")
-    return PositionAssignments(earlier.state.exists, positions, memberships)
-
-
-def undo_position_edit(root, identity):
-    """Undo only the recorded differences, leaving later unrelated choices intact."""
-    with undo_operation(root, identity, is_position_edit) as undo:
-        restored, updated = position_undo_values(root, undo.history, undo.original)
-        path = scans_path(root)
-        with publish_operations(root, undo.history, (undo.reversal,), (path,)):
-            if restored.exists or updated.scans or updated.positions:
-                save_scans(root, updated)
-            else:
-                remove_file(path)
-
-
-def position_undo_values(root, history, action):
-    """Check and prepare the scan catalogue that would remain after Undo."""
-    scans = load_scans(root)
-    restored = restore_position_assignments(history, action, scans)
-    current = PositionAssignments.from_scans(scans)
-    removed = {position.id for position in current.positions} - {position.id for position in restored.positions}
-    if removed:
-        _require_unreferenced_positions(root, scans, removed)
-    return restored, restored.with_scans(scans)
-
-
-def _require_unreferenced_positions(root, scans, positions):
-    markers = load_markers(root)
-    references = load_references(root, scans=scans)
-    readings = (reading for point in references.points for reading in point.observations) if references else ()
-    observations = markers.observations if markers else ()
-    if any(row.position_id in positions for row in (*readings, *observations)):
-        raise CalculationRefused("A cone or marker still uses this position. Move it before undoing the position.")

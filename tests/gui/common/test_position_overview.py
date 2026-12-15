@@ -7,7 +7,7 @@ import numpy as np
 import pytest
 from PySide6.QtCore import QRect, Qt
 from PySide6.QtGui import QColor
-from PySide6.QtWidgets import QStyle, QStyleOptionViewItem
+from PySide6.QtWidgets import QDialog, QStyle, QStyleOptionViewItem
 
 from cloudet.gui.project_selection import MarkerKey, ReferenceConeKey
 from cloudet.core.plyio import write_ply_xyz
@@ -310,25 +310,40 @@ def test_fit_keeps_markers_for_failed_cloud(overview_root, qtbot):
 
 
 @pytest.fixture
-def moved_probe(overview_root):
-    """Move an imported cone file while its previous scan keeps a saved pose."""
+def imported_probe(overview_root):
+    """Add an imported cone file to the side position."""
     filename = "markers_位置 2.txt"
     markers = load_markers(overview_root)
     imported = Observation("b", "Imported", (40., 70., 60.), source=f"{filename}:1 (P1-T20)",
                            position_id="side")
     entered = Observation("unassigned", "Entered", (40., 70., 60.), source="typed")
     save_markers(overview_root, replace(markers, observations=[*markers, imported, entered]))
-    move_cone_file(overview_root, "side", filename, "")
-    return overview_root
+    return overview_root, filename
 
 
-def test_menu_restores_cone_file(moved_probe, qtbot):
-    with open_window(qtbot, moved_probe) as window:
+@pytest.fixture
+def moved_probe(imported_probe):
+    """Move the cone file while its previous scan keeps a saved pose."""
+    root, filename = imported_probe
+    move_cone_file(root, "side", filename, "")
+    return root
+
+
+def test_menu_restores_cone_file(imported_probe, qtbot, monkeypatch):
+    root, filename = imported_probe
+    with open_window(qtbot, root) as window:
+        positions = select_overview(window, qtbot)
+        positions.tree.setCurrentIndex(positions.nodes["cone file", "side", filename])
+        monkeypatch.setattr(window.dialogs, "run", lambda _dialog: QDialog.Accepted)
+        positions.move_button.click()
+        assert next(row for row in load_markers(root) if row.marker == "Imported").position_id == "datum"
+
         action = window.edit_history.action
         assert action.isEnabled() and action.text() == "Undo Move cone file"
         action.trigger()
+        qtbot.waitUntil(lambda: not window.job_queue.sequence.busy)
 
-        reading = next(row for row in load_markers(moved_probe) if row.marker == "Imported")
+        reading = next(row for row in load_markers(root) if row.marker == "Imported")
         assert reading.position_id == "side"
 
 

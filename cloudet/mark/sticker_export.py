@@ -56,10 +56,10 @@ class StickerRecording:
         self.export_pending = bool(pending_export_message(root))
         self.undo = StickerUndo()
 
-    def restore_edit(self, edit, apply):
+    def restore_edits(self, edits, apply):
         """Check the saved sticker rows before applying a Mark edit's inverse."""
         with project_reader(self.root):
-            self.undo.restore(edit, load_markers(self.root) or MarkerSet(), apply)
+            self.undo.restore(edits, load_markers(self.root) or MarkerSet(), apply)
 
     def save_planes(self, model: ProjectModel) -> list[str]:
         """Record which scans need export before saving their planes."""

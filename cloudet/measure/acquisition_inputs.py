@@ -89,9 +89,12 @@ def load_current_acquisition(root, solution, versions, *, listing=False, only=No
 
 def acquisition_find_selection_changed(history, acquisition):
     """Tell whether a saved acquisition uses a superseded Find selection."""
-    selection = derived_find_selection(history, acquisition.solution)
+    selection = derived_find_selection(history, acquisition.solution,
+                                       previously_derived=acquisition.derived_find_version is not None)
     if selection is None:
         return acquisition.derived_find_version is not None
+    if selection.targets is None and acquisition.derived_find_version is None:
+        return False
     return not selection.matches(acquisition.derived_find_version, acquisition.result_key)
 
 

@@ -9,7 +9,7 @@ import pytest
 from cloudet.cli import main
 from cloudet.data.files import InterruptedProjectUpdate, project_reader, write_atomic
 from cloudet.data.presence import ProjectPresence, project_cli_writer
-from cloudet.data.project_updates import project_update, recover_project_update
+from cloudet.data.project_updates import capture_project_edit, project_update, recover_project_update
 from cloudet.data.scans import ScanSet, save_scans
 
 
@@ -23,6 +23,47 @@ def test_rollback_restores_the_prior_records(tmp_path):
             write_atomic(markers, lambda handle: handle.write(b"new markers"))
             raise OSError("interrupted")
     assert (scans.read_bytes(), markers.exists()) == (b"prior scans", False)
+
+
+@pytest.fixture
+def editing_records(tmp_path):
+    scans = tmp_path / "scans.json"
+    markers = tmp_path / "markers.json"
+    scans.write_bytes(b"prior scans")
+    with capture_project_edit(tmp_path) as edit, project_update(tmp_path, (scans, markers)):
+        write_atomic(scans, lambda handle: handle.write(b"new scans"))
+        write_atomic(markers, lambda handle: handle.write(b"new markers"))
+    return edit, scans, markers
+
+
+def test_restoring_reverts_the_whole_write(editing_records):
+    edit, scans, markers = editing_records
+
+    edit.restore_records(undo=True)
+
+    assert scans.read_bytes() == b"prior scans"
+    assert not markers.exists()
+
+
+def test_reapplying_recreates_new_records(editing_records):
+    edit, scans, markers = editing_records
+    edit.restore_records(undo=True)
+
+    edit.restore_records(undo=False)
+
+    assert scans.read_bytes() == b"new scans"
+    assert markers.read_bytes() == b"new markers"
+
+
+def test_refuses_to_replace_an_external_edit(editing_records):
+    edit, scans, markers = editing_records
+    markers.write_bytes(b"other markers")
+
+    with pytest.raises(InterruptedProjectUpdate, match="markers.json changed"):
+        edit.restore_records(undo=True)
+
+    assert scans.read_bytes() == b"new scans"
+    assert markers.read_bytes() == b"other markers"
 
 
 def test_cleanup_tolerates_missing_os_file(tmp_path, monkeypatch):

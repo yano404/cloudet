@@ -2,14 +2,13 @@
 
 from dataclasses import asdict, dataclass, field
 
-from cloudet.core.calculation_errors import CalculationRefused
 from cloudet.data.formats import EXCLUSIONS, MARKERS
 from cloudet.data.markers import markers_from_payload
 from cloudet.data.operations.operation_history import PROJECT_INPUT, PROJECT_SEED
 from cloudet.data.operations.operation_replay import OperationUnavailable, replay_operations
 from cloudet.data.operations.operation_updates import record_operation
 from cloudet.data.operations.register_inputs import (
-    RegisterInput, recorded_observation_key, register_input_action, register_input_values, register_undo_prefixes,
+    RegisterInput, recorded_observation_key, register_input_action, register_input_values,
 )
 
 
@@ -134,17 +133,3 @@ def _apply_choice(previous, operation):
 
 
 _APPLICATORS = dict.fromkeys(_DECISIONS, _apply_choice)
-
-
-def restore_observation_choice(history, action, key, current, source_version):
-    """Find the previous choice if the latest edit still applies to this reading."""
-    after, before = register_undo_prefixes(history, action)
-    saved_version = action.values.get("source_version")
-    if saved_version is not None and saved_version != source_version:
-        raise CalculationRefused("The measurement changed after this decision.")
-    if replay_observation_choice(after, key) != current:
-        raise CalculationRefused("The observation decision changed outside the recorded operations.")
-    previous = replay_observation_choice(before, key)
-    if previous is None:
-        raise CalculationRefused("The earlier observation decision could not be verified.")
-    return previous

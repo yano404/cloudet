@@ -2,12 +2,14 @@
 
 import pytest
 
+from tests.support.edit_testbed import recorded_edit
+
 from cloudet.cli import main
 from cloudet.data.mark_planes.availability import MarkConversionRequired
 from cloudet.data.layout import scan_dir
 from cloudet.data.formats import RECIPE, store_payload
 from cloudet.data.object_faces import Face
-from cloudet.data.object_storage import load_objects, objects_path, save_objects, undo_catalogue_action
+from cloudet.data.object_storage import load_objects, objects_path, save_objects
 from cloudet.data.operations.operation_history import PROJECT_SEED, operation_history_path, read_operation_history
 from cloudet.data.records import edit_entry
 from cloudet.data.scans import ScanSet, save_scans
@@ -54,11 +56,11 @@ def test_seed_retains_pick_after_deletion(fitted):
     before = objects_path(root).read_bytes()
     migrate_project(root, operation_history=True)
     assert objects_path(root).read_bytes() == before
-    edit_objects(root, "delete face", "left")
-    seed, deletion = read_operation_history(root).operations
+    _, edit = recorded_edit(root, edit_objects, "delete face", "left")
+    seed, _ = read_operation_history(root).operations
     assert seed.kind == PROJECT_SEED
 
-    undo_catalogue_action(root, deletion.identity)
+    edit.restore_records(undo=True)
 
     assert load_objects(root).face("left").picks()[0].point_count > 0
 

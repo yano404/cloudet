@@ -139,6 +139,22 @@ class OperationHistory:
         object.__setattr__(self, "operations", operations)
         object.__setattr__(self, "undone_ids", frozenset(_undone_operations(operations)))
 
+    def appending(self, operations):
+        """Return the ordered steps with the supplied operations at the end."""
+        return OperationHistory((*self.operations, *operations))
+
+    def replacing(self, identity, replacement):
+        """Replace a step in place, or remove it when no replacement is supplied."""
+        if replacement is not None and replacement.identity != identity:
+            raise InvalidRecord("An edited step must keep its identity.")
+        if not any(operation.identity == identity for operation in self.operations):
+            raise ValueError(f"No operation has ID {identity!r}.")
+        return OperationHistory(tuple(
+            operation if operation.identity != identity else replacement
+            for operation in self.operations
+            if operation.identity != identity or replacement is not None
+        ))
+
     def through(self, identity=None):
         """Return the history up to and including the chosen operation."""
         if identity is None:
@@ -169,11 +185,6 @@ class OperationHistory:
         """Find the most recent applicable action matching the user's selection."""
         return next((operation for operation in reversed(self.operations)
                      if not operation.suppressed and operation.identity not in self.undone_ids and predicate(operation)), None)
-
-    def latest_undo_candidate(self):
-        """Identify the last action before checking whether it supports Undo."""
-        return self.latest_action(lambda operation: operation.kind not in (PROJECT_SEED, UNDO_OPERATION)
-                                  and not is_register_input(operation) and not is_acquisition_input(operation))
 
     @property
     def history_version(self):

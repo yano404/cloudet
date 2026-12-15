@@ -1,14 +1,11 @@
 """Run region and marker edit commands using the face's current map."""
 
 from dataclasses import dataclass, replace
-from functools import partial
 from time import perf_counter
 
 import numpy as np
 
-from cloudet.gui.common.edit_history import UndoRecord
 from cloudet.gui.common.errors import UserError
-from cloudet.gui.mark.edit_state import entity_signature
 from cloudet.mark.sticker_measurements import measure_scan_markers
 from cloudet.mark.face_fitting import (
     MIN_REGION_MARKER_POINTS, MIN_REGION_PLANE_POINTS, RegionFitRefusal,
@@ -168,58 +165,14 @@ class PlaneEdits:
             "fit_s": fitted - started, "uv_s": elapsed - (fitted - started), "total_s": elapsed, "wall_s": elapsed,
             "planes": [entry],
         }, kind="selection_refit")
-        prior = {}
-        for _, index, fields in changes:
-            marker = previous.entity("circle", index)
-            prior[index] = (entity_signature({**marker, **fields}), {key: marker.get(key) for key in fields})
-        scan = model.open_sid
-        expected = entity_signature(entry)
-        plane_key = model, scan, plane_id
-        problem = partial(self._region_problem, plane_key, expected)
+        plane_id = target.region["id"]
         with model.transaction():
             model.update_plane(plane_id, fit=updated.fit)
             for _, index, fields in changes:
                 page.edits.edit_entity(plane_id, "circle", index, **fields)
             model.select(plane_id)
-        window = page.window()
-        window.edit_history.record_mark(UndoRecord(
-            "plane in region", window.project_state.view.root,
-            partial(self._restore_region, plane_key, target.geometry, prior),
-            self._region_restored, unavailable_reason=problem,
-        ))
         self.face.show_region(bounds)
         page.window().status(
             f"{name} refitted on {count:,} points · mad {entry['mad_sigma_mm'] * 1e3:.0f} µm",
             workspace="mark",
         )
-
-    def _region_problem(self, plane_key, expected):
-        model, scan, plane_id = plane_key
-        if self.page.window().project_state.mark is not model:
-            return "the Mark editing session was closed"
-        try:
-            fit = model.plane(plane_id, scan).fit
-        except KeyError:
-            return "the plane was deleted"
-        geometry = None if fit is None else fit.get("plane")
-        if geometry is None or entity_signature(geometry) != expected:
-            return "the plane fit changed"
-        return None
-
-    def _restore_region(self, plane_key, geometry, marker_fields, _root):
-        model, scan, plane_id = plane_key
-        if model.open_sid == scan and self.page.edits.active_plane_id == plane_id:
-            self.page.edits.aux(geometry)["uv_rect"] = self.face.region_bounds
-        previous = model.plane(plane_id, scan)
-        with model.transaction():
-            model.update_plane(plane_id, sid=scan, fit={**previous.fit, "plane": geometry})
-            for index, (signature, fields) in marker_fields.items():
-                marker = previous.entity("circle", index)
-                if marker is not None and entity_signature(marker) == signature:
-                    self.page.edits.edit_entity(plane_id, "circle", index, sid=scan, **fields)
-        return previous.name
-
-    def _region_restored(self, name, workspace):
-        if workspace == "mark":
-            self.face.show_uv_for_selection()
-        self.page.window().status(f"Restored the previous fit of {name}", workspace=workspace)
