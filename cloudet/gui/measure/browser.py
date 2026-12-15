@@ -11,7 +11,8 @@ from PySide6.QtWidgets import (
 from cloudet.gui.common.notices import Notice
 from cloudet.gui.common.catalogue_selection import MEASURE_TYPES
 from cloudet.gui.common.item_selection import ItemSelectionBinding
-from cloudet.gui.common.objects_model import CatalogueNote, ObjectsProxy
+from cloudet.gui.common.catalogue_rows import CatalogueNote
+from cloudet.gui.common.objects_model import ObjectsProxy
 from cloudet.gui.common.status_marks import test_colour
 from cloudet.gui.measure.finding_text import source_finding
 from cloudet.gui.measure.inspection_panel import issue_label

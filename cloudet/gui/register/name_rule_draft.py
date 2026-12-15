@@ -5,7 +5,7 @@ from itertools import count
 import re
 
 from cloudet.data.name_rules import FaceRule, NameRules, ObjectRule
-from cloudet.gui.common.objects_model import RuleRow
+from cloudet.gui.common.catalogue_rows import RuleRow
 from cloudet.gui.project_selection import FaceKey, ObjectKey
 
 

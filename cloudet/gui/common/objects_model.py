@@ -1,18 +1,16 @@
 """Expose the project's saved catalogue as one Qt item model."""
 
-from collections import Counter
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from enum import Enum, auto
 
 from PySide6.QtCore import QAbstractItemModel, QModelIndex, Qt, Signal
-from PySide6.QtGui import QBrush
 
-from cloudet.data.object_faces import SourceIdentity
 from cloudet.data.objects import Objects
-from cloudet.data.scan_colours import object_colour
+from cloudet.gui.common.catalogue_rows import (
+    CatalogueEntry, CatalogueNote, catalogue_entries, extend_catalogue_entries, identify_repeated_entries, ordered_rule_rows,
+)
 from cloudet.gui.common.record_items import KEY_ROLE, SORT_ROLE, RowFilter
 from cloudet.gui.common.scan_row import scan_dot
-from cloudet.gui.project_selection import FaceInputKey, FaceKey, ObjectKey
 
 
 REGISTER_ROW_ROLE = Qt.UserRole + 2
@@ -44,91 +42,9 @@ _VIEW_HEADERS = {
 }
 
 
-@dataclass(frozen=True)
-class CatalogueNote:
-    """The value and explanation shown beside a catalogue item."""
-
-    text: str | int = ""
-    tooltip: str = ""
-    colour: object = None
-    sort_value: int | float | str | None = None
-
-    def for_role(self, role):
-        """Return the display, tooltip, colour or native sort value."""
-        if role == Qt.ForegroundRole and self.colour is not None:
-            return QBrush(self.colour)
-        return {
-            Qt.DisplayRole: self.text,
-            Qt.ToolTipRole: self.tooltip,
-            SORT_ROLE: self.text if self.sort_value is None else self.sort_value,
-        }.get(role)
-
-
-@dataclass(frozen=True)
-class RegisteredRow:
-    """The measurement details shown with one registration catalogue row."""
-
-    identity: object
-    selection: object
-    record: tuple | None
-    name: CatalogueNote
-    detail: CatalogueNote = CatalogueNote()
-    scan_colour: str | None = None
-    children: tuple["RegisteredRow", ...] = field(default=(), compare=False)
-
-
-@dataclass(frozen=True)
-class RuleRow:
-    """The draft rule fields attached to a saved object or an unsaved proposal."""
-
-    identity: object
-    key: int
-    values: tuple
-    colours: tuple
-    children: tuple["RuleRow", ...] = field(default=(), compare=False)
-    order: int = 0
-
-
-@dataclass(frozen=True)
-class _Entry:
-    key: object
-    name: str | None
-    colour: str | None = None
-    children: tuple = ()
-    registration: RegisteredRow | None = None
-    selection: object = None
-    rule: RuleRow | None = None
-
-
-@dataclass(frozen=True)
-class _RepeatedRow:
-    """Distinguish two visible rows that refer to the same saved record."""
-
-    key: object
-    occurrence: int
-
-
-def _unique_entries(entries):
-    occurrences = Counter()
-
-    def identify(entry):
-        ordinal = occurrences[entry.key]
-        occurrences[entry.key] += 1
-        children = tuple(identify(child) for child in entry.children)
-        if ordinal:
-            return replace(entry, key=_RepeatedRow(entry.key, ordinal), selection=entry.key, children=children)
-        return replace(entry, children=children)
-
-    return tuple(identify(entry) for entry in entries)
-
-
-def _ordered_rules(rows):
-    return tuple(replace(row, order=index, children=_ordered_rules(row.children)) for index, row in enumerate(rows))
-
-
 @dataclass(eq=False)
 class _Row:
-    entry: _Entry | None = None
+    entry: CatalogueEntry | None = None
     parent: "_Row | None" = None
     children: list["_Row"] = field(default_factory=list)
     note: CatalogueNote = field(default_factory=CatalogueNote)
@@ -178,10 +94,9 @@ class ObjectsModel(QAbstractItemModel):
         view = self._state.view
         objects = self.saved_objects if self._catalogue_projection is None else self._catalogue_projection
         self._scan_order = {scan.id: rank for rank, scan in enumerate(view.scans.scans)}
-        identities = tuple(owner.id for owner in objects.objects)
-        entries = tuple(self._scope_entry(scope, identities) for scope in objects.scopes(include_empty=True))
-        entries = self._with_presentation(entries, self._registered, self._register_by_id, "registration")
-        self._publish_rows(self._with_presentation(entries, self._rule_rows, self._rules_by_id, "rule"))
+        entries = catalogue_entries(objects, self._scan_colour, self.source_order)
+        entries = extend_catalogue_entries(entries, self._registered, self._register_by_id, "registration")
+        self._publish_rows(extend_catalogue_entries(entries, self._rule_rows, self._rules_by_id, "rule"))
 
     def show_catalogue_projection(self, objects):
         """Display a historical catalogue without changing the project's saved records."""
@@ -204,7 +119,7 @@ class ObjectsModel(QAbstractItemModel):
 
     def show_rule_rows(self, rows, edit=None):
         """Publish draft columns while the Name rules editor is open."""
-        self._rule_rows = _ordered_rules(rows)
+        self._rule_rows = ordered_rule_rows(rows)
         self._edit_rule = edit
         self._rules_by_id.clear()
         self._draft_keys.clear()
@@ -216,27 +131,13 @@ class ObjectsModel(QAbstractItemModel):
             pending.extend(row.children)
         self._refresh_rows()
 
-    def _with_presentation(self, entries, rows, by_id, field_name):
-        display = []
-        for entry in entries:
-            row = by_id.get(entry.key)
-            children = self._with_presentation(entry.children, row.children if row else (), by_id, field_name)
-            display.append(replace(entry, children=children, **{field_name: row}))
-        display.extend(self._presentation_only(row, field_name) for row in rows
-                       if not isinstance(row.identity, (ObjectKey, FaceKey)))
-        return tuple(display)
-
-    def _presentation_only(self, row, field_name):
-        children = tuple(self._presentation_only(child, field_name) for child in row.children)
-        return _Entry(row.identity, None, children=children, **{field_name: row})
-
     @property
     def reconciling(self):
         """Whether Qt is adjusting rows to a new set of project records."""
         return self._reconciling
 
     def _publish_rows(self, entries):
-        entries = _unique_entries(entries)
+        entries = identify_repeated_entries(entries)
         self._reconciling = True
         try:
             self._reconcile(self._root, entries)
@@ -245,22 +146,9 @@ class ObjectsModel(QAbstractItemModel):
         finally:
             self._reconciling = False
 
-    def _scope_entry(self, scope, identities):
-        identity = scope.identity
-        colour = object_colour(identity, identities) if identity is not None else None
-        return _Entry(ObjectKey(identity), scope.name, colour, tuple(self._face_entry(face) for face in scope.faces))
-
     def source_order(self, scan, label):
         """Put scan sources in project order and photogrammetry last."""
         return scan is None, self._scan_order.get(scan, len(self._scan_order)), scan or "", label
-
-    def _face_entry(self, face):
-        sources = tuple(_Entry(FaceInputKey(face.id, SourceIdentity.attached(source)), source.label(),
-                               self._scan_colour(source.scan) if source.scan is not None else None)
-                        for source in sorted(face.sources, key=lambda item: self.source_order(item.scan, item.label())))
-        if face.photo:
-            sources += (_Entry(FaceInputKey(face.id), f"photogrammetry · {len(face.photo)} points"),)
-        return _Entry(FaceKey(face.id), face.name, children=sources)
 
     @classmethod
     def _entry_keys(cls, entries):

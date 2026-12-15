@@ -7,7 +7,7 @@ from PySide6.QtGui import QColor
 
 from cloudet.data.observation_ownership import observation_owner
 from cloudet.gui.common.appearance import CAUTION_COLOUR
-from cloudet.gui.common.objects_model import CatalogueNote, RegisteredRow
+from cloudet.gui.common.catalogue_rows import CatalogueNote, RegisteredRow
 from cloudet.gui.project_selection import FaceInputKey, FaceKey, MarkerKey, ObjectKey, PhotoPointKey, ReferenceConeKey
 from cloudet.gui.register.object_scene import link_counts
 from cloudet.gui.register.objects_ops import proposal_flag

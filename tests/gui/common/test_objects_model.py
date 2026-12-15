@@ -7,7 +7,8 @@ from PySide6.QtWidgets import QWidget
 
 from cloudet.data.object_faces import Face, Obj
 from cloudet.data.objects import Objects
-from cloudet.gui.common.objects_model import CatalogueNote, CatalogueView, ObjectsModel, ObjectsProxy, RegisteredRow
+from cloudet.gui.common.catalogue_rows import CatalogueNote, RegisteredRow
+from cloudet.gui.common.objects_model import CatalogueView, ObjectsModel, ObjectsProxy
 from cloudet.gui.measure.browser import MeasureBrowser
 from cloudet.gui.project_selection import FaceKey, ObjectKey, PhotoPointKey
 from cloudet.gui.project_state import ProjectState
