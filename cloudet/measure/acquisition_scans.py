@@ -2,16 +2,7 @@
 
 from dataclasses import dataclass
 
-from cloudet.data.cache_paths import scan_cache_dir
-from cloudet.data.cloud_identity import prepare_cloud_identity
-from cloudet.data.files import capture_reads, json_digest
-from cloudet.data.survey.point_inputs import PointFile, capture_point_files, point_files_version
-from cloudet.data.survey.measurement_errors import InvalidMeasurement
-
-
-def _require_current(source, action):
-    if not source.matches_point_file():
-        raise InvalidMeasurement(f"{source.scan}: scan points changed during {action}; its result was not saved.")
+from cloudet.data.survey.point_inputs import PointFile, capture_point_files, point_content_version, point_files_version
 
 
 @dataclass(frozen=True)
@@ -39,30 +30,9 @@ class AcquisitionScans:
 
     def cloud_content_version(self, root, *, cancelled=None, remember=False):
         """Identify each scan's point data independently of its path and file metadata."""
-        identities = []
-        for source in self.sources:
-            if cancelled is not None and cancelled():
-                raise InterruptedError("Point cloud verification was stopped")
-            identity = None
-            if source.version is not None:
-                memo = scan_cache_dir(root, source.scan)
-                with capture_reads(isolated=True):
-                    try:
-                        prepared = prepare_cloud_identity(source.path, memo_dir=memo, should_stop=cancelled)
-                    except InterruptedError:
-                        raise
-                    except OSError:
-                        # A missing or unreadable scan is a measured input state.
-                        _require_current(source, "point cloud verification")
-                    else:
-                        _require_current(source, "point cloud verification")
-                        if remember:
-                            prepared.remember()
-                        identity = prepared.identity
-            identities.append((source.scan, identity))
-        return json_digest(identities)
+        return point_content_version(root, self.sources, cancelled=cancelled, remember=remember)
 
     def verify_cloud_versions(self, action="Find"):
         """Refuse to publish numbers read from a different source file."""
         for source in self.sources:
-            _require_current(source, action)
+            source.require_same_point_version(action)

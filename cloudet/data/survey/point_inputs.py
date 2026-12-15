@@ -3,11 +3,13 @@
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
-from cloudet.data.cloud_identity import CloudSource, capture_cloud_source
-from cloudet.data.files import json_digest
+from cloudet.data.cache_paths import scan_cache_dir
+from cloudet.data.cloud_identity import CloudSource, capture_cloud_source, prepare_cloud_identity
+from cloudet.data.files import capture_reads, json_digest
 from cloudet.data.pose_files import active_adjustment_id, lone_scan
 from cloudet.data.registration_files import load_registration
 from cloudet.data.scans import load_scans, resolve_cloud_path
+from cloudet.data.survey.measurement_errors import InvalidMeasurement
 
 
 PROJECT_POINT_FILE_VERSION = "project-files"
@@ -17,6 +19,11 @@ class PointFile(CloudSource):
     """An adjustment's captured point file with its scan label."""
 
     scan: str
+
+    def require_same_point_version(self, action):
+        """Refuse to publish numbers read from a different source file."""
+        if not self.matches_point_file():
+            raise InvalidMeasurement(f"{self.scan}: scan points changed during {action}; its result was not saved.")
 
 
 def capture_point_files(root, scans, placed):
@@ -39,6 +46,32 @@ def point_files_version(sources, *, project=None):
     return json_digest(entries)
 
 
+def point_content_version(root, sources, *, cancelled=None, remember=False):
+    """Identify each scan's point data independently of its path and file metadata."""
+    identities = []
+    for source in sources:
+        if cancelled is not None and cancelled():
+            raise InterruptedError("Point cloud verification was stopped")
+        identity = None
+        if source.version is not None:
+            memo = scan_cache_dir(root, source.scan)
+            with capture_reads(isolated=True):
+                try:
+                    prepared = prepare_cloud_identity(source.path, memo_dir=memo, should_stop=cancelled)
+                except InterruptedError:
+                    raise
+                except OSError:
+                    # An unreadable scan is a measured input state.
+                    source.require_same_point_version("point cloud verification")
+                else:
+                    source.require_same_point_version("point cloud verification")
+                    if remember:
+                        prepared.remember()
+                    identity = prepared.identity
+        identities.append((source.scan, identity))
+    return json_digest(identities)
+
+
 def placed_point_inputs(root):
     """Record every point file that can contribute when replaying a catalogue action."""
     registration = load_registration(root)
@@ -50,7 +83,6 @@ def placed_point_inputs(root):
     if scans is not None:
         placed = registration["transforms"] if registration is not None else (lone_scan(root, scans),)
         files = capture_point_files(root, scans, placed)
-        versions["survey_inputs"] = [{"scan_input_version": point_files_version(files, project=root),
-                                      "scan_version_kind": PROJECT_POINT_FILE_VERSION,
+        versions["survey_inputs"] = [{"scan_input_version": point_content_version(root, files),
                                       "placed_scans": [source.scan for source in files]}]
     return versions

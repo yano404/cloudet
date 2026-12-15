@@ -1,6 +1,7 @@
 """Replay Measure history, including revisions and dependent Build steps."""
 
 from dataclasses import replace
+from shutil import copytree
 
 import numpy as np
 import pytest
@@ -478,13 +479,19 @@ def test_missing_receipt_hides_measurement(opposing_project, monkeypatch):
     assert past.objects.face("left").name == "Boundary"
 
 
-def test_renaming_folder_keeps_point_receipt(opposing_project):
+@pytest.mark.parametrize("copy_project", [False, True], ids=["move", "copy"])
+def test_moved_project_keeps_point_receipt(opposing_project, copy_project):
     root = opposing_project
     edit_objects(root, "rename face", "left", "Boundary", workspace="measure")
     history, rows = measure_timeline(root)
     before = preview_measure_action(root, history.history_version, rows[0].operation.identity)
-    moved = root.rename(root.with_name("renamed-project"))
+    destination = root.with_name("relocated-project")
+    if copy_project:
+        copytree(root, destination)
+        assert (root / "right.ply").stat().st_ino != (destination / "right.ply").stat().st_ino
+    else:
+        root.rename(destination)
 
-    after = preview_measure_action(moved, history.history_version, rows[0].operation.identity)
+    after = preview_measure_action(destination, history.history_version, rows[0].operation.identity)
 
     assert after.record.body == before.record.body
