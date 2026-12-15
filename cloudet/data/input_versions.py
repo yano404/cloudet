@@ -38,20 +38,24 @@ def _semantic_payload(document):
 
 
 def _digest(path: Path, kind: str, recorded=None) -> str:
-    recorded = {} if recorded is None else recorded
+    captured = {} if recorded is None else recorded
     if path.is_dir():
         digest = hashlib.sha256()
-        files = sorted(entry for entry, data in recorded.items() if data is not None and entry.parent == path.resolve())
-        files = sorted(set(files) | {entry.resolve() for entry in glob_files(path, "*")})
+        captured_files = {
+            entry for entry, data in captured.items()
+            if data is not None and entry.parent == path.resolve()
+        }
+        disk_files = {entry.resolve() for entry in glob_files(path, "*")}
+        files = sorted(captured_files | disk_files)
         for entry in files:
             if not entry.name.endswith(".bak.json"):
-                data = recorded.get(entry)
-                if data is not None or (entry not in recorded and entry.is_file()):
+                data = captured.get(entry)
+                if data is not None or (entry not in captured and entry.is_file()):
                     digest.update(entry.name.encode("utf-8") + b"\0" + bytes.fromhex(
                         content_digest(data if data is not None else entry.read_bytes())))
         return digest.hexdigest()
     record_path = path.resolve()
-    data = recorded[record_path] if record_path in recorded else path.read_bytes()
+    data = captured[record_path] if record_path in captured else path.read_bytes()
     return record_input_fingerprint(data, kind)
 
 
@@ -81,13 +85,17 @@ def record_input_fingerprint(data: bytes, kind: str) -> str:
 
 
 def input_versions(root: str | Path, *, recorded=None, index_only: bool = False, photo_objects: bool = False) -> dict:
-    """Each input's version now: {"path", "sha256"}; {"path": None} when it is not there; {"path", "error"} when
-    it cannot be read (said, not taken as any version)."""
+    """Identify each input by the captured bytes where available, else by its file.
+
+    An absent input has no path. An unreadable input has a path and error
+    in place of a digest. A captured absence takes precedence over a file
+    written after the capture.
+    """
     root = Path(root)
     recorded = {} if recorded is None else recorded
     versions = {}
-    for kind, name in INPUTS.items():
-        input_path = root / name
+    for kind, relative_path in INPUTS.items():
+        input_path = root / relative_path
         record_path = input_path.resolve()
         if kind == "photo_objects" and not (photo_objects or record_path in recorded):
             continue
@@ -103,7 +111,7 @@ def input_versions(root: str | Path, *, recorded=None, index_only: bool = False,
                     document = json.loads(data.decode("utf-8-sig"))
                     generation = document.get("body", document).get("generation")
                     if index_only:
-                        versions[kind] = {"path": name, "sha256": content_digest(data)}
+                        versions[kind] = {"path": relative_path, "sha256": content_digest(data)}
                         continue
                 elif index_only:
                     versions[kind] = {"path": None}
@@ -112,11 +120,11 @@ def input_versions(root: str | Path, *, recorded=None, index_only: bool = False,
                     generation = None
             else:
                 generation = None
-            versions[kind] = {"path": name, "sha256": _digest(input_path, kind, recorded)}
+            versions[kind] = {"path": relative_path, "sha256": _digest(input_path, kind, recorded)}
             if generation is not None:
                 versions[kind]["generation"] = generation
-        except (OSError, ValueError) as e:
-            versions[kind] = {"path": name, "error": f"{type(e).__name__}: {e}"}
+        except (OSError, ValueError) as error:
+            versions[kind] = {"path": relative_path, "error": f"{type(error).__name__}: {error}"}
     return versions
 
 
@@ -126,7 +134,6 @@ _OBSERVATION_PATHS = set(INPUTS.values()) - {INPUTS["overlaps"], INPUTS["setting
 def is_observation_input(relative: str) -> bool:
     """Whether a project-relative record is an input to observation prediction."""
     return relative in _OBSERVATION_PATHS or relative.startswith(INPUTS["overlaps"] + "/")
-
 
 
 def _version_changes(root, versions, digest):
@@ -155,11 +162,11 @@ def measurement_provenance(root, records):
     """Describe a measured input both as read and by its calculation values."""
     root = Path(root).resolve()
     versions = record_inputs(root, records)
-    acquired = any(path.name == "face_acquisition.json" and data is not None for path, data in records.items())
+    has_acquisition = any(path.name == "face_acquisition.json" and data is not None for path, data in records.items())
     for version in versions:
         relative = version["path"]
         data = records[Path(abspath(root / relative))]
-        if acquired and relative in (INPUTS["markers"], INPUTS["settings"]):
+        if has_acquisition and relative in (INPUTS["markers"], INPUTS["settings"]):
             version["face_acquisition"] = True
         signature = measurement_input_version(root, version, data, byte_digest=version["digest"])
         if signature is not None:

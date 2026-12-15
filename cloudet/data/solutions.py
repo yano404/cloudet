@@ -20,21 +20,25 @@ _RECORD_KEYS = ("version", "id", "created", "inputs", "note")
 
 
 def solutions_dir(root: str | Path) -> Path:
+    """Locate the directory of saved solutions for a project."""
     return Path(root) / "objects" / "solutions"
 
 
 def runs_left_behind(root: str | Path) -> str:
     """Name old records shadowed by same-ID records in the current folder."""
-    old, new = Path(root) / "objects" / "runs", solutions_dir(root)
-    if not old.is_dir() or not new.is_dir():
+    original_dir = Path(root) / "objects" / "runs"
+    current_dir = solutions_dir(root)
+    if not original_dir.is_dir() or not current_dir.is_dir():
         return ""
-    labels = sorted(path.stem for path in glob_files(old, "*.json")
-                    if (new / path.name).is_file() and not path.name.endswith(".bak.json"))
+    labels = sorted(path.stem for path in glob_files(original_dir, "*.json")
+                    if (current_dir / path.name).is_file() and not path.name.endswith(".bak.json"))
     return "Earlier copies of these solutions are kept in their original folder: " + ", ".join(labels) if labels else ""
 
 
 @dataclass
 class SavedSolution:
+    """Store one adjustment's input versions and result metadata."""
+
     id: str
     created: str
     inputs: dict
@@ -43,7 +47,7 @@ class SavedSolution:
 
     def solution_payload(self) -> dict:
         """Encode the saved solution without losing extra fields."""
-        extra = {k: v for k, v in self.extra.items() if k not in _RECORD_KEYS}
+        extra = {key: value for key, value in self.extra.items() if key not in _RECORD_KEYS}
         return {**extra, "version": SOLUTION_VERSION, "id": self.id, "created": self.created,
                 "inputs": self.inputs, **({"note": self.note} if self.note else {})}
 
@@ -51,13 +55,14 @@ class SavedSolution:
 def record_solution(solution_id: str, inputs: dict, *, note: str = "", at: str | None = None, **extra) -> SavedSolution:
     """A solution's record (not written: :func:`save_solution`). ``inputs``: :func:`input_versions` taken when it
     read its inputs — not now, so that a file changed while it computed is seen as changed."""
-    bad = [k for k, v in inputs.items() if "error" in v]
-    if bad:
-        raise ValueError(f"solution {solution_id}: inputs that could not be read: {', '.join(bad)}")
+    unreadable = [kind for kind, version in inputs.items() if "error" in version]
+    if unreadable:
+        raise ValueError(f"solution {solution_id}: inputs that could not be read: {', '.join(unreadable)}")
     return SavedSolution(str(solution_id), at or edit_timestamp(), dict(inputs), note, dict(extra))
 
 
 def save_solution(root: str | Path, sol: SavedSolution, *, inputs=()) -> Path:
+    """Write one solution without replacing a previously used identity."""
     with project_writer(root):
         path = solutions_dir(root) / f"{sol.id}.json"
         if path.exists() or (Path(root) / "objects" / "runs" / path.name).exists() or sol.id == Path(NAMES_FILE).stem:
@@ -66,12 +71,13 @@ def save_solution(root: str | Path, sol: SavedSolution, *, inputs=()) -> Path:
 
 
 def load_solutions(root: str | Path) -> list[SavedSolution]:
+    """Return saved solutions ordered by their recorded creation time."""
     current = solutions_dir(root)
     paths = {path.name: path for path in _solution_records(current)}
     if any(path.name not in paths for path in _solution_records(Path(root) / "objects" / "runs")):
         raise UnsupportedRecord("Some solutions need conversion. Run cloudet migrate before opening them.")
-    out = [_decode_solution_record(paths[name]) for name in sorted(paths)]
-    return sorted(out, key=lambda entry: entry.created)
+    solutions = [_decode_solution_record(paths[name]) for name in sorted(paths)]
+    return sorted(solutions, key=lambda entry: entry.created)
 
 
 def _solution_records(directory):
@@ -105,6 +111,8 @@ def _decode_solution_record(path):
 
 @dataclass(frozen=True)
 class InputCheck:
+    """Compare the recorded and current versions of a single input."""
+
     input: str
     status: str  # same | changed | gone | new | unreadable
     then: dict
@@ -138,8 +146,7 @@ def check_solution(root: str | Path, run: SavedSolution) -> tuple[bool, list[Inp
         else:
             status = "same" if recorded_input.get("sha256") == current_input.get("sha256") else "changed"
         checks.append(InputCheck(kind, status, recorded_input, current_input))
-    return any(c.status != "same" for c in checks), checks
-
+    return any(check.status != "same" for check in checks), checks
 
 
 def _check_calculation_inputs(root, run, observations):
@@ -148,9 +155,10 @@ def _check_calculation_inputs(root, run, observations):
     for kind, path in INPUTS.items():
         if kind == "photo_objects" and "photo_objects" not in run.inputs:
             continue
-        related = {state for observed, state in changes.items() if observed == path or observed.startswith(path + "/")}
-        status = "unreadable" if "unreadable" in related else "changed" if related else "same"
-        then = run.inputs.get(kind, {"path": None})
-        now = then if status == "same" else {"path": path}
-        checks.append(InputCheck(kind, status, then, now))
+        related_states = {state for observed, state in changes.items()
+                          if observed == path or observed.startswith(path + "/")}
+        status = "unreadable" if "unreadable" in related_states else "changed" if related_states else "same"
+        recorded_input = run.inputs.get(kind, {"path": None})
+        current_input = recorded_input if status == "same" else {"path": path}
+        checks.append(InputCheck(kind, status, recorded_input, current_input))
     return bool(changes), checks
