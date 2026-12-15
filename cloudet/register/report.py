@@ -50,22 +50,23 @@ def centre_differences(markers) -> dict:
     of every exported sticker observation: the in-face difference (Detect's
     minus the rim fit's, scan frame), per observation and per scan."""
     rows, missing = [], []
-    for o in markers.observations:
-        if o.kind != "sticker" or not o.use or o.normal is None:
+    for observation in markers.observations:
+        if observation.kind != "sticker" or not observation.use or observation.normal is None:
             continue
-        if o.xyz_detect is None:
-            missing.append({"scan": o.scan, "marker": o.marker, "circle": o.note.split(";")[0]})
+        circle = observation.note.split(";")[0]
+        if observation.xyz_detect is None:
+            missing.append({"scan": observation.scan, "marker": observation.marker, "circle": circle})
             continue
-        difference = np.asarray(o.xyz_detect) - np.asarray(o.xyz)
-        _, tangent = split_normal_component(difference, np.asarray(o.normal))
-        rows.append({"scan": o.scan, "marker": o.marker, "circle": o.note.split(";")[0],
+        difference = np.asarray(observation.xyz_detect) - np.asarray(observation.xyz)
+        _, tangent = split_normal_component(difference, np.asarray(observation.normal))
+        rows.append({"scan": observation.scan, "marker": observation.marker, "circle": circle,
                      "in_face_mm": float(np.linalg.norm(tangent)), "vector_mm": tangent.tolist()})
     scans = {}
-    for sid in dict.fromkeys(r["scan"] for r in rows):
-        v = np.array([r["vector_mm"] for r in rows if r["scan"] == sid])
-        dist = np.linalg.norm(v, axis=1)
-        scans[sid] = {"n": int(len(v)), "median_mm": float(np.median(dist)), "max_mm": float(dist.max()),
-                      "mean_vector_mm": float(np.linalg.norm(v.mean(axis=0)))}
+    for scan in dict.fromkeys(row["scan"] for row in rows):
+        displacements = np.array([row["vector_mm"] for row in rows if row["scan"] == scan])
+        distances = np.linalg.norm(displacements, axis=1)
+        scans[scan] = {"n": int(len(displacements)), "median_mm": float(np.median(distances)),
+                       "max_mm": float(distances.max()), "mean_vector_mm": float(np.linalg.norm(displacements.mean(axis=0)))}
     return {"rows": rows, "missing": missing, "scans": scans}
 
 def _reported_variances(document):
@@ -155,35 +156,40 @@ def _sticker_residual_summary(observations, shared):
 
 def _leave_out_stickers(scans, markers, edges, centers, params, common):
     """Leave out each shared sticker and report its observations' residuals."""
-    loo = []
+    checks = []
     resolved = resolve_position_cones(markers, scans)
-    for m in sorted(common):
-        obs_m = [o for o in markers.observations if o.kind == "sticker" and o.use and o.marker == m and o.normal is not None]
-        rest = [o for o in resolved.observations if not (o.kind == "sticker" and o.marker == m)]
+    for marker in sorted(common):
+        excluded_readings = [
+            observation for observation in markers.observations
+            if observation.kind == "sticker" and observation.use
+            and observation.marker == marker and observation.normal is not None
+        ]
+        remaining = [observation for observation in resolved.observations
+                     if not (observation.kind == "sticker" and observation.marker == marker)]
         try:
-            a = adjustment_solver.adjust(
-                scans, MarkerSet(rest, sigma_mm=markers.sigma_mm), edges,
+            adjusted = adjustment_solver.adjust(
+                scans, MarkerSet(remaining, sigma_mm=markers.sigma_mm), edges,
                 options=AdjustOptions(centers=centers, variance_components=params.variance_components,
                                       fixed_variance=held_classes(params)),
             )
-        except ValueError as e:
-            loo.append({"marker": m, "error": str(e)})
+        except ValueError as error:
+            checks.append({"marker": marker, "error": str(error)})
             continue
-        ys = [(o, apply(a.transforms[o.scan], np.asarray(o.xyz)), rotate_vector(a.transforms[o.scan], np.asarray(o.normal)))
-              for o in obs_m if o.scan in a.transforms]
-        if len(ys) < 2:
+        placed = [(observation, apply(adjusted.transforms[observation.scan], np.asarray(observation.xyz)),
+                   rotate_vector(adjusted.transforms[observation.scan], np.asarray(observation.normal)))
+                  for observation in excluded_readings if observation.scan in adjusted.transforms]
+        if len(placed) < 2:
             continue
-        X = np.mean([y for _, y, _ in ys], axis=0)
-        for o, y, n in ys:
-            r = y - X
-            normal, tangent = split_normal_component(r, n)
-            loo.append({"marker": m, "scan": o.scan, "normal_um": float(normal) * 1e3,
-                        "tangent_um": float(np.linalg.norm(tangent)) * 1e3})
-    ok = [x for x in loo if "error" not in x]
-    return {"n_markers": len({x["marker"] for x in ok}), "n_obs": len(ok),
-                  "normal_rms_um": float(np.sqrt(np.mean([x["normal_um"] ** 2 for x in ok]))) if ok else None,
-                  "tangent_rms_um": float(np.sqrt(np.mean([x["tangent_um"] ** 2 for x in ok]))) if ok else None,
-                  "rows": loo}
+        mean_point = np.mean([point for _, point, _ in placed], axis=0)
+        for observation, point, face_normal in placed:
+            normal, tangent = split_normal_component(point - mean_point, face_normal)
+            checks.append({"marker": marker, "scan": observation.scan, "normal_um": float(normal) * 1e3,
+                           "tangent_um": float(np.linalg.norm(tangent)) * 1e3})
+    measured = [check for check in checks if "error" not in check]
+    return {"n_markers": len({check["marker"] for check in measured}), "n_obs": len(measured),
+            "normal_rms_um": float(np.sqrt(np.mean([check["normal_um"] ** 2 for check in measured]))) if measured else None,
+            "tangent_rms_um": float(np.sqrt(np.mean([check["tangent_um"] ** 2 for check in measured]))) if measured else None,
+            "rows": checks}
 
 
 def _sticker_only_pairs(reference, scans, markers, edges, common, seen):
