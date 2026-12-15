@@ -32,7 +32,7 @@ from cloudet.gui.common.viewport_sessions import ViewPresentation, ViewportSessi
 from cloudet.gui.common.work_indicator import WorkIndicator
 from cloudet.gui.common.window_dialogs import WindowDialogs
 from cloudet.gui.common.window_lifetime import WindowLifetime
-from cloudet.gui.common.workspace_layout import WorkspaceLayout
+from cloudet.gui.common.workspace_layout import REFERENCE_WINDOW_SIZE, WorkspaceLayout
 from cloudet.gui.mark.scene import MarkScene
 from cloudet.gui.common.job_queue import JobQueue
 from cloudet.gui.project_files import ProjectFiles
@@ -99,7 +99,7 @@ class ProjectWindow(QMainWindow):
         self.work_indicator = WorkIndicator(self.statusBar(), self.job_queue.activity)
         self.job_queue.sequence.bind_stop_button(self.work_indicator.stop_button)
         self.setWindowTitle("cloudet")
-        self.resize(1240, 700)
+        self.resize(*REFERENCE_WINDOW_SIZE)
 
         toolbar = self.toolbar = WindowToolbar(self, self.dockset.layouts, self._select_workspace)
         toolbar.show_workspace(self.workspace)

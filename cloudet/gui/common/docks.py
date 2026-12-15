@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from contextlib import contextmanager
+from collections.abc import Callable
 from dataclasses import dataclass
 from functools import partial
 
@@ -23,7 +24,7 @@ class Pane:
     name: str
     title: str
     area: Qt.DockWidgetArea
-    width: int | None = None
+    width: int | Callable[[int], int] | None = None
     height: int | float | None = None
     scroll: bool = True
     help: str = ""
@@ -237,7 +238,8 @@ class DockSet:
         for pane in layout.panes:
             dock = self.docks[pane.name]
             if pane.width is not None:
-                self.window.resizeDocks([dock], [pane.width], Qt.Horizontal)
+                width = pane.width(self.window.width()) if callable(pane.width) else pane.width
+                self.window.resizeDocks([dock], [width], Qt.Horizontal)
             height = pane.height
             if isinstance(height, float):
                 height = self._relative_height(height)

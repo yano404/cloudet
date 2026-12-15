@@ -8,7 +8,7 @@ from PySide6.QtWidgets import QLabel, QVBoxLayout, QWidget
 
 from cloudet.gui.common.appearance import PROBLEM_COLOUR
 from cloudet.gui.common.notices import Notice
-from cloudet.gui.common.record_items import RecordCell, RecordRow, report_table
+from cloudet.gui.common.record_items import UNCERTAINTY_HEADING, RecordCell, RecordRow, report_table
 from cloudet.register.adjustment_inputs import kinds_text, observation_kinds
 from cloudet.register.precheck import changes
 
@@ -29,7 +29,9 @@ class PrecheckView(QWidget):
         self.overlap_notice.setWordWrap(True)
         self.overlap_notice.hide()
         lay.addWidget(self.overlap_notice)
-        self.table = report_table(("scan", "1σ µm (prior σ)", "change", "to the world", "linked to other scans by"), stretch_last=True)
+        headers = ("scan", f"{UNCERTAINTY_HEADING} (µm)", "change", "to the world", "linked to other scans by")
+        help_text = {1: "1σ standard uncertainty for translation at the scan's centre, using the prior weights."}
+        self.table = report_table(headers, header_help=help_text, stretch_last=True)
         self.table.clicked.connect(self._select_row)
         self.table.activated.connect(self._select_row)
         lay.addWidget(self.table, 1)

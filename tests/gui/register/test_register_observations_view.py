@@ -326,7 +326,7 @@ def test_cone_table_shows_all_estimates(window):
     assert not card.details.isHidden() and card.toggle.arrowType() == Qt.DownArrow
     table = card.table
     assert [table.model().headerData(i, Qt.Horizontal) for i in range(table.model().columnCount())] == [
-        "position", "shift µm", "x", "y", "z", "±1σ µm", "p"]
+        "position", "shift µm", "x", "y", "z", "uncertainty", "p"]
     assert table.model().rowCount() == 5
     assert [table.model().index(0, i).data() for i in range(7)] == ["位置 3", "683", "−683", "+0", "+0", "104", "● 3e-10"]
     tip = table.model().headerData(6, Qt.Horizontal, Qt.ToolTipRole)

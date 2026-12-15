@@ -14,6 +14,8 @@ from PySide6.QtWidgets import (
 KEY_ROLE = Qt.UserRole
 SORT_ROLE = Qt.UserRole + 1
 BRANCH_ROLE = Qt.UserRole + 2
+UNCERTAINTY_HEADING = "uncertainty"
+SURVEY_UNCERTAINTY_HELP = "1σ standard uncertainty in the survey frame"
 
 
 class WrappedTreeText(QStyledItemDelegate):

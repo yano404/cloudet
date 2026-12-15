@@ -6,7 +6,7 @@ from PySide6.QtWidgets import (
 )
 
 from cloudet.gui.mark.marker_quality import sigma_text
-from cloudet.gui.common.record_items import KEY_ROLE, RecordCell, RecordRow, report_table
+from cloudet.gui.common.record_items import KEY_ROLE, UNCERTAINTY_HEADING, RecordCell, RecordRow, report_table
 
 
 class MarkerReview(QDialog):
@@ -58,10 +58,11 @@ class MarkerReview(QDialog):
 
 
 def _candidate_table(candidates):
-    columns = ["", "#", "u", "v", "h µm", "σ µm", "mis %", "cov", "ring", "warnings"]
+    uncertainty = f"{UNCERTAINTY_HEADING} (µm)"
+    columns = ["", "#", "u", "v", "h µm", uncertainty, "mis %", "cov", "ring", "warnings"]
     tips = {
         "h µm": "Height of the circular feature above the fitted face.",
-        "σ µm": "Estimated uncertainty of the feature centre.",
+        uncertainty: "1σ standard uncertainty of the feature centre in the scan's own frame.",
         "mis %": "Percentage of sampled points whose inside or outside classification disagrees with the fit.",
         "cov": "Fraction of the expected interior covered by feature points.",
         "ring": "Fraction of the rim covered by measured points.",

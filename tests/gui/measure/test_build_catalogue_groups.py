@@ -33,6 +33,12 @@ def test_branch_name_has_a_tooltip(with_width):
     assert branch.data(Qt.ToolTipRole) == "Dimensions"
 
 
+def test_uncertainty_heading_names_the_frame(with_width):
+    header = with_width.proxy
+    assert header.headerData(2, Qt.Horizontal) == "uncertainty"
+    assert header.headerData(2, Qt.Horizontal, Qt.ToolTipRole) == "1σ standard uncertainty in the survey frame"
+
+
 def test_omits_a_centre_without_faces(with_width):
     branch = with_width.catalogue_index(BuildSection.CONSTRUCTION)
     tree = with_width.proxy

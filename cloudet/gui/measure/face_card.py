@@ -5,6 +5,7 @@ from PySide6.QtWidgets import QFrame, QGridLayout, QLabel, QPushButton
 
 from cloudet.gui.common.action_row import ActionRow
 from cloudet.gui.common.cards import InformationCard, make_collapsible_card
+from cloudet.gui.common.record_items import SURVEY_UNCERTAINTY_HELP, UNCERTAINTY_HEADING
 from cloudet.gui.common.notices import Notice
 from cloudet.measure.source_comparison import SIGNIFICANCE
 
@@ -32,13 +33,14 @@ class FaceCard(InformationCard):
         self.summary.setTextFormat(Qt.PlainText)
         self.summary.setWordWrap(True)
         layout.addWidget(self.summary)
-        self.details, details_layout = make_collapsible_card("1σ details", expanded=False)
+        self.details, details_layout = make_collapsible_card(UNCERTAINTY_HEADING.capitalize(), expanded=False)
+        self.details.setToolTip(SURVEY_UNCERTAINTY_HELP)
         layout.addWidget(self.details)
         self.table = QFrame()
         grid = QGridLayout(self.table)
         grid.setContentsMargins(0, 0, 0, 0)
         grid.setHorizontalSpacing(4)
-        grid.addWidget(QLabel("1σ"), 0, 0)
+        grid.addWidget(QLabel("component"), 0, 0)
         grid.addWidget(QLabel("position\n(µm)"), 0, 1, Qt.AlignRight)
         grid.addWidget(QLabel("tilt u / v\n(µrad)"), 0, 2, Qt.AlignRight)
         self.values = {}

@@ -187,7 +187,7 @@ def test_saved_fit_shows_global_test(overlap_window):
 def test_saved_fit_names_largest_error(overlap_window):
     """Saved fit identifies the largest error."""
     overall = overlap_window.register_panes.summary.cards["overall_fit"].text()
-    assert "largest error (1σ)" in overall and "Side" in overall
+    assert "largest uncertainty" in overall and "Side" in overall
 
 
 @pytest.fixture
@@ -216,7 +216,7 @@ def test_cone_shift_labels_signed_components(cone_shift_table):
 
     Cone shift details label the signed components.
     """
-    assert headers(cone_shift_table) == ["position", "shift µm", "x", "y", "z", "±1σ µm", "p"]
+    assert headers(cone_shift_table) == ["position", "shift µm", "x", "y", "z", "uncertainty", "p"]
 
 
 def test_cone_shift_sorts_by_probability(cone_shift_table):

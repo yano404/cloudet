@@ -9,7 +9,7 @@ from cloudet.data.objects import Objects
 from cloudet.gui.common.catalogue_rows import (
     CatalogueEntry, CatalogueNote, catalogue_entries, extend_catalogue_entries, identify_repeated_entries, ordered_rule_rows,
 )
-from cloudet.gui.common.record_items import KEY_ROLE, SORT_ROLE, RowFilter
+from cloudet.gui.common.record_items import KEY_ROLE, SORT_ROLE, SURVEY_UNCERTAINTY_HELP, UNCERTAINTY_HEADING, RowFilter
 from cloudet.gui.common.scan_row import scan_dot
 
 
@@ -41,7 +41,7 @@ _VIEW_ROLES = {
 }
 _VIEW_HEADERS = {
     CatalogueView.MEASURE: ("object › face", "found"),
-    CatalogueView.BUILD: ("object › face", "value", "1σ", "export"),
+    CatalogueView.BUILD: ("object › face", "value", UNCERTAINTY_HEADING, "export"),
     CatalogueView.REGISTER: ("object › face › sticker › observation", "flag"),
     CatalogueView.RULES: ("object › face", "{sym}/{face}", "{num} numbers", "markers"),
 }
@@ -364,6 +364,9 @@ class ObjectsProxy(RowFilter):
     def headerData(self, section, orientation, role=Qt.DisplayRole):
         """Name the columns shown by this presentation."""
         headers = _VIEW_HEADERS[self._view]
+        if (orientation == Qt.Horizontal and self._view is CatalogueView.BUILD
+                and section == headers.index(UNCERTAINTY_HEADING) and role == Qt.ToolTipRole):
+            return SURVEY_UNCERTAINTY_HELP
         if orientation == Qt.Horizontal and role == Qt.DisplayRole and 0 <= section < len(headers):
             return headers[section]
         return super().headerData(section, orientation, role)

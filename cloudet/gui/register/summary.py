@@ -109,7 +109,7 @@ def _overall_fit_tip(doc: dict | None) -> str:
     red = sum(float(c.get("redundancy", 0.0)) for c in cls.values())
     vce = (doc.get("params") or {}).get("variance_components")
     return (f"χ² {total:.1f} / dof {red:.1f}" + (" · weights estimated (VCE): ≈ 1 by construction" if vce else "")
-            + "\nlargest error (1σ): translation at the scan's centre")
+            + "\nLargest 1σ standard uncertainty for translation at the scan's centre.")
 
 
 class SummaryPanel:
@@ -278,7 +278,7 @@ class SummaryPanel:
         if errors:
             rows = "".join(f'<tr><td>{escape(position)}</td><td align="right">{sigma:.0f}&nbsp;µm</td></tr>'
                            for position, sigma in errors)
-            text += f'<br>largest error (1σ)<table width="100%" cellspacing="2">{rows}</table>'
+            text += f'<br>largest uncertainty<table width="100%" cellspacing="2">{rows}</table>'
         fit.setText(text)
         fit.setToolTip(_overall_fit_tip(doc) + ("\nWeight scales: " + " · ".join(w) if w else ""))
         fit.setVisible(doc is not None)

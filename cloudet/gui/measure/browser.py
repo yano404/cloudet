@@ -4,7 +4,7 @@ from collections import Counter, defaultdict, deque
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
-    QHBoxLayout, QHeaderView, QLabel, QPushButton, QSizePolicy, QTabWidget, QTreeView,
+    QAbstractItemView, QHBoxLayout, QHeaderView, QLabel, QPushButton, QSizePolicy, QTabWidget, QTreeView,
     QVBoxLayout, QWidget,
 )
 
@@ -57,6 +57,7 @@ class MeasureBrowser(QTabWidget):
         self.tree = QTreeView()
         self.catalogue_margins = layout.contentsMargins()
         self.catalogue_indentation = self.tree.indentation()
+        self.catalogue_scroll_mode = self.tree.horizontalScrollMode()
         self.proxy = ObjectsProxy(model, self.tree)
         self.tree.setModel(self.proxy)
         self.tree.setSortingEnabled(True)
@@ -163,10 +164,12 @@ class MeasureBrowser(QTabWidget):
         if build:
             self.objects_layout.setContentsMargins(0, margins.top(), 0, margins.bottom())
             self.tree.setIndentation(self.tree.fontMetrics().horizontalAdvance("M"))
+            self.tree.setHorizontalScrollMode(QAbstractItemView.ScrollPerPixel)
             self.build_widths.use_interactive_columns(self._default_build_widths)
         else:
             self.objects_layout.setContentsMargins(margins)
             self.tree.setIndentation(self.catalogue_indentation)
+            self.tree.setHorizontalScrollMode(self.catalogue_scroll_mode)
             header.setSectionResizeMode(0, QHeaderView.Stretch)
             header.resizeSection(1, self.tree.fontMetrics().horizontalAdvance("✓ 99 scans") + self.tree.indentation())
         self.tree_selection.present_rows()

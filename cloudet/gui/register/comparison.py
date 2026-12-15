@@ -15,7 +15,7 @@ from cloudet.data.scans import natural_key
 from cloudet.gui.common.appearance import CAUTION_COLOUR, PROBLEM_COLOUR
 from cloudet.gui.common.notices import Notice
 from cloudet.gui.common.scene_content import CameraFit
-from cloudet.gui.common.record_items import KEY_ROLE, RecordCell, RecordRow, report_table
+from cloudet.gui.common.record_items import KEY_ROLE, UNCERTAINTY_HEADING, RecordCell, RecordRow, report_table
 from cloudet.register.solution_align import ALIGN_ALL, ALIGN_FIXED, AlignmentLimit, aligned_moves, alignment_reference
 
 from .comparison_marks import comparison_geometry
@@ -72,7 +72,9 @@ class CompareView(QWidget):
         self.tabs.addTab(page, "Scans moved")
         self.left = report_table(("observation", "χ² / dof", "p"), stretch_last=True)
         self.tabs.addTab(self.left, "Left out")
-        self.weights = report_table(("type", "σ", "σ"), stretch_last=True)
+        help_text = "1σ standard uncertainty for this observation type in the solution."
+        self.weights = report_table(("type", UNCERTAINTY_HEADING, UNCERTAINTY_HEADING), stretch_last=True,
+                                    header_help={1: help_text, 2: help_text})
         self.tabs.addTab(self.weights, "Weights")
         lay.addWidget(self.tabs, 1)
         self.res = None
@@ -118,8 +120,8 @@ class CompareView(QWidget):
         if chosen is not None and self.chosen() != chosen:
             self.picked(chosen)
         self._fill_comparison(self.left, self._left_rows(res, la, lb))
-        self.weights.records.describe_column(1, f"σ · {la}")
-        self.weights.records.describe_column(2, f"σ · {lb}")
+        self.weights.records.describe_column(1, f"{UNCERTAINTY_HEADING} · {la}")
+        self.weights.records.describe_column(2, f"{UNCERTAINTY_HEADING} · {lb}")
         self._fill_comparison(self.weights, [(kind, first, second, "") for kind, (first, second) in res["sigmas"].items()])
         if not keep_tab:
             self.tabs.setCurrentIndex(0)

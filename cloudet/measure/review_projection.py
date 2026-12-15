@@ -63,7 +63,7 @@ def _words(difference, sigma, probability):
     um = MICROMETRES_PER_MILLIMETRE
     parts = [f"{difference * um:+.0f} µm"]
     if sigma is not None:
-        parts.append(f"1σ {sigma * um:.0f} µm")
+        parts.append(f"uncertainty {sigma * um:.0f} µm")
     if probability is not None:
         parts.append(f"p {probability:.3g}")
     return " · ".join(parts)
@@ -77,6 +77,8 @@ def _scan_entry(row, surface, fitted, identities):
     heights = fitted.plane.signed_distances(surface.xyz)
     words = _words(values.difference_mm, values.sigma_mm, values.position_p)
     detail = values.label
+    if values.sigma_mm is not None:
+        detail += "\nUncertainty: 1σ standard uncertainty of the difference along the face normal."
     if values.tilt_mrad is not None:
         detail += "\n" + f"Tilt in u and v: {values.tilt_mrad[0]:+.3g}, {values.tilt_mrad[1]:+.3g} mrad."
     entry = ReviewLegendEntry(key, words, detail, values.disagrees, label=title)
@@ -91,7 +93,8 @@ def _photo_entries(row, residuals):
         key = f"photogrammetry {point.name}"
         description = _words(point.difference_mm, point.sigma_mm, point.p)
         choice = ReviewSourceSelection(key, (SourceIdentity.photo_point(point.name),), row)
-        entry = ReviewLegendEntry(key, description, "Photo point with the sticker thickness accounted for.",
+        entry = ReviewLegendEntry(key, description, "Photo point with the sticker thickness accounted for. "
+                                 "Uncertainty: 1σ standard uncertainty of the difference along the face normal.",
                             point.disagrees, label=point.name)
         yield choice, entry, np.column_stack((observed.uv, [point.difference_mm]))
 

@@ -216,7 +216,7 @@ def test_pending_fit_shows_uncertainty(window_with_pending_adjustment):
     summary = window_with_pending_adjustment.register_panes.summary
     overall = summary.cards["overall_fit"].text()
     assert "OVERALL FIT" in overall and "χ²/dof" in overall
-    assert "largest error (1σ)" in overall and "µm</td></tr>" in overall
+    assert "largest uncertainty" in overall and "µm</td></tr>" in overall
     assert ("below p 0.01" in summary.cards["findings"].text()
             or "No solution yet" in summary.cards["findings"].text())
 
@@ -298,7 +298,7 @@ def test_precheck_uses_main_pane(qtbot, window, qapp):
     t = w.register_panes.precheck_view.table
     cells = [t.model().index(i, 0).data() for i in range(t.model().rowCount())]
     assert set(cells[:3]) == {"a", "b", "c"} and cells[2] == "a" and "overlaps" in cells  # largest 1σ first
-    assert t.model().headerData(1, Qt.Horizontal) == "1σ µm (prior σ)" and t.model().index(2, 1).data() == ""  # fixed: none
+    assert t.model().headerData(1, Qt.Horizontal) == "uncertainty (µm)" and t.model().index(2, 1).data() == ""  # fixed: none
     assert "1σ with the prior σ (before VCE)" in w.register_panes.precheck_view.head.toolTip()
     assert "Adjust can run" in w.register_panes.precheck_view.head.text()
     i = cells.index("a–b")

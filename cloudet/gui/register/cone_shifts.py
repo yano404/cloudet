@@ -11,7 +11,7 @@ from PySide6.QtWidgets import (
 )
 
 from cloudet.gui.common.cards import InformationCard
-from cloudet.gui.common.record_items import RecordCell, RecordRow, report_table
+from cloudet.gui.common.record_items import UNCERTAINTY_HEADING, RecordCell, RecordRow, report_table
 from cloudet.gui.common.status_marks import probability_mark
 
 __all__ = ["ConeShiftCard"]
@@ -47,7 +47,8 @@ class ConeShiftCard(InformationCard):
         axes = QLabel("µm · in each scan's own axes (as exported)")
         axes.setWordWrap(True)
         detail.addWidget(axes)
-        self.table = report_table(("position", "shift µm", "x", "y", "z", "±1σ µm", "p"), sortable=True)
+        self.table = report_table(("position", "shift µm", "x", "y", "z", UNCERTAINTY_HEADING, "p"), sortable=True,
+                                  header_help={5: "1σ standard uncertainty along the shift direction, in µm."})
         self.table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeToContents)
         self.table.horizontalHeader().setMinimumSectionSize(22)
         self.table.sortByColumn(1, Qt.DescendingOrder)

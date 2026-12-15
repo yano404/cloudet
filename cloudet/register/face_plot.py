@@ -60,7 +60,7 @@ def legend_entries(face: OverlapFaceSamples, gaps) -> tuple[list[ReviewLegendEnt
         side = negative_side if summary["median_um"] < 0 else positive_side
         short = f"{summary['median_um']:+.0f} µm {side} · {summary['n_bins']:,} bins"
         if "times_sigma" in summary:
-            short += f" · 1σ {summary['sigma_with_surface_um']:.0f} µm ({summary['times_sigma']:.1f}σ)"
+            short += f" · uncertainty {summary['sigma_with_surface_um']:.0f} µm ({summary['times_sigma']:.1f}σ)"
         if summary.get("points") == "pick":
             region = summary["region"]
             point_source = (f"its own pick of the face ({region['bins']:,} bins, {summary['n_points']:,} points, mad "

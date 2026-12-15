@@ -3,13 +3,16 @@
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import QAbstractItemView, QHeaderView
 
-from cloudet.gui.common.record_items import KEY_ROLE, RecordCell, RecordRow, RecordTable, RecordTableModel, RowFilter, numbered_records
+from cloudet.gui.common.record_items import (
+    KEY_ROLE, UNCERTAINTY_HEADING, RecordCell, RecordRow, RecordTable, RecordTableModel, RowFilter, numbered_records,
+)
 
 from cloudet.gui.mark.marker_quality import sigma_text
 
 
+_CENTRE_UNCERTAINTY = f"{UNCERTAINTY_HEADING} (µm)"
 MARKER_COLUMNS = ("Class", "Scan", "Name", "Export as", "Scans", "Use", "x", "y", "z", "dot h µm", "dot n",
-                  "print h µm", "σ µm", "mis %", "res n µm", "res t µm", "|res| µm", "Status", "Note")
+                  "print h µm", _CENTRE_UNCERTAINTY, "mis %", "res n µm", "res t µm", "|res| µm", "Status", "Note")
 ALL_CLASSES = "All"
 
 
@@ -66,7 +69,7 @@ def _marker_record(identity, observation):
     }
     if sticker is not None:
         values.update({"dot h µm": sticker.dot_height_mm, "dot n": sticker.dot_n,
-                       "print h µm": sticker.height_mm, "σ µm": sticker.sigma_mm, "mis %": sticker.mismatch})
+                       "print h µm": sticker.height_mm, _CENTRE_UNCERTAINTY: sticker.sigma_mm, "mis %": sticker.mismatch})
     colour = None if observation.use else QColor(140, 140, 140)
     cells = tuple(RecordCell(text, tip, sort_value=values.get(column), colour=colour)
                   for column, text in zip(MARKER_COLUMNS, displayed))
@@ -79,7 +82,9 @@ class MarkerObservations(RecordTable):
     def __init__(self, *, on_open, tooltip):
         self.kind = ALL_CLASSES
         self.scan = None
-        super().__init__(RecordTableModel(MARKER_COLUMNS), sortable=True, proxy=RowFilter(self._includes_marker))
+        help_text = {MARKER_COLUMNS.index(_CENTRE_UNCERTAINTY): "1σ standard uncertainty of the measured sticker centre."}
+        super().__init__(RecordTableModel(MARKER_COLUMNS, header_help=help_text),
+                         sortable=True, proxy=RowFilter(self._includes_marker))
         self.verticalHeader().setVisible(False)
         self.setEditTriggers(QAbstractItemView.NoEditTriggers)
         self.setSelectionBehavior(QAbstractItemView.SelectRows)

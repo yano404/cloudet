@@ -4,6 +4,10 @@ from PySide6.QtCore import QByteArray, QObject, Qt
 from PySide6.QtWidgets import QHeaderView
 
 
+REFERENCE_WINDOW_SIZE = (1512, 945)  # The desktop workspace with the menu bar excluded.
+COMPACT_WINDOW_SIZE = (1240, 700)  # The smaller workspace used to check reachability.
+
+
 class WorkspaceLayout:
     """Restore one workspace's docks and save only the composed arrangement."""
 
