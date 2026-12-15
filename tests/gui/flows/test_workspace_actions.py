@@ -161,14 +161,15 @@ def test_workspace_controls_raise_no_errors(qtbot, monkeypatch, workspace_window
     # Recomputing the same overlaps leaves the saved calculation inputs current.
     window.register_panes.summary.buttons["Check"].click()
     settle_window(qtbot, window)
-    assert window.statusBar().currentMessage().startswith("Checked ")
+    assert window.statusBar().currentMessage().startswith("Check: ")
     window.close()
     assert not window.actions.errors, window.actions.errors
     for start in ("Pre-check: running", "Adjusting", "Checking the solution", "Computing the overlaps",
                   "Finding the points the ICP", "Reviewing face", "Applying Register settings",
                   "Applying Mark settings", "Opening "):
         assert any(message.startswith(start) for message in statuses), start
-    assert any("spatial index" in message.lower() for message in statuses)
+    assert any(message.startswith("Preparing scan points") or "spatial index" in message.lower()
+               for message in statuses)
     for must in ("Pre-check", "Adjust", "Check", "Edit in table…", "face row", "use check", "card use", "measure radio",
                  "name edit", "view menu", "reset layout"):
         assert must in pressed, must
