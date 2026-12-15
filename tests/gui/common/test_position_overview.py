@@ -11,11 +11,16 @@ from PySide6.QtWidgets import QStyle, QStyleOptionViewItem
 
 from cloudet.gui.project_selection import MarkerKey, ReferenceConeKey
 from cloudet.core.plyio import write_ply_xyz
+from cloudet.data import scan_projects
 from cloudet.data.formats import TRANSFORMS, store_payload
 from cloudet.data.markers import MarkerSet, Observation, load_markers, save_markers
 from cloudet.data.photo_matches import MatchPair, MatchResult, Similarity, save_matches
 from cloudet.data.registration_files import load_registration, transforms_path
 from cloudet.data.scans import Scan, ScanSet, load_scans, save_scans
+from cloudet.data.settings import RegistrationParams
+from cloudet.gui.common import placed_scans
+from cloudet.gui.register.observation_rows import load_observation_rows
+from cloudet.register.adjustment_inputs import adjustment_inputs
 from cloudet.register.position_edits import move_cone_file
 from tests.support.register_testbed import open_window, root
 
@@ -256,8 +261,6 @@ def test_reports_cone_without_pose(overview_root, qtbot):
 
 def test_initial_fit_tracks_visibility(overview_root, qtbot, monkeypatch):
     """Initial fit follows visibility changes during loading."""
-    from cloudet.gui.common import placed_scans
-
     catalog = load_scans(overview_root)
     save_scans(overview_root, ScanSet([*catalog, Scan("distant", "a.ply")], catalog.positions))
     solution = load_registration(overview_root)
@@ -358,9 +361,6 @@ def test_entered_probe_uses_scan_pose(moved_probe, qtbot):
 
 def test_observations_keep_moved_probe_key(moved_probe):
     """Observations keep the moved probe edit key."""
-    from cloudet.data.settings import RegistrationParams
-    from cloudet.gui.register.observation_rows import load_observation_rows
-
     rows = load_observation_rows(moved_probe, RegistrationParams(), None)
     probe = next(row for row in rows if row.key == ("cone", "b", "Imported"))
     assert probe.status == "not in a position"
@@ -369,9 +369,6 @@ def test_observations_keep_moved_probe_key(moved_probe):
 
 def test_adjust_excludes_moved_probe(moved_probe):
     """Adjust inputs exclude the moved probe."""
-    from cloudet.data.settings import RegistrationParams
-    from cloudet.register.adjustment_inputs import adjustment_inputs
-
     params = RegistrationParams(use_edges=False, use_photogrammetry=False)
     inputs = adjustment_inputs(moved_probe, params)
     assert {row.marker: row.scan for row in inputs.markers}.get("Imported") is None
@@ -379,9 +376,6 @@ def test_adjust_excludes_moved_probe(moved_probe):
 
 def test_adjust_keeps_entered_probe_scan(moved_probe):
     """Adjust inputs keep the entered probe scan."""
-    from cloudet.data.settings import RegistrationParams
-    from cloudet.register.adjustment_inputs import adjustment_inputs
-
     params = RegistrationParams(use_edges=False, use_photogrammetry=False)
     inputs = adjustment_inputs(moved_probe, params)
     assert {row.marker: row.scan for row in inputs.markers}["Entered"] == "unassigned"
@@ -389,8 +383,6 @@ def test_adjust_keeps_entered_probe_scan(moved_probe):
 
 def test_visibility_does_not_retry_cloud(overview_root, qtbot, monkeypatch):
     """Visibility changes do not read a failed cloud again."""
-    from cloudet.data import scan_projects
-
     catalog = load_scans(overview_root)
     scans = [replace(scan, cloud="missing.ply") if scan.id == "unassigned" else scan for scan in catalog]
     save_scans(overview_root, ScanSet(scans, catalog.positions))
@@ -425,8 +417,6 @@ def test_reports_why_moved_probe_is_omitted(moved_probe, qtbot):
 
 def test_visibility_keeps_failed_read_result(overview_root, qtbot, monkeypatch):
     """Visibility changed during read keeps failed scan results."""
-    from cloudet.data import scan_projects
-
     catalog = load_scans(overview_root)
     scans = [replace(scan, cloud="missing.ply") if scan.id == "unassigned" else scan for scan in catalog]
     save_scans(overview_root, ScanSet(scans, catalog.positions))

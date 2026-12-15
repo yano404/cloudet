@@ -12,11 +12,15 @@ from cloudet.cli import main
 from cloudet.core.plyio import write_ply_xyz
 from cloudet.data.operations.operation_history import PROJECT_SEED, operation_history_path, read_operation_history
 from cloudet.data.scans import Scan, ScanSet, load_scans, save_scans
+from cloudet.gui.common.preferences_dialog import PreferencesDialog
 from cloudet.gui.project_files import ProjectFiles
 from cloudet.gui.common.workers import ComputeWorker
+from cloudet.gui.measure.stages import MeasureStage
 from cloudet.gui.project_selection import FaceKey
+from cloudet.measure.survey_workflow import run_survey
 from cloudet.register.position_edits import edit_position
 from tests.support.project_menu_testbed import choose, edited_mark, windows
+from tests.support.survey_testbed import picked_project
 
 
 pytestmark = pytest.mark.rendering
@@ -44,8 +48,6 @@ def test_creates_in_an_empty_folder(windows, tmp_path, monkeypatch):
 
 def test_settings_survive_project_switch(windows, tmp_path, monkeypatch):
     """Application settings stay open across projects."""
-    from cloudet.gui.common.preferences_dialog import PreferencesDialog
-
     first, second = (tmp_path / name for name in ("first", "second"))
     for project in (first, second):
         save_scans(project, ScanSet())
@@ -322,9 +324,6 @@ def test_switch_restores_pane(windows, tmp_path, monkeypatch, qtbot, workspace, 
     target = tmp_path / "target"
     save_scans(first, ScanSet())
     if workspace == "measure":
-        from cloudet.measure.survey_workflow import run_survey
-        from tests.support.survey_testbed import picked_project
-
         target.mkdir()
         picked_project(target, with_photo=True)
         run_survey(target)
@@ -339,7 +338,6 @@ def test_switch_restores_pane(windows, tmp_path, monkeypatch, qtbot, workspace, 
     successor = windows.current
     assert successor.workspace == workspace
     if workspace == "measure":
-        from cloudet.gui.measure.stages import MeasureStage
         page = successor.measure_page
         page.choose_stage(MeasureStage.INSPECT)
         qtbot.waitUntil(lambda: page.browser.catalogue_index(FaceKey("front")).isValid() and page.faces.record is not None)

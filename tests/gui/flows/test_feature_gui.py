@@ -9,8 +9,10 @@ from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QDialog, QMessageBox
 
 from cloudet.core.circle import Circle
+from cloudet.gui.mark import marker_tools, plane_edits
 from cloudet.gui.mark.marker_quality import sigma_text
 from cloudet.data.marker_types import marker_point
+from cloudet.mark import face_fitting, sticker_measurements
 from tests.support.mark_face_testbed import RADIUS_MM, STICKERS, make_face, sticker_face
 from tests.support.window_actions import button
 
@@ -84,8 +86,6 @@ def test_new_detection_keeps_its_review_open(make_face):
 @pytest.mark.rendering
 def test_warning_has_contrasting_rim(make_face, monkeypatch):
     """Selected warning has a contrasting rim."""
-    from cloudet.gui.mark import marker_tools
-
     detect = marker_tools.detect_markers
 
     def warn(*args, **kwargs):
@@ -180,8 +180,6 @@ def test_unchecked_rows_are_not_accepted(make_face):
 @pytest.mark.rendering
 def test_height_applies_to_one_detection(make_face, monkeypatch):
     """Step height is used for one detection."""
-    from cloudet.gui.mark import marker_tools
-
     trial = make_face(sticker_face())
     editor = trial.mark.face.features.feat_height_spin
     default = trial.mark.state.settings.features.height_mm
@@ -337,8 +335,6 @@ def test_duplicate_respects_replace_choice(make_face, monkeypatch, replace):
 @pytest.mark.rendering
 def test_worker_ignores_late_click(make_face, qtbot, monkeypatch):
     """Fit discards a click arriving during a worker."""
-    from cloudet.gui.mark import plane_edits
-
     trial = make_face(sticker_face())
     trial.select_region(STICKERS[0])
     entered, release = Event(), Event()
@@ -364,8 +360,6 @@ def test_worker_ignores_late_click(make_face, qtbot, monkeypatch):
 @pytest.mark.rendering
 def test_wandering_candidate_is_not_saved(make_face, monkeypatch):
     """Accept leaves a candidate that wanders during refit unstored."""
-    from cloudet.mark import sticker_measurements
-
     trial = make_face(sticker_face())
     dialog, table = trial.detect()
     refit = sticker_measurements.rim_fit_finish
@@ -389,8 +383,6 @@ def test_wandering_candidate_is_not_saved(make_face, monkeypatch):
 @pytest.mark.rendering
 def test_refit_does_not_duplicate_rim(make_face, monkeypatch):
     """Click adds no circle if refinement lands on an existing one."""
-    from cloudet.mark import face_fitting
-
     trial = make_face(rim_face(((0., 0.), (30., 0.))))
     trial.fit_clicked_marker((0., 0., 0.))
     fit = face_fitting.rim_fit_from_seed
