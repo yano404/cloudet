@@ -17,6 +17,7 @@ from cloudet.gui.common.jobs import JobAccess, RequestOptions
 from cloudet.gui.common.object_dialogs import Destination, ask_text, choose_destination, choose_destinations
 from cloudet.gui.common.action_menu import action_menu
 from cloudet.gui.common.status_marks import test_colour
+from cloudet.gui.common.work_sequence import CancellableStep
 from cloudet.measure.timeline import measure_timeline, preview_measure_action
 from cloudet.measure.timeline_changes import change_measure_action, retarget_measure_action
 from cloudet.measure.timeline_retarget import has_replaceable_targets, timeline_replacements
@@ -197,13 +198,11 @@ class TimelineView(QWidget):
     def _offer_edit(self, row):
         view = self.window.project_state.view
         request = _TimelineRequest(view.root, self.history.history_version, row.operation.identity, row.number)
-        status = "Reading the operation’s available targets …"
-        self.window.status_now(status, workspace="measure")
-        self.window.run_steps(status, self._retarget_steps(request), workspace="measure")
+        self.window.run_steps("Edit Measure operation", self._retarget_steps(request), workspace="measure")
 
     def _retarget_steps(self, request):
         keys = (request.root, request.version, request.operation)
-        operands = yield partial(timeline_replacements, *keys)
+        operands = yield CancellableStep("Reading available targets", partial(_read_targets, keys))
         if not operands:
             self.window.status("No replacement is available at this point in the timeline.", workspace="measure")
             return
@@ -221,9 +220,11 @@ class TimelineView(QWidget):
             return
         self.show_current_state(reload=False)
         self.window.files.require_editable()
-        self.window.status("Updating the Measure timeline …", workspace="measure")
-        updated = yield partial(retarget_measure_action, *keys, operand.location, value,
-                                cancelled=lambda: self.window.closed)
+        updated = yield CancellableStep(
+            "Updating the Measure timeline",
+            lambda job: retarget_measure_action(*keys, operand.location, value, cancelled=job.cancelled),
+            publishes_result=True,
+        )
         if updated is not None:
             self.present_timeline_change(updated)
 
@@ -245,8 +246,13 @@ class TimelineView(QWidget):
         self.page.run_edit("Updating the Measure timeline …", self._change_steps(root, version, row, kind, values))
 
     def _change_steps(self, root, version, row, kind, values):
-        updated = yield partial(change_measure_action, root, version, row.operation.identity, kind, values)
-        self.present_timeline_change(updated)
+        updated = yield CancellableStep(
+            "Updating the Measure timeline",
+            lambda job: change_measure_action(root, version, row.operation.identity, kind, values, cancelled=job.cancelled),
+            publishes_result=True,
+        )
+        if updated is not None:
+            self.present_timeline_change(updated)
 
     def present_timeline_change(self, updated):
         """Replace the active catalogue and result after the saved update."""
@@ -259,6 +265,13 @@ class TimelineView(QWidget):
             self.table.selectRow(len(self.rows) - 1)
         message = (f"Timeline updated · {updated.skipped} not applied" if updated.skipped else "Timeline updated.")
         self.window.status(message, workspace="measure")
+
+
+def _read_targets(keys, job):
+    if job.cancelled():
+        return None
+    targets = timeline_replacements(*keys)
+    return None if job.cancelled() else targets
 
 
 def _preview_work(request):

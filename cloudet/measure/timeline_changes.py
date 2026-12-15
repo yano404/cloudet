@@ -52,7 +52,7 @@ class _TimelineProjection:
     recipe: dict
 
 
-def change_measure_action(root, version, identity, kind, values=None):
+def change_measure_action(root, version, identity, kind, values=None, *, cancelled=None):
     """Apply a confirmed timeline edit to the version the operator examined."""
     root = Path(root).resolve(strict=True)
     with project_writer(root):
@@ -60,7 +60,7 @@ def change_measure_action(root, version, identity, kind, values=None):
         if kind not in (DELETE_OPERATION, EDIT_OPERATION, SUPPRESS_OPERATION):
             raise InvalidMeasurement("Choose a timeline edit, suppression or deletion.")
         change = record_operation(kind, targets=(identity,), values=values)
-        return _commit_timeline_change(root, history, change)
+        return _commit_if_running(root, history, change, cancelled=cancelled)
 
 
 def retarget_measure_action(root, version, identity, location, destination, *, cancelled=None):
@@ -96,14 +96,14 @@ def retarget_measure_action(root, version, identity, location, destination, *, c
             values = {"targets": list(revised.targets), "values": revised.values}
         edit = record_operation(EDIT_OPERATION, targets=(identity,), values=values)
         acquisition = None if find is None else find.acquisition
-        return _commit_timeline_change(root, history, edit, acquisition=acquisition, regions=regions)
+        return _commit_if_running(root, history, edit, acquisition=acquisition, regions=regions, cancelled=should_stop)
 
 
-def undo_measure_action(root, identity):
+def undo_measure_action(root, identity, *, cancelled=None):
     """Put a timeline change back, or undo the selected explicit Find."""
     root = Path(root).resolve(strict=True)
     with undo_operation(root, identity, _can_undo_timeline) as undo:
-        return _commit_timeline_change(root, undo.history, undo.reversal)
+        return _commit_if_running(root, undo.history, undo.reversal, cancelled=cancelled)
 
 
 def _can_undo_timeline(operation):
@@ -121,7 +121,23 @@ def _project_timeline(root, history, objects, *, regions=None, acquisitions=None
     return _TimelineProjection(document, recipe.state)
 
 
-def _commit_timeline_change(root, history, operation, *, acquisition=None, regions=None):
+def _commit_if_running(root, history, operation, *, acquisition=None, regions=None, cancelled=None):
+    try:
+        return _commit_timeline_change(root, history, operation, acquisition=acquisition,
+                                       regions=regions, cancelled=cancelled)
+    except InterruptedError:
+        if cancelled is not None and cancelled():
+            return None
+        raise
+
+
+def _check_cancelled(cancelled):
+    if cancelled is not None and cancelled():
+        raise InterruptedError("Timeline change stopped")
+
+
+def _commit_timeline_change(root, history, operation, *, acquisition=None, regions=None, cancelled=None):
+    _check_cancelled(cancelled)
     adjusted = active_adjustment_id(root, load_registration(root))
     objects = load_objects(root) or Objects()
     before = _project_timeline(root, history, objects)
@@ -152,6 +168,7 @@ def _commit_timeline_change(root, history, operation, *, acquisition=None, regio
     refit = adjusted is not None and (catalogue_changed or recipe_changed or adjusted in finds)
     if refit:
         targets.append(result_path(root, adjusted))
+    _check_cancelled(cancelled)
     with publish_operations(root, history, (operation,), tuple(targets)) as provenance:
         if retained is not None:
             retained.store(root, inputs=(provenance,))
@@ -163,7 +180,8 @@ def _commit_timeline_change(root, history, operation, *, acquisition=None, regio
         for adjustment, key in finds.items():
             select_find_result(root, adjustment, key)
         if refit:
-            run_survey(root)
+            run_survey(root, cancelled=cancelled)
+        _check_cancelled(cancelled)
     objects = load_objects(root) or Objects()
     record = load_active_survey(root)
     rows = timeline_rows(revised, objects, adjusted,

@@ -5,7 +5,7 @@ from functools import partial
 from cloudet.data.operations.catalogue_operations import is_catalogue_edit
 from cloudet.data.operations.catalogue_inspection import APPROVAL
 from cloudet.data.operations.operation_controls import is_timeline_change
-from cloudet.gui.common.edit_history import UndoRecord
+from cloudet.gui.common.edit_history import UndoMode, UndoRecord
 from cloudet.measure.measure_records import load_active_survey
 from cloudet.measure.recipe_operations import build_action_label, is_build_edit
 from cloudet.measure.survey_workflow import refit_after_edit, undo_build_action
@@ -48,7 +48,7 @@ def _build_edit(window, root, operation):
             window.measure_page.faces.show_record(result)
         window.status(f"{label} undone.", workspace=workspace)
 
-    return UndoRecord(label, root, undo, adopt_restored_assembly, background=True)
+    return UndoRecord(label, root, undo, adopt_restored_assembly, mode=UndoMode.BACKGROUND)
 
 
 def _matching_edit(window, root, operation):
@@ -72,8 +72,8 @@ def _photo_exclusion(window, root, operation):
 
 
 def _timeline_entry(window, label, root, operation):
-    def restore(project):
-        return undo_measure_action(project, operation.identity)
+    def restore(project, *, cancelled):
+        return undo_measure_action(project, operation.identity, cancelled=cancelled)
 
     def adopt(restored, workspace):
         if window.measure_page is not None and workspace == "measure":
@@ -82,4 +82,4 @@ def _timeline_entry(window, label, root, operation):
             window.project_state.publish_objects(restored.objects)
             window.status(f"{label} undone.", workspace=workspace)
 
-    return UndoRecord(label, root, restore, adopt, background=True)
+    return UndoRecord(label, root, restore, adopt, mode=UndoMode.CANCELLABLE)

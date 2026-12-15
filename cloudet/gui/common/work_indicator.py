@@ -2,7 +2,7 @@
 
 from PySide6.QtCore import QPointF, QRectF, Qt, QTimer
 from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen
-from PySide6.QtWidgets import QHBoxLayout, QLabel, QWidget
+from PySide6.QtWidgets import QHBoxLayout, QLabel, QPushButton, QWidget
 
 _ICON_SIZE = 16  # Logical pixels for the activity and result icons.
 _RIM_INSET = 2.5  # Inset of the rim's centreline in logical pixels.
@@ -72,10 +72,13 @@ class WorkIndicator(QWidget):
         self.mark = _WorkMark(self)
         self.label = QLabel()
         self.label.setTextFormat(Qt.PlainText)
+        self.stop_button = QPushButton("Stop")
+        self.stop_button.hide()
         layout = QHBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.addWidget(self.mark)
         layout.addWidget(self.label)
+        layout.addWidget(self.stop_button)
         status_bar.addPermanentWidget(self)
         activity.changed.connect(self.refresh)
         self.refresh()

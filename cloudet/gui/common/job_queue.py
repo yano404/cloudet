@@ -203,10 +203,9 @@ class JobQueue:
         self._completed = []
         self._edit_depth = 0
         self.activity = WorkActivity(parent)
-        snapshot = status.snapshot if status is not None else lambda: (0, "")
         self.sequence = WorkSequence(parent, project, InputGate(parent, on_input_blocked),
                                      partial(self.launch, JobPurpose.OPERATION_STEP, access=JobAccess.PROJECT_RECORDS), self.accepts,
-                                     self.activity, snapshot, closed=self._closed)
+                                     self.activity, status, closed=self._closed)
         self.sequence.finished.connect(self.flush)
 
     @property

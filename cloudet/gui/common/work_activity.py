@@ -80,6 +80,13 @@ class WorkActivity(QObject):
                                        began_counting=began, remaining_seconds=remaining)
         self.changed.emit()
 
+    def title_step(self, token, title):
+        """Keep the operation's elapsed time while naming its current step."""
+        entry = self._running.get(token)
+        if entry is not None and entry.title != title:
+            self._running[token] = replace(entry, title=title)
+            self.changed.emit()
+
     def finish(self, token, *, cancelled=False, failure=None, detail=""):
         """End one operation and keep its outcome unless its result was discarded."""
         operation = self._running.pop(token, None)

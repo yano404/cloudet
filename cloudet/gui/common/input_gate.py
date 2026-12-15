@@ -35,6 +35,7 @@ class InputGate(QObject):
         super().__init__(window)
         self.window = window
         self.on_drop = on_drop
+        self.stop_control = None
 
     def hold(self):
         """Drop new input to this window while the operation owns it."""
@@ -59,6 +60,10 @@ class InputGate(QObject):
 
     def eventFilter(self, obj, event):  # noqa: N802 (Qt API)
         if event.type() in _USER_INPUT and self._owns(obj):
+            if self.stop_control is not None and (
+                obj is self.stop_control or (obj is self.window and event.type() == QEvent.Close)
+            ):
+                return False
             if event.type() == QEvent.Close:
                 # Running steps and the View menu can close their own dialogs and docks.
                 if obj is not self.window and not event.spontaneous():

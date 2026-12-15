@@ -8,7 +8,7 @@ from cloudet.data.files import FileVersion
 from cloudet.data.object_storage import objects_version, undo_catalogue_action
 from cloudet.data.operations.catalogue_inspection import APPROVAL
 from cloudet.data.operations.catalogue_operations import catalogue_action_label
-from cloudet.gui.common.edit_history import UndoRecord
+from cloudet.gui.common.edit_history import UndoMode, UndoRecord
 
 
 @dataclass(frozen=True)
@@ -39,7 +39,7 @@ class CatalogueEdits:
         label = catalogue_action_label(operation)
         face = next((target.split(":", 1)[1] for target in operation.targets if target.startswith("face:")), None)
         restore = partial(self._restore_saved_catalogue, operation, face, label)
-        return UndoRecord(label, root, restore, self._publish, background=True)
+        return UndoRecord(label, root, restore, self._publish, mode=UndoMode.BACKGROUND)
 
     def _restore_saved_catalogue(self, operation, face, label, root):
         refit = self.fit_after_undo(root, operation.kind)

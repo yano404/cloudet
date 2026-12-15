@@ -104,6 +104,7 @@ class ProjectWindow(QMainWindow):
         )
         self.lifetime.jobs.callback(self.job_queue.close)
         self.work_indicator = WorkIndicator(self.statusBar(), self.job_queue.activity)
+        self.job_queue.sequence.bind_stop_button(self.work_indicator.stop_button)
         self.setWindowTitle("cloudet")
         self.resize(1240, 700)
 
@@ -307,6 +308,9 @@ class ProjectWindow(QMainWindow):
 
     def closeEvent(self, event):  # noqa: N802 (Qt's name)
         """Confirm edits before ending the current window's work."""
+        if self.job_queue.sequence.request_cancellation(then=self.close):
+            event.ignore()
+            return
         if not self.closed and self.mark_page is not None:
             accepted = False
 

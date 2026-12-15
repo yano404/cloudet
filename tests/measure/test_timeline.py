@@ -12,12 +12,14 @@ from cloudet.data.layout import scan_dir
 from cloudet.data.object_faces import Face, Source
 from cloudet.data.object_storage import load_objects, objects_version
 from cloudet.data.operations.operation_controls import DELETE_OPERATION, SUPPRESS_OPERATION
-from cloudet.data.operations.operation_history import read_operation_history
+from cloudet.data.operations.operation_history import operation_history_path, read_operation_history
 from cloudet.data.operations.operation_replay import OperationStatus
 from cloudet.measure.editable_recipe import (
     add_operation, available_geometry, change_operation, operation_dependents, recipe_from_result,
 )
 from cloudet.data.survey.face_scope import face_point_digest
+from cloudet.data.survey.paths import SURVEY_RECIPE, result_path
+from cloudet.measure import timeline_changes
 from cloudet.measure.find_faces import find_faces
 from cloudet.measure.inspection_edits import accept_face, fit_in_region, move_measured_face_points, separate_face
 from cloudet.measure.measure_records import load_active_survey
@@ -146,6 +148,26 @@ def test_delete_skips_only_its_dependants(dependent_build):
     _, visible = measure_timeline(root)
     assert [row.status for row in visible] == [OperationStatus.UNAVAILABLE, OperationStatus.APPLIED]
     assert "Independent" in updated.record.body["assembly"]["planes"]
+
+
+def test_cancel_restores_published_records(dependent_build, monkeypatch):
+    root, history, rows = dependent_build
+    survey = load_active_survey(root)
+    paths = (operation_history_path(root), root / SURVEY_RECIPE, result_path(root, survey.solution.identity))
+    before = [path.read_bytes() for path in paths]
+    stopped = False
+
+    def stop_at_measure(_root, *, cancelled):
+        nonlocal stopped
+        stopped = True
+        assert cancelled()
+
+    monkeypatch.setattr(timeline_changes, "run_survey", stop_at_measure)
+    result = change_measure_action(root, history.history_version, rows[0].operation.identity, DELETE_OPERATION,
+                                   cancelled=lambda: stopped)
+
+    assert result is None
+    assert [path.read_bytes() for path in paths] == before
 
 
 def test_undo_restores_the_deleted_step(dependent_build):

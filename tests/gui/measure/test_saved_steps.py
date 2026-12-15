@@ -1,9 +1,14 @@
 """Show a historical Measure state without changing the open project's data."""
 
+from threading import Event
+
 import pytest
+from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QDialog, QMenu
 
+from cloudet.data.operations.operation_history import read_operation_history
 from cloudet.gui.common.errors import UserError
+from cloudet.measure import timeline_changes
 from cloudet.surfaces.catalogue_edits import edit_objects
 from tests.measure.test_measure_assembly import fitted
 from tests.measure.test_measure_history import opposing_project
@@ -52,14 +57,59 @@ def test_edits_a_historical_row(qtbot, dependent_build, monkeypatch):
         timeline.table.selectRow(0)
         qtbot.waitUntil(lambda: timeline.preview is not None, timeout=30_000)
 
-        def accept_replacement(dialog):
-            return QDialog.Accepted
-
-        monkeypatch.setattr(window.dialogs, "run", accept_replacement)
-        point = timeline.table.visualRect(timeline.model.index(0, 1)).center()
-        timeline.table.customContextMenuRequested.emit(point)
-        menu = next(menu for menu in timeline.table.findChildren(QMenu) if menu.isVisible())
-        action = next(action for action in menu.actions() if action.text() == "Edit…")
-        action.trigger()
+        _trigger_edit(timeline, window, monkeypatch)
 
         qtbot.waitUntil(lambda: timeline.rows[0].operation.targets == ("right",), timeout=30_000)
+
+
+def _trigger_edit(timeline, window, monkeypatch):
+    monkeypatch.setattr(window.dialogs, "run", lambda _dialog: QDialog.Accepted)
+    point = timeline.table.visualRect(timeline.model.index(0, 1)).center()
+    timeline.table.customContextMenuRequested.emit(point)
+    menu = next(menu for menu in timeline.table.findChildren(QMenu) if menu.isVisible())
+    next(action for action in menu.actions() if action.text() == "Edit…").trigger()
+
+
+@pytest.fixture
+def paused_revision(qtbot, dependent_build, monkeypatch):
+    root, history, _ = dependent_build
+    reached_measure, resume = Event(), Event()
+    survey = timeline_changes.run_survey
+
+    def hold_measure(project, *, cancelled):
+        reached_measure.set()
+        assert resume.wait(10)
+        return survey(project, cancelled=cancelled)
+
+    monkeypatch.setattr(timeline_changes, "run_survey", hold_measure)
+    with open_window(qtbot, root) as window:
+        try:
+            window.set_workspace("measure")
+            _trigger_edit(window.measure_page.timeline, window, monkeypatch)
+            qtbot.waitUntil(reached_measure.is_set, timeout=10_000)
+            yield window, root, history, resume
+        finally:
+            resume.set()
+
+
+@pytest.mark.rendering
+def test_stop_keeps_the_previous_state(qtbot, paused_revision):
+    window, root, history, resume = paused_revision
+    stop = window.work_indicator.stop_button
+    assert stop.isVisible() and "Updating the Measure timeline" in window.work_indicator.toolTip()
+    qtbot.mouseClick(stop, Qt.LeftButton)
+    assert not stop.isEnabled()
+    resume.set()
+    qtbot.waitUntil(lambda: not window.job_queue.sequence.busy)
+
+    assert read_operation_history(root) == history
+
+
+@pytest.mark.rendering
+def test_close_waits_for_a_safe_boundary(qtbot, paused_revision):
+    window, root, history, resume = paused_revision
+    assert not window.close()
+    resume.set()
+    qtbot.waitUntil(lambda: window.closed)
+
+    assert read_operation_history(root) == history

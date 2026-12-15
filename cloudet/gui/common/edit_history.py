@@ -2,11 +2,21 @@
 
 from collections.abc import Callable
 from dataclasses import dataclass
+from enum import Enum, auto
 from pathlib import Path
 
 from PySide6.QtGui import QKeySequence
 
 from cloudet.data.operations.operation_history import read_operation_history
+from cloudet.gui.common.work_sequence import CancellableStep
+
+
+class UndoMode(Enum):
+    """Run an undo on the window thread or in background work."""
+
+    IMMEDIATE = auto()
+    BACKGROUND = auto()
+    CANCELLABLE = auto()
 
 
 @dataclass(frozen=True, eq=False)
@@ -17,7 +27,7 @@ class UndoRecord:
     root: Path
     apply: Callable
     after_restore: Callable | None = None
-    background: bool = False
+    mode: UndoMode = UndoMode.IMMEDIATE
     unavailable_reason: Callable[[], str | None] | None = None
 
     def problem(self) -> str | None:
@@ -66,7 +76,7 @@ class EditHistory:
             window.status(f"{label} can no longer be undone ({problem})", workspace=workspace)
             return
         self.before_restore()
-        if entry.background:
+        if entry.mode is not UndoMode.IMMEDIATE:
             status = f"Undoing {entry.label.lower()} …"
             window.status_now(status, workspace=workspace)
             window.run_steps(status, self._restore_steps(entry, workspace), workspace=workspace)
@@ -80,9 +90,18 @@ class EditHistory:
 
     def _restore_steps(self, entry, workspace):
         try:
-            result = yield lambda: entry.apply(entry.root)
+            if entry.mode is UndoMode.CANCELLABLE:
+                result = yield CancellableStep(
+                    f"Undoing {entry.label.lower()}",
+                    lambda job: entry.apply(entry.root, cancelled=job.cancelled),
+                    publishes_result=True,
+                )
+            else:
+                result = yield lambda: entry.apply(entry.root)
         except (OSError, KeyError, ValueError) as error:
             self.window.status(f"Undo could not be saved: {error}", workspace=workspace)
+            return
+        if result is None and entry.mode is UndoMode.CANCELLABLE:
             return
         self._remove(entry)
         if entry.after_restore is not None:
