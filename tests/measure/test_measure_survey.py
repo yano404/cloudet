@@ -1,33 +1,38 @@
 """The Measure CLI uses one saved input set and keeps shared errors correlated."""
 
 import json
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
 
-from cloudet.data.formats import RECIPE, TRANSFORMS, store_payload
-from tests.support.project_records import write_project_record
 from cloudet.cli import main
+from cloudet.core.block_plane_fit import FaceChart
 from cloudet.data.files import content_digest
-from cloudet.data.object_faces import Face, Source
-from cloudet.data.objects import Objects
+from cloudet.data.formats import RECIPE, TRANSFORMS, store_payload
+from cloudet.data.object_faces import Face, Obj, Source
 from cloudet.data.object_storage import load_objects, objects_path, save_objects
+from cloudet.data.objects import Objects
 from cloudet.data.presence import project_cli_writer
 from cloudet.data.records import write_record
 from cloudet.data.registration_files import covariance_path, transforms_path
-from cloudet.core.block_plane_fit import FaceChart
-from cloudet.data.object_faces import Obj
-from cloudet.measure.face_covariance import FaceSourceEstimate, SharedFaceErrors, combine_face
-from cloudet.measure import survey_workflow
-from cloudet.measure import survey_reads
-from cloudet.measure.measure_survey import measure_survey
-from cloudet.measure.measure_records import load_active_survey, read_measure_result, select_recorded_solution
-from cloudet.measure.measurement_errors import InvalidMeasurement
 from cloudet.data.survey.result_format import MEASURE_RESULTS
+from cloudet.measure import survey_calculation, survey_reads
+from cloudet.measure.face_covariance import FaceSourceEstimate, SharedFaceErrors, combine_face
+from cloudet.measure.measure_records import (
+    load_active_survey,
+    read_measure_result,
+    select_recorded_solution,
+)
+from cloudet.measure.measure_survey import measure_survey
+from cloudet.measure.measurement_errors import InvalidMeasurement
 from cloudet.measure.source_comparison import compare_survey
-from cloudet.measure.survey_workflow import run_survey
+from cloudet.measure.survey_workflow import refit_stale, run_survey
 from cloudet.migrate.project_formats import migrate_project
-from tests.support.survey_testbed import picked_project
+from cloudet.surfaces.catalogue_edits import edit_objects
+
+from tests.support.project_records import write_project_record
+from tests.support.survey_testbed import opposing_faces_project, picked_project
 
 
 @pytest.fixture
@@ -121,7 +126,6 @@ def test_an_old_pick_needs_to_be_made_again(tmp_path):
 @pytest.mark.parametrize("has_values", [False, True])
 def test_empty_object_keeps_fit_current(tmp_path, has_values):
     """An empty object keeps the saved fit current."""
-    from cloudet.surfaces.catalogue_edits import edit_objects
 
     project = tmp_path
     picked_project(project)
@@ -183,8 +187,6 @@ def test_measure_options_round_trip(tmp_path):
 
 
 def test_comparison_cancels_a_shared_pose():
-    from types import SimpleNamespace
-
     chart = FaceChart.at(np.zeros(3), np.array([0., 0., 1.]))
     sources = [
         FaceSourceEstimate(name, name, np.array([offset, 0., 0.]), np.eye(3), np.eye(3), np.zeros((3, 3)))
@@ -310,14 +312,14 @@ def test_recipe_change_blocks_publication(tmp_path, monkeypatch):
     picked_project(project)
     recipe = tmp_path / "recipe.json"
     store_payload(recipe, RECIPE, {"faces": {"front": {"face_id": "front"}}})
-    build = survey_workflow.build_survey
+    build = survey_calculation.build_survey
 
     def change_recipe(*args):
         assembly = build(*args)
         store_payload(recipe, RECIPE, {"faces": {"renamed": {"face_id": "front"}}})
         return assembly
 
-    monkeypatch.setattr(survey_workflow, "build_survey", change_recipe)
+    monkeypatch.setattr(survey_calculation, "build_survey", change_recipe)
     with pytest.raises(InvalidMeasurement, match="recipe.json changed"):
         run_survey(project, recipe_path=recipe)
 
@@ -344,14 +346,14 @@ def linked_recipe(tmp_path):
 def test_retargeted_recipe_blocks_publish(linked_recipe, monkeypatch):
     """Retargeted recipe link refuses publication."""
     project, selected, retarget = linked_recipe
-    build = survey_workflow.build_survey
+    build = survey_calculation.build_survey
 
     def retarget_recipe(*args):
         assembly = build(*args)
         retarget()
         return assembly
 
-    monkeypatch.setattr(survey_workflow, "build_survey", retarget_recipe)
+    monkeypatch.setattr(survey_calculation, "build_survey", retarget_recipe)
     with pytest.raises(InvalidMeasurement, match="selected.json changed its target"):
         run_survey(project, recipe_path=selected)
     assert not list((project / "objects" / "measure_results").glob("*.json"))
@@ -378,8 +380,6 @@ def test_retargeting_keeps_saved_result(linked_recipe, monkeypatch):
 
 def test_edit_history_keeps_result_current(tmp_path):
     """Edit history does not expire the measurement."""
-    from cloudet.data.object_storage import load_objects, save_objects
-    from cloudet.measure.measure_records import load_active_survey
 
     picked_project(tmp_path)
     run = run_survey(tmp_path)
@@ -393,8 +393,6 @@ def test_edit_history_keeps_result_current(tmp_path):
 
 @pytest.mark.parametrize("field, updated", [("name", "Upper"), ("direction", "U")])
 def test_a_face_changes_the_assembly_inputs(tmp_path, field, updated):
-    from cloudet.measure.measure_records import load_active_survey
-
     picked_project(tmp_path)
     objects = load_objects(tmp_path)
     owner = objects.add_object("Frame")
@@ -410,7 +408,6 @@ def test_a_face_changes_the_assembly_inputs(tmp_path, field, updated):
 
 def test_object_rename_expires_assembly(tmp_path):
     """Renaming an object expires the assembly."""
-    from cloudet.measure.measure_records import load_active_survey
 
     picked_project(tmp_path)
     objects = load_objects(tmp_path)
@@ -427,9 +424,6 @@ def test_object_rename_expires_assembly(tmp_path):
 
 def test_refit_reuses_selected_recipe(linked_recipe):
     """Refitting a survey uses its selected recipe."""
-    from cloudet.measure.measure_records import load_active_survey
-    from cloudet.measure.survey_workflow import refit_stale
-    from cloudet.surfaces.catalogue_edits import edit_objects
 
     project, selected, _ = linked_recipe
     run_survey(project, recipe_path=selected)
@@ -444,7 +438,6 @@ def test_refit_reuses_selected_recipe(linked_recipe):
 
 def test_cancel_between_faces_keeps_result(tmp_path):
     """Cancelling between faces keeps the previous result."""
-    from tests.support.survey_testbed import opposing_faces_project
 
     opposing_faces_project(tmp_path)
     saved = run_survey(tmp_path).saved
@@ -456,8 +449,6 @@ def test_cancel_between_faces_keeps_result(tmp_path):
 
 
 def test_fit_reports_each_completed_face(tmp_path):
-    from tests.support.survey_testbed import opposing_faces_project
-
     opposing_faces_project(tmp_path)
     counts = []
 

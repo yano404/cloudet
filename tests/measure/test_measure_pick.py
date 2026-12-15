@@ -18,6 +18,7 @@ from cloudet.measure.pick_assignment import save_pick
 from cloudet.measure.pick_surface import RaySurface, collect_pick, find_ray_surfaces
 from cloudet.measure.survey_workflow import run_survey
 from cloudet.measure.timeline import measure_timeline, preview_measure_action
+
 from tests.support.project_records import save_plane
 from tests.support.survey_testbed import fixed_adjustment, placed_scan_project
 
@@ -151,9 +152,6 @@ def test_surfaces_are_ordered_on_the_ray():
 
 def test_refuses_rows_on_multiple_faces(two_scans):
     """Automatic pick refuses rows already on more than one face."""
-    from cloudet.data.object_faces import Face
-    from cloudet.data.objects import Objects
-    from cloudet.data.object_storage import save_objects
 
     project, display = two_scans
     save_objects(project, Objects(unassigned=[Face("left", "Left"), Face("right", "Right")]))

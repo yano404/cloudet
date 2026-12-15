@@ -2,6 +2,8 @@
 
 import numpy as np
 
+from cloudet.data.markers import MarkerSet, Observation
+from cloudet.data.photo_matches import MatchPair, MatchResult, Similarity
 from cloudet.measure.sticker_orientation import object_outward, sticker_outward
 
 
@@ -11,8 +13,6 @@ def test_outward_uses_rotated_observations():
 
     Outward uses observations rotated to a common frame.
     """
-    from cloudet.data.markers import MarkerSet, Observation
-    from cloudet.data.photo_matches import MatchPair, MatchResult, Similarity
 
     obs = [Observation("a", "S1", (0.0, 0.0, -0.3), kind="sticker", normal=(0.0, 0.0, -1.0), offset_mm=0.3,
                        face_xyz=(0.0, 0.0, 0.0)),  # its face below the plate: stands out to −z

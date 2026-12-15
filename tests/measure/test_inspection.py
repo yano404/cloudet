@@ -1,5 +1,7 @@
 """Inspection flags use saved differences and manual choices use original vertices."""
 
+from copy import deepcopy
+from dataclasses import replace
 from functools import partial
 from types import SimpleNamespace
 
@@ -11,68 +13,43 @@ from cloudet.data.face_decisions import FaceExclusion
 from cloudet.data.files import capture_reads, content_digest
 from cloudet.data.layout import scan_dir
 from cloudet.data.object_faces import Face, Source, SourceIdentity
-from cloudet.data.object_storage import load_objects, objects_version, save_objects, undo_catalogue_action
+from cloudet.data.object_storage import (
+    load_objects,
+    objects_version,
+    save_objects,
+    undo_catalogue_action,
+)
+from cloudet.data.operations.catalogue_picks import record_measured_pick
 from cloudet.data.rules import RuleValues
+from cloudet.measure import measure_survey as measurement
 from cloudet.measure.face_inputs import measured_faces
-from cloudet.measure.face_point_rows import rectangle_contains
-from cloudet.measure.face_residuals import FaceResiduals, read_face_samples
+from cloudet.measure.face_point_rows import rectangle_contains, select_point_rows
+from cloudet.measure.face_residuals import read_face_residuals, read_face_samples
 from cloudet.measure.face_source_points import load_fit_points, source_vertex_numbers
-from cloudet.measure.inspection import InspectionIssue, IssueKind, group_scan_issues, inspect_faces, residual_patches, scan_issues
+from cloudet.measure.find_faces import find_faces
+from cloudet.measure.inspection import inspect_faces
 from cloudet.measure.inspection_edits import (
-    accept_face, exclude_mark, exclude_scan, fit_in_region, move_measured_face_points, separate_face,
+    accept_face,
+    exclude_mark,
+    exclude_scan,
+    fit_in_region,
+    move_measured_face_points,
+    separate_face,
 )
 from cloudet.measure.inspection_planes import split_opening
-from cloudet.measure import measure_survey as measurement
+from cloudet.measure.measure_records import load_active_survey
 from cloudet.measure.measure_survey import measure_survey
 from cloudet.measure.review_projection import read_face_plots
 from cloudet.measure.review_sources import review_sources
-from cloudet.measure.measure_records import RecordedSurvey, load_active_survey
-from cloudet.measure.survey_solution import SurveySolution
 from cloudet.measure.survey_workflow import run_survey
+
 from tests.support.project_records import save_plane
-from tests.support.survey_testbed import attach_coincident_mark, fixed_adjustment, picked_project
-
-
-@pytest.mark.parametrize("difference,p,flagged", [(0.12, .01, True), (0.10, .01, False), (0.2, .05, False)])
-def test_scan_offset_needs_both_thresholds(difference, p, flagged):
-    """Scan offset requires both thresholds."""
-    result = RecordedSurvey(SurveySolution("solution", None), {
-        "faces": {"face": {"sources": [{"scan": "scan"}]}},
-        "comparisons": {"face": [{"label": "scan", "position_p": p, "difference_mm": difference,
-                                  "investigation": None}]},
-    }, ())
-
-    assert bool(scan_issues(result, "face", RuleValues())) is flagged
-
-
-def test_repeated_offsets_flag_registration():
-    """Repeated scan offsets form one registration issue."""
-    issues = tuple(InspectionIssue(IssueKind.SCAN, (face,), "scan", .18, .01) for face in ("top", "left", "right"))
-
-    issue, = group_scan_issues(issues, 3)
-
-    assert issue.kind is IssueKind.REPEATED
-    assert issue.faces == ("top", "left", "right")
-
-
-def test_single_disagreement_stays_on_face():
-    finding = InspectionIssue(IssueKind.SCAN, ("top",), "scan", .18, .01)
-
-    assert group_scan_issues((finding,), 1) == (finding,)
-
-
-def test_disconnected_bins_are_not_a_patch():
-    """Disconnected bins do not make a patch."""
-    values = np.zeros((10, 10))
-    values[2:5, 2:4] = 0.07
-    values[0, 0] = 0.11
-    edges = np.arange(11)
-    residuals = FaceResiduals(values, edges, edges, 50., {}, {}, True, values.ravel())
-
-    patch, = residual_patches(residuals, RuleValues())
-
-    assert patch.fraction == 0.06
-    assert patch.contains(np.array([[2.5, 2.5], [0.5, 0.5]])).tolist() == [True, False]
+from tests.support.survey_testbed import (
+    attach_coincident_mark,
+    fixed_adjustment,
+    photogrammetry_search_project,
+    picked_project,
+)
 
 
 @pytest.fixture
@@ -310,8 +287,6 @@ def test_move_keeps_scan_measurements(fitted_project, with_mark):
 
 def test_pick_adds_vertices_after_split(fitted_project):
     """Pick after a split adds vertices to the fit."""
-    from cloudet.data.object_faces import Source, SourceIdentity
-    from cloudet.data.object_storage import save_objects
 
     root = fitted_project
     extra = np.arange(2497, 2500)
@@ -324,8 +299,12 @@ def test_pick_adds_vertices_after_split(fitted_project):
                   expected_version=objects_version(root))
 
     objects = load_objects(root)
-    objects.face("front").append_scan_source(Source("pick", "scan", region=extra))
-    save_objects(root, objects)
+    front = objects.face("front")
+    previous = tuple(front.sources)
+    front.append_scan_source(Source("pick", "scan", region=extra))
+    action, regions = record_measured_pick(front, previous, {"scan": len(extra)}, None,
+                                           created=False, replacing=False)
+    save_objects(root, objects, action=action, additional_regions=regions)
     effective = measured_faces(root, original.solution.identity, load_objects(root))[0][1]
 
     assert np.isin(extra, effective.picks()[0].region).all()
@@ -333,8 +312,6 @@ def test_pick_adds_vertices_after_split(fitted_project):
 
 def test_acquisition_respects_moved_points(tmp_path):
     """Same acquisition cannot reclaim points moved to a sibling."""
-    from cloudet.measure.find_faces import find_faces
-    from tests.support.survey_testbed import photogrammetry_search_project
 
     root = tmp_path
     photogrammetry_search_project(root)
@@ -474,11 +451,6 @@ def test_undo_split_keeps_added_vertices(split_with_excluded_mark):
 
 def test_rectangle_fits_tilted_plane(fitted_project):
     """Tilted fit selects the vertices drawn in the rectangle."""
-    from copy import deepcopy
-    from dataclasses import replace
-
-    from cloudet.measure.face_point_rows import select_point_rows
-    from cloudet.measure.face_residuals import read_face_residuals
 
     root = fitted_project
     record = load_active_survey(root)

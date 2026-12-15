@@ -3,6 +3,7 @@
 import numpy as np
 import pytest
 
+from cloudet.core.plane import Plane
 from cloudet.measure.geometry import (
     Line,
     angle_line_plane_deg,
@@ -18,18 +19,18 @@ from cloudet.measure.geometry import (
     intersect_three_planes,
     line_from_point_normal,
     line_from_two_points,
+    line_segment_points,
     offset_plane,
-    plane_patch_corners,
     plane_from_line_point,
     plane_from_plane_point,
     plane_from_two_lines,
+    plane_patch_corners,
     project_point_to_line,
     project_point_to_plane,
     rotate_line_about_line,
     rotate_plane_about_line,
     rotate_point_about_line,
 )
-from cloudet.core.plane import Plane
 
 
 def test_offset_plane_moves_along_normal():
@@ -188,7 +189,6 @@ def test_line_from_two_points():
 
 def test_patch_centre_lies_on_plane():
     """Plane patch projects its center onto the plane."""
-    from cloudet.measure.geometry import plane_patch_corners
 
     p = Plane(np.array([0.0, 0.0, 1.0]), 0.0)
     corners = plane_patch_corners(p, center=np.array([10.0, 20.0, 5.0]), size_mm=100.0)
@@ -198,7 +198,6 @@ def test_patch_centre_lies_on_plane():
 
 def test_segment_straddles_centre():
     """Line segment points straddle the center."""
-    from cloudet.measure.geometry import line_segment_points
 
     line = Line(np.array([0.0, 0.0, 0.0]), np.array([0.0, 0.0, 1.0]))
     seg = line_segment_points(line, half_length_mm=50.0)

@@ -3,9 +3,11 @@
 import numpy as np
 import pytest
 
+from cloudet.core import plane_opening as openings
 from cloudet.core.block_plane_fit import MIN_SURFACE_POINTS
-from cloudet.core.plane_opening import plane_opening
+from cloudet.core.plane_opening import PlaneOpening, plane_opening
 from cloudet.data.rules import RuleValues
+from cloudet.mark.plane_merge import measure_openings
 
 
 @pytest.fixture
@@ -71,7 +73,6 @@ def test_sparse_strip_does_not_count(panel_coordinates):
 
 def test_opening_limit_subtracts_two_sigmas():
     """The opening limit subtracts two standard deviations."""
-    from cloudet.core.plane_opening import PlaneOpening
 
     assert PlaneOpening(0.080, 0.020).lower_mm < RuleValues().inspect_opening_mm
 
@@ -79,8 +80,6 @@ def test_opening_limit_subtracts_two_sigmas():
 
 def test_merge_fits_each_surface_once(monkeypatch):
     """Merge fits each selected surface only once."""
-    from cloudet.core import plane_opening as openings
-    from cloudet.mark.plane_merge import measure_openings
 
     grid = np.linspace(-80., 80., 45)
     uv = np.array(np.meshgrid(grid, grid)).reshape(2, -1).T

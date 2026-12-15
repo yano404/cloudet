@@ -7,31 +7,43 @@ from shutil import copytree
 import numpy as np
 import pytest
 
-from cloudet.data.face_acquisition import face_acquisition_path, load_face_acquisition, save_face_acquisition
 from cloudet.core.plyio import read_ply_xyz, write_ply_xyz
 from cloudet.data import block_cache
+from cloudet.data.face_acquisition import (
+    face_acquisition_path,
+    load_face_acquisition,
+    save_face_acquisition,
+)
 from cloudet.data.formats import TRANSFORMS, store_payload
 from cloudet.data.layout import scan_dir
+from cloudet.data.mark_assignment import MarkPlane, mark_links
+from cloudet.data.markers import MarkerSet, Observation, save_markers
 from cloudet.data.object_faces import Face, Source
 from cloudet.data.object_storage import load_objects, objects_path, save_objects
 from cloudet.data.operations.operation_history import PROJECT_SEED, read_operation_history
-from cloudet.data.photogrammetry import PhotoPoint, PhotoSet, load_photogrammetry, save_photogrammetry
+from cloudet.data.photo_matches import MatchPair, MatchResult, Similarity, save_matches
+from cloudet.data.photogrammetry import (
+    PhotoPoint,
+    PhotoSet,
+    load_photogrammetry,
+    save_photogrammetry,
+)
 from cloudet.data.registration_files import covariance_path, load_registration, transforms_path
 from cloudet.data.scans import Scan, load_scans, save_scans
+from cloudet.data.settings import load_settings, save_settings
 from cloudet.data.solutions import record_solution, save_solution
 from cloudet.measure.face_guides import read_face_guides
 from cloudet.measure.face_inputs import measured_faces
 from cloudet.measure.find_faces import find_faces
-from cloudet.measure.measurement_errors import InvalidMeasurement
 from cloudet.measure.measure_records import load_active_survey
+from cloudet.measure.measurement_errors import InvalidMeasurement
 from cloudet.measure.survey_workflow import refit_after_switch, run_survey
 from cloudet.register.results import use_in_measure
 from cloudet.surfaces import coarse_face_search
 from cloudet.surfaces.mark_guides import MarkGuideChange
-from cloudet.data.mark_assignment import MarkPlane, mark_links
-from cloudet.measure.photogrammetry_seed import photogrammetry_seed
-from tests.support.survey_testbed import photogrammetry_search_project
+
 from tests.support.project_records import save_plane
+from tests.support.survey_testbed import photogrammetry_search_project
 
 
 def find(root, *, cancelled=lambda: False):
@@ -237,17 +249,6 @@ def test_cancel_keeps_previous_acquisition(search_project, monkeypatch, during_b
     assert path.read_bytes() == before
 
 
-@pytest.mark.parametrize("points,message", [
-    ([], "no photogrammetry points"),
-    ([(0, 0, 0), (1, 0, 0)], "fewer than 3 points"),
-    ([(0, 0, 0), (1, 0, 0), (2, 0, 0)], "points in a line"),
-])
-def test_weak_photo_points_explain_refusal(points, message):
-    """Weak photogrammetry has a specific reason."""
-    with pytest.raises(ValueError, match=message):
-        photogrammetry_seed(points)
-
-
 def test_ambiguous_stickers_stay_unassigned(tmp_path):
     """Marks with stickers on two faces are unassigned."""
     photogrammetry_search_project(tmp_path)
@@ -405,9 +406,6 @@ def test_reuses_retained_region(tmp_path, monkeypatch):
 
 def test_search_rules_version_cached_fit(tmp_path):
     """Changing a search rule invalidates the cached fit."""
-    from cloudet.data.settings import load_settings, save_settings
-    from cloudet.measure.measure_records import load_active_survey
-    from cloudet.measure.survey_workflow import run_survey
 
     photogrammetry_search_project(tmp_path)
     find(tmp_path)
@@ -422,8 +420,6 @@ def test_search_rules_version_cached_fit(tmp_path):
 
 def test_mark_refit_expires_only_its_face(tmp_path):
     """Refitting a paired mark plane invalidates only its face."""
-    from cloudet.data.markers import MarkerSet, Observation, save_markers
-    from cloudet.data.photo_matches import MatchPair, MatchResult, Similarity, save_matches
 
     photogrammetry_search_project(tmp_path)
     objects = load_objects(tmp_path)

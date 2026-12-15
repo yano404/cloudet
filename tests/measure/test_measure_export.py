@@ -7,23 +7,33 @@ from dataclasses import replace
 import numpy as np
 import pytest
 
-from cloudet.data.formats import TRANSFORMS
-from tests.support.project_records import write_project_record
-from cloudet.data import exports
-from cloudet.data.object_storage import load_objects, save_objects
-from cloudet.data.registration_files import transforms_path
-from cloudet.data.solution_catalogue import keep_in_use, measure_solution, rename_solution, solution_doc
-
 from cloudet.cli import main
 from cloudet.core.calculation_errors import CalculationRefused
+from cloudet.data import exports
+from cloudet.data.formats import TRANSFORMS
+from cloudet.data.object_storage import load_objects, save_objects
+from cloudet.data.references import RefPoint, References, World, save_references
+from cloudet.data.registration_files import transforms_path
+from cloudet.data.solution_catalogue import (
+    keep_in_use,
+    measure_solution,
+    rename_solution,
+    solution_doc,
+)
+from cloudet.data.survey.paths import SURVEY_RECIPE
+from cloudet.measure import survey_workflow
 from cloudet.measure.centre_size_recipe import OppositeFaces, add_centre_sizes
 from cloudet.measure.editable_recipe import add_operation, available_geometry, recipe_from_result
 from cloudet.measure.measure_export import export_choices, export_measure, measure_requirements
 from cloudet.measure.measure_records import load_active_survey
-from cloudet.measure import survey_workflow
-from cloudet.data.survey.paths import SURVEY_RECIPE
 from cloudet.measure.survey_workflow import run_survey, save_survey_recipe
-from tests.support.survey_testbed import fixed_adjustment, opposing_faces_project, opposing_scans_project
+
+from tests.support.project_records import write_project_record
+from tests.support.survey_testbed import (
+    fixed_adjustment,
+    opposing_faces_project,
+    opposing_scans_project,
+)
 
 
 @pytest.fixture
@@ -106,7 +116,6 @@ def test_protects_saved_measurements(dimensions):
 
 def test_cli_protects_reference_points(dimensions, capsys):
     """Cli export protects existing reference points."""
-    from cloudet.data.references import References, RefPoint, World, save_references
 
     project, _, _ = dimensions
     target = save_references(project, References([RefPoint("datum", World((1., 2., 3.)))]))
