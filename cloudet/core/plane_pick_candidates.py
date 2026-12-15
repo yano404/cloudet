@@ -1,4 +1,4 @@
-"""Plane pick candidates."""
+"""Find points near a picked plane and keep the component at the click."""
 
 from __future__ import annotations
 
@@ -49,12 +49,12 @@ def _plane_distances(
     *,
     device_points: DevicePoints | None = None,
 ) -> np.ndarray:
-    ctx = get_context(compute_backend, n_points=len(points))
-    if ctx.name == "cupy":
-        xp = ctx.xp
-        pts = device_points.pts if device_points is not None else ctx.to_device(points)
-        normal = xp.asarray(plane.normal, dtype=xp.float64)
-        return ctx.asnumpy(xp.abs(pts @ normal + plane.d))
+    context = get_context(compute_backend, n_points=len(points))
+    if context.name == "cupy":
+        arrays = context.xp
+        coordinates = device_points.pts if device_points is not None else context.to_device(points)
+        normal = arrays.asarray(plane.normal, dtype=arrays.float64)
+        return context.asnumpy(arrays.abs(coordinates @ normal + plane.d))
     return plane.distances(points)
 
 
@@ -69,26 +69,24 @@ def _slab_candidate_indices(
     device_points: DevicePoints | None = None,
 ) -> np.ndarray:
     """Distance slab (+ optional in-plane cap) without connectivity."""
-    ctx = get_context(compute_backend, n_points=len(points))
-    if ctx.name == "cupy" and device_points is not None:
-        xp = ctx.xp
-        pts = device_points.pts
-        normal = xp.asarray(plane.normal, dtype=xp.float64)
-        mask = xp.abs(pts @ normal + plane.d) <= params.accumulate_threshold_mm
+    context = get_context(compute_backend, n_points=len(points))
+    if context.name == "cupy" and device_points is not None:
+        arrays = context.xp
+        coordinates = device_points.pts
+        normal = arrays.asarray(plane.normal, dtype=arrays.float64)
+        mask = arrays.abs(coordinates @ normal + plane.d) <= params.accumulate_threshold_mm
         if inplane_radius_mm is not None and np.isfinite(inplane_radius_mm):
-            clicked_g = xp.asarray(clicked, dtype=xp.float64)
-            u, v = inplane_basis(plane.normal)
-            u_g = xp.asarray(u, dtype=xp.float64)
-            v_g = xp.asarray(v, dtype=xp.float64)
-            delta = pts - clicked_g
-            rad = xp.hypot(delta @ u_g, delta @ v_g)
-            mask &= rad <= float(inplane_radius_mm)
-        return ctx.asnumpy(xp.flatnonzero(mask))
+            device_click = arrays.asarray(clicked, dtype=arrays.float64)
+            u, v = (arrays.asarray(axis, dtype=arrays.float64) for axis in inplane_basis(plane.normal))
+            displacement = coordinates - device_click
+            radius = arrays.hypot(displacement @ u, displacement @ v)
+            mask &= radius <= float(inplane_radius_mm)
+        return context.asnumpy(arrays.flatnonzero(mask))
 
-    dists = _plane_distances(
+    distances = _plane_distances(
         points, plane, compute_backend, device_points=device_points
     )
-    mask = dists <= params.accumulate_threshold_mm
+    mask = distances <= params.accumulate_threshold_mm
     if inplane_radius_mm is not None and np.isfinite(inplane_radius_mm):
         mask &= _inplane_radius(points, plane, clicked) <= inplane_radius_mm
     return np.flatnonzero(mask)
@@ -110,9 +108,9 @@ def fit_pick_seed_plane(
         backend=params.ransac_backend,
         compute_backend=compute_backend,
     )
-    n_in = int(np.count_nonzero(inlier_mask))
-    if n_in < params.min_local_inliers:
-        raise SurfaceExtractionRefused(f"too few local inliers: {n_in} < {params.min_local_inliers}")
+    inlier_count = int(np.count_nonzero(inlier_mask))
+    if inlier_count < params.min_local_inliers:
+        raise SurfaceExtractionRefused(f"too few local inliers: {inlier_count} < {params.min_local_inliers}")
     return fit_plane_lsq(neighbors[inlier_mask], compute_backend=compute_backend)
 
 
@@ -120,10 +118,8 @@ def _inplane_radius(points: np.ndarray, plane: Plane, clicked: np.ndarray) -> np
     """In-plane radial distance from ``clicked`` for each point."""
     u, v = inplane_basis(plane.normal)
     clicked = np.asarray(clicked, dtype=np.float64)
-    delta = points - clicked
-    uu = delta @ u
-    vv = delta @ v
-    return np.hypot(uu, vv)
+    displacement = points - clicked
+    return np.hypot(displacement @ u, displacement @ v)
 
 
 def connected_pick_indices(
@@ -142,37 +138,37 @@ def connected_pick_indices(
     auto-coarsening). Intermediate pick stages already skip connectivity;
     this final pass must stay fine enough to separate coplanar faces.
     """
-    pts = points[candidate_idx]
+    candidates = points[candidate_idx]
     u, v = inplane_basis(plane.normal)
-    center = pts.mean(axis=0)
-    uu = (pts - center) @ u
-    vv = (pts - center) @ v
+    center = candidates.mean(axis=0)
+    projected_u = (candidates - center) @ u
+    projected_v = (candidates - center) @ v
 
-    n_in = len(candidate_idx)
-    ctx = get_context(compute_backend, n_points=n_in)
-    cs = float(params.cell_size_mm)
-    min_pts = int(params.min_points_per_cell)
+    candidate_count = len(candidate_idx)
+    context = get_context(compute_backend, n_points=candidate_count)
+    cell_size = float(params.cell_size_mm)
+    minimum_points = int(params.min_points_per_cell)
 
-    if ctx.name == "cupy" and n_in >= 1_000:
-        counts, center_np, iu_np, iv_np, umin_f, vmin_f = _device_cell_counts(
-            points, candidate_idx, (u, v), cs, ctx, device_points)
+    if context.name == "cupy" and candidate_count >= 1_000:
+        counts, center, cells_u, cells_v, minimum_u, minimum_v = _device_cell_counts(
+            points, candidate_idx, (u, v), cell_size, context, device_points,
+        )
     else:
-        iu_np = np.floor((uu - uu.min()) / cs).astype(np.int64)
-        iv_np = np.floor((vv - vv.min()) / cs).astype(np.int64)
-        shape = (int(iu_np.max()) + 1, int(iv_np.max()) + 1)
-        counts = np.bincount(iu_np * shape[1] + iv_np, minlength=shape[0] * shape[1]).reshape(shape)
-        center_np = center
-        umin_f = float(uu.min())
-        vmin_f = float(vv.min())
+        cells_u = np.floor((projected_u - projected_u.min()) / cell_size).astype(np.int64)
+        cells_v = np.floor((projected_v - projected_v.min()) / cell_size).astype(np.int64)
+        shape = (int(cells_u.max()) + 1, int(cells_v.max()) + 1)
+        counts = np.bincount(cells_u * shape[1] + cells_v, minlength=shape[0] * shape[1]).reshape(shape)
+        minimum_u = float(projected_u.min())
+        minimum_v = float(projected_v.min())
 
-    occupied = counts >= min_pts
+    occupied = counts >= minimum_points
     labels = label_components(occupied)
     if labels.max() == 0:
         return candidate_idx
 
-    clicked_cell = plane_grid_cell(clicked, center_np, (u, v), cs, (umin_f, vmin_f))
+    clicked_cell = plane_grid_cell(clicked, center, (u, v), cell_size, (minimum_u, minimum_v))
     main_label, _ = select_main_component(counts, labels, clicked_cell)
-    keep = labels[iu_np, iv_np] == main_label
+    keep = labels[cells_u, cells_v] == main_label
     return candidate_idx[keep]
 
 
