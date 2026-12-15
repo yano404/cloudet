@@ -130,7 +130,7 @@ def compare_centres(root: str | Path, params=None) -> CentreComparison:
     if not observations:
         raise ValueError("no matched sticker observation has both centres")
 
-    _compare_per_scan(report, observations, photo_of, fit_similarity)
+    _compare_per_scan(report, observations, photo_of)
 
     # common frame: cones + edges registration, one similarity per method (its failure leaves the per-scan part)
     try:
@@ -140,7 +140,10 @@ def compare_centres(root: str | Path, params=None) -> CentreComparison:
         return report
     registered_observations = [observation for observation in observations if observation.scan in transforms]
     try:
-        _common_frame(report, registered_observations, transforms, pose_sigma, photo_of, _centre_points, params)
+        _common_frame(
+            report, registered_observations, transforms, pose_sigma, photo_of,
+            fixed_scale=bool(params.photogrammetry_fixed_scale),
+        )
     except ValueError as e:
         report.common, report.common_scans = {}, {}
         report.rows = [row for row in report.rows if row["way"] != "common frame"]
@@ -152,7 +155,7 @@ def _centre_points(observations, method):
     return np.array([row.xyz if method == "rim" else row.xyz_detect for row in observations], dtype=np.float64)
 
 
-def _compare_per_scan(report, observations, photo_of, fit_similarity):
+def _compare_per_scan(report, observations, photo_of):
     """Compare centers with each point left out of its scan's own rigid fit."""
     for scan in dict.fromkeys(row.scan for row in observations):
         measured = [row for row in observations if row.scan == scan]
@@ -187,7 +190,7 @@ def _compare_per_scan(report, observations, photo_of, fit_similarity):
         report.per_scan[scan] = summary
 
 
-def _common_frame(report, observations, transforms, pose_sigma, photo_of, coordinates, params) -> None:
+def _common_frame(report, observations, transforms, pose_sigma, photo_of, *, fixed_scale) -> None:
     """Compare sticker centres placed by the cone-and-overlap registration."""
     if len({observation.marker for observation in observations}) >= 3:
         photo_points = np.array([photo_of[observation.marker] for observation in observations])
@@ -198,26 +201,26 @@ def _common_frame(report, observations, transforms, pose_sigma, photo_of, coordi
         for method in METHODS:
             placed_centres = np.array([
                 transform_point(transforms[observation.scan], point)
-                for observation, point in zip(observations, coordinates(observations, method))
+                for observation, point in zip(observations, _centre_points(observations, method))
             ])
-            similarity = fit_similarity(photo_points, placed_centres, fixed_scale=bool(params.photogrammetry_fixed_scale))
+            similarity = fit_similarity(photo_points, placed_centres, fixed_scale=fixed_scale)
             residuals = placed_centres - similarity.apply(photo_points)
-            components = [_residual_magnitudes(residuals[k], normals[k]) for k in range(len(observations))]
+            components = [_residual_magnitudes(residual, normal) for residual, normal in zip(residuals, normals)]
             report.common[method] = {
                 "n": len(observations), "scale": similarity.scale,
                 "normal_rms_um": _rms([normal for normal, _ in components]),
                 "face_rms_um": _rms([face for _, face in components]),
             }
-            for k, observation in enumerate(observations):
+            for observation, residual, (normal, tangent) in zip(observations, residuals, components):
                 report.rows.append({
                     "way": "common frame", "scan": observation.scan, "marker": observation.marker, "method": method,
-                    "normal_um": components[k][0] * 1e3, "face_um": components[k][1] * 1e3,
+                    "normal_um": normal * 1e3, "face_um": tangent * 1e3,
                 })
                 scan_statistics = report.common_scans.setdefault(
                     observation.scan, {"n": 0, "pose_sigma_um": pose_sigma.get(observation.scan)},
                 )
-                scan_statistics.setdefault(f"_{method}", []).append(residuals[k])
-        for scan_id, scan_statistics in report.common_scans.items():
+                scan_statistics.setdefault(f"_{method}", []).append(residual)
+        for scan_statistics in report.common_scans.values():
             for method in METHODS:
                 scan_residuals = np.array(scan_statistics.pop(f"_{method}"))
                 scan_statistics["n"] = len(scan_residuals)
