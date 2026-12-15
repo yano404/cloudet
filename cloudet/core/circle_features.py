@@ -42,24 +42,23 @@ def rim_fit_from_seed(
     (why) when a band holds fewer than 20 points or the finish does not
     settle.
     """
-    pts = np.asarray(points, dtype=np.float64)
-    n = np.asarray(plane.normal, dtype=np.float64)
-    R = 0.5 * float(diameter_mm)
-    cur = np.asarray(seed_center, dtype=np.float64).reshape(3)
-    cur = cur - plane.signed_distances(cur[None, :])[0] * n
-    res = sel = None
+    coordinates = np.asarray(points, dtype=np.float64)
+    normal = np.asarray(plane.normal, dtype=np.float64)
+    radius = 0.5 * float(diameter_mm)
+    centre = np.asarray(seed_center, dtype=np.float64).reshape(3)
+    centre = centre - plane.signed_distances(centre[None, :])[0] * normal
     for band in bands_mm:
-        d = np.linalg.norm(np.cross(pts - cur, n), axis=1)  # in-plane distance
-        sel = np.flatnonzero(np.abs(d - R) <= float(band))
-        if len(sel) < 20:
-            raise ValueError(f"too few points ({len(sel)}) within {band:g} mm of the rim")
-        res = robust_fit_circle(
-            pts[sel], threshold=threshold, seed=seed, plane=plane,
+        distances = np.linalg.norm(np.cross(coordinates - centre, normal), axis=1)  # in-plane distance
+        selected = np.flatnonzero(np.abs(distances - radius) <= float(band))
+        if len(selected) < 20:
+            raise ValueError(f"too few points ({len(selected)}) within {band:g} mm of the rim")
+        fit = robust_fit_circle(
+            coordinates[selected], threshold=threshold, seed=seed, plane=plane,
             diameter_mm=diameter_mm, diameter_fixed=True, ransac_iterations=ransac_iterations,
         )
-        cur = np.asarray(res.circle.center, dtype=np.float64)
-    res, sel, _rounds = rim_fit_finish(pts, plane, diameter_mm, cur, threshold=threshold)
-    return res, sel
+        centre = np.asarray(fit.circle.center, dtype=np.float64)
+    fit, selected, _rounds = rim_fit_finish(coordinates, plane, diameter_mm, centre, threshold=threshold)
+    return fit, selected
 
 
 RIM_SEARCH_TRAVEL_MM = 1.0  # Reuse the local point set as the fitted centre settles.
@@ -115,38 +114,34 @@ def rim_fit_finish(
     the click bands') it gives one centre for one sticker; a narrow band also
     cannot slide across a dense flat face the way a wide one can.
 
-    Each round refines the current circle (:func:`robust_fit_circle` with
-    ``init``), with no random sampling: a RANSAC each round could pick
-    another consensus when a few band points change and cycle between
-    centres (22 of 215 circles in one survey, up to 1 mm apart) instead of
-    settling, so the result was wherever the rounds ran out and measuring
-    again moved it.
+    Deterministic refinement avoids jumping between consensus sets when
+    a few points enter or leave the band.
 
     Returns ``(result, selected, rounds)``; raises ValueError when the band
     holds fewer than 20 points or the centre has not settled after
     ``max_rounds``.
     """
-    pts = np.asarray(points, dtype=np.float64)
-    n = np.asarray(plane.normal, dtype=np.float64)
-    R = 0.5 * float(diameter_mm)
-    cur = np.asarray(center, dtype=np.float64).reshape(3)
-    cur = cur - plane.signed_distances(cur[None, :])[0] * n
-    moved = float("inf")
-    neighborhood = _RimNeighborhood(pts, n, R + float(band_mm))
+    coordinates = np.asarray(points, dtype=np.float64)
+    normal = np.asarray(plane.normal, dtype=np.float64)
+    radius = 0.5 * float(diameter_mm)
+    centre = np.asarray(center, dtype=np.float64).reshape(3)
+    centre = centre - plane.signed_distances(centre[None, :])[0] * normal
+    centre_travel = float("inf")
+    neighborhood = _RimNeighborhood(coordinates, normal, radius + float(band_mm))
     for rounds in range(1, max_rounds + 1):
-        sel = neighborhood.band(cur, R, float(band_mm))
-        if len(sel) < 20:
-            raise ValueError(f"too few points ({len(sel)}) within {band_mm:g} mm of the rim")
-        res = robust_fit_circle(
-            pts[sel], threshold=threshold, plane=plane, diameter_mm=diameter_mm, diameter_fixed=True,
-            init=Circle(cur, n, float(diameter_mm), True),
+        selected = neighborhood.band(centre, radius, float(band_mm))
+        if len(selected) < 20:
+            raise ValueError(f"too few points ({len(selected)}) within {band_mm:g} mm of the rim")
+        fit = robust_fit_circle(
+            coordinates[selected], threshold=threshold, plane=plane, diameter_mm=diameter_mm, diameter_fixed=True,
+            init=Circle(centre, normal, float(diameter_mm), True),
         )
-        new = np.asarray(res.circle.center, dtype=np.float64)
-        moved = float(np.linalg.norm(np.cross(new - cur, n)))
-        cur = new
-        if moved < tol_mm:
-            return res, sel, rounds
-    raise ValueError(f"the centre has not settled after {max_rounds} rounds (last move {moved * 1e3:.1f} um)")
+        fitted_centre = np.asarray(fit.circle.center, dtype=np.float64)
+        centre_travel = float(np.linalg.norm(np.cross(fitted_centre - centre, normal)))
+        centre = fitted_centre
+        if centre_travel < tol_mm:
+            return fit, selected, rounds
+    raise ValueError(f"the centre has not settled after {max_rounds} rounds (last move {centre_travel * 1e3:.1f} um)")
 
 
 FACE_RING = (1.3, 2.1)
@@ -155,7 +150,7 @@ FACE_RING = (1.3, 2.1)
 DOT_RADIUS_MM = 3.0
 
 
-def _fit_plane(p: np.ndarray, start_normal: np.ndarray, *, iterations: int = 5) -> tuple[np.ndarray, float, np.ndarray]:
+def _fit_plane(points: np.ndarray, start_normal: np.ndarray, *, iterations: int = 5) -> tuple[np.ndarray, float, np.ndarray]:
     """Plane ``n · x = d`` through ``p`` with outliers beyond 3 MAD dropped.
 
     Starts from the median height along ``start_normal`` (robust to up to
@@ -164,24 +159,24 @@ def _fit_plane(p: np.ndarray, start_normal: np.ndarray, *, iterations: int = 5) 
     ``(n, d, kept mask)``.
     """
 
-    def kept(res):
-        med = float(np.median(res))
-        mad = GAUSSIAN_MAD_SCALE * float(np.median(np.abs(res - med)))
-        return np.abs(res - med) <= max(3.0 * mad, 1e-6)
+    def kept(residuals):
+        median = float(np.median(residuals))
+        mad = GAUSSIAN_MAD_SCALE * float(np.median(np.abs(residuals - median)))
+        return np.abs(residuals - median) <= max(3.0 * mad, 1e-6)
 
-    keep = kept(p @ start_normal)
+    keep = kept(points @ start_normal)
     if keep.sum() < 3:
-        keep = np.ones(len(p), dtype=bool)
+        keep = np.ones(len(points), dtype=bool)
     for _ in range(iterations):
-        c = p[keep].mean(axis=0)
-        n = np.linalg.svd(p[keep] - c, full_matrices=False)[2][-1]
-        new = kept((p - c) @ n)
-        if new.sum() < 3 or np.array_equal(new, keep):
+        centre = points[keep].mean(axis=0)
+        normal = np.linalg.svd(points[keep] - centre, full_matrices=False)[2][-1]
+        fitted_mask = kept((points - centre) @ normal)
+        if fitted_mask.sum() < 3 or np.array_equal(fitted_mask, keep):
             break
-        keep = new
-    c = p[keep].mean(axis=0)
-    n = np.linalg.svd(p[keep] - c, full_matrices=False)[2][-1]
-    return n, float(n @ c), keep
+        keep = fitted_mask
+    centre = points[keep].mean(axis=0)
+    normal = np.linalg.svd(points[keep] - centre, full_matrices=False)[2][-1]
+    return normal, float(normal @ centre), keep
 
 
 @dataclass(frozen=True)
@@ -227,61 +222,65 @@ def marker_dot(
             n_bootstrap=n_bootstrap,
             seed=seed,
         )
-    pts = np.asarray(points, dtype=np.float64).reshape(-1, 3)
-    out = {
+    coordinates = np.asarray(points, dtype=np.float64).reshape(-1, 3)
+    report = {
         "face_xyz": None, "normal": None, "height_mm": None, "n_dot": 0, "height_sigma_mm": None,
         "n_ring": 0, "ring_rms_mm": None, "ring_coverage": 0.0, "ring_outlier_frac": None, "reason": None,
         "params": {"ring": [float(options.ring[0]), float(options.ring[1])], "dot_radius_mm": float(options.dot_radius_mm),
                    "slab_mm": float(options.slab_mm)},
     }
-    fitted = _local_marker_face(pts, circle, up, options, out)
+    fitted = _local_marker_face(coordinates, circle, up, options, report)
     if fitted is None:
-        return out
+        return report
     face, normal = fitted
-    height = (pts - face) @ normal
-    radial = np.linalg.norm((pts - face) - height[:, None] * normal, axis=1)
-    dot = height[(np.abs(height) <= options.slab_mm) & (radial < options.dot_radius_mm)]
-    out["n_dot"] = int(len(dot))
-    if len(dot) < options.min_dot:
-        out["reason"] = "few_dot_points"
-        return out
-    out["height_mm"] = float(np.median(dot))
-    rng = np.random.default_rng(int(options.seed))
-    meds = np.median(dot[rng.integers(0, len(dot), (int(options.n_bootstrap), len(dot)))], axis=1)
-    out["height_sigma_mm"] = float(np.std(meds))
-    return out
+    height = (coordinates - face) @ normal
+    radial = np.linalg.norm((coordinates - face) - height[:, None] * normal, axis=1)
+    dot_heights = height[(np.abs(height) <= options.slab_mm) & (radial < options.dot_radius_mm)]
+    report["n_dot"] = int(len(dot_heights))
+    if len(dot_heights) < options.min_dot:
+        report["reason"] = "few_dot_points"
+        return report
+    report["height_mm"] = float(np.median(dot_heights))
+    random = np.random.default_rng(int(options.seed))
+    bootstrap_medians = np.median(
+        dot_heights[random.integers(0, len(dot_heights), (int(options.n_bootstrap), len(dot_heights)))],
+        axis=1,
+    )
+    report["height_sigma_mm"] = float(np.std(bootstrap_medians))
+    return report
 
 
 def _local_marker_face(points, circle, up, options, report):
     """Fit the ring and project the circle centre onto that local plane."""
-    cn = np.asarray(circle.normal, dtype=np.float64)
-    c0 = np.asarray(circle.center, dtype=np.float64)
-    R = circle.radius_mm
-    h0 = (points - c0) @ cn
-    near = points[np.abs(h0) <= options.slab_mm]
-    u, v = plane_uv_basis(cn)
-    xy = project_plane_coordinates(near, c0, u, v)
-    r = np.linalg.norm(xy, axis=1)
-    in_ring = (r >= options.ring[0] * R) & (r <= options.ring[1] * R)
+    circle_normal = np.asarray(circle.normal, dtype=np.float64)
+    circle_centre = np.asarray(circle.center, dtype=np.float64)
+    radius = circle.radius_mm
+    heights = (points - circle_centre) @ circle_normal
+    near = points[np.abs(heights) <= options.slab_mm]
+    u, v = plane_uv_basis(circle_normal)
+    xy = project_plane_coordinates(near, circle_centre, u, v)
+    radii = np.linalg.norm(xy, axis=1)
+    in_ring = (radii >= options.ring[0] * radius) & (radii <= options.ring[1] * radius)
     report["n_ring"] = int(in_ring.sum())
     if report["n_ring"] < options.min_ring:
         report["reason"] = "few_ring_points"
         return None
     sectors = np.floor((np.arctan2(xy[in_ring, 1], xy[in_ring, 0]) + np.pi) / (2 * np.pi) * 12).astype(int) % 12
     report["ring_coverage"] = len(np.unique(sectors)) / 12.0
-    n, d, keep = _fit_plane(near[in_ring], cn)
-    if float(n @ np.asarray(up, dtype=np.float64)) < 0:
-        n, d = -n, -d
-    if abs(float(n @ cn)) < 0.5:  # more than 60° off the circle: not the sticker's face
+    normal, plane_offset, keep = _fit_plane(near[in_ring], circle_normal)
+    if float(normal @ np.asarray(up, dtype=np.float64)) < 0:
+        normal, plane_offset = -normal, -plane_offset
+    if abs(float(normal @ circle_normal)) < 0.5:  # more than 60° off the circle: not the sticker's face
         report["reason"] = "face_tilted"
         return None
-    res = near[in_ring][keep] @ n - d
-    report["ring_rms_mm"] = float(np.sqrt(np.mean(res**2)))
+    residuals = near[in_ring][keep] @ normal - plane_offset
+    report["ring_rms_mm"] = float(np.sqrt(np.mean(residuals**2)))
     report["ring_outlier_frac"] = float(1.0 - keep.mean())
-    face = c0 + (d - float(n @ c0)) / float(n @ cn) * cn
-    report["face_xyz"] = [float(x) for x in face]
-    report["normal"] = [float(x) for x in n]
-    return face, n
+    centre_offset = (plane_offset - float(normal @ circle_centre)) / float(normal @ circle_normal)
+    face_point = circle_centre + centre_offset * circle_normal
+    report["face_xyz"] = [float(x) for x in face_point]
+    report["normal"] = [float(x) for x in normal]
+    return face_point, normal
 
 
 def scan_line_coverage(

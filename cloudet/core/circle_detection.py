@@ -1,4 +1,4 @@
-"""Circular detection."""
+"""Detect circular height changes in a face's sampled surface."""
 
 from __future__ import annotations
 
@@ -16,10 +16,10 @@ from cloudet.core.circle_fitting import (
 
 
 def _disc_kernel(radius_cells: float, inner_cells: float = 0.0) -> np.ndarray:
-    n = int(np.ceil(radius_cells))
-    y, x = np.mgrid[-n : n + 1, -n : n + 1]
-    r = np.hypot(x, y)
-    return ((r <= radius_cells) & (r >= inner_cells)).astype(np.float64)
+    extent = int(np.ceil(radius_cells))
+    y, x = np.mgrid[-extent : extent + 1, -extent : extent + 1]
+    radii = np.hypot(x, y)
+    return ((radii <= radius_cells) & (radii >= inner_cells)).astype(np.float64)
 
 
 def detect_circle_features(
@@ -44,32 +44,32 @@ def detect_circle_features(
     ``min_coverage``). Other quality issues stay in ``warnings`` for review.
     Candidates within R of ``exclude_uv`` (already stored circles) are skipped.
     """
-    p = params or CircleFeatureParams()
-    R = 0.5 * float(diameter_mm)
-    if R <= 0:
+    settings = params or CircleFeatureParams()
+    radius = 0.5 * float(diameter_mm)
+    if radius <= 0:
         raise ValueError("diameter_mm must be > 0")
-    cloud = points if isinstance(points, FaceCloud) else FaceCloud(points, frame, p.slab_mm)
+    cloud = points if isinstance(points, FaceCloud) else FaceCloud(points, frame, settings.slab_mm)
     uvh = cloud.uvh
     if len(uvh) < 100:
         return []
-    seeds = _height_peaks(uvh, R, p, cell_mm, max_cells, max_candidates)
-    sign = 1.0 if p.height_mm >= 0 else -1.0
+    seeds = _height_peaks(uvh, radius, settings, cell_mm, max_cells, max_candidates)
+    sign = 1.0 if settings.height_mm >= 0 else -1.0
     excluded = None if exclude_uv is None or len(exclude_uv) == 0 else np.asarray(exclude_uv, float).reshape(-1, 2)
-    found: list[CircleFeatureFit] = []
+    accepted: list[CircleFeatureFit] = []
     for seed in seeds:
-        if _near_existing(seed, R, excluded, found):
+        if _near_existing(seed, radius, excluded, accepted):
             continue
-        fit = fit_circle_feature(cloud, None, seed, diameter_mm, p, from_click=True)
+        fit = fit_circle_feature(cloud, None, seed, diameter_mm, settings, from_click=True)
         if fit is None or fit.mismatch > max_mismatch or fit.feature_coverage < min_coverage:
             continue
-        if fit.feature_height_mm is None or sign * fit.feature_height_mm < 0.5 * abs(p.height_mm):
+        if fit.feature_height_mm is None or sign * fit.feature_height_mm < 0.5 * abs(settings.height_mm):
             continue
-        if _near_existing(fit.center_uv, R, excluded, found):
+        if _near_existing(fit.center_uv, radius, excluded, accepted):
             continue
-        found.append(fit)
-        if len(found) >= max_candidates:
+        accepted.append(fit)
+        if len(accepted) >= max_candidates:
             break
-    return found
+    return accepted
 
 
 def near_registered_circle(center, centers, radius):
@@ -83,38 +83,41 @@ def _near_existing(center, radius, excluded, found):
     )
 
 
-def _height_peaks(uvh, R, p, cell_mm, max_cells, max_candidates):
+def _height_peaks(uvh, radius, settings, cell_mm, max_cells, max_candidates):
     """Return seeds where the height step best matches a disc in the mean-height raster."""
-    lo = uvh[:, :2].min(axis=0) - p.ring_outer_ratio * R
-    hi = uvh[:, :2].max(axis=0) + p.ring_outer_ratio * R
-    cell = max(float(cell_mm), float((hi - lo).max()) / max_cells)
-    nb = np.maximum(np.ceil((hi - lo) / cell).astype(int), 1)
-    ij = np.clip(((uvh[:, :2] - lo) / cell).astype(int), 0, nb - 1)
-    cnt = np.zeros(nb)
-    sm = np.zeros(nb)
-    np.add.at(cnt, (ij[:, 0], ij[:, 1]), 1.0)
-    np.add.at(sm, (ij[:, 0], ij[:, 1]), uvh[:, 2])
-    valid = (cnt > 0).astype(np.float64)
-    H = np.where(cnt > 0, sm / np.maximum(cnt, 1), 0.0)
+    lower = uvh[:, :2].min(axis=0) - settings.ring_outer_ratio * radius
+    upper = uvh[:, :2].max(axis=0) + settings.ring_outer_ratio * radius
+    cell_size = max(float(cell_mm), float((upper - lower).max()) / max_cells)
+    shape = np.maximum(np.ceil((upper - lower) / cell_size).astype(int), 1)
+    indices = np.clip(((uvh[:, :2] - lower) / cell_size).astype(int), 0, shape - 1)
+    counts = np.zeros(shape)
+    height_sums = np.zeros(shape)
+    np.add.at(counts, (indices[:, 0], indices[:, 1]), 1.0)
+    np.add.at(height_sums, (indices[:, 0], indices[:, 1]), uvh[:, 2])
+    occupied = (counts > 0).astype(np.float64)
+    heights = np.where(counts > 0, height_sums / np.maximum(counts, 1), 0.0)
 
-    k_in = _disc_kernel(p.inside_ratio * R / cell)
-    k_ring = _disc_kernel(p.ring_outer_ratio * R / cell, p.ring_inner_ratio * R / cell)
+    disc = _disc_kernel(settings.inside_ratio * radius / cell_size)
+    ring = _disc_kernel(settings.ring_outer_ratio * radius / cell_size, settings.ring_inner_ratio * radius / cell_size)
 
-    def conv(a, k):
-        return fftconvolve(a, k, mode="same")
+    def template_sum(raster, kernel):
+        return fftconvolve(raster, kernel, mode="same")
 
-    n_in = conv(valid, k_in)
-    n_ring = conv(valid, k_ring)
+    disc_counts = template_sum(occupied, disc)
+    ring_counts = template_sum(occupied, ring)
     with np.errstate(invalid="ignore", divide="ignore"):
-        m_in = conv(H, k_in) / n_in
-        m_ring = conv(H, k_ring) / n_ring
-        D = (1.0 if p.height_mm >= 0 else -1.0) * (m_in - m_ring)
-    fill_in = n_in / k_in.sum()
-    fill_ring = n_ring / k_ring.sum()
-    ok = (fill_in > 0.4) & (fill_ring > 0.4) & np.isfinite(D) & (D > 0.6 * abs(p.height_mm))
-    D = np.where(ok, D, -np.inf)
-    size = max(3, int(round(R / cell)) | 1)
-    peaks = ok & (D == maximum_filter(D, size=size, mode="constant", cval=-np.inf))
-    pi, pj = np.nonzero(peaks)
-    order = np.argsort(-D[pi, pj])[: max_candidates * 2]
-    return lo + (np.c_[pi[order], pj[order]] + 0.5) * cell
+        disc_heights = template_sum(heights, disc) / disc_counts
+        ring_heights = template_sum(heights, ring) / ring_counts
+        contrast = (1.0 if settings.height_mm >= 0 else -1.0) * (disc_heights - ring_heights)
+    disc_coverage = disc_counts / disc.sum()
+    ring_coverage = ring_counts / ring.sum()
+    eligible = (
+        (disc_coverage > 0.4) & (ring_coverage > 0.4)
+        & np.isfinite(contrast) & (contrast > 0.6 * abs(settings.height_mm))
+    )
+    contrast = np.where(eligible, contrast, -np.inf)
+    peak_neighbourhood = max(3, int(round(radius / cell_size)) | 1)
+    peaks = eligible & (contrast == maximum_filter(contrast, size=peak_neighbourhood, mode="constant", cval=-np.inf))
+    peak_rows, peak_columns = np.nonzero(peaks)
+    order = np.argsort(-contrast[peak_rows, peak_columns])[: max_candidates * 2]
+    return lower + (np.c_[peak_rows[order], peak_columns[order]] + 0.5) * cell_size
