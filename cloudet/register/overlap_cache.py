@@ -21,7 +21,7 @@ from cloudet.core.calculation_errors import CalculationRefused
 from cloudet.core.plyio import check_ply, read_ply_xyz, validate_xyz
 from cloudet.data.block_cache import build_blocks, load_blocks
 from cloudet.data.cache_paths import registration_points_paths, scan_cache_dir
-from cloudet.data.cloud_identity import cloud_identity, matches_cloud_identity, prepare_cloud_identity
+from cloudet.data.cloud_identity import cloud_identity, prepare_cloud_identity
 from cloudet.data.files import FileVersion, project_reader, write_npy_atomic
 from cloudet.data.input_versions import file_states_version
 from cloudet.data.formats import load_cache, store_cache
@@ -30,7 +30,7 @@ from cloudet.data.scans import Scan, resolve_cloud_path
 from cloudet.data.overlap_files import overlap_generation_ready
 from cloudet.data.operations.operation_results import operation_result_key
 
-__all__ = ["ReusableEdges", "edge_key", "reusable_edges", "same_cloud", "scan_cloud_identity"]
+__all__ = ["ReusableEdges", "edge_key", "reusable_edges", "scan_cloud_identity"]
 
 # Increment when the calculation interprets the stored ICP conditions differently.
 OVERLAP_CALCULATION_VERSION = 1
@@ -99,11 +99,6 @@ def verify_overlap_cloud(scan, source):
     raise CalculationRefused(f"The point file for {scan} changed. Compute overlaps again.")
 
 
-def same_cloud(recorded, fp: dict, root: Path, scan: Scan) -> bool:
-    """``recorded`` (an index's or a thinned cloud's fingerprint) is the cloud ``fp`` describes."""
-    return matches_cloud_identity(recorded, fp, resolve_cloud_path(root, scan))
-
-
 def voxel_downsample(xyz: np.ndarray, voxel_mm: float) -> np.ndarray:
     """Average each voxel of a scan in double precision."""
     points = np.asarray(xyz, dtype=np.float64).reshape(-1, 3)
@@ -144,7 +139,7 @@ def read_overlap_points(root: str | Path, scan: Scan, voxel_mm: float, *, source
         return OverlapPoints(None, f"The point cloud for {scan.id} could not be read.")
     with project_reader(root):
         try:
-            if same_cloud(load_cache(identity_path, "register_points", 1), source_identity, root, scan):
+            if load_cache(identity_path, "register_points", 1) == source_identity:
                 points = np.load(array_path, allow_pickle=False, mmap_mode="r")
                 return OverlapPoints(validate_xyz(points, array_path))
         except (EOFError, OSError, ValueError):
@@ -190,8 +185,7 @@ class ReusableEdges:
     unverified_generation: bool = False
 
 
-def reusable_edges(index: dict | None, fps: dict[str, dict], key: str, root: Path,
-                   scans_by_id: dict[str, Scan], records: dict) -> ReusableEdges:
+def reusable_edges(index: dict | None, fps: dict[str, dict], key: str, records: dict) -> ReusableEdges:
     """The rule of reuse: a pair is reused when the index was computed with the settings ``key``
     and both its scans' clouds are unchanged; every other pair is to compute."""
     fresh: set[str] = set()
@@ -201,7 +195,7 @@ def reusable_edges(index: dict | None, fps: dict[str, dict], key: str, root: Pat
     unverified = False
     if index is not None and edge_key(index.get("params")) == key:
         recorded = index.get("scans", {})
-        fresh = {sid for sid, fp in fps.items() if same_cloud(recorded.get(sid), fp, root, scans_by_id[sid])}
+        fresh = {scan for scan, identity in fps.items() if identity == recorded.get(scan)}
         pairs = {pair: record for pair, record in records.items()
                  if record.attachment_valid and pair[0] in fresh and pair[1] in fresh}
         centers = {k: v for k, v in index.get("centers", {}).items() if k in fresh}

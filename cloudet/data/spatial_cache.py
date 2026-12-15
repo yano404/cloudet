@@ -19,7 +19,7 @@ import numpy as np
 
 from cloudet.data.cache_paths import cache_dir
 from cloudet.core.neighbors import VoxelHashGrid
-from cloudet.data.cloud_identity import CloudSource, capture_cloud_source, cloud_identity, legacy_record_matches
+from cloudet.data.cloud_identity import CloudSource, capture_cloud_source, cloud_identity
 from cloudet.data.files import FileLock, write_npy_atomic
 from cloudet.data.formats import load_cache, store_cache
 from cloudet.data.osfiles import glob_files
@@ -105,16 +105,6 @@ def _fingerprint_equal(a: dict, b: dict) -> bool:
     return _canonical_fingerprint(a) == _canonical_fingerprint(b)
 
 
-def _fingerprint_matches(got: dict, want: dict, source_path) -> bool:
-    """``got`` (a cache's meta) was made from the cloud ``want`` describes. A meta written before the
-    identity was by content (absolute path + mtime) matches while that file has not moved or changed."""
-    if "source_path" not in got or "mtime_ns" not in got:
-        return _fingerprint_equal(got, want)
-    rest = {k: v for k, v in got.items() if k not in ("source_path", "mtime_ns")}
-    return (_fingerprint_equal(rest, {k: v for k, v in want.items() if k != "content_sha1"})
-            and legacy_record_matches(got, source_path, path_key="source_path", size_key="size_bytes"))
-
-
 def _atomic_write_json(path: Path, doc: dict) -> None:
     store_cache(path, _kind(path.parent), CACHE_VERSION, doc, indent=None, sort_keys=True)
 
@@ -143,7 +133,7 @@ def _load_cached_arrays(directory, source, fields, fingerprint, *, mmap_mode=Non
     if saved is None:
         return None
     files = _array_files(directory, fields, saved.pop("generation", None))
-    if not _fingerprint_matches(saved, fingerprint(), source.selected):
+    if not _fingerprint_equal(saved, fingerprint()):
         return None
     arrays = {field: np.load(path, mmap_mode=mmap_mode, allow_pickle=False) for field, path in files.items()}
     source.require_same_cloud()

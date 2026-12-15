@@ -260,7 +260,7 @@ def edge_freshness(root: str | Path, params: RegistrationParams | None = None) -
             fingerprints[scan.id] = scan_cloud_identity(root, scan, write_memo=False)
         except OSError:  # the cloud is missing: it cannot match
             fingerprints[scan.id] = {"missing": str(resolve_cloud_path(root, scan))}
-    reuse = reusable_edges(index, fingerprints, key, root, scan_by_id, saved.records)
+    reuse = reusable_edges(index, fingerprints, key, saved.records)
     stale = [scan_id for scan_id in fingerprints if scan_id not in reuse.fresh]
     recorded = index.get("scans", {})
     location_unverified = any(isinstance(recorded.get(scan_id), dict) and "mtime_ns" in recorded[scan_id]
@@ -322,7 +322,7 @@ def _compute_edges(root, params, *, force, progress, cancelled, expected_conditi
     key = edge_key(conditions)
     pending = edges_dir(root) / _PENDING_FOLDER
     index, saved = overlap_resume_input(root, scans, key, published, current) if not force else (None, EdgeSet())
-    reuse = reusable_edges(index, fps, key, root, by_id, saved.records)
+    reuse = reusable_edges(index, fps, key, saved.records)
     clouds: dict[str, np.ndarray] = {}
 
     def prepare_points(scan):

@@ -15,9 +15,6 @@ A remembered hash made within ``RACY_NS`` of either file timestamp is not truste
 the file may have been rewritten with the same size within the file system's time resolution
 (coarse on exFAT), keeping its mtime. Such a record is hashed again until it is older than that.
 
-Records written before (``source_path`` / ``cloud`` with ``mtime_ns``) still
-match a file that has not moved or changed since, so caches made in place
-are not rebuilt.
 """
 
 from __future__ import annotations
@@ -32,7 +29,7 @@ from cloudet.data.files import FileVersion, file_digest
 from cloudet.data.formats import load_cache, store_cache
 
 __all__ = [
-    "MEMO_FILE", "CloudSource", "capture_cloud_source", "cloud_identity", "legacy_record_matches",
+    "MEMO_FILE", "CloudSource", "capture_cloud_source", "cloud_identity",
     "memoized_cloud_identity", "prepare_cloud_identity",
 ]
 
@@ -196,23 +193,3 @@ def cloud_identity(path: str | Path, *, memo_dir: str | Path | None = None, writ
     if write_memo:
         prepared.remember()
     return prepared.identity
-
-
-def legacy_record_matches(record: dict, path: str | Path, *, path_key: str, size_key: str) -> bool:
-    """Whether an older record (absolute path, size, mtime_ns) names ``path`` as it is now."""
-    try:
-        p = Path(path).expanduser().resolve()
-        st = p.stat()
-        return (str(record.get(path_key)) == str(p) and int(record.get(size_key, -1)) == int(st.st_size)
-                and int(record.get("mtime_ns", -1)) == int(st.st_mtime_ns))
-    except (OSError, TypeError, ValueError):
-        return False
-
-
-def matches_cloud_identity(recorded, current, path) -> bool:
-    """Check a content identity or a scan record that predates content hashing."""
-    if not isinstance(recorded, dict):
-        return False
-    if "cloud" in recorded and "mtime_ns" in recorded:
-        return legacy_record_matches(recorded, path, path_key="cloud", size_key="size")
-    return current is not None and recorded == current

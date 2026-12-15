@@ -62,7 +62,10 @@ class IcpResult:
 
 def overlap_generation_ready(index):
     """An index can supply pairs if it was computed or verified by the current reader."""
-    return str(index.get("generation", "")).startswith((OVERLAP_POINT_INDEX_PREFIX, RETAINED_OVERLAP_INDEX_PREFIX))
+    generation = str(index.get("generation", ""))
+    return generation.startswith((OVERLAP_POINT_INDEX_PREFIX, RETAINED_OVERLAP_INDEX_PREFIX)) and all(
+        isinstance(identity, dict) and identity.get("content_sha1") for identity in index.get("scans", {}).values()
+    )
 
 
 def overlap_attachment_name(source: str, target: str) -> str:

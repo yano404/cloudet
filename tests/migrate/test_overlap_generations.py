@@ -5,8 +5,10 @@ from cloudet.core.plyio import write_ply_xyz
 from cloudet.data.cloud_identity import cloud_identity
 from cloudet.data.formats import EDGES, TRANSFORMS, load_payload, store_payload
 from cloudet.data.input_versions import InputSnapshot
-from cloudet.data.overlap_files import IcpResult, overlap_generation_ready, write_overlap_result
-from cloudet.data.records import conversion_backup_path, record_inputs
+from cloudet.data.overlap_files import (
+    IcpResult, OVERLAP_CONVERSION_SOURCE, RETAINED_OVERLAP_INDEX_PREFIX, overlap_generation_ready, write_overlap_result,
+)
+from cloudet.data.records import conversion_backup_path, conversion_origin, read_record, record_inputs, write_record
 from cloudet.data.registration_files import edges_dir, load_registration, transforms_path
 from cloudet.data.scans import Scan, ScanSet, save_scans
 from cloudet.migrate.project_formats import migrate_project
@@ -14,15 +16,19 @@ from cloudet.register.overlaps import compute_edges, edge_freshness, overlap_con
 from cloudet.data.settings import RegistrationParams
 
 
-@pytest.fixture
-def saved_pair(project_root):
+@pytest.fixture(params=("content", "absolute-path"))
+def saved_pair(project_root, request):
     root = project_root
     points = np.array([[0.0, 0.0, 0.0], [2.0, 0.0, 0.0], [0.0, 3.0, 0.0]])
     clouds = {}
     for scan_id in ("left", "right"):
         cloud = root / f"{scan_id}.ply"
         write_ply_xyz(cloud, points)
-        clouds[scan_id] = cloud_identity(cloud, write_memo=False)
+        if request.param == "absolute-path":
+            stat = cloud.stat()
+            clouds[scan_id] = {"cloud": str(cloud.resolve()), "size": stat.st_size, "mtime_ns": stat.st_mtime_ns}
+        else:
+            clouds[scan_id] = cloud_identity(cloud, write_memo=False)
     save_scans(root, ScanSet([Scan(scan_id, f"{scan_id}.ply") for scan_id in clouds]))
     folder = edges_dir(root)
     folder.mkdir(parents=True)
@@ -47,7 +53,8 @@ def test_retains_verified_pairs(saved_pair):
 
     current = load_payload(index, EDGES)
     assert overlap_generation_ready(current)
-    assert {**current, "generation": previous["generation"]} == previous
+    assert {**current, "generation": previous["generation"], "scans": previous["scans"]} == previous
+    assert current["scans"] == {scan: cloud_identity(root / f"{scan}.ply", write_memo=False) for scan in previous["scans"]}
 
 
 def test_keeps_original_bytes(saved_pair):
@@ -98,6 +105,13 @@ def test_refuses_missing_attachment(saved_pair):
 def saved_observations(saved_pair):
     root, index, attachment = saved_pair
     records = {path: path.read_bytes() for path in (index, attachment)}
+    earlier = read_record(index, EDGES)["body"]
+    if any("cloud" in source for source in earlier["scans"].values()):
+        original = records[index]
+        conversion_backup_path(index, original).write_bytes(original)
+        converted = {**earlier, "generation": RETAINED_OVERLAP_INDEX_PREFIX + "source"}
+        origin = conversion_origin(OVERLAP_CONVERSION_SOURCE, index, converted, original)
+        write_record(index, EDGES, converted, root=root, inputs=(origin,))
     store_payload(transforms_path(root), TRANSFORMS, {"transforms": {"left": np.eye(4).tolist()}}, root=root,
                   inputs=record_inputs(root, records))
     return root, records

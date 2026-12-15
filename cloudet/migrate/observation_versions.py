@@ -6,10 +6,10 @@ from cloudet.data.calculation_values import (
 from cloudet.data.files import content_digest, read_bytes
 from cloudet.data.formats import EDGES, MATCHES, PHOTOGRAMMETRY, TRANSFORMS, load_payload
 from cloudet.data.input_versions import INPUTS, is_observation_input, record_input_fingerprint
-from cloudet.data.overlap_files import OVERLAP_CONVERSION_SOURCE
 from cloudet.data.record_backups import archived_input_contents
-from cloudet.data.records import original_record_digest, record_backup_paths
+from cloudet.data.records import read_record, record_backup_paths
 from cloudet.data.registration_files import edges_dir, load_registration
+from cloudet.migrate.overlap_generations import verified_overlap_origins
 from cloudet.migrate.position_input_archives import same_converted_position_input
 from cloudet.migrate.record_conversion import load_conversion_payload
 
@@ -88,10 +88,10 @@ def _converted_photo_matches(root, relative, current, version, expected):
 
 
 def _same_overlap_index(path, current, expected):
-    origin = original_record_digest(path, EDGES, current, OVERLAP_CONVERSION_SOURCE)
-    if origin is None:
+    origins = verified_overlap_origins(read_record(path, EDGES, contents=current))
+    if not origins:
         return False
-    if origin == expected:
+    if expected in origins:
         return True
     current_values = load_conversion_payload(path, EDGES, contents=current)
     for backup in record_backup_paths(path):

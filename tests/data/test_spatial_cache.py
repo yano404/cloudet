@@ -1,5 +1,6 @@
 """Disk cache for VoxelHashGrid (fingerprint hit / miss)."""
 
+import json
 import os
 from pathlib import Path
 
@@ -146,13 +147,8 @@ def test_relocated_cloud_keeps_display_cache(relocated_cloud):
     assert actual is not None and np.array_equal(actual, expected)
 
 
-def test_absolute_cache_matches_in_place(tmp_path):
-    """Caches written before the identity was by content are not rebuilt while the cloud has not moved.
-
-    A cache recorded with the absolute path still matches the cloud in place.
-    """
-    import json
-
+def test_absolute_cache_requires_rebuild(tmp_path):
+    """A cache needs a content hash even if its source is still in place."""
     rng = np.random.default_rng(8)
     pts = rng.uniform(-10, 10, size=(600, 3))
     ply = _write_cloud(tmp_path, pts)
@@ -167,9 +163,9 @@ def test_absolute_cache_matches_in_place(tmp_path):
     st = ply.stat()
     doc |= {"source_path": str(ply.resolve()), "mtime_ns": st.st_mtime_ns}  # how it used to be written
     meta.write_text(json.dumps(doc))
-    assert load_voxel_grid(project, pts, ply, 8.0) is not None
-    os.utime(ply, ns=(st.st_atime_ns, st.st_mtime_ns + 1_000_000_000))  # touched since: not trusted
     assert load_voxel_grid(project, pts, ply, 8.0) is None
+    save_voxel_grid(project, VoxelHashGrid(pts, cell_size=8.0), ply)
+    assert load_voxel_grid(project, pts, ply, 8.0) is not None
 
 
 def test_corrupt_cache_returns_none(tmp_path):

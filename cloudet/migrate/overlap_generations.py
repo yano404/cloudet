@@ -5,8 +5,8 @@ from pathlib import Path
 from zipfile import BadZipFile
 
 from cloudet.data.cache_paths import scan_cache_dir
-from cloudet.data.cloud_identity import matches_cloud_identity, prepare_cloud_identity
-from cloudet.data.files import capture_reads, content_digest, read_bytes
+from cloudet.data.cloud_identity import prepare_cloud_identity
+from cloudet.data.files import capture_reads, content_digest, json_digest, read_bytes
 from cloudet.data.formats import EDGES, SCANS, validate_payload
 from cloudet.data.overlap_files import (
     OVERLAP_CONVERSION_SOURCE, RETAINED_OVERLAP_INDEX_PREFIX, overlap_attachment_versions,
@@ -35,7 +35,7 @@ def migrate_overlap_generation(root: Path, *, dry_run: bool, warn=None) -> tuple
         sources = _verify_sources(root, index)
         with capture_reads() as reads:
             _verify_pairs(root, path.parent, index, document)
-        if not all(source.matches_source() for source in sources):
+        if not all(source.matches_source() for source in sources.values()):
             raise ValueError("a point file changed during conversion")
     except (OSError, ValueError, KeyError, TypeError, BadZipFile) as error:
         if warn is not None:
@@ -44,11 +44,25 @@ def migrate_overlap_generation(root: Path, *, dry_run: bool, warn=None) -> tuple
     if not dry_run:
         attachments = record_inputs(root, reads)
         attachment_paths = {entry["path"] for entry in attachments}
-        body = {**document["body"], "generation": RETAINED_OVERLAP_INDEX_PREFIX + content_digest(original)}
+        body = {
+            **document["body"],
+            "generation": RETAINED_OVERLAP_INDEX_PREFIX + content_digest(original),
+            "scans": {scan: source.identity for scan, source in sources.items()},
+        }
         origin = conversion_origin(OVERLAP_CONVERSION_SOURCE, path, body, original)
-        inputs = [entry for entry in document["inputs"] if entry["path"] not in attachment_paths]
-        publish_conversion(path, EDGES, {**document, "body": body, "inputs": [*inputs, *attachments, origin]}, version)
+        ancestors = sorted(verified_overlap_origins(document) - {origin["digest"]})
+        inputs = [entry for entry in document["inputs"]
+                  if entry["path"] not in attachment_paths and entry["role"] != OVERLAP_CONVERSION_SOURCE]
+        origins = [origin, *({**origin, "digest": digest} for digest in ancestors)]
+        publish_conversion(path, EDGES, {**document, "body": body, "inputs": [*inputs, *attachments, *origins]}, version)
     return (path,)
+
+
+def verified_overlap_origins(document):
+    """Return earlier index versions whose conversion evidence still matches the saved body."""
+    body_digest = json_digest(document["body"])
+    return {entry["digest"] for entry in document["inputs"]
+            if entry["role"] == OVERLAP_CONVERSION_SOURCE and entry.get("body_digest") == body_digest}
 
 
 def _verify_sources(root, index):
@@ -60,14 +74,24 @@ def _verify_sources(root, index):
     pairs = [(row["source"], row["target"]) for row in index["pairs"]]
     if len(pairs) != len(set(pairs)) or set(pairs) != set(combinations(scan_ids, 2)):
         raise ValueError("the saved overlaps do not contain every scan pair in its original direction")
-    sources = []
+    sources = {}
     for scan in scans:
         cloud = resolve_cloud_path(root, scan)
         source = prepare_cloud_identity(cloud, memo_dir=scan_cache_dir(root, scan.id))
-        if not matches_cloud_identity(index["scans"][scan.id], source.identity, cloud):
+        if not _matches_saved_source(index["scans"][scan.id], source):
             raise ValueError(f"the point file for {scan.label or scan.id} differs from the one used")
-        sources.append(source)
+        sources[scan.id] = source
     return sources
+
+
+def _matches_saved_source(recorded, source):
+    if not isinstance(recorded, dict):
+        return False
+    if "cloud" in recorded and "mtime_ns" in recorded:
+        return (str(recorded["cloud"]) == str(source.path)
+                and int(recorded.get("size", -1)) == source.version.size_bytes
+                and int(recorded["mtime_ns"]) == source.version.modified_ns)
+    return recorded == source.identity
 
 
 def _verify_pairs(root, folder, index, document):
