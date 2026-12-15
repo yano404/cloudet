@@ -8,13 +8,16 @@ from PySide6.QtWidgets import QMenu
 
 from cloudet.data.operations.operation_history import read_operation_history
 from cloudet.gui.common.errors import UserError
+from cloudet.gui.measure import timeline_view
 from cloudet.gui.measure.scene import SceneItem, SceneItemKind
 from cloudet.measure.history import changes
 from cloudet.surfaces.catalogue_edits import edit_objects
+from tests.measure.test_find_retarget import recorded_search, search_project
 from tests.measure.test_measure_assembly import fitted
 from tests.measure.test_measure_history import opposing_project
 from tests.measure.test_timeline import dependent_build, switched_project
 from tests.support.register_testbed import open_window
+from tests.support.window_actions import wait_for_result
 
 
 @pytest.mark.rendering
@@ -65,14 +68,17 @@ def test_edits_a_historical_row(qtbot, dependent_build):
 
 def _trigger_edit(window, qtbot):
     page = window.measure_page
-    timeline = page.timeline
+    _open_history_editor(page.timeline)
+    qtbot.waitUntil(lambda: page.assembly.editing_history and not window.job_queue.sequence.busy)
+    page.viewport.choose_scene_item(SceneItem(SceneItemKind.FACE, "right"))
+    page.assembly.actions.apply_button.click()
+
+
+def _open_history_editor(timeline):
     point = timeline.table.visualRect(timeline.model.index(0, 1)).center()
     timeline.table.customContextMenuRequested.emit(point)
     menu = next(menu for menu in timeline.table.findChildren(QMenu) if menu.isVisible())
     next(action for action in menu.actions() if action.text() == "Edit…").trigger()
-    qtbot.waitUntil(lambda: page.assembly.editing_history and not window.job_queue.sequence.busy)
-    page.viewport.choose_scene_item(SceneItem(SceneItemKind.FACE, "right"))
-    page.assembly.actions.apply_button.click()
 
 
 @pytest.fixture
@@ -118,3 +124,54 @@ def test_close_waits_for_a_safe_boundary(qtbot, paused_revision):
     qtbot.waitUntil(lambda: window.closed)
 
     assert read_operation_history(root) == history
+
+
+@pytest.fixture
+def paused_find_revision(qtbot, recorded_search, monkeypatch):
+    project, _ = recorded_search
+    history = read_operation_history(project)
+    started, resume = Event(), Event()
+    retarget = timeline_view.retarget_measure_action
+
+    def hold_search(*args, cancelled):
+        started.set()
+        assert resume.wait(15)
+        return retarget(*args, cancelled=cancelled)
+
+    monkeypatch.setattr(timeline_view, "choose_destinations", lambda *_args: ("top",))
+    monkeypatch.setattr(timeline_view, "retarget_measure_action", hold_search)
+    with open_window(qtbot, project) as window:
+        try:
+            window.set_workspace("measure")
+            timeline = window.measure_page.timeline
+            wait_for_result(qtbot, lambda: timeline.table.isVisible() and timeline.model.rowCount() == 1)
+            _open_history_editor(timeline)
+            wait_for_result(qtbot, started.is_set)
+            yield window, project, history, resume
+        finally:
+            resume.set()
+
+
+@pytest.mark.rendering
+def test_closing_waits_for_find_revision(qtbot, paused_find_revision):
+    window, project, history, resume = paused_find_revision
+
+    assert not window.close()
+    resume.set()
+    wait_for_result(qtbot, lambda: window.closed)
+
+    assert read_operation_history(project) == history
+
+
+@pytest.mark.rendering
+def test_stopping_find_preserves_scope(qtbot, paused_find_revision):
+    window, project, history, resume = paused_find_revision
+    stop = window.work_indicator.stop_button
+
+    assert stop.isVisible()
+    assert "Updating the Measure timeline" in window.work_indicator.toolTip()
+    qtbot.mouseClick(stop, Qt.LeftButton)
+    resume.set()
+    wait_for_result(qtbot, lambda: not window.job_queue.sequence.busy)
+
+    assert read_operation_history(project) == history
