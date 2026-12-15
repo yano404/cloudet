@@ -32,6 +32,7 @@ class PlaneRepository(Protocol):
 
 
 def _dir_signature(directory: Path) -> tuple:
+    """Detect changes to the entries used to show a scan's plane summaries."""
     try:
         return tuple(
             (path.name, path.stat().st_mtime_ns, path.stat().st_size)
@@ -43,15 +44,11 @@ def _dir_signature(directory: Path) -> tuple:
 
 @dataclass
 class DiskPlaneRepository:
-    """Saved Mark planes in each scan directory.
+    """Read saved planes and publish individual edits to a scan.
 
-    Each scan keeps its planes under ``<root>/scans/<id>/``.
-    Saving needs ``points_for(sid)`` (the scan's source cloud, to write each
-    plane's PLY); with ``source_for(sid)`` it also writes ``manifest.json``.
-
-    Which planes are readable, and how each plane is published, is :mod:`cloudet.data.mark_planes.files`. Saving writes only the planes
-    it is given; planes that could not be read and files cloudet does not
-    own are never touched.
+    Publishing affects only the supplied plane IDs. The scan points supply
+    each changed plane's attachment. Source information and detection settings
+    let the repository update the scan manifest after publishing.
     """
 
     root: Path
@@ -72,27 +69,27 @@ class DiskPlaneRepository:
     def load(self, sid: str) -> LoadedScan:
         """Read one scan’s editable plane records and associated point indices."""
         folder = self.folder(sid)
-        found, unreadable = scan_plane_files(folder, editable=True)
-        loaded = []
-        for files in found:
-            record, plane_id = files.doc, files.plane_id
+        saved_planes, unreadable = scan_plane_files(folder, editable=True)
+        editable_planes = []
+        for files in saved_planes:
+            document, plane_id = files.doc, files.plane_id
             try:
                 indices = load_plane_indices(folder, plane_id, files=files)
-                coarse, clicked = record.get("coarse_plane"), record.get("clicked")
-                loaded.append(
+                coarse_plane, clicked = document.get("coarse_plane"), document.get("clicked")
+                editable_planes.append(
                     PlaneRegion(
                         id=plane_id,
-                        name=str(record.get("name") or f"p{plane_id}"),
+                        name=str(document.get("name") or f"p{plane_id}"),
                         indices=indices,
                         clicked=None if not clicked else np.asarray(clicked, dtype=np.float64),
-                        coarse_plane=None if not coarse else np.asarray(coarse, dtype=np.float64),
+                        coarse_plane=None if not coarse_plane else np.asarray(coarse_plane, dtype=np.float64),
                         fit=load_plane_fit(folder, plane_id, indices, files=files),
                     )
                 )
             except Exception as error:  # reading one plane: any failure makes it unreadable
                 unreadable[plane_id] = f"plane_{plane_id:03d}: {type(error).__name__}: {error}"
         warn_unreadable(folder, unreadable)
-        return LoadedScan(tuple(loaded), unreadable)
+        return LoadedScan(tuple(editable_planes), unreadable)
 
     def peek(self, sid: str) -> list[PlaneSummary]:
         """Read plane summaries and reuse them while the directory signature agrees."""
@@ -101,8 +98,8 @@ class DiskPlaneRepository:
         cached = self._peek_cache.get(folder)
         if cached is not None and cached[0] == signature:
             return list(cached[1])
-        found, unreadable = scan_plane_files(folder, editable=True)
-        summaries = [PlaneSummary.from_doc(plane.doc) for plane in found]
+        saved_planes, unreadable = scan_plane_files(folder, editable=True)
+        summaries = [PlaneSummary.from_doc(plane.doc) for plane in saved_planes]
         self._peek_cache[folder] = (_dir_signature(folder / "planes"), tuple(summaries), dict(unreadable))
         return summaries
 
@@ -114,17 +111,17 @@ class DiskPlaneRepository:
     def save(self, sid: str, planes: Sequence[PlaneRegion], *, delete: Iterable[int] = ()) -> None:
         """Publish changed plane records, their point files and requested deletions."""
         folder = self.folder(sid)
-        delete = {int(i) for i in delete} - {plane.id for plane in planes}
-        if not planes and not delete:
+        removed_ids = {int(plane_id) for plane_id in delete} - {plane.id for plane in planes}
+        if not planes and not removed_ids:
             return
-        points = None
+        scan_points = None
         if planes:
             if self.points_for is None:
                 raise RuntimeError("DiskPlaneRepository needs points_for to save")
-            points = self.points_for(sid)
+            scan_points = self.points_for(sid)
             for plane in planes:
                 try:
-                    vertex_row_indices(plane.indices, len(points), label=f"{sid}/{plane.name}")
+                    vertex_row_indices(plane.indices, len(scan_points), label=f"{sid}/{plane.name}")
                 except IndexError as error:
                     raise ValueError(str(error)) from error
         detection = self.detection_for() if self.detection_for is not None else None
@@ -132,11 +129,11 @@ class DiskPlaneRepository:
         # PLY header included); nothing after it can turn a done save into an error.
         source = self.source_for(sid) if self.source_for is not None else None
 
-        def stage(stager) -> None:
+        def stage_changed_planes(stager) -> None:
             for plane in planes:
                 stage_plane(
                     stager.plane(plane.id), plane.id, plane.name,
-                    points=points[plane.indices],
+                    points=scan_points[plane.indices],
                     indices=plane.indices,
                     coarse_plane=plane.coarse_plane,
                     clicked=plane.clicked,
@@ -144,7 +141,7 @@ class DiskPlaneRepository:
                     fit_summary=None if plane.fit is None else thaw(plane.fit),
                 )
 
-        commit_planes(folder, stage, replaced={plane.id for plane in planes} | delete)
+        commit_planes(folder, stage_changed_planes, replaced={plane.id for plane in planes} | removed_ids)
         if source is not None and detection is not None:
             try:
                 plane_count = len(scan_plane_files(folder)[0])
