@@ -70,15 +70,10 @@ class WorkspaceLayout:
         self.window.resize(size)
         self._size_after_show = None if self.window.isVisible() else layout
 
-    def expand_visible_splits(self):
-        """Size split panes only after the active stage reveals them."""
-        groups = self.docks.layouts[self.workspace].width_groups
-        if groups:
-            self.docks.expand_visible_splits(groups)
-
     def _finish_arrangement(self):
         self.docks.hide_other_workspaces(self.workspace)
         self.docks.bring_back_lost(self.workspace)
+        self.docks.size_visible_default_splits()
 
     def save(self):
         """Store the panes currently displayed, once they have been arranged."""
@@ -113,6 +108,7 @@ class WorkspaceLayout:
         if layout is not None:
             self.window.layout().activate()
             self.docks.apply_sizes(layout)
+            self.docks.size_visible_default_splits()
         # The native window system can move a floating dock after Show.
         self.window.lifetime.defer(self._check_floating_bounds)
 

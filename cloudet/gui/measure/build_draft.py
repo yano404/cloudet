@@ -16,6 +16,8 @@ class BuildDraft:
     command: object
     operands: list = field(default_factory=list)
     chosen_slot: int | None = None
+    edit: object = None
+    number: int | None = None
 
     @property
     def is_construction(self):
@@ -30,7 +32,7 @@ class BuildDraft:
             return "Centre and size"
         if self.command == "align":
             return "Align view"
-        return self.command.capitalize()
+        return {"rename": "Rename geometry", "delete": "Delete geometry"}.get(self.command, self.command.capitalize())
 
     @property
     def description(self):
@@ -42,11 +44,22 @@ class BuildDraft:
         return {"centre": "Use the faces of an object to find its centre and widths.",
                 "align": "Use a line and a point for the display axes.",
                 "distance": "Measure separation between the chosen geometry.",
-                "angle": "Measure the angle between the chosen directions."}[self.command]
+                "angle": "Measure the angle between the chosen directions.",
+                "rename": "Choose an earlier result and enter its new name.",
+                "delete": "Choose the earlier result to remove."}[self.command]
+
+    @property
+    def parameter_fields(self):
+        """Use the same numeric inputs for new and recorded commands."""
+        if self.edit is not None:
+            return self.edit.scalar_fields
+        return self.command.scalars if self.is_construction else ()
 
     @property
     def slots(self):
         """Label the operand slots, including those that have not been filled."""
+        if self.edit is not None:
+            return tuple(label for _, label, _ in self.edit.fields)
         if self.is_construction:
             return tuple(operand.label for operand in self.command.operands)
         if self.command == "centre":
@@ -60,12 +73,20 @@ class BuildDraft:
         """Return the operand currently offered to clicks."""
         if self.chosen_slot is not None:
             return self.chosen_slot
+        if self.edit is not None:
+            return next((index for index, choice in enumerate(self.operands) if choice is None), None)
         return len(self.operands) if not self.complete else None
+
+    @property
+    def selected_operand(self):
+        """Return the existing choice in the slot that is being edited."""
+        index = self.active_slot
+        return self.operands[index] if index is not None and index < len(self.operands) else None
 
     @property
     def complete(self):
         """Tell whether every required operand has been chosen."""
-        return len(self.operands) == len(self.slots)
+        return len(self.operands) == len(self.slots) and all(choice is not None for choice in self.operands)
 
     def select_slot(self, index):
         """Choose an existing operand or the next empty slot to fill."""
@@ -77,6 +98,8 @@ class BuildDraft:
         index = self.active_slot
         if index is None:
             return set()
+        if self.edit is not None:
+            return {self.edit.fields[index][2]}
         if self.is_construction:
             fields = self.command.operands
             return {fields[index].kind} if index < len(fields) else set()
@@ -94,8 +117,9 @@ class BuildDraft:
     def add(self, choice):
         """Accept one correctly typed operand and keep its pick order."""
         slot = self.active_slot
-        if choice.kind not in self.possible_kinds() or any(
-                previous == choice for index, previous in enumerate(self.operands) if index != slot):
+        if choice.kind not in self.possible_kinds():
+            return False
+        if self.edit is None and any(previous == choice for index, previous in enumerate(self.operands) if index != slot):
             return False
         if self.command == "centre" and choice.face_id is None:
             return False
@@ -103,7 +127,8 @@ class BuildDraft:
             self.operands.append(choice)
         else:
             self.operands[slot] = choice
-        self.chosen_slot = None
+        if self.edit is None:
+            self.chosen_slot = None
         return True
 
     def prompt(self):
@@ -113,12 +138,18 @@ class BuildDraft:
             return f"{self.name} · ready to apply"
         want = " or ".join(sorted(kinds))
         count = len(self.slots)
-        return f"{self.name} · choose 1 {want} ({len(self.operands)} of {count})"
+        chosen = sum(choice is not None for choice in self.operands)
+        return f"{self.name} · choose 1 {want} ({chosen} of {count})"
 
     def prepare(self, record, label, values):
         """Check the recipe and preview the result with the common geometry evaluation."""
         if not self.complete:
             raise UserError("Choose the remaining operands first.")
+        if self.edit is not None:
+            recipe = self.edit.revise(self.operands, label, values)
+            if self.edit.single_result:
+                return self._geometry_preview(record, recipe, self.edit.original_result_id)
+            return recipe, self.edit.original_result_id, None
         if self.is_construction:
             fields = self.command.operands
             choices = {field.step_key: choice for field, choice in zip(fields, self.operands)}
@@ -129,6 +160,10 @@ class BuildDraft:
         recipe = add_operation(recipe_from_result(record), action=op, name=label, choices=choices,
                                values=values, measurement=measurement)
         identity = operation_identity(label, measurement=measurement)
+        return self._geometry_preview(record, recipe, identity)
+
+    @staticmethod
+    def _geometry_preview(record, recipe, identity):
         try:
             shape = construction_preview(record, recipe, identity)
         except (KeyError, CalculationRefused) as error:

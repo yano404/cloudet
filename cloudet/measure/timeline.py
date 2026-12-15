@@ -90,13 +90,13 @@ def timeline_rows(history, objects, adjustment, catalogue, record):
                  for number, operation in enumerate(actions, 1) if operation.identity not in deleted)
 
 
-def preview_measure_action(root, history_version, operation_id, *, cancelled=None):
+def preview_measure_action(root, history_version, operation_id, *, before=False, cancelled=None):
     """Fit and assemble the requested state without replacing any saved outputs."""
     with project_reader(root):
         history = read_operation_history(root)
         if history is None or history.history_version != history_version:
             raise ValueError("The operation history changed. Select the timeline row again.")
-        prefix = history.timeline_prefix(operation_id)
+        prefix = history.timeline_prefix(operation_id, include_selected=not before)
         regions = {}
         catalogue = replay_catalogue_operations(prefix, base=objects_path(root).parent, regions=regions)
         objects = _catalogue_at(root, catalogue.state, history, regions)

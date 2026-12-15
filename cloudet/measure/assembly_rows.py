@@ -145,7 +145,8 @@ def _centre_rows(shortcut, points, measures, frame, names):
     return rows, hidden
 
 
-def _quantity_names(body, recipe):
+def assembly_geometry_labels(body, recipe):
+    """Name measured faces, user-created results and their helper geometry."""
     names = dict(ALIGNED_LABELS)
     for identity, face in body["faces"].items():
         owner = face.get("object")
@@ -170,7 +171,7 @@ def assembly_rows(record, *, include_helpers=False, solution_label=None):
     estimates = {row["id"]: row for row in assembly["measurements"]}
     rows = []
     hidden = set()
-    names = _quantity_names(record.body, recipe)
+    names = assembly_geometry_labels(record.body, recipe)
     for shortcut in recipe.get("centre_sizes", {}).values():
         centres, used = _centre_rows(shortcut, assembly["points"], estimates, frame, names)
         rows.extend(centres)

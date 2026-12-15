@@ -163,7 +163,7 @@ class MeasurePage(QWidget):
     def stage_panes(self):
         """Return the panes available in the current stage."""
         timeline = ("measure_timeline",) if self.timeline.rows else ()
-        if self.timeline.preview is not None:
+        if self.timeline.preview is not None and not self.assembly.editing_history:
             return ("measure_browser", *timeline)
         stage = self.stage
         if stage is MeasureStage.BUILD:
@@ -182,7 +182,7 @@ class MeasurePage(QWidget):
             for name in self.window.dockset.names_of("measure"):
                 self.window.dockset.docks[name].setVisible(name in names)
             self.window.view_controls.select("measure", available=names)
-            self.window.dock_layout.expand_visible_splits()
+            self.window.dockset.size_visible_default_splits()
 
     def choose_stage(self, stage):
         """Keep the main view and show only the panes used in the chosen stage."""
@@ -322,6 +322,7 @@ class MeasurePage(QWidget):
 
     def update_nominal(self):
         """Show nominal-size editing for the object being built."""
-        self.nominal.setVisible(self.stage is MeasureStage.BUILD and self.assembly.owner is not None and not self.window.files.read_only)
+        self.nominal.setVisible(self.stage is MeasureStage.BUILD and self.assembly.owner is not None
+                                and self.assembly.draft is None and not self.window.files.read_only)
         description = self.assembly.describe_object()
         self.nominal.setToolTip(description)

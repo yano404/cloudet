@@ -10,7 +10,7 @@ from PySide6.QtWidgets import QAbstractItemView, QHBoxLayout, QHeaderView, QLabe
 
 from cloudet.data.solution_catalogue import solution_label, solution_names
 
-from cloudet.data.operations.operation_controls import DELETE_OPERATION, SUPPRESS_OPERATION
+from cloudet.data.operations.operation_controls import DELETE_OPERATION, EDIT_OPERATION, SUPPRESS_OPERATION
 from cloudet.data.operations.find_history import FIND_SELECTION_CHANGED
 from cloudet.data.operations.operation_history import is_project_input
 from cloudet.data.operations.operation_replay import OperationStatus
@@ -19,10 +19,12 @@ from cloudet.gui.common.object_dialogs import Destination, ask_text, choose_dest
 from cloudet.gui.common.action_menu import action_menu
 from cloudet.gui.common.status_marks import test_colour
 from cloudet.gui.common.work_sequence import CancellableStep
-from cloudet.measure.recipe_operations import is_suppressed_source
+from cloudet.measure.build_step_edit import read_build_step_edit
+from cloudet.measure.recipe_operations import is_build_edit, is_suppressed_source
 from cloudet.measure.timeline import measure_timeline, preview_measure_action
 from cloudet.measure.timeline_changes import change_measure_action, retarget_measure_action
 from cloudet.measure.timeline_retarget import has_replaceable_targets, timeline_replacements
+from cloudet.gui.measure.stages import MeasureStage
 
 
 @dataclass(frozen=True)
@@ -56,6 +58,7 @@ class TimelineView(QWidget):
         self.table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeToContents)
         self.table.selectionModel().currentRowChanged.connect(self._choose_row)
         self.table.clicked.connect(self._revisit_latest)
+        self.table.doubleClicked.connect(self._double_click)
         self.table.customContextMenuRequested.connect(self._open_row_menu)
         grid = QVBoxLayout(self)
         heading = QHBoxLayout()
@@ -106,6 +109,8 @@ class TimelineView(QWidget):
     def show_current_state(self, *, reload=True):
         """Leave the historical view and return to the live catalogue."""
         self.reads.cancel(stop_running=True)
+        if self.page.assembly.editing_history:
+            self.page.assembly.cancel(restore=False)
         self.current.setEnabled(False)
         if self.preview is not None:
             view = self.window.project_state.view
@@ -134,6 +139,8 @@ class TimelineView(QWidget):
 
     def _read_row(self, number):
         row = self.rows[number]
+        if self.page.assembly.editing_history:
+            self.show_current_state()
         if number == len(self.rows) - 1 and row.adjustment == self.window.project_state.view.adjustment_id:
             self.show_current_state()
             return
@@ -153,20 +160,7 @@ class TimelineView(QWidget):
             return
         if result.result is None:
             return
-        view = self.window.project_state.view
-        previous = self.preview
-        previous_adjustment = previous.adjustment if previous is not None else view.adjustment_id
-        had_scans = previous is None or bool(previous.transforms)
-        self.preview = result.result
-        self.page.faces.cancel_pending_reads()
-        self.page.browser.model.show_catalogue_projection(self.preview.objects)
-        self.page.catalogue.show_timeline_projection(self.preview.objects)
-        self.page.faces.show_record(self.preview.record)
-        self.page.show_stage_panes(force=True)
-        if previous_adjustment == self.preview.adjustment and had_scans == bool(self.preview.transforms):
-            self.page.viewport.refresh_scene()
-        else:
-            self.page.viewport.show_scans(view)
+        self._show_preview_state(result.result)
         message = f"State after {request.number} of {self.rows[-1].number}"
         solution = self.preview.record.solution if self.preview.record is not None else None
         if solution is not None and solution.identity != self.window.project_state.view.adjustment_id:
@@ -174,6 +168,28 @@ class TimelineView(QWidget):
         if self.preview.limitation:
             message += f" · {self.preview.limitation}"
         self.window.status(message, workspace="measure")
+
+    def _show_preview_state(self, state):
+        view = self.window.project_state.view
+        previous = self.preview
+        previous_adjustment = previous.adjustment if previous is not None else view.adjustment_id
+        had_scans = previous is None or bool(previous.transforms)
+        self.preview = state
+        self.page.faces.cancel_pending_reads()
+        self.page.browser.model.show_catalogue_projection(state.objects)
+        self.page.catalogue.show_timeline_projection(state.objects)
+        self.page.faces.show_record(state.record)
+        self.page.show_stage_panes(force=True)
+        if previous_adjustment == state.adjustment and had_scans == bool(state.transforms):
+            self.page.viewport.refresh_scene()
+        else:
+            self.page.viewport.show_scans(view)
+
+    def _double_click(self, index):
+        if index.isValid() and not self.window.files.read_only:
+            row = self.rows[index.row()]
+            if is_build_edit(row.operation) and has_replaceable_targets(row.operation):
+                self.window.guard(partial(self._offer_edit, row), workspace="measure")
 
     def _open_row_menu(self, point):
         index = self.table.indexAt(point)
@@ -200,7 +216,46 @@ class TimelineView(QWidget):
     def _offer_edit(self, row):
         view = self.window.project_state.view
         request = _TimelineRequest(view.root, self.history.history_version, row.operation.identity, row.number)
-        self.window.run_steps("Edit Measure operation", self._retarget_steps(request), workspace="measure")
+        steps = self._build_edit_steps(request) if is_build_edit(row.operation) else self._retarget_steps(request)
+        self.window.run_steps("Edit Measure operation", steps, workspace="measure")
+
+    def _build_edit_steps(self, request):
+        self.reads.cancel(stop_running=True)
+        edit = yield CancellableStep("Reading geometry before this operation", lambda job: read_build_step_edit(
+            request.root, request.version, request.operation, cancelled=job.cancelled))
+        if edit is None:
+            self.window.status("This operation has no single result to edit in place.", workspace="measure")
+            return
+        if not self._accept_preview(request):
+            return
+        if self.page.assembly.draft is not None:
+            self.page.assembly.cancel(restore=False)
+        self.page.choose_stage(MeasureStage.BUILD)
+        self._show_preview_state(edit.state)
+        number = next(index for index, row in enumerate(self.rows) if row.operation.identity == request.operation)
+        with QSignalBlocker(self.table.selectionModel()):
+            self.table.selectRow(number)
+        self.current.setEnabled(True)
+        self.page.assembly.begin_edit(edit, request.number)
+        self.page.show_stage_panes(force=True)
+
+    def apply_build_edit(self, edit, recipe):
+        """Replay the edited worksheet as one history action."""
+        self.window.files.require_writable()
+        title = "Applying Build changes …"
+        self.window.status_now(title, workspace="measure")
+        self.window.run_steps(title, self._edit_build_steps(edit, recipe), workspace="measure")
+
+    def _edit_build_steps(self, edit, recipe):
+        values = edit.edit_values(recipe)
+        updated = yield CancellableStep(
+            "Updating the Measure timeline",
+            lambda job: change_measure_action(edit.root, edit.version, edit.operation.identity, EDIT_OPERATION,
+                                              values, cancelled=job.cancelled),
+            publishes_result=True,
+        )
+        if updated is not None:
+            self.present_timeline_change(updated)
 
     def _retarget_steps(self, request):
         keys = (request.root, request.version, request.operation)

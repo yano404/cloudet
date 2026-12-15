@@ -12,4 +12,7 @@ MEASURE_LAYOUT = PaneLayout("measure", (
     Pane("measure_build", "Construction", Qt.BottomDockWidgetArea, height=190, scroll=False),
     Pane("measure_timeline", "Timeline", Qt.BottomDockWidgetArea, height=210, scroll=False),
 ), version=5, split=("measure_residuals", "measure_review"), tabify=False,
-    width_groups=({"measure_residuals": 300, "measure_review": 640},))
+    width_groups=(
+        {"measure_residuals": 300, "measure_review": 640},
+        {"measure_build": 470, "measure_timeline": 470},
+    ))

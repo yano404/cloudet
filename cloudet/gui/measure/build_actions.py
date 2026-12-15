@@ -2,7 +2,8 @@
 
 from PySide6.QtCore import QSignalBlocker, Qt, Signal
 from PySide6.QtWidgets import (
-    QCheckBox, QFormLayout, QGridLayout, QLineEdit, QLabel, QMenu, QPushButton, QDoubleSpinBox, QSizePolicy, QVBoxLayout, QWidget,
+    QCheckBox, QFormLayout, QFrame, QGridLayout, QLayout, QLineEdit, QLabel, QMenu,
+    QPushButton, QDoubleSpinBox, QScrollArea, QSizePolicy, QVBoxLayout, QWidget,
 )
 
 from cloudet.gui.common.action_row import ActionRow
@@ -24,10 +25,25 @@ class BuildActions(QWidget):
         super().__init__()
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
-        self._add_editor(layout)
-        layout.addWidget(QLabel("CONSTRUCT"))
-        layout.addLayout(self._construction_grid())
-        layout.addLayout(self._file_grid())
+        scroll = QScrollArea()
+        scroll.setFrameShape(QFrame.NoFrame)
+        scroll.setWidgetResizable(True)
+        scroll.setSizeAdjustPolicy(QScrollArea.AdjustToContents)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        panel = QWidget()
+        panel_layout = QVBoxLayout(panel)
+        panel_layout.setContentsMargins(0, 0, 0, 0)
+        panel_layout.setSizeConstraint(QLayout.SetMinimumSize)
+        self._add_editor(panel_layout)
+        panel_layout.addWidget(QLabel("CONSTRUCT"))
+        panel_layout.addLayout(self._construction_grid())
+        self.file_controls = QWidget()
+        files = self._file_grid()
+        files.setContentsMargins(0, 0, 0, 0)
+        self.file_controls.setLayout(files)
+        panel_layout.addWidget(self.file_controls)
+        scroll.setWidget(panel)
+        layout.addWidget(scroll)
         self.parameters_by_key = {}
         self.editor.hide()
         self.hide()
@@ -181,9 +197,8 @@ class BuildActions(QWidget):
         while self.parameters.rowCount():
             self.parameters.removeRow(0)
         self.parameters_by_key.clear()
-        definition = draft.command if draft.is_construction else None
         values = {} if values is None else values
-        for field in definition.scalars if definition is not None else ():
+        for field in draft.parameter_fields:
             spin = QDoubleSpinBox()
             spin.setDecimals(field.decimals)
             spin.setRange(field.minimum, field.maximum)
@@ -197,7 +212,13 @@ class BuildActions(QWidget):
         with QSignalBlocker(self.name):
             self.name.setText(name)
         self.apply_button.setEnabled(False)
+        self.file_controls.hide()
         self.editor.show()
+
+    def close_editor(self):
+        """Restore the controls that cannot be used during a construction."""
+        self.editor.hide()
+        self.file_controls.show()
 
     def parameters_values(self):
         """Return the current scalar settings in recipe fields and units."""

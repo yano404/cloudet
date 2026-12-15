@@ -112,10 +112,11 @@ class BuildOperations:
         return bool(self.pending)
 
     def _geometry(self):
+        if self.editing_history:
+            return self.draft.edit.geometry
         names = dict(face_options(self.page.objects.faces()))
         names.update((row.identity, row.name) for row in self.rows)
-        return tuple(choice if choice.identity not in names else replace(choice, label=names[choice.identity])
-                     for choice in available_geometry(self.record, names))
+        return available_geometry(self.record, names)
 
     def _present(self):
         choices = self._geometry()
@@ -167,8 +168,32 @@ class BuildOperations:
         name = self._default_draft_name()
         self.actions.start(self.draft, name, show_name=command not in ("centre", "align"))
         self.actions.apply_button.setVisible(command != "align")
+        self.page.update_nominal()
         self._present()
         self._preview()
+
+    def begin_edit(self, edit, number):
+        """Populate the regular worksheet using the selected operation's original arguments."""
+        operands = edit.operands
+        first_empty = next((index for index, choice in enumerate(operands) if choice is None), 0 if operands else None)
+        self.draft = BuildDraft(edit.worksheet_command, operands, chosen_slot=first_empty, edit=edit, number=number)
+        effects = []
+        if edit.dependent:
+            effects.append(f"Uses {edit.original_label}: " + ", ".join(edit.dependent) + " (follows)")
+        if edit.independent:
+            effects.append("Not affected: " + ", ".join(edit.independent))
+        title = " · ".join(part for part in (f"Edit {number}", self.draft.name, edit.original_label) if part)
+        self.actions.start(self.draft, edit.original_label, title=title,
+                           show_name=edit.name_visible, values=edit.step, effects="\n".join(effects))
+        self.actions.apply_button.show()
+        self.page.update_nominal()
+        self._present()
+        self._preview()
+
+    @property
+    def editing_history(self):
+        """Keep historical Build results visible while they provide operands."""
+        return self.draft is not None and self.draft.edit is not None
 
     def _default_draft_name(self):
         recipe = recipe_from_result(self.record)
@@ -178,14 +203,18 @@ class BuildOperations:
             number += 1
         return f"{self.draft.name} {number}"
 
-    def cancel(self):
+    def cancel(self, *, restore=True):
         """Discard a preview and its ordered choices."""
         if self.draft is None:
             return
+        editing = self.editing_history
         self.window.status_line.clear_owned(self.draft)
         self.draft = self.preview = None
-        self.actions.editor.hide()
+        self.actions.close_editor()
+        self.page.update_nominal()
         self.page.stages.show_build_hint("")
+        if editing and restore:
+            self.page.timeline.show_current_state()
         self._present()
         self.page.refresh_face_guides()
 
@@ -200,28 +229,42 @@ class BuildOperations:
             return
         self.preview = None
         reason = ""
-        ready = draft.complete and draft.command == "centre"
+        ready = draft.edit is None and draft.complete and draft.command == "centre"
         name = self.actions.name.text().strip()
         if not draft.complete:
             kinds = " or ".join(sorted(draft.possible_kinds()))
             reason = (f"Apply becomes available after 1 {kinds} is chosen." if len(draft.slots) == 1 else
                       "Apply becomes available after all operands are chosen.")
-        elif not name and not ready:
+        elif not name and not ready and (draft.edit is None or draft.edit.name_visible):
             reason = "Enter a name for the result."
         elif not ready:
             try:
-                self.preview = draft.prepare(self.record, name, self.actions.parameters_values())
+                preview = draft.prepare(self.record, name, self.actions.parameters_values())
+                if draft.edit is not None and preview[0] == draft.edit.original:
+                    reason = "Choose another operand, value or name to apply the edit."
+                else:
+                    self.preview = preview
             except (ValueError, UserError) as error:
                 reason = str(error)
-        self.actions.show_selection(draft, ready=ready or self.preview is not None, reason=reason)
+        self.actions.show_selection(draft, ready=ready or (self.preview is not None and not reason), reason=reason)
         message = draft.prompt()
+        if draft.edit is not None:
+            instruction = "choose another operand or change the values"
+            subject = " · ".join(part for part in (draft.name, draft.edit.original_label) if part)
+            message = f"Editing {draft.number} · {subject} — {instruction}"
+        elif reason and draft.complete:
+            message = f"{draft.name} · {reason}"
         self.page.stages.show_build_hint(message)
         self.window.show_owned_status(draft, message, workspace="measure")
         self.page.refresh_face_guides()
 
     def apply(self):
         """Keep the construction only after Apply."""
-        if self.draft is not None and self.draft.command == "centre" and self.draft.complete:
+        if not self.actions.apply_button.isEnabled() or self.draft is None:
+            return
+        if self.editing_history and self.preview is not None:
+            self.page.timeline.apply_build_edit(self.draft.edit, self.preview[0])
+        elif self.draft.command == "centre" and self.draft.complete:
             owner = self.page.objects.owner(self.draft.operands[0].face_id)
             self.select_object(owner.id)
             self.cancel()
@@ -257,12 +300,12 @@ class BuildOperations:
         draft = self.draft
         if not draft.add(choice):
             return
-        if draft.command == "centre":
+        if draft.edit is None and draft.command == "centre":
             owner = self.page.objects.owner(choice.face_id)
             if owner is None:
                 draft.operands.clear()
                 raise UserError("That face is unassigned. Choose a face of an object.")
-        if draft.command == "align" and draft.complete:
+        if draft.edit is None and draft.command == "align" and draft.complete:
             self._align(*draft.operands)
         else:
             self._preview()
@@ -306,26 +349,31 @@ class BuildOperations:
         scene = BuildScene(display)
         if self.page.stage is not MeasureStage.BUILD:
             return scene
+        draft = self.draft
+        operand = draft.selected_operand if draft is not None else None
+        kinds = draft.possible_kinds() if draft is not None else set()
+        editable_results = {choice.identity for choice in draft.edit.geometry} if "result" in kinds else set()
         for row in self.rows:
             identity = row.identity
             if identity in self.shapes and identity not in self.hidden:
                 errors = row.uncertainty.get("combined")
                 sigma = (errors[0], row.sigma_units[0]) if errors else None
-                scene.shape(identity, row.name, self.shapes[identity], selected=identity == self.focus,
+                scene.shape(identity, row.name, self.shapes[identity], selected=identity == self.focus or (operand is not None and identity == operand.identity),
                             marked=identity in self.marked, sigma=sigma,
                             approved=self.requirements.get(identity, {}).get("status") == "meets",
                             width_label=self.width_labels.get(identity),
-                            selectable=self.draft is None or (
-                                self.draft.command != "centre" and self.shapes[identity].kind in self.draft.possible_kinds()),
-                            exportable=self.draft is None)
+                            selectable=draft is None or identity in editable_results or
+                            (draft.command != "centre" and self.shapes[identity].kind in kinds),
+                            exportable=draft is None)
         if self.draft is not None:
             for index, operand in enumerate(self.draft.operands, 1):
-                anchor = self._operand_anchor(operand)
+                anchor = self._operand_anchor(operand) if operand is not None else None
                 if anchor is not None:
                     scene.operand(index, anchor)
         if self.preview is not None:
             _, _, preview = self.preview
-            scene.shape("", self.actions.name.text(), preview, preview=True)
+            if preview is not None:
+                scene.shape("", self.actions.name.text(), preview, preview=True)
         return scene
 
     def _operand_anchor(self, operand):

@@ -20,7 +20,7 @@ from cloudet.measure.recipe_operations import (
 
 from cloudet.measure.timeline_operands import TargetChoice, TimelineOperand
 
-_FRAME_OPERANDS = {"axis": ("line", "Axis"), "origin": ("point", "Origin"),
+FRAME_OPERANDS = {"axis": ("line", "Z axis"), "origin": ("point", "Origin"),
                    "yaw_line": ("line", "Yaw line"), "yaw_plane": ("plane", "Yaw plane")}
 _MEASURE_DEFINITIONS = {definition.op: definition for definition in MEASURE_OPS}
 
@@ -98,7 +98,7 @@ def _geometry_operands(before, after, changes, faces, generated, measured):
         if identity in assembly[kind + "s"]:
             geometry.append(GeometryChoice(identity, identity, kind))
     if frame and before.get("frame") != frame:
-        for field, (kind, label) in _FRAME_OPERANDS.items():
+        for field, (kind, label) in FRAME_OPERANDS.items():
             if field not in frame:
                 continue
             choices = _different_choices(geometry, kind, {aliases.get(frame[field], frame[field])})
@@ -133,7 +133,8 @@ def _replace_centre_operand(recipe, location, choice, faces):
     add_centre_sizes(recipe, owner, shortcut["object"], pairs)
 
 
-def _remove_unused_bindings(before, recipe):
+def remove_unused_bindings(before, recipe):
+    """Drop unused face aliases added by the step being revised."""
     used = frame_ref_ids(recipe.get("frame")) | set(recipe.get("export", ()))
     for step in (*recipe.get("construct", ()), *recipe.get("measures", ())):
         used.update(step[key] for key in RECIPE_OPERAND_KEYS.keys() & step.keys())
@@ -158,8 +159,13 @@ def build_operand_edit(history, operation, objects, measured, location, destinat
         row = revised["frame"] if section == "frame" else next(
             step for step in revised[section] if step["id"] == keys[0])
         row[keys[-1]] = bind_choice(revised, choice)
-    _remove_unused_bindings(before, revised)
+    remove_unused_bindings(before, revised)
     check_recipe(deepcopy(revised))
+    return recorded_build_revision(operation, before, revised)
+
+
+def recorded_build_revision(operation, before, revised):
+    """Encode the edited recipe at the operation's original timeline position."""
     delta = recipe_edit_values(before, revised)
     values = {**operation.values, **delta, "face_bindings": direct_face_bindings(revised, delta)}
     return {"targets": list(recipe_edit_face_targets(revised, delta)), "values": values}
@@ -221,6 +227,4 @@ def geometry_edit_values(recipe, action, command, destination):
                for choice in item.choices):
         raise InvalidMeasurement("That geometry was not available when this operation was recorded.")
     revised = _geometry_changes(recipe, command, destination)
-    delta = recipe_edit_values(recipe, revised)
-    values = {**action.values, **delta, "face_bindings": direct_face_bindings(revised, delta)}
-    return {"targets": list(recipe_edit_face_targets(revised, delta)), "values": values}
+    return recorded_build_revision(action, recipe, revised)

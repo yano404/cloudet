@@ -219,3 +219,107 @@ def test_built_has_one_results_table(assembly, qtbot):
     ]
     assert page.stage_panes() == ("measure_browser", "measure_build", "measure_timeline")
     assert page.browser.isAncestorOf(page.assembly.actions.export)
+
+
+@pytest.fixture
+def recorded_steps(assembly, qtbot):
+    window, root = assembly
+    page = window.measure_page
+    action = page.assembly.actions.menus["plane"].menu().actions()[0]
+    for source, name in (("left", "Clearance"), ("Clearance", "Allowance"), ("right", "Right flange")):
+        action.trigger()
+        if source in ("left", "right"):
+            page.viewport.choose_scene_item(SceneItem(SceneItemKind.FACE, source))
+        else:
+            page.viewport.choose_scene_item(SceneItem(SceneItemKind.QUANTITY, source))
+        page.assembly.actions.name.setText(name)
+        page.assembly.actions.apply_button.click()
+        qtbot.waitUntil(lambda: not window.job_queue.sequence.busy)
+    return window, root
+
+
+def _open_clearance(window, qtbot):
+    page = window.measure_page
+    table = page.timeline.table
+    index = table.model().index(0, 0)
+    table.doubleClicked.emit(index)
+    qtbot.waitUntil(lambda: page.assembly.editing_history and not window.job_queue.sequence.busy)
+    return page
+
+
+def test_edit_opens_the_original_worksheet(recorded_steps, qtbot):
+    window, _ = recorded_steps
+    page = _open_clearance(window, qtbot)
+    actions = page.assembly.actions
+
+    assert actions.name.text() == "Clearance"
+    assert actions.title.text() == "Edit 1 · Offset plane · Clearance"
+    assert actions.parameters_values() == {"distance_mm": 12.0}
+    assert "Housing › Left" in actions.slots.itemAt(0).widget().text()
+    assert "Allowance (follows)" in actions.effects.text()
+    assert "Not affected: Right flange" in actions.effects.text()
+    assert not page.timeline.preview.record.body["assembly"]["planes"]
+    assert page.timeline.table.currentIndex().row() == 0
+
+
+def test_edit_replays_the_following_steps(recorded_steps, qtbot):
+    window, root = recorded_steps
+    before = load_active_survey(root).body["assembly"]["planes"]
+    page = _open_clearance(window, qtbot)
+
+    page.viewport.choose_scene_item(SceneItem(SceneItemKind.FACE, "right"))
+    page.assembly.actions.parameters_by_key["distance_mm"].setValue(9.0)
+    page.assembly.actions.apply_button.click()
+    qtbot.waitUntil(lambda: not window.job_queue.sequence.busy)
+
+    after = load_active_survey(root).body["assembly"]["planes"]
+    assert {name for name in before if not name.startswith("face:")} == {
+        name for name in after if not name.startswith("face:")
+    }
+    assert before["Allowance"]["d"] != after["Allowance"]["d"]
+    assert before["Right flange"]["d"] == after["Right flange"]["d"]
+    assert page.timeline.history.operations[-1].kind == "history.edit"
+    assert page.timeline.preview is None
+    window.edit_history.action.trigger()
+    qtbot.waitUntil(lambda: not window.job_queue.sequence.busy)
+    assert load_active_survey(root).body["assembly"]["planes"] == before
+
+
+def test_cancel_preserves_saved_operations(recorded_steps, qtbot):
+    window, _ = recorded_steps
+    version = window.measure_page.timeline.history.history_version
+    page = _open_clearance(window, qtbot)
+    page.viewport.choose_scene_item(SceneItem(SceneItemKind.FACE, "right"))
+
+    page.assembly.actions.cancel_button.click()
+
+    assert page.timeline.history.history_version == version
+    assert page.timeline.preview is None
+
+
+def test_edit_displays_the_centre_faces(assembly, qtbot):
+    window, _ = assembly
+    _build(window, qtbot)
+    page = window.measure_page
+    table = page.timeline.table
+    table.doubleClicked.emit(table.model().index(0, 0))
+    qtbot.waitUntil(lambda: page.assembly.editing_history and not window.job_queue.sequence.busy)
+
+    choices = page.assembly.actions.slots
+    assert "Housing › Left" in choices.itemAt(0).widget().text()
+    assert "Housing › Right" in choices.itemAt(1).widget().text()
+
+
+def test_edit_offers_prior_frame_operands(assembly, qtbot):
+    window, _ = assembly
+    _build(window, qtbot)
+    _align(window, qtbot)
+    page = window.measure_page
+    table = page.timeline.table
+    table.doubleClicked.emit(table.model().index(1, 0))
+    qtbot.waitUntil(lambda: page.assembly.editing_history and not window.job_queue.sequence.busy)
+
+    choices = page.assembly.actions.slots
+    assert "Z axis" in choices.itemAt(0).widget().text()
+    assert "Origin" in choices.itemAt(1).widget().text()
+    assert not page.assembly.actions.apply_button.isEnabled()

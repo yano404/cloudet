@@ -135,9 +135,14 @@ class ProjectFiles(QObject):
     def read_only(self) -> bool:
         return self.presence.read_only
 
-    def require_editable(self) -> None:
+    def require_writable(self) -> None:
+        """Refuse changes when another window owns project writes."""
         if self.read_only:
             raise UserError("This project is open read-only.")
+
+    def require_editable(self) -> None:
+        """Require the current state for ordinary project changes."""
+        self.require_writable()
         page = self.window.measure_page
         if self.window.workspace == "measure" and page is not None and page.timeline.historical:
             raise UserError("Select the latest Timeline row before editing the project.")

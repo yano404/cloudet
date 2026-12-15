@@ -53,6 +53,10 @@ class AssemblyTable(RecordTable):
         """Show values and standard errors already expressed in physical units."""
         self.records.present_records(self._assembly_record(row, row.identity in marked, requirements.get(row.identity, {}), retained)
                                      for row in rows)
+        header = self.horizontalHeader()
+        for column in range(header.count()):
+            if header.sectionResizeMode(column) == QHeaderView.ResizeToContents:
+                self.resizeColumnToContents(column)
         self.setEnabled(not retained)
         self.setToolTip("Hover a 1σ value for all retained components, including assumed error."
                         if assumed_visible else "")

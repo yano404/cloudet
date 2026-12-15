@@ -125,6 +125,7 @@ class DockSet:
         self.docks: dict[str, QDockWidget] = {}
         self._dismissals: dict[str, int] = {}
         self._default_bottom_extent: dict[str, int] = {}
+        self._widths_on_reveal = []
         self.diagnostic_notices = {}
         self._events = _DockEvents(self)
         window.setDockOptions(QMainWindow.AllowTabbedDocks | QMainWindow.AllowNestedDocks | QMainWindow.AnimatedDocks)
@@ -243,6 +244,7 @@ class DockSet:
             if height is not None:
                 self.window.resizeDocks([dock], [height], Qt.Vertical)
         self._default_bottom_extent.clear()
+        self._widths_on_reveal = list(layout.width_groups)
         reveal_panes = [pane.name for pane in layout.panes if pane.first_reveal_height is not None]
         if reveal_panes:
             self.window.layout().activate()
@@ -251,6 +253,7 @@ class DockSet:
     def keep_restored_sizes(self):
         """Use the restored native geometry when showing a saved pane."""
         self._default_bottom_extent.clear()
+        self._widths_on_reveal.clear()
 
     def _relative_height(self, fraction):
         top = self.window.centralWidget().geometry().top()
@@ -271,19 +274,21 @@ class DockSet:
             height = self._relative_height(self.panes[name].first_reveal_height)
             self.window.resizeDocks([dock], [height], Qt.Vertical)
 
-    def expand_visible_splits(self, groups):
-        """Give a newly exposed horizontal split room if Qt has collapsed one pane."""
+    def size_visible_default_splits(self):
+        """Apply each default width group when all its docks are first visible."""
+        if not self._widths_on_reveal:
+            return
         self.window.layout().activate()
-        for group in groups:
+        for group in tuple(self._widths_on_reveal):
             docks = [self.docks[name] for name in group]
             if not all(dock.isVisible() and not dock.isFloating()
                        and self.window.dockWidgetArea(dock) == Qt.BottomDockWidgetArea
                        and not self.window.tabifiedDockWidgets(dock) for dock in docks):
                 continue
             side_by_side = len({dock.geometry().x() for dock in docks}) == len(docks)
-            collapsed = any(dock.width() <= dock.minimumSizeHint().width() for dock in docks)
-            if side_by_side and collapsed:
+            if side_by_side:
                 self.window.resizeDocks(docks, list(group.values()), Qt.Horizontal)
+                self._widths_on_reveal.remove(group)
 
     def names_of(self, workspace: str) -> list[str]:
         """List the docks already built for a workspace."""

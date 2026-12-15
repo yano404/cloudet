@@ -41,7 +41,7 @@ def available_geometry(record, names):
             for identity, row in body["faces"].items() if row.get("plane") is not None]
     aliases = assembly["recipe"].get("faces", {})
     for kind in ("plane", "line", "point"):
-        refs.extend(GeometryChoice(identity, identity, kind)
+        refs.extend(GeometryChoice(identity, names.get(identity, identity), kind)
                     for identity in assembly[kind + "s"] if identity not in aliases)
     if assembly.get("frame") is not None:
         refs.extend(GeometryChoice(identity, ALIGNED_LABELS[identity], kind) for identity, kind in ALIGNED_KIND.items())

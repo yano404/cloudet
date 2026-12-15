@@ -6,6 +6,7 @@ from PySide6.QtCore import Qt
 
 from cloudet.core.se3 import make_transform
 from cloudet.data.pose_files import lone_scan
+from cloudet.gui.common.face_regions import SELECTED_OUTLINE_WIDTH
 from cloudet.gui.common.scene_content import CameraFit, SceneContent
 from cloudet.gui.common.selection import selected_marks
 from cloudet.gui.measure.face_marks import face_marks
@@ -92,6 +93,14 @@ class MeasureViewport:
                 if mark.key.kind is SceneItemKind.FACE and faces.get(mark.key.identity, {}).get("plane") is not None
             ))
             assembly.targets = [replace(mark, highlight_on_hover=True) for mark in assembly.targets]
+            operand = draft.selected_operand
+            if draft.edit is not None and operand is not None and operand.face_id is not None:
+                colour = self.window.view3d.palette().highlight().color().name()
+                catalogue = replace(catalogue, strokes=tuple(
+                    replace(stroke, colour=colour, width=SELECTED_OUTLINE_WIDTH)
+                    if stroke.key is not None and stroke.key[0] == operand.face_id else stroke
+                    for stroke in catalogue.strokes
+                ))
         return compose_scene(base, catalogue, review, inspection, assembly, can_pick_faces=can_pick_faces,
                              on_pick=self.choose_scene_item, on_context=None if historical else self.page.edits.scene_menu,
                              on_region=self.choose_photo_region if self.page.stage is not MeasureStage.BUILD else None,
