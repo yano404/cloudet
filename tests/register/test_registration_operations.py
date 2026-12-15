@@ -125,6 +125,72 @@ def test_undo_keeps_unassigned_scan(named_scan):
     assert scans.get("left").position_id == ""
 
 
+@pytest.mark.parametrize("existing", [False, True])
+def test_undo_keeps_later_membership(named_scan, existing):
+    datum = edit_position(named_scan, None, "Datum")
+    target = edit_position(named_scan, None, "Other")
+    move_scans(named_scan, target, ("left",))
+    current = load_scans(named_scan)
+    extra_position = DevicePosition("new", "Extra")
+    extra = Scan("right", "right.ply", position_id=datum if existing else extra_position.id)
+    positions = current.positions if existing else (*current.positions, extra_position)
+    save_scans(named_scan, replace(current, scans=[*current.scans, extra], positions=positions))
+
+    undo_latest_position(named_scan)
+
+    restored = load_scans(named_scan)
+    assert restored.get("right") == extra
+    assert restored.get("left").position_id == ""
+    assert restored.positions == tuple(position if position.id != target else
+                                       replace(position, history=position.history[:-1]) for position in positions)
+
+
+def test_undo_crosses_a_later_seed(named_scan):
+    target = edit_position(named_scan, None, "Other")
+    move_scans(named_scan, target, ("left",))
+    current = load_scans(named_scan)
+    extra_position = DevicePosition("new", "Extra")
+    extra = Scan("right", "right.ply", position_id=extra_position.id)
+    save_scans(named_scan, replace(current, scans=[*current.scans, extra], positions=(*current.positions, extra_position)))
+    edit_position(named_scan, target, "Renamed")
+
+    undo_latest_position(named_scan)
+    undo_latest_position(named_scan)
+
+    restored = load_scans(named_scan)
+    assert restored.get("left").position_id == ""
+    assert restored.get("right") == extra
+    assert {position.name for position in restored.positions} == {"Other", "Extra"}
+
+
+def test_undo_refuses_changed_membership(named_scan):
+    target = edit_position(named_scan, None, "Other")
+    datum = edit_position(named_scan, None, "Datum")
+    move_scans(named_scan, target, ("left",))
+    current = load_scans(named_scan)
+    save_scans(named_scan, replace(current, scans=[replace(current.get("left"), position_id=datum)]))
+    files = (scans_path(named_scan), operation_history_path(named_scan))
+    before = [path.read_bytes() for path in files]
+
+    with pytest.raises(CalculationRefused, match="Scan left changed position"):
+        undo_latest_position(named_scan)
+
+    assert [path.read_bytes() for path in files] == before
+
+
+def test_undo_keeps_a_position_in_use(named_scan):
+    target = edit_position(named_scan, None, "Other")
+    current = load_scans(named_scan)
+    save_scans(named_scan, replace(current, scans=[replace(current.get("left"), position_id=target)]))
+    files = (scans_path(named_scan), operation_history_path(named_scan))
+    before = [path.read_bytes() for path in files]
+
+    with pytest.raises(CalculationRefused, match="A scan still uses this position"):
+        undo_latest_position(named_scan)
+
+    assert [path.read_bytes() for path in files] == before
+
+
 def test_undo_keeps_external_choices(named_scan):
     position = edit_position(named_scan, None, "West")
     move_scans(named_scan, position, ("left",))

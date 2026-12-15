@@ -7,7 +7,7 @@ from cloudet.core.calculation_errors import CalculationRefused
 from cloudet.data.files import remove_file
 from cloudet.data.formats import SCANS
 from cloudet.data.markers import load_markers
-from cloudet.data.operations.operation_history import PROJECT_SEED, read_operation_history
+from cloudet.data.operations.operation_history import PROJECT_SEED, OperationHistory, read_operation_history
 from cloudet.data.operations.operation_replay import OperationStatus, OperationUnavailable, replay_operations
 from cloudet.data.operations.operation_updates import publish_operations, record_operation, undo_operation
 from cloudet.data.operations.project_seed import publish_project_actions
@@ -158,27 +158,75 @@ def save_position_edit(root, scans, kind, *, targets=(), values, creates=()):
         save_scans(root, updated)
 
 
+def _restore_scan_choices(saved, original, earlier):
+    restored = dict(saved)
+    for identity in original.keys() | earlier.keys():
+        previous = earlier.get(identity)
+        expected = original.get(identity)
+        if previous == expected:
+            continue
+        if saved.get(identity) != expected:
+            raise CalculationRefused(f"Scan {identity} changed position outside the recorded operations.")
+        if previous is None:
+            restored.pop(identity, None)
+        else:
+            restored[identity] = previous
+    return restored
+
+
+def _restore_position(current, after, before):
+    if before is None:
+        if current != after:
+            raise CalculationRefused(f"{after.name} changed outside the recorded operations.")
+        return None
+    if before.name != after.name and current.name != after.name:
+        raise CalculationRefused(f"{after.name} was renamed outside the recorded operations.")
+    cutoff = len(after.history)
+    if current.history[:cutoff] != after.history:
+        raise CalculationRefused(f"The history of {after.name} changed outside the recorded operations.")
+    name = before.name if before.name != after.name else current.name
+    return replace(current, name=name, history=(*before.history, *current.history[cutoff:]))
+
+
+def _restore_position_catalogue(saved, original, earlier):
+    expected = {position.id: position for position in original}
+    previous = {position.id: position for position in earlier}
+    changed = {identity for identity in expected.keys() | previous.keys()
+               if expected.get(identity) != previous.get(identity)}
+    if changed - {position.id for position in saved}:
+        raise CalculationRefused("A position changed outside the recorded operations and is now missing.")
+    restored = [(_restore_position(position, expected[position.id], previous.get(position.id))
+                 if position.id in changed else position) for position in saved]
+    return tuple(position for position in restored if position is not None)
+
+
 def undo_position_edit(root, identity):
-    """Restore prior positions only if the current assignments are still recorded."""
+    """Undo only the recorded differences, leaving later unrelated choices intact."""
     with undo_operation(root, identity, is_position_edit) as undo:
         latest = undo.history.latest_undo_candidate()
         if latest is None or latest.identity != undo.original.identity:
             raise CalculationRefused("The latest recorded action changed. Choose Undo again.")
-        scans = load_scans(root)
-        current = replay_position_edits(undo.history)
-        if current is None or current.state != PositionAssignments.from_scans(scans):
-            raise CalculationRefused("The position assignments changed outside the recorded operations.")
-        undo.require_applied(current.outcomes, "The earlier position choices are not known. They were kept.")
-        earlier = replay_position_edits(undo.revised)
+        prefix = undo.history.through(identity)
+        original = replay_position_edits(prefix)
+        if original is None:
+            raise CalculationRefused("The recorded position choices could not be reconstructed.")
+        undo.require_applied(original.outcomes, "The earlier position choices are not known. They were kept.")
+        earlier = replay_position_edits(OperationHistory((*prefix.operations, undo.reversal)))
         if earlier is None:
             raise CalculationRefused("The earlier position choices could not be reconstructed.")
-        updated = earlier.state.with_scans(scans)
-        removed = {position.id for position in current.state.positions} - {position.id for position in updated.positions}
+        scans = load_scans(root)
+        live = PositionAssignments.from_scans(scans)
+        memberships = _restore_scan_choices(live.memberships, original.state.memberships, earlier.state.memberships)
+        positions = _restore_position_catalogue(live.positions, original.state.positions, earlier.state.positions)
+        removed = {position.id for position in live.positions} - {position.id for position in positions}
         if removed:
+            if set(memberships.values()) & removed:
+                raise CalculationRefused("A scan still uses this position. Move it before undoing the position.")
             _require_unreferenced_positions(root, scans, removed)
+        updated = PositionAssignments(earlier.state.exists, positions, memberships).with_scans(scans)
         path = scans_path(root)
         with publish_operations(root, undo.history, (undo.reversal,), (path,)):
-            if earlier.state.exists or updated.scans:
+            if earlier.state.exists or updated.scans or updated.positions:
                 save_scans(root, updated)
             else:
                 remove_file(path)
