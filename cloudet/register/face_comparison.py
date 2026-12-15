@@ -58,9 +58,9 @@ def gap_summary(d: np.ndarray, grid: GapGrid, uncertainty: GapUncertainty, *,
     The coefficients describe a linear combination of scan heights. If omitted,
     the difference is the height of b minus the height of a.
     """
-    coeffs = {b: 1.0, a: -1.0} if coeffs is None else dict(coeffs)
-    averaged = {scan: float(np.mean(weights)) for scan, weights in coeffs.items()}
-    coefficient_norm = float(sum(weight ** 2 for weight in averaged.values()))
+    scan_weights = {b: 1.0, a: -1.0} if coeffs is None else dict(coeffs)
+    mean_scan_weights = {scan: float(np.mean(weights)) for scan, weights in scan_weights.items()}
+    coefficient_norm = float(sum(weight ** 2 for weight in mean_scan_weights.values()))
     origin, normal, u, v = (np.asarray(axis, dtype=np.float64) for axis in (grid.origin, grid.normal, grid.u, grid.v))
     supported = np.isfinite(d)
     bin_count = int(supported.sum())
@@ -83,10 +83,10 @@ def gap_summary(d: np.ndarray, grid: GapGrid, uncertainty: GapUncertainty, *,
     summary["centre"] = centre.tolist()
     if (pose := uncertainty.pose) is not None:
         jacobian = np.r_[np.cross(centre - pose.origin, normal), normal]
-        covariance = _combined_pose_covariance(pose, averaged)
+        covariance = _combined_pose_covariance(pose, mean_scan_weights)
         summary.update(gap_height_sigmas(jacobian, covariance, coefficient_norm, uncertainty.surface_sigma_mm))
         if tilt is not None:
-            summary.update(gap_tilt_sigmas(tilt, grid, uncertainty, coeffs))
+            summary.update(gap_tilt_sigmas(tilt, grid, uncertainty, scan_weights))
         if median_sigma_mm is not None:
             summary["sigma_um"] = median_sigma_mm * 1e3
             summary["sigma_with_surface_um"] = float(np.hypot(median_sigma_mm, np.sqrt(coefficient_norm) *
@@ -106,47 +106,52 @@ def compare_scans(face: OverlapFaceSamples, seen: dict, *, pose=None, face_gap_s
     scan_order = list(seen)
     heights = (np.vstack([scan_heights(face, seen[scan][0]) for scan in scan_order])
                if scan_order else np.zeros((0, len(face.bins_i))))
-    valid = np.isfinite(heights)
+    measured_bins = np.isfinite(heights)
     sampler = MedianGapSampler(face, pose, scan_order, heights) if pose is not None else None
     with np.errstate(all="ignore"), warnings.catch_warnings():
         warnings.simplefilter("ignore", RuntimeWarning)  # bins no scan (or no other scan) has a value: nan
-        consensus = (np.nanmedian(np.where(valid, heights, np.nan), axis=0)
+        consensus = (np.nanmedian(np.where(measured_bins, heights, np.nan), axis=0)
                      if scan_order else np.full(len(face.bins_i), np.nan))
     grid = GapGrid(face.bins_i, face.bins_j, face.bin_mm, face.origin, face.n, face.u, face.v)
     uncertainty = GapUncertainty(pose, face_gap_surface_sigma_mm, face_gap_block_mm)
     gaps = {}
     for index, scan in enumerate(scan_order):
-        others = [other for other in range(len(scan_order)) if other != index]
-        difference, weights = _difference_from_consensus(index, others, scan_order, heights, valid)
-        uvh, indices, kind, mad = seen[scan]
-        median_sigma = sampler.sigma_mm(index, others) if sampler is not None and np.isfinite(difference).any() else None
-        summary = gap_summary(difference, grid, uncertainty, a=scan, b=scan, n_points_b=len(uvh),
-                              coeffs=weights, median_sigma_mm=median_sigma)
-        _describe_gap(summary, face, scan, uvh, kind, mad)
-        summary["pairs"] = _pair_summaries(index, others, heights, scan_order, grid, uncertainty, len(uvh), sampler)
-        gaps[scan] = Gap(scan, heights[index], difference, uvh, indices, summary)
+        reference_indices = [other for other in range(len(scan_order)) if other != index]
+        difference, weights = _difference_from_consensus(index, reference_indices, scan_order, heights, measured_bins)
+        local_points, vertex_indices, source, pick_mad_um = seen[scan]
+        median_sigma = (sampler.sigma_mm(index, reference_indices)
+                        if sampler is not None and np.isfinite(difference).any() else None)
+        summary = gap_summary(
+            difference, grid, uncertainty, a=scan, b=scan, n_points_b=len(local_points),
+            coeffs=weights, median_sigma_mm=median_sigma,
+        )
+        _describe_gap(summary, face, scan, local_points, source, pick_mad_um)
+        summary["pairs"] = _pair_summaries(
+            index, reference_indices, heights, scan_order, grid, uncertainty, len(local_points), sampler,
+        )
+        gaps[scan] = Gap(scan, heights[index], difference, local_points, vertex_indices, summary)
     return replace(face, h=consensus), gaps
 
 
-def _difference_from_consensus(index, others, scan_order, heights, valid):
+def _difference_from_consensus(index, references, scan_order, heights, measured_bins):
     """Find how far the scan is from the other scans' median in each bin."""
     difference = np.full(heights.shape[1], np.nan)
     weights = {scan_order[index]: 1.0}
-    if others:
-        nearby = np.where(valid[others], heights[others], np.nan)
-        supported = valid[others].sum(axis=0)
+    if references:
+        reference_heights = np.where(measured_bins[references], heights[references], np.nan)
+        reference_counts = measured_bins[references].sum(axis=0)
         with np.errstate(all="ignore"), warnings.catch_warnings():
             warnings.simplefilter("ignore", RuntimeWarning)
-            median = np.nanmedian(nearby, axis=0)
-        has = valid[index] & (supported > 0)
-        difference[has] = heights[index, has] - median[has]
-        if has.any():
-            shares = median_reference_shares(nearby[:, has])
-            weights.update((scan_order[other], -share) for other, share in zip(others, shares))
+            reference_median = np.nanmedian(reference_heights, axis=0)
+        comparable_bins = measured_bins[index] & (reference_counts > 0)
+        difference[comparable_bins] = heights[index, comparable_bins] - reference_median[comparable_bins]
+        if comparable_bins.any():
+            shares = median_reference_shares(reference_heights[:, comparable_bins])
+            weights.update((scan_order[other], -share) for other, share in zip(references, shares))
     return difference, weights
 
 
-def _describe_gap(summary, face, scan, uvh, kind, mad):
+def _describe_gap(summary, face, scan, local_points, source, pick_mad_um):
     """Add the interpretation of the offset and where the points came from."""
     if face.surface != "plane":
         for key in [key for key in summary if key.startswith("tilt_")]:
@@ -155,25 +160,25 @@ def _describe_gap(summary, face, scan, uvh, kind, mad):
         summary["words"] = words(summary["median_um"], face.surface)
         if summary.get("sigma_with_surface_um"):
             summary["times_sigma"] = abs(summary["median_um"]) / summary["sigma_with_surface_um"]
-    summary["n_points"] = int(len(uvh))
-    summary["points"] = kind
-    if kind == "pick":
-        summary["region"] = region_size(face, scan, len(uvh), mad)
+    summary["n_points"] = int(len(local_points))
+    summary["points"] = source
+    if source == "pick":
+        summary["region"] = region_size(face, scan, len(local_points), pick_mad_um)
 
 
-def _pair_summaries(index, others, heights, scan_order, grid, uncertainty, n_points, sampler):
+def _pair_summaries(index, references, heights, scan_order, grid, uncertainty, point_count, sampler):
     """Compare each pair over the bins both of its scans measured."""
     pairs = {}
-    for other in others:
-        scan = scan_order[other]
-        difference = heights[index] - heights[other]
+    for reference_index in references:
+        reference_scan = scan_order[reference_index]
+        difference = heights[index] - heights[reference_index]
         if np.isfinite(difference).any():
-            sigma = sampler.sigma_mm(index, [other]) if sampler is not None else None
-            summary = gap_summary(difference, grid, uncertainty, a=scan, b=scan_order[index],
-                                  n_points_b=n_points, median_sigma_mm=sigma)
-            pairs[scan] = {key: summary[key] for key in
-                           ("median_um", "n_bins", "sigma_um", "sigma_with_surface_um", "few_bins")
-                           if key in summary}
+            sigma = sampler.sigma_mm(index, [reference_index]) if sampler is not None else None
+            summary = gap_summary(difference, grid, uncertainty, a=reference_scan, b=scan_order[index],
+                                  n_points_b=point_count, median_sigma_mm=sigma)
+            pairs[reference_scan] = {key: summary[key] for key in
+                                     ("median_um", "n_bins", "sigma_um", "sigma_with_surface_um", "few_bins")
+                                     if key in summary}
     return pairs
 
 
@@ -195,4 +200,5 @@ class Gap:
 
     @property
     def has(self) -> np.ndarray:
+        """Mark bins where the difference from the other scans is defined."""
         return np.isfinite(self.d)
