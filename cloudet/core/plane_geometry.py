@@ -120,27 +120,28 @@ def mad_sigma(
     ``max_samples=None``.
     """
     if ctx is not None and ctx.name == "cupy":
-        xp = ctx.xp
-        if isinstance(signed_residuals, xp.ndarray):
-            r = signed_residuals.ravel()
+        arrays = ctx.xp
+        if isinstance(signed_residuals, arrays.ndarray):
+            residuals = signed_residuals.ravel()
         else:
-            r = ctx.to_device(signed_residuals).ravel()
-        if r.size == 0:
+            residuals = ctx.to_device(signed_residuals).ravel()
+        if residuals.size == 0:
             return float("nan")
-        if max_samples is not None and r.size > int(max_samples):
-            rng = np.random.default_rng(int(seed))
-            idx = rng.choice(int(r.size), size=int(max_samples), replace=False)
-            r = r[idx]
-        med = xp.median(r)
-        return float(GAUSSIAN_MAD_SCALE * xp.median(xp.abs(r - med)))
+        if max_samples is not None and residuals.size > int(max_samples):
+            random = np.random.default_rng(int(seed))
+            indices = random.choice(int(residuals.size), size=int(max_samples), replace=False)
+            residuals = residuals[indices]
+        median = arrays.median(residuals)
+        return float(GAUSSIAN_MAD_SCALE * arrays.median(arrays.abs(residuals - median)))
 
-    r = np.asarray(signed_residuals, dtype=np.float64)
-    if r.size == 0:
+    residuals = np.asarray(signed_residuals, dtype=np.float64)
+    if residuals.size == 0:
         return float("nan")
-    if max_samples is not None and r.size > int(max_samples):
-        rng = np.random.default_rng(int(seed))
-        r = r[rng.choice(r.size, size=int(max_samples), replace=False)]
-    return median_and_mad_sigma(r)[1]
+    if max_samples is not None and residuals.size > int(max_samples):
+        random = np.random.default_rng(int(seed))
+        indices = random.choice(residuals.size, size=int(max_samples), replace=False)
+        residuals = residuals[indices]
+    return median_and_mad_sigma(residuals)[1]
 
 
 def median_and_mad_sigma(residuals: np.ndarray) -> tuple[float, float]:
@@ -159,21 +160,21 @@ def residual_stats(
     ``lite=True`` skips ``std`` / ``rms`` / ``p95_abs`` (keeps ``mad_sigma``
     and ``max_abs``) for hot paths that only need the robust scale.
     """
-    r = np.asarray(signed_residuals, dtype=np.float64)
-    if r.size == 0:
+    residuals = np.asarray(signed_residuals, dtype=np.float64)
+    if residuals.size == 0:
         return {"n": 0}
-    a = np.abs(r)
-    out = {
-        "n": int(r.size),
-        "mean": float(np.mean(r)),
-        "mad_sigma": mad_sigma(r),
-        "max_abs": float(np.max(a)),
+    absolute = np.abs(residuals)
+    stats = {
+        "n": int(residuals.size),
+        "mean": float(np.mean(residuals)),
+        "mad_sigma": mad_sigma(residuals),
+        "max_abs": float(np.max(absolute)),
     }
     if not lite:
-        out["std"] = float(np.std(r))
-        out["rms"] = float(np.sqrt(np.mean(r * r)))
-        out["p95_abs"] = float(np.percentile(a, 95))
-    return out
+        stats["std"] = float(np.std(residuals))
+        stats["rms"] = float(np.sqrt(np.mean(residuals * residuals)))
+        stats["p95_abs"] = float(np.percentile(absolute, 95))
+    return stats
 
 
 def fit_plane_lsq(
@@ -193,11 +194,11 @@ def fit_plane_lsq(
     if len(points) < 3:
         raise DegenerateGeometry("need at least 3 points")
 
-    ctx = get_context(compute_backend, n_points=len(points))
-    if ctx.name == "numpy":
+    context = get_context(compute_backend, n_points=len(points))
+    if context.name == "numpy":
         return _plane_from_scatter(points)
-    pts = ctx.to_device(points)
-    return fit_plane_lsq_device(pts, ctx)
+    device_points = context.to_device(points)
+    return fit_plane_lsq_device(device_points, context)
 
 
 def _plane_from_scatter(points: np.ndarray) -> Plane:
@@ -235,9 +236,8 @@ def _plane_from_covariance(scatter: np.ndarray, center: np.ndarray, count: int) 
 
 def fit_plane_lsq_device(pts_dev, ctx: ArrayContext, mask=None) -> Plane:
     """LSQ plane from points already on device (optional boolean ``mask``)."""
-    xp = ctx.xp
-    sub = pts_dev if mask is None else pts_dev[mask]
-    n = int(sub.shape[0])
-    if n < 3:
+    arrays = ctx.xp
+    eligible_points = pts_dev if mask is None else pts_dev[mask]
+    if int(eligible_points.shape[0]) < 3:
         raise DegenerateGeometry("need at least 3 points")
-    return _fit_centered_plane(sub, xp, ctx.asnumpy)
+    return _fit_centered_plane(eligible_points, arrays, ctx.asnumpy)
