@@ -4,6 +4,12 @@ import pytest
 
 pytest.importorskip("PySide6")
 
+from PySide6.QtCore import QEvent, Qt
+from PySide6.QtGui import QHelpEvent
+from PySide6.QtWidgets import QApplication, QDockWidget, QTabBar, QToolTip
+
+from cloudet.gui.common.docks import DockSet
+from cloudet.gui.window import ProjectWindow
 from tests.support.photo_testbed import qapp
 from tests.support.photo_testbed import make_photo_window
 from tests.support.register_view_testbed import window
@@ -19,8 +25,6 @@ def visible_register(qtbot, window, qapp):
 @pytest.mark.rendering
 def test_panes_are_configured_as_docks(visible_register):
     """Register panes are configured as docks."""
-    from PySide6.QtWidgets import QDockWidget
-
     window = visible_register
     docks = window.dockset.docks
     assert set(docks) == {"browser", "observations", "review", "precheck", "compare", "registration"}
@@ -49,8 +53,6 @@ def test_view_menu_reopens_a_closed_dock(qtbot, visible_register, name):
 @pytest.mark.rendering
 def test_reset_restores_default_dock_areas(qtbot, visible_register):
     """Reset layout returns register panes to their default areas."""
-    from PySide6.QtCore import Qt
-
     window = visible_register
     docks = window.dockset.docks
     registration = docks["registration"]
@@ -96,8 +98,6 @@ def test_status_stays_in_workspace(qtbot, visible_register, workspace):
 @pytest.mark.rendering
 def test_layout_survives_reopening(qtbot, window, qapp, tmp_path):
     """A workspace s layout is kept for the next window."""
-    from cloudet.gui.window import ProjectWindow
-
     w = window
     w.show()
     qtbot.waitUntil(lambda: w.windowHandle().isExposed())
@@ -145,8 +145,6 @@ def _reset_compare(qtbot, window, dock):
 @pytest.mark.rendering
 def test_reset_redocks_compare(qtbot, floating_compare):
     """Reset layout docks a floating compare."""
-    from PySide6.QtCore import Qt
-
     window, dock = floating_compare
     _reset_compare(qtbot, window, dock)
     assert not dock.isFloating() and window.dockWidgetArea(dock) == Qt.BottomDockWidgetArea
@@ -166,9 +164,6 @@ def project_with_saved_floating_compare(qtbot, floating_compare):
 
 @pytest.fixture
 def reopened_floating_compare(qtbot, monkeypatch, project_with_saved_floating_compare):
-    from cloudet.gui.common.docks import DockSet
-    from cloudet.gui.window import ProjectWindow
-
     calls = []
     bring_back = DockSet.bring_back_lost
 
@@ -210,8 +205,6 @@ def test_compare_redocks_if_screen_missing(reopened_floating_compare):
 @pytest.mark.rendering
 def test_review_plots_fit_without_scroll(qtbot, window, qapp):
     """The review s figures fit the review dock without scrolling."""
-    from PySide6.QtCore import Qt
-
     w = window
     w.show()
     qtbot.waitUntil(lambda: w.windowHandle().isExposed())
@@ -238,10 +231,6 @@ def test_review_plots_fit_without_scroll(qtbot, window, qapp):
 
 @pytest.fixture
 def compare_tab_help(qtbot, monkeypatch):
-    from PySide6.QtCore import QEvent
-    from PySide6.QtGui import QHelpEvent
-    from PySide6.QtWidgets import QApplication, QTabBar, QToolTip
-
     seen = []
     monkeypatch.setattr(QToolTip, "showText", lambda _pos, text, *_: seen.append(text))
 
@@ -289,8 +278,6 @@ def test_restore_keeps_compare_tab_help(visible_register, compare_tab_help):
 @pytest.mark.rendering
 def test_reopened_compare_explains_result(visible_register, compare_tab_help):
     """The reopened compare tab explains a previous selection."""
-    from cloudet.gui.window import ProjectWindow
-
     compare_tab_help(visible_register, move=True)
     visible_register.reset_layout()
     root = visible_register.project_state.view.root

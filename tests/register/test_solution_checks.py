@@ -8,13 +8,18 @@ import pytest
 pytest.importorskip("open3d")
 
 from PySide6.QtCore import Qt
+from PySide6.QtGui import QAction
+from PySide6.QtWidgets import QToolButton
 
+from cloudet.cli import main
 from cloudet.core.se3 import translate
-from cloudet.data.checks import leave_one_out_path
+from cloudet.data.checks import check_for_adjustment, leave_one_out_path
 from cloudet.data.markers import MarkerSet, Observation
 from cloudet.data.operations.operation_history import read_operation_history
+from cloudet.data.registration_files import load_registration, transforms_path
 from cloudet.data.scans import Scan, ScanSet
 from cloudet.data.settings import RegistrationParams
+from cloudet.gui.window import ProjectWindow
 from cloudet.register.adjust import PairEdge
 from cloudet.register.adjustment_inputs import AdjustmentInputs
 from cloudet.register.check_refits import CheckRefits, testable_observations as candidate_observations
@@ -55,8 +60,6 @@ def test_exact_includes_fixed_overlap(fixed_overlap):
 
 @pytest.fixture
 def checked_saved_run(qtbot, adjusted, qapp):
-    from cloudet.data.registration_files import transforms_path
-
     window = adjusted
     root = window.project_state.view.root
     original = transforms_path(root).read_bytes()
@@ -89,8 +92,6 @@ def test_saved_check_leaves_undo_available(checked_saved_run):
 
 @pytest.mark.rendering
 def test_check_keeps_saved_transforms(checked_saved_run):
-    from cloudet.data.registration_files import transforms_path
-
     _, root, run, original, kept = checked_saved_run
     assert transforms_path(root).read_bytes() == original
     assert transforms_path(root, run).read_bytes() == kept
@@ -125,11 +126,6 @@ def test_completion_summarizes_observations(checked_saved_run):
 @pytest.mark.rendering
 def test_check_follows_its_solution(qtbot, adjusted, project):
     """Check stays with the solution after switching."""
-    from cloudet.cli import main
-    from cloudet.data.checks import leave_one_out_path
-    from cloudet.data.registration_files import load_registration
-    from cloudet.gui.window import ProjectWindow
-
     previous = adjust_and_save(adjusted, qtbot, "Previous")
     checked = adjust_and_save(adjusted, qtbot, "Checked")
     adjusted.register_panes.solutions_tab.radios[checked].click()
@@ -169,11 +165,6 @@ def test_check_follows_its_solution(qtbot, adjusted, project):
 @pytest.mark.rendering
 def test_check_keeps_exact_cli_probabilities(qtbot, adjusted, project):
     """Exact probabilities from the command line survive check."""
-    from cloudet.cli import main
-    from cloudet.data.checks import check_for_adjustment
-    from cloudet.data.registration_files import load_registration
-    from cloudet.gui.window import ProjectWindow
-
     adjusted.close()
     assert main(["register", str(project), "--check"]) == 0
     identity = load_registration(project)["adjustment_id"]
@@ -197,9 +188,6 @@ def test_check_keeps_exact_cli_probabilities(qtbot, adjusted, project):
 
 @pytest.mark.rendering
 def test_registration_has_one_check_command(adjusted):
-    from PySide6.QtGui import QAction
-    from PySide6.QtWidgets import QToolButton
-
     panel = adjusted.register_panes.summary
     assert panel.buttons["Check"].isEnabled()
     assert not any("check" in action.text().lower() for action in panel.widget.findChildren(QAction))
