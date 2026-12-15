@@ -16,6 +16,7 @@ from cloudet.data.registration_files import load_registration
 from cloudet.measure.face_inputs import FitCatalogue
 from cloudet.data.operations.find_history import FIND_LABEL, is_find_action, timeline_find_key
 from cloudet.measure.measure_records import RecordedSurvey, load_active_survey, survey_record_values
+from cloudet.measure.ops import RECIPE_OPERAND_KEYS
 from cloudet.measure.recipe_operations import (
     build_action_label, build_action_step, evaluated_build_outcomes, is_build_edit, is_recipe_input, replay_recipe,
     unavailable_recipe_edits,
@@ -84,7 +85,7 @@ def timeline_rows(history, objects, adjustment, catalogue, record):
                 unavailable.add(identity)
     actions = [operation for operation in effective_actions(history).values()
                if is_measure_action(operation) or is_project_input(operation)]
-    return tuple(_timeline_row(operation, number, placements[operation.identity], objects,
+    return tuple(_timeline_row(operation, number, placements[operation.identity], _row_words(operation, objects, recipe.state),
                                outcomes.get(operation.identity), operation.identity in unavailable)
                  for number, operation in enumerate(actions, 1) if operation.identity not in deleted)
 
@@ -130,15 +131,15 @@ def _catalogue_at(root, document, history, regions):
     return objects_from_payload(document, objects_path(root).parent, regions=regions)
 
 
-def _timeline_row(operation, number, adjustment, objects, outcome, geometry_unavailable):
-    label, target, result = _row_words(operation, objects)
+def _timeline_row(operation, number, adjustment, words, outcome, geometry_unavailable):
+    label, target, result = words
     status = (OperationStatus.SUPPRESSED if operation.suppressed else
               OperationStatus.APPLIED if outcome is None else outcome.status)
     return TimelineRow(operation, number, adjustment, label, target, result, status,
                        None if outcome is None else outcome.reason, geometry_unavailable)
 
 
-def _row_words(operation, objects):
+def _row_words(operation, objects, recipe):
     if is_project_input(operation):
         if is_recipe_input(operation):
             source = operation.values.get("source")
@@ -155,9 +156,29 @@ def _row_words(operation, objects):
             return build_action_label(operation), source, ""
         step = build_action_step(operation)
         result = f"{step['distance_mm']:g} mm" if "distance_mm" in step else ""
-        targets = " · ".join(filter(None, (step.get("id"), " · ".join(names))))
+        operands = _build_operand_names(step, operation, objects, recipe)
+        targets = " · ".join(filter(None, (step.get("label", step.get("id")), *(operands or names))))
         return build_action_label(operation), targets, result
     return catalogue_action_label(operation), " · ".join(names), ""
+
+
+def _build_operand_names(step, operation, objects, recipe):
+    bindings = operation.values.get("sections", {}).get("faces", {})
+    aliases = {**recipe.get("faces", {}), **bindings.get("add", {}), **bindings.get("edit", {})}
+    face_labels = {face.id: f"{owner.name} › {face.name}" if owner else face.name for owner, face in objects.faces()}
+    quantity_labels = {row["id"]: row.get("label", row["id"])
+                       for section in ("construct", "measures") for row in recipe.get(section) or ()}
+    labels = []
+    for field, operand in step.items():
+        if field not in RECIPE_OPERAND_KEYS:
+            continue
+        if operand in aliases:
+            labels.append(face_labels.get(aliases[operand]["face_id"], "Missing face"))
+        elif operand.startswith("face:"):
+            labels.append("Missing face")
+        else:
+            labels.append(quantity_labels.get(operand, operand))
+    return labels
 
 
 def _face_names(operation, objects):

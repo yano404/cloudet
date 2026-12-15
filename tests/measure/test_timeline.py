@@ -150,6 +150,38 @@ def test_delete_skips_only_its_dependants(dependent_build):
     assert "Independent" in updated.record.body["assembly"]["planes"]
 
 
+def test_retarget_reuses_a_face_binding(dependent_build):
+    root, history, rows = dependent_build
+    before = load_active_survey(root).body["assembly"]["planes"]["Independent"]
+    request = root, history.history_version, rows[0].operation.identity
+    operand, = timeline_replacements(*request)
+
+    revised = retarget_measure_action(*request, operand.location, "right")
+
+    after = revised.record.body["assembly"]["planes"]["Independent"]
+    assert {key: value for key, value in after.items() if key != "uncertainty"} == {
+        key: value for key, value in before.items() if key != "uncertainty"
+    }
+    np.testing.assert_allclose(after["uncertainty"]["combined"]["covariance"],
+                               before["uncertainty"]["combined"]["covariance"], atol=1e-12)
+
+
+def test_step_names_its_constructed_source(dependent_build):
+    _, _, rows = dependent_build
+
+    assert rows[1].target == "Allowance · Clearance"
+
+
+def test_skipped_step_explains_suppression(dependent_build):
+    root, history, rows = dependent_build
+    change_measure_action(root, history.history_version, rows[0].operation.identity, SUPPRESS_OPERATION,
+                          {"suppressed": True})
+
+    _, visible = measure_timeline(root)
+
+    assert visible[1].reason == "Clearance is suppressed."
+
+
 def test_cancel_restores_published_records(dependent_build, monkeypatch):
     root, history, rows = dependent_build
     survey = load_active_survey(root)

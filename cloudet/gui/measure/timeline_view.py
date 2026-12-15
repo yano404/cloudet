@@ -19,6 +19,7 @@ from cloudet.gui.common.object_dialogs import Destination, ask_text, choose_dest
 from cloudet.gui.common.action_menu import action_menu
 from cloudet.gui.common.status_marks import test_colour
 from cloudet.gui.common.work_sequence import CancellableStep
+from cloudet.measure.recipe_operations import is_suppressed_source
 from cloudet.measure.timeline import measure_timeline, preview_measure_action
 from cloudet.measure.timeline_changes import change_measure_action, retarget_measure_action
 from cloudet.measure.timeline_retarget import has_replaceable_targets, timeline_replacements
@@ -287,8 +288,13 @@ def _row_items(row):
     skipped = row.status is OperationStatus.UNAVAILABLE
     result = row.result
     if skipped:
-        result = ("⚠ geometry unavailable · not applied" if row.geometry_unavailable else
-                  "⚠ target no longer exists · not applied")
+        if is_suppressed_source(row.reason):
+            explanation = row.reason.removesuffix(".")
+        elif row.geometry_unavailable:
+            explanation = "geometry unavailable"
+        else:
+            explanation = "target no longer exists"
+        result = f"⚠ {explanation} · not applied"
     if row.status is OperationStatus.SUPPRESSED:
         result = "Suppressed"
     items = [QStandardItem(text) for text in (str(row.number), row.label, row.target, result)]
