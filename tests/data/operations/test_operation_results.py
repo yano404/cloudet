@@ -4,8 +4,8 @@ from dataclasses import replace
 
 import pytest
 
-from cloudet.data.operations.find_history import FIND_ACTION, find_result_key
-from cloudet.data.operations.operation_history import Operation
+from cloudet.data.operations.find_history import find_result_key
+from cloudet.data.operations.operation_history import FIND_ACTION, Operation
 from cloudet.data.operations.operation_results import operation_result_key
 
 

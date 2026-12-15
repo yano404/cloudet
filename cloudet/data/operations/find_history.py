@@ -4,12 +4,11 @@ from dataclasses import dataclass
 
 from cloudet.data.files import json_digest
 from cloudet.data.operations.operation_controls import effective_actions
-from cloudet.data.operations.operation_history import PROJECT_SEED, is_acquisition_input
+from cloudet.data.operations.operation_history import FIND_ACTION, PROJECT_SEED, is_acquisition_input
 from cloudet.data.operations.operation_results import operation_result_key
 
 
 FIND_CALCULATION_VERSION = 2
-FIND_ACTION = "measure.find"
 FIND_LABEL = "Find faces from photogrammetry"
 FIND_SELECTION_CHANGED = "the faces chosen for Find changed"
 

@@ -16,6 +16,7 @@ from cloudet.data.records import InvalidRecord, RecordFormat, UnsupportedRecord,
 OPERATION_HISTORY = RecordFormat("cloudet.operations", 1)
 PROJECT_SEED = "project.seed"
 PROJECT_INPUT = "project.input"
+FIND_ACTION = "measure.find"
 CATALOGUE_START_RECORD = "catalogue.seed"
 CATALOGUE_UPDATE_RECORD = "catalogue.input"
 RECIPE_START_RECORD = "measure.recipe.seed"
@@ -230,7 +231,7 @@ def _action_needs_conversion(row):
     return kind in _INPUT_KINDS_REQUIRING_CONVERSION or (
         isinstance(values, dict) and (
             (kind == PROJECT_INPUT and "recipe_changes" in values)
-            or (kind == "measure.find" and "outcome" in values)
+            or (kind == FIND_ACTION and "outcome" in values)
             or (kind == EDIT_OPERATION and isinstance(values.get("values"), dict) and "outcome" in values["values"])
             or (isinstance(kind, str) and kind.startswith("register.")
                 and bool(REGISTER_INPUT_FIELDS_REQUIRING_CONVERSION & values.keys()))

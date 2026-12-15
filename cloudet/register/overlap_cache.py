@@ -4,9 +4,8 @@ Overlap computation and its freshness check use the same rule for reusing pairs.
 After a cancelled computation, the missing pairs still need to be computed.
 
 A scan's cloud is known by its content (:mod:`cloudet.data.cloud_identity`),
-its hash remembered in ``scans/<id>/cache``. Records written before
-(absolute path, size, mtime) still match a cloud that has not moved or
-changed since.
+its hash remembered in ``scans/<id>/cache``. Reuse requires that content
+identity. Earlier overlap records can acquire it through explicit conversion.
 """
 
 from __future__ import annotations
@@ -34,6 +33,7 @@ __all__ = ["ReusableEdges", "edge_key", "reusable_edges", "scan_cloud_identity"]
 
 # Increment when the calculation interprets the stored ICP conditions differently.
 OVERLAP_CALCULATION_VERSION = 1
+OVERLAP_COMPUTE_ACTION = "register.overlaps.compute"
 OVERLAP_POINTS_CHANGED = "The overlap point files changed. Choose the overlap again."
 
 
@@ -65,7 +65,7 @@ def edge_key(conditions):
     if not isinstance(conditions, dict):
         return None
     values = {name: _condition_value(value) for name, value in conditions.items()}
-    return operation_result_key("register.overlaps.compute", values, {},
+    return operation_result_key(OVERLAP_COMPUTE_ACTION, values, {},
                                 calculation_version=OVERLAP_CALCULATION_VERSION)
 
 

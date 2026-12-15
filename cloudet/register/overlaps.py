@@ -29,7 +29,7 @@ from cloudet.data.files import (
 )
 from cloudet.register.icp import IcpOptions, pair_icp
 from cloudet.register.overlap_cache import (
-    capture_overlap_cloud, edge_key, prepare_overlap_points, prepare_review_geometry,
+    OVERLAP_COMPUTE_ACTION, capture_overlap_cloud, edge_key, prepare_overlap_points, prepare_review_geometry,
     reusable_edges, scan_cloud_identity, verify_overlap_cloud,
 )
 from cloudet.register.overlap_grid import estimate_overlap
@@ -373,7 +373,7 @@ def _compute_edges(root, params, *, force, progress, cancelled, expected_conditi
         return current
     with project_writer(root):
         _require_overlap_inputs(root, sources, catalogue_version, saved_conditions)
-        operation = record_operation("register.overlaps.compute", targets=tuple(f"scan:{scan_id}" for scan_id in fps),
+        operation = record_operation(OVERLAP_COMPUTE_ACTION, targets=tuple(f"scan:{scan_id}" for scan_id in fps),
                                      values={"settings": conditions, "source_clouds": fps})
         _publish_overlaps(root, pending, out, sources, conditions, operation)
     prepare_review_geometry(root, by_id, out, prepare_points, progress, cancelled)

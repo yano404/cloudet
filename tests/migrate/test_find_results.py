@@ -8,10 +8,10 @@ from cloudet.data.face_acquisition import AcquiredFace, FaceAcquisition, prepare
 from cloudet.data.object_faces import Source
 from cloudet.data.objects import Objects
 from cloudet.data.operations.catalogue_records import object_catalogue_payload
-from cloudet.data.operations.find_history import FIND_ACTION, find_result_key, timeline_find_key
+from cloudet.data.operations.find_history import find_result_key, timeline_find_key
 from cloudet.data.operations.operation_controls import EDIT_OPERATION, UNDO_OPERATION, effective_actions
 from cloudet.data.operations.operation_history import (
-    PROJECT_SEED, OperationHistory, read_operation_history, save_operation_history,
+    FIND_ACTION, PROJECT_SEED, OperationHistory, read_operation_history, save_operation_history,
 )
 from cloudet.data.operations.operation_updates import record_operation
 from cloudet.data.scans import ScanSet, save_scans

@@ -9,10 +9,10 @@ from cloudet.data.face_acquisition import (
 from cloudet.data.files import remove_file
 from cloudet.data.object_storage import load_objects
 from cloudet.data.operations.find_history import (
-    FIND_ACTION, derived_find_selection, edited_find_scope, find_adjustments, find_calculation_key,
+    derived_find_selection, edited_find_scope, find_adjustments, find_calculation_key,
     starting_find_key, timeline_find_key,
 )
-from cloudet.data.operations.operation_history import PROJECT_INPUT, read_operation_history
+from cloudet.data.operations.operation_history import FIND_ACTION, PROJECT_INPUT, read_operation_history
 from cloudet.data.operations.operation_updates import record_operation
 from cloudet.data.operations.project_seed import publish_project_actions
 from cloudet.measure.acquisition_inputs import AcquisitionVersions, load_current_acquisition
