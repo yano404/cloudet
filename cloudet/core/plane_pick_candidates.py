@@ -6,7 +6,7 @@ from dataclasses import dataclass, replace
 import numpy as np
 from cloudet.core.calculation_errors import SurfaceExtractionRefused
 from cloudet.core.array_backend import DevicePoints, get_context
-from cloudet.core.mainplane import label_components
+from cloudet.core.plane_components import label_components, plane_grid_cell, select_main_component
 from cloudet.core.plane_geometry import inplane_basis
 from cloudet.core.plane import Plane, fit_plane_lsq, run_ransac
 
@@ -170,17 +170,9 @@ def connected_pick_indices(
     if labels.max() == 0:
         return candidate_idx
 
-    clicked = np.asarray(clicked, dtype=np.float64)
-    ci = int(np.floor(((clicked - center_np) @ u - umin_f) / cs))
-    cj = int(np.floor(((clicked - center_np) @ v - vmin_f) / cs))
-    main = 0
-    if 0 <= ci < labels.shape[0] and 0 <= cj < labels.shape[1]:
-        main = int(labels[ci, cj])
-    if main == 0:
-        sizes = np.bincount(labels.ravel(), weights=counts.ravel())
-        main = int(np.argmax(sizes[1:])) + 1
-
-    keep = labels[iu_np, iv_np] == main
+    clicked_cell = plane_grid_cell(clicked, center_np, (u, v), cs, (umin_f, vmin_f))
+    main_label, _ = select_main_component(counts, labels, clicked_cell)
+    keep = labels[iu_np, iv_np] == main_label
     return candidate_idx[keep]
 
 

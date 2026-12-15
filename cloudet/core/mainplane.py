@@ -13,13 +13,13 @@ import numpy as np
 from cloudet.core.plane_geometry import inplane_basis
 from cloudet.core.array_backend import DevicePoints, get_context
 from cloudet.core.plane import FitResult, Plane, PlaneFitOptions, robust_fit_plane, run_ransac
+from cloudet.core.plane_components import label_components, plane_grid_cell, select_main_component
 
 __all__ = [
     "MainPlaneParams",
     "MainPlaneResult",
     "extract_main_plane",
     "inplane_basis",
-    "label_components",
 ]
 
 
@@ -64,65 +64,6 @@ class MainPlaneResult:
         return int(np.count_nonzero(self.main_mask))
 
 
-def label_components(occupied: np.ndarray) -> np.ndarray:
-    """Label four-connected cells by propagating labels across occupied neighbours."""
-    occupied = np.asarray(occupied, dtype=bool)
-    if occupied.size == 0 or not occupied.any():
-        return np.zeros(occupied.shape, dtype=np.int32)
-
-    lab = np.where(
-        occupied,
-        np.arange(1, occupied.size + 1, dtype=np.int64).reshape(occupied.shape),
-        0,
-    )
-    while True:
-        m = lab.copy()
-        m[1:, :] = np.maximum(m[1:, :], lab[:-1, :])
-        m[:-1, :] = np.maximum(m[:-1, :], lab[1:, :])
-        m[:, 1:] = np.maximum(m[:, 1:], lab[:, :-1])
-        m[:, :-1] = np.maximum(m[:, :-1], lab[:, 1:])
-        m[~occupied] = 0
-        if np.array_equal(m, lab):
-            break
-        lab = m
-
-    uniq = np.unique(lab[occupied])
-    remap = np.zeros(int(lab.max()) + 1, dtype=np.int32)
-    remap[uniq] = np.arange(1, len(uniq) + 1, dtype=np.int32)
-    return remap[lab]
-
-
-def _clicked_cell(clicked, center, axes, cell_mm, minimum):
-    """Project the clicked point onto the same grid as the inliers."""
-    if clicked is None:
-        return None
-    u, v = axes
-    umin, vmin = minimum
-    cu = (np.asarray(clicked, dtype=np.float64) - center) @ u
-    cv = (np.asarray(clicked, dtype=np.float64) - center) @ v
-    return int(np.floor((cu - umin) / cell_mm)), int(np.floor((cv - vmin) / cell_mm))
-
-
-def _select_main_component(counts, labels, clicked_cell) -> tuple[int, list[str]]:
-    """Pick the connected component at the clicked cell or the largest one."""
-    reasons: list[str] = []
-    n_components = int(labels.max())
-    grid_shape = labels.shape
-    main_label = 0
-    if clicked_cell is not None:
-        ci, cj = clicked_cell
-        if 0 <= ci < grid_shape[0] and 0 <= cj < grid_shape[1]:
-            main_label = int(labels[ci, cj])
-        if main_label == 0:
-            reasons.append("click_not_on_component_using_largest")
-    if main_label == 0:
-        sizes = np.bincount(
-            labels.ravel(), weights=counts.ravel(), minlength=n_components + 1
-        )
-        main_label = int(np.argmax(sizes[1:])) + 1
-    return main_label, reasons
-
-
 def _connectivity_main_mask(
     points: np.ndarray,
     inlier_mask: np.ndarray,
@@ -155,8 +96,9 @@ def _connectivity_main_mask(
         main_mask[inlier_mask] = True
         return main_mask, diag, ["no_occupied_cells"]
 
-    clicked_cell = _clicked_cell(clicked, center_np, (u, v), cs, (umin, vmin))
-    main_label, reasons = _select_main_component(counts, labels, clicked_cell)
+    clicked_cell = None if clicked is None else plane_grid_cell(clicked, center_np, (u, v), cs, (umin, vmin))
+    main_label, missed = select_main_component(counts, labels, clicked_cell)
+    reasons = ["click_not_on_component_using_largest"] if missed else []
     point_in_main = labels[iu_np, iv_np] == main_label
     diag["main_fraction_of_inliers"] = float(point_in_main.mean())
     main_mask = np.zeros(n, dtype=bool)
