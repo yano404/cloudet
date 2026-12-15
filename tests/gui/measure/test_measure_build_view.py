@@ -296,16 +296,17 @@ def test_recipe_operations_have_buttons(assembly):
     assert all(not button.icon().isNull() for button in actions.constructions.values())
 
 
-def test_reopens_saved_sections(assembly, qtbot):
+@pytest.mark.parametrize("name", ["MAKE AN AXIS", "MAKE A POINT"])
+def test_reopens_saved_sections(assembly, qtbot, name):
     window, _ = assembly
     actions = window.measure_page.assembly.actions
-    heading = next(button for button in actions.findChildren(QToolButton) if button.text() == "MAKE AN AXIS")
+    heading = next(button for button in actions.findChildren(QToolButton) if button.text() == name)
     assert not heading.isChecked()
     heading.click()
 
     reopened = BuildActions(MacPreferences())
     qtbot.addWidget(reopened)
-    heading = next(button for button in reopened.findChildren(QToolButton) if button.text() == "MAKE AN AXIS")
+    heading = next(button for button in reopened.findChildren(QToolButton) if button.text() == name)
     assert heading.isChecked()
 
 

@@ -89,12 +89,15 @@ def _draw_outline(painter, *, paths, colour):
         painter.drawPath(path)
 
 
-def geometry_icon(size, ratio, layers) -> QIcon:
-    """Draw geometry layers specified as strokes, points and a colour."""
-    return _paint_icon(size, ratio, partial(_draw_geometry, layers=layers))
+def geometry_icon(size, ratio, layers, *, grid) -> QIcon:
+    """Fit the diagram's grid into the icon, scaling its strokes and points together."""
+    return _paint_icon(size, ratio, partial(_draw_geometry, size=size, grid=grid, layers=layers))
 
 
-def _draw_geometry(painter, *, layers):
+def _draw_geometry(painter, *, size, grid, layers):
+    scale = min(size.width() / grid.width(), size.height() / grid.height())
+    painter.translate((size.width() - scale * grid.width()) / 2, (size.height() - scale * grid.height()) / 2)
+    painter.scale(scale, scale)
     for strokes, points, colour in layers:
         painter.setPen(QPen(colour, _DIAGRAM_STROKE, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
         for stroke in strokes:

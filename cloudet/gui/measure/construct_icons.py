@@ -8,7 +8,8 @@ from cloudet.gui.common.appearance import geometry_colours
 from cloudet.gui.common.icons import geometry_icon
 
 
-ICON_SIZE = QSize(25, 18)
+ICON_SIZE = QSize(32, 23)
+_DIAGRAM_GRID = QSize(25, 18)
 
 
 @dataclass(frozen=True)
@@ -66,4 +67,4 @@ def construct_icon(command, palette, ratio):
     return geometry_icon(ICON_SIZE, ratio, (
         (diagram.selected, diagram.selected_points, operand_colour),
         (diagram.result, diagram.result_points, result_colour),
-    ))
+    ), grid=_DIAGRAM_GRID)

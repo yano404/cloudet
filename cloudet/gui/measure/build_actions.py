@@ -15,7 +15,7 @@ from cloudet.data.survey.ops import CONSTRUCTION_OPS
 _CONSTRUCTION_SECTIONS = (
     ("plane", "MAKE A PLANE", True),
     ("line", "MAKE AN AXIS", False),
-    ("point", "MAKE A POINT", True),
+    ("point", "MAKE A POINT", False),
 )
 _MEASURE_ACTIONS = (
     ("distance", "Distance"),
