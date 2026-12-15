@@ -3,33 +3,24 @@
 from dataclasses import replace
 from functools import partial
 
-import numpy as np
+from PySide6.QtWidgets import QDialog
 
-from PySide6.QtCore import QPoint, Qt
-from PySide6.QtWidgets import QDialog, QMessageBox
-
-from cloudet.gui.common.action_menu import action_menu
 from cloudet.gui.common.errors import UserError
-from cloudet.gui.common.object_dialogs import ask_text, face_options
-from cloudet.gui.measure.assembly_panes import BuildPane
+from cloudet.gui.common.object_dialogs import face_options
 from cloudet.gui.measure.build_actions import BuildActions
 from cloudet.gui.measure.build_draft import BuildDraft
 from cloudet.gui.measure.build_files import BuildFiles
 from cloudet.gui.measure.build_history import BuildHistory
-from cloudet.gui.measure.build_scene import BuildScene
+from cloudet.gui.measure.build_results_view import BuildResultsView
 from cloudet.gui.measure.centre_size_dialog import CentreSizeDialog
 from cloudet.gui.measure.stages import MeasureStage
-from cloudet.measure.assembly_rows import assembly_rows
-from cloudet.measure.build_geometry import built_shapes
 from cloudet.measure.centre_size_recipe import add_centre_sizes, opposite_face_pairs
 from cloudet.measure.editable_recipe import (
-    available_geometry, bind_choice, change_operation, operation_dependents, recipe_from_result,
+    available_geometry, bind_choice, recipe_from_result,
 )
 from cloudet.measure.recipe_checks import build_frame_spec
-from cloudet.measure.measure_export import measure_requirements
 from cloudet.measure.measure_records import load_active_survey
 from cloudet.measure.survey_workflow import refit_after_edit, save_survey_recipe
-
 
 class BuildOperations:
     """Connect assembly controls to the recorded fits and stable face IDs."""
@@ -37,22 +28,14 @@ class BuildOperations:
     def __init__(self, page):
         self.page = page
         self.window = page.window
-        self.build = BuildPane()
         self.actions = BuildActions()
-        self.history = BuildHistory(self.window, self.build)
+        self.results = BuildResultsView(page, self._save, self.choose_quantity, self._present)
+        self.history = BuildHistory(self.window, self.results.panel)
         self.file_operations = BuildFiles(page, self._save)
-        self.record = None
-        self.pending = ""
         self.owner = None
         self.wants_display_axes = False
         self.draft = None
         self.preview = None
-        self.rows = ()
-        self.shapes = {}
-        self.marked, self.hidden = set(), set()
-        self.focus = None
-        self.requirements = {}
-        self.width_labels = {}
         self.actions.begin.connect(lambda command: self._guard(partial(self.begin, command)))
         self.actions.apply.connect(lambda: self._guard(self.apply))
         self.actions.cancel.connect(self.cancel)
@@ -61,11 +44,7 @@ class BuildOperations:
         self.actions.slot_chosen.connect(self._select_draft_slot)
         self.actions.fit.clicked.connect(lambda: self._guard(self.measure_faces))
         self.actions.load_recipe.clicked.connect(lambda: self._guard(self.file_operations.open_recipe))
-        self.actions.save_recipe.clicked.connect(lambda: self._guard(partial(self.file_operations.write_recipe, self.record)))
-        self.build.table.quantity_chosen.connect(self._choose_table_quantity)
-        self.build.table.export_changed.connect(self.toggle_export)
-        self.build.table.setContextMenuPolicy(Qt.CustomContextMenu)
-        self.build.table.customContextMenuRequested.connect(self._quantity_menu)
+        self.actions.save_recipe.clicked.connect(lambda: self._guard(partial(self.file_operations.write_recipe, self.page.faces.record)))
         self.actions.export.clicked.connect(lambda: self._guard(self._export))
 
     def _guard(self, function):
@@ -79,21 +58,7 @@ class BuildOperations:
 
     def show_record(self, record, *, retained=None):
         """Refresh the assembly views together after the saved result is adopted."""
-        self.record = record
-        self.pending = ""
-        if retained is not None:
-            same_adjustment = retained.solution.identity == self.window.project_state.view.adjustment_id
-            self.pending = "Previous results · recalculating" if same_adjustment else "Previous solution · recalculating"
-        name = self.window.files.active_solution_name()
-        self.rows = assembly_rows(record or retained, solution_label=name)
-        recipe = recipe_from_result(record)
-        self.shapes = built_shapes(record, recipe, [row.identity for row in self.rows])
-        self.width_labels = self._width_positions(recipe)
-        self.requirements = measure_requirements(record, self.rows)
-        if record is not None and record.is_current:
-            identities = set(self.shapes)
-            self.marked.intersection_update(identities)
-            self.hidden.intersection_update(identities)
+        self.results.adopt_survey(record, retained)
         self._present()
         aligned = self.wants_display_axes and bool(record and record.body["assembly"].get("frame"))
         self.actions.show_aligned(aligned)
@@ -106,39 +71,21 @@ class BuildOperations:
         self.actions.show_aligned(enabled)
         self.page.viewport.show_display_axes(enabled)
 
-    @property
-    def retained(self):
-        """Whether the table is showing a result from before the current calculation."""
-        return bool(self.pending)
-
     def _geometry(self):
         if self.editing_history:
             return self.draft.edit.geometry
         names = dict(face_options(self.page.objects.faces()))
-        names.update((row.identity, row.name) for row in self.rows)
-        return available_geometry(self.record, names)
+        names.update((row.identity, row.name) for row in self.results.rows)
+        return available_geometry(self.page.faces.record, names)
 
     def _present(self):
         choices = self._geometry()
         editable = not self.window.files.read_only
         self.actions.set_available(choices, editable=editable, can_align={"point", "line"} <= {item.kind for item in choices})
-        if self.editing_history:
-            edit = self.draft.edit
-            self.build.present(edit.saved_survey, edit.saved_rows, marked=self.marked,
-                               requirements=measure_requirements(edit.saved_survey, edit.saved_rows))
-            self.build.heading.setText("Saved results · editing an earlier operation")
-        else:
-            self.build.present(self.record, self.rows, marked=self.marked,
-                               requirements=self.requirements, pending=self.pending)
-        if self.focus is not None:
-            self.build.table.choose(self.focus)
-        self.actions.present_files(self.record, editable=editable, marked=self.marked, retained=self.retained)
 
-    @property
-    def shown_quantity_count(self):
-        """Count the usable results in the Construction table."""
-        rows = self.draft.edit.saved_rows if self.editing_history else self.rows
-        return sum(bool(row.values) for row in rows)
+        self.results.present_quantities()
+        self.actions.present_files(self.page.faces.record, editable=editable,
+                                   marked=self.results.marked, retained=self.results.rebuilding)
 
     def _object_choices(self, geometry):
         if self.owner is None:
@@ -152,7 +99,7 @@ class BuildOperations:
             return ""
         owner = self.page.objects.object(self.owner)
         lines = [f"BUILD · {owner.name}"]
-        record = self.record
+        record = self.page.faces.record
         if record is not None and record.is_current:
             recipe = record.body["assembly"]["recipe"]
             shortcut = recipe.get("centre_sizes", {}).get(owner.id)
@@ -175,7 +122,8 @@ class BuildOperations:
 
     def begin(self, command):
         """Ask for the first operand in the view, without a modal chooser."""
-        if self.record is None or not self.record.is_current:
+        record = self.page.faces.record
+        if record is None or not record.is_current:
             raise UserError("Measure the current faces first.")
         self.draft = BuildDraft(command)
         name = self._default_draft_name()
@@ -209,7 +157,7 @@ class BuildOperations:
         return self.draft is not None and self.draft.edit is not None
 
     def _default_draft_name(self):
-        recipe = recipe_from_result(self.record)
+        recipe = recipe_from_result(self.page.faces.record)
         names = {row.get("label", row["id"]) for section in ("construct", "measures") for row in recipe[section]}
         number = 1
         while f"{self.draft.name} {number}" in names:
@@ -252,8 +200,8 @@ class BuildOperations:
             reason = "Enter a name for the result."
         elif not ready:
             try:
-                preview = draft.prepare(self.record, name, self.actions.parameters_values())
-                if draft.edit is not None and preview[0] == draft.edit.original:
+                preview = draft.prepare(self.page.faces.record, name, self.actions.parameters_values())
+                if draft.edit is not None and preview.recipe == draft.edit.original:
                     reason = "Choose another operand, value or name to apply the edit."
                 else:
                     self.preview = preview
@@ -276,14 +224,15 @@ class BuildOperations:
         if not self.actions.apply_button.isEnabled() or self.draft is None:
             return
         if self.editing_history and self.preview is not None:
-            self.page.timeline.apply_build_edit(self.draft.edit, self.preview[0])
+            self.page.timeline.apply_build_edit(self.draft.edit, self.preview.recipe)
         elif self.draft.command == "centre" and self.draft.complete:
             owner = self.page.objects.owner(self.draft.operands[0].face_id)
             self.select_object(owner.id)
             self.cancel()
             self._automatic_centre(owner)
         elif self.preview is not None:
-            recipe, self.focus, _ = self.preview
+            recipe = self.preview.recipe
+            self.results.focus = self.preview.identity
             self.cancel()
             self._save(recipe)
 
@@ -295,14 +244,9 @@ class BuildOperations:
         if choice is not None:
             self._choose_operand(choice)
 
-    def _choose_table_quantity(self, row):
-        if row is not None and row.identity != self.focus:
-            self.choose_quantity(row.identity)
-
     def choose_quantity(self, identity):
         """Synchronise Built and 3D before supplying the next requested operand."""
-        self.focus = identity
-        self.build.table.choose(identity)
+        self.results.focus_quantity(identity)
         if self.draft is not None:
             choice = next((choice for choice in self._geometry() if choice.identity == identity and choice.face_id is None), None)
             if choice is not None:
@@ -324,15 +268,15 @@ class BuildOperations:
             self._preview()
 
     def _align(self, axis, origin):
-        recipe = recipe_from_result(self.record)
+        recipe = recipe_from_result(self.page.faces.record)
         recipe["frame"] = build_frame_spec(axis=bind_choice(recipe, axis), origin=bind_choice(recipe, origin))
         self.cancel()
         self._save(recipe, show_frame=True)
 
     def _automatic_centre(self, owner):
         choices = self._object_choices(self._geometry())
-        pairs = opposite_face_pairs(self.record, owner.faces, choices)
-        recipe = add_centre_sizes(recipe_from_result(self.record), owner.id, owner.name, pairs)
+        pairs = opposite_face_pairs(self.page.faces.record, owner.faces, choices)
+        recipe = add_centre_sizes(recipe_from_result(self.page.faces.record), owner.id, owner.name, pairs)
         self._save(recipe)
 
     def use_nominal_size(self):
@@ -340,112 +284,15 @@ class BuildOperations:
         if self.owner is None:
             raise UserError("Select a face of an object first.")
         owner = self.page.objects.object(self.owner)
-        recipe = recipe_from_result(self.record)
+        recipe = recipe_from_result(self.page.faces.record)
         previous = recipe.get("centre_sizes", {}).get(owner.id)
         choices = self._object_choices(self._geometry())
         dialog = CentreSizeDialog(self.window, owner, choices, previous)
         if self.window.dialogs.run(dialog) == QDialog.Accepted:
             self._save(add_centre_sizes(recipe, owner.id, owner.name, dialog.pairs()))
 
-    def _width_positions(self, recipe):
-        positions = {}
-        for shortcut in recipe.get("centre_sizes", {}).values():
-            axes = {axis["size"]: index for index, axis in enumerate(shortcut["axes"])
-                    if axis.get("size") in self.shapes}
-            if axes:
-                anchor = np.mean([self.shapes[identity].anchor for identity in axes], axis=0)
-                positions.update((identity, (index, anchor)) for identity, index in axes.items())
-        return positions
-
-    def scene(self, display):
-        """Add built geometry, its export marks and the current preview to 3D."""
-        scene = BuildScene(display)
-        if self.page.stage is not MeasureStage.BUILD:
-            return scene
-        draft = self.draft
-        operand = draft.selected_operand if draft is not None else None
-        kinds = draft.possible_kinds() if draft is not None else set()
-        editable_results = {choice.identity for choice in draft.edit.geometry} if "result" in kinds else set()
-        for row in self.rows:
-            identity = row.identity
-            if identity in self.shapes and identity not in self.hidden:
-                errors = row.uncertainty.get("combined")
-                sigma = (errors[0], row.sigma_units[0]) if errors else None
-                scene.shape(identity, row.name, self.shapes[identity], selected=identity == self.focus or (operand is not None and identity == operand.identity),
-                            marked=identity in self.marked, sigma=sigma,
-                            approved=self.requirements.get(identity, {}).get("status") == "meets",
-                            width_label=self.width_labels.get(identity),
-                            selectable=draft is None or identity in editable_results or
-                            (draft.command != "centre" and self.shapes[identity].kind in kinds),
-                            exportable=draft is None)
-        if self.draft is not None:
-            for index, operand in enumerate(self.draft.operands, 1):
-                anchor = self._operand_anchor(operand) if operand is not None else None
-                if anchor is not None:
-                    scene.operand(index, anchor)
-        if self.preview is not None:
-            _, _, preview = self.preview
-            if preview is not None:
-                scene.shape("", self.actions.name.text(), preview, preview=True)
-        return scene
-
-    def _operand_anchor(self, operand):
-        if operand.face_id is not None:
-            return self.record.body["faces"][operand.face_id].get("anchor_xyz_mm")
-        shape = self.shapes.get(operand.identity)
-        return None if shape is None else shape.anchor
-
-    def toggle_export(self, identity):
-        """Include only explicitly marked quantities in a GUI export."""
-        if self.draft is not None:
-            return
-        self.marked.symmetric_difference_update((identity,))
-        self._present()
-        self.page.refresh_face_guides()
-
     def _export(self):
-        self.file_operations.export(self.record, self.marked, self.actions.aligned.isChecked())
-
-    def _quantity_menu(self, point: QPoint):
-        row = self.build.table.record_at(self.build.table.indexAt(point))
-        if row is None:
-            return
-        record = self.record
-        editable = (self.draft is None and not self.window.files.read_only
-                    and record is not None and record.is_current)
-
-        def edit(run):
-            return partial(self._guard, partial(self._edit_quantity, record, row, run)) if editable else None
-
-        choices = (
-            ("Rename…", edit(self._rename)),
-            ("Delete", edit(self._delete)),
-            ("Show" if row.identity in self.hidden else "Hide", partial(self._toggle_quantity, row.identity)),
-        )
-        action_menu(self.build.table, self.build.table.viewport().mapToGlobal(point), choices)
-
-    def _edit_quantity(self, record, row, run):
-        if self.record is not record or not record.is_current:
-            raise UserError("The measured geometry changed. Select its row again.")
-        run(row)
-
-    def _toggle_quantity(self, identity):
-        self.hidden.symmetric_difference_update((identity,))
-        self.page.refresh_face_guides()
-
-    def _rename(self, row):
-        name = ask_text(self.window, "Rename geometry", row.name, row.name)
-        if name:
-            self._save(change_operation(recipe_from_result(self.record), row.identity, rename=name))
-
-    def _delete(self, row):
-        recipe = recipe_from_result(self.record)
-        references = operation_dependents(recipe, row.identity)
-        detail = "\nAlso delete the steps that use it: " + ", ".join(references) if references else ""
-        dialog = QMessageBox(QMessageBox.Warning, "Delete geometry", f"Delete {row.name}?{detail}",
-                             QMessageBox.Yes | QMessageBox.Cancel, self.window)
-        if self.window.dialogs.run(dialog) == QMessageBox.Yes:
-            self._save(change_operation(recipe, row.identity, remove=references))
+        self.file_operations.export(self.page.faces.record, self.results.marked, self.actions.aligned.isChecked())
 
     def _save(self, recipe, *, show_frame=None, loaded_from=None):
         root = self.window.project_state.view.root
@@ -455,7 +302,7 @@ class BuildOperations:
     def _fitting(self, root, recipe=None, show_frame=None, *, loaded_from=None):
         try:
             if recipe is not None:
-                yield partial(save_survey_recipe, root, self.record, recipe, loaded_from=loaded_from)
+                yield partial(save_survey_recipe, root, self.page.faces.record, recipe, loaded_from=loaded_from)
                 record = yield partial(load_active_survey, root)
             else:
                 record = yield partial(refit_after_edit, root)

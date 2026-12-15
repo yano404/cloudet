@@ -68,7 +68,7 @@ class MeasurePage(QWidget):
         layout.addWidget(self.browser)
         self._mount_cards()
         self._mount_panes()
-        self.assembly.build.comparison_changed.connect(self.show_stage_panes)
+        self.assembly.results.panel.comparison_changed.connect(self.show_stage_panes)
 
     def attach_measure_state(self):
         """Connect the completed page to project changes and shared selection."""
@@ -111,7 +111,7 @@ class MeasurePage(QWidget):
             "measure_browser": self,
             "measure_residuals": self.faces.residuals,
             "measure_review": self.faces.review,
-            "measure_build": self.assembly.build,
+            "measure_build": self.assembly.results.panel,
             "measure_timeline": self.timeline,
         }
         for key, widget in panes.items():
@@ -168,7 +168,7 @@ class MeasurePage(QWidget):
         stage = self.stage
         if stage is MeasureStage.BUILD:
             return "measure_browser", "measure_build", *timeline
-        if stage is MeasureStage.FACES and self.previous_solution_name and self.assembly.build.comparing:
+        if stage is MeasureStage.FACES and self.previous_solution_name and self.assembly.results.panel.comparing:
             return "measure_browser", "measure_build", *timeline
         if self.selected_face is not None and self.faces.record is not None:
             return "measure_browser", "measure_residuals", "measure_review", *timeline
@@ -232,8 +232,8 @@ class MeasurePage(QWidget):
         self.stages.show_counts(guide_status or found, len(pairs), len(self.inspection.issues),
                                 inspected=self.inspection.ready,
                                 updating=self.inspection.updating,
-                                built=self.assembly.shown_quantity_count, marked=len(self.assembly.marked),
-                                rebuilding=self.assembly.retained)
+                                built=self.assembly.results.shown_quantity_count, marked=len(self.assembly.results.marked),
+                                rebuilding=self.assembly.results.rebuilding)
         notice, destination = "", None
         photo = self.face_search.guides.photos
         has_photo = any(name in photo for _, face in pairs for name in face.photo)

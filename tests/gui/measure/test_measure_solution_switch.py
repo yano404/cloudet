@@ -94,7 +94,7 @@ def test_build_compares_with_the_kept_result(measured, qtbot):
     _select(window, qtbot, "s0002", "second")
     window.measure_page.choose_stage(MeasureStage.BUILD)
     window.dockset.raise_("measure_build")
-    comparison = window.measure_page.assembly.build.comparison
+    comparison = window.measure_page.assembly.results.panel.comparison
     qtbot.waitUntil(lambda: comparison.table.model().rowCount() > 1)
 
     assert comparison.table.model().index(1, 3).data() == "+1000.0 µm"
@@ -199,8 +199,8 @@ def test_old_width_stays_while_fitting(measuring_another_solution):
     (window, _, _), _resume = measuring_another_solution
     page = window.measure_page
 
-    assert page.assembly.retained
-    table = page.assembly.build.table
+    assert page.assembly.results.rebuilding
+    table = page.assembly.results.panel.table
     assert sum(row.measurement for row in table_records(table)) == 1
     assert not table.isEnabled()
 
@@ -227,9 +227,9 @@ def test_export_uses_new_measurements(measuring_another_solution, qtbot, monkeyp
     resume()
     qtbot.waitUntil(assembly.actions.load_recipe.isEnabled)
     window.dockset.raise_("measure_build")
-    qtbot.waitUntil(assembly.build.history.choices.isVisible)
-    assembly.build.history.choices.setCurrentIndex(0)
-    table = assembly.build.table
+    qtbot.waitUntil(assembly.results.panel.history.choices.isVisible)
+    assembly.results.panel.history.choices.setCurrentIndex(0)
+    table = assembly.results.panel.table
     index = next(index for index, row in enumerate(table_records(table)) if row.measurement)
     QTest.mouseClick(table.viewport(), Qt.LeftButton, pos=table.visualRect(table.model().index(index, 0)).center())
     assert assembly.actions.export.isEnabled()
@@ -295,7 +295,7 @@ def test_second_switch_uses_last_result(measured, qtbot, monkeypatch):
     window.set_workspace("measure")
     qtbot.waitUntil(lambda: page.faces.record is not None and page.faces.record.solution.identity == "third")
     page.choose_stage(MeasureStage.BUILD)
-    comparison = page.assembly.build.comparison
+    comparison = page.assembly.results.panel.comparison
     qtbot.waitUntil(lambda: comparison.table.model().rowCount() > 1)
 
     assert comparison.table.model().index(1, 3).data() == "+2000.0 µm"
@@ -305,7 +305,7 @@ def test_switch_shows_delta_in_faces(measured, qtbot):
     window, _, _ = measured
     _select(window, qtbot, "s0002", "second")
     page = window.measure_page
-    comparison = page.assembly.build.comparison
+    comparison = page.assembly.results.panel.comparison
     qtbot.waitUntil(lambda: comparison.table.model().rowCount() > 1)
 
     assert page.stage is MeasureStage.FACES

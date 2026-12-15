@@ -52,14 +52,14 @@ def test_shortcut_builds_supported_axes(assembly, qtbot):
     window, root = assembly
     _build(window, qtbot)
 
-    build = window.measure_page.assembly.build
+    build = window.measure_page.assembly.results.panel
     assert build.table.model().index(0, 1).data() == "Housing centre x"
     assert load_active_survey(root).body["assembly"]["measurements"][0]["value"] == pytest.approx(30., abs=.001)
 
 
 def test_construction_names_its_frame(assembly):
     window, _ = assembly
-    heading = window.measure_page.assembly.build.heading.text()
+    heading = window.measure_page.assembly.results.panel.heading.text()
     assert heading == "Construction survey frame (laser only) · click a row or the drawing"
 
 
@@ -108,7 +108,7 @@ def test_dimensions_show_object_names(tmp_path, qtbot):
 
         _build(window, qtbot)
 
-        assert "Housing width x" in {row.name for row in table_records(page.assembly.build.table) if row.measurement}
+        assert "Housing width x" in {row.name for row in table_records(page.assembly.results.panel.table) if row.measurement}
 
 
 def test_preview_precedes_recipe_change(assembly, qtbot):
@@ -191,7 +191,7 @@ def test_export_matches_cli(assembly, qtbot, monkeypatch):
 def test_tables_use_qualified_face_names(assembly, qtbot):
     window, _ = assembly
     _build(window, qtbot)
-    table = window.measure_page.assembly.build.table
+    table = window.measure_page.assembly.results.panel.table
 
     origins = [table.model().index(row, 1).data(Qt.ToolTipRole) for row in range(table.model().rowCount())]
     assert "From: Housing › Left, Housing › Right" in origins
@@ -202,7 +202,7 @@ def test_width_tip_explains_scan_limit(assembly, qtbot):
     """The width tooltip explains the scan limit."""
     window, _ = assembly
     _build(window, qtbot)
-    table = window.measure_page.assembly.build.table
+    table = window.measure_page.assembly.results.panel.table
     index = next(index for index, row in enumerate(table_records(table)) if row.measurement)
 
     assert "Limit: 100 µm (within one scan)." in table.model().index(index, 3).data(Qt.ToolTipRole)
@@ -212,7 +212,7 @@ def test_built_has_one_results_table(assembly, qtbot):
     window, _ = assembly
     _build(window, qtbot)
     page = window.measure_page
-    table = page.assembly.build.table
+    table = page.assembly.results.panel.table
 
     assert [table.model().headerData(index, Qt.Horizontal) for index in range(table.model().columnCount())] == [
         "export", "name", "value", "1σ",
@@ -267,8 +267,8 @@ def test_edit_keeps_saved_results(recorded_steps, qtbot):
     window, _ = recorded_steps
     page = _open_clearance(window, qtbot)
 
-    assert [row.name for row in table_records(page.assembly.build.table)] == ["Clearance", "Allowance", "Right flange"]
-    assert page.assembly.build.heading.text() == "Saved results · editing an earlier operation"
+    assert [row.name for row in table_records(page.assembly.results.panel.table)] == ["Clearance", "Allowance", "Right flange"]
+    assert page.assembly.results.panel.heading.text() == "Saved results · editing an earlier operation"
 
 
 def test_edit_replays_the_following_steps(recorded_steps, qtbot):

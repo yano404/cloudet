@@ -83,7 +83,7 @@ class MeasureViewport:
                                self.coordinates.points, only=self.page.edits.only_face, historical=historical,
                                selected_photos=self.photos if self.page.stage is not MeasureStage.BUILD and not historical else None)
         inspection = self.page.inspection.scene(self.coordinates.points, base.scans)
-        assembly = self.page.assembly.scene(self.coordinates.points)
+        assembly = self.page.assembly.results.scene(self.coordinates.points)
         draft = self.page.assembly.draft
         can_pick_faces = draft is None or "plane" in draft.possible_kinds()
         if draft is not None:
@@ -124,7 +124,7 @@ class MeasureViewport:
         elif item.kind is SceneItemKind.QUANTITY:
             self.page.assembly.choose_quantity(identity)
         elif item.kind is SceneItemKind.EXPORT_MARK:
-            self.page.assembly.toggle_export(identity)
+            self.page.assembly.results.toggle_export(identity)
         elif item.kind is SceneItemKind.INSPECTION_PART:
             self.page.inspection.choose_part(identity)
         elif item.kind is SceneItemKind.MARK_PLANE:

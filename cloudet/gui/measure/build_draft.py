@@ -4,9 +4,19 @@ from dataclasses import dataclass, field
 
 from cloudet.core.calculation_errors import CalculationRefused
 from cloudet.gui.common.errors import UserError
-from cloudet.measure.build_geometry import construction_preview, match_measurement
+from cloudet.measure.build_geometry import BuildGeometry, construction_preview, match_measurement
 from cloudet.measure.editable_recipe import add_operation, operation_identity, recipe_from_result
 from cloudet.measure.ops import MEASURE_OPS
+
+
+@dataclass(frozen=True)
+class BuildPreview:
+    """A checked recipe and the optional shape shown before applying it."""
+
+    recipe: dict
+    identity: str | None
+    label: str
+    shape: BuildGeometry | None
 
 
 @dataclass
@@ -148,8 +158,8 @@ class BuildDraft:
         if self.edit is not None:
             recipe = self.edit.revise(self.operands, label, values)
             if self.edit.single_result:
-                return self._geometry_preview(record, recipe, self.edit.original_result_id)
-            return recipe, self.edit.original_result_id, None
+                return self._geometry_preview(record, recipe, self.edit.original_result_id, label)
+            return BuildPreview(recipe, self.edit.original_result_id, label, None)
         if self.is_construction:
             fields = self.command.operands
             choices = {field.step_key: choice for field, choice in zip(fields, self.operands)}
@@ -160,12 +170,12 @@ class BuildDraft:
         recipe = add_operation(recipe_from_result(record), action=op, name=label, choices=choices,
                                values=values, measurement=measurement)
         identity = operation_identity(label, measurement=measurement)
-        return self._geometry_preview(record, recipe, identity)
+        return self._geometry_preview(record, recipe, identity, label)
 
     @staticmethod
-    def _geometry_preview(record, recipe, identity):
+    def _geometry_preview(record, recipe, identity, label):
         try:
             shape = construction_preview(record, recipe, identity)
         except (KeyError, CalculationRefused) as error:
             raise UserError(str(error)) from error
-        return recipe, identity, shape
+        return BuildPreview(recipe, identity, label, shape)
