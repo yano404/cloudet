@@ -13,38 +13,38 @@ from cloudet.mark.stickers import is_marker_circle
 OPEN_SCAN_COLOUR = "#d1d1d1"
 
 
-def _rings(circles: list[dict], n: int = 64):
-    """Polylines of circle rims and their centers / names, from saved circle JSON."""
-    pts, lines, centers, names, stickers = [], [], [], [], []
-    for plane_id, c in circles:
+def _rings(circles: list[tuple[int, dict]], samples: int = 64):
+    """Build rim polylines, fitted-feature labels, and sticker selection anchors."""
+    rim_points, lines, centers, names, stickers = [], [], [], [], []
+    for plane_id, entry in circles:
         try:
-            cir = circle_from_json(c)
+            circle = circle_from_json(entry)
         except (KeyError, TypeError, ValueError):
             continue
-        nrm = np.asarray(cir.normal, dtype=np.float64)
-        nrm = nrm / max(float(np.linalg.norm(nrm)), 1e-12)
-        tmp = np.array([1.0, 0.0, 0.0]) if abs(nrm[0]) < 0.9 else np.array([0.0, 1.0, 0.0])
-        u = np.cross(nrm, tmp)
+        normal = np.asarray(circle.normal, dtype=np.float64)
+        normal = normal / max(float(np.linalg.norm(normal)), 1e-12)
+        reference_axis = np.array([1.0, 0.0, 0.0]) if abs(normal[0]) < 0.9 else np.array([0.0, 1.0, 0.0])
+        u = np.cross(normal, reference_axis)
         u /= np.linalg.norm(u)
-        v = np.cross(nrm, u)
-        t = np.linspace(0.0, 2.0 * np.pi, n, endpoint=False)
-        ring = np.asarray(cir.center) + 0.5 * float(cir.diameter_mm) * (
-            np.cos(t)[:, None] * u + np.sin(t)[:, None] * v
+        v = np.cross(normal, u)
+        angles = np.linspace(0.0, 2.0 * np.pi, samples, endpoint=False)
+        ring = np.asarray(circle.center) + 0.5 * float(circle.diameter_mm) * (
+            np.cos(angles)[:, None] * u + np.sin(angles)[:, None] * v
         )
-        k = sum(len(p) for p in pts)
-        pts.append(ring)
-        lines.extend([n + 1, *range(k, k + n), k])
-        centre = np.asarray(cir.center, dtype=np.float64)
-        name = circle_label(c)
-        if is_marker_circle(c):
-            key = plane_id, int(c.get("circle_index", 0))
+        first_vertex = sum(len(rim) for rim in rim_points)
+        rim_points.append(ring)
+        lines.extend([samples + 1, *range(first_vertex, first_vertex + samples), first_vertex])
+        centre = np.asarray(circle.center, dtype=np.float64)
+        name = circle_label(entry)
+        if is_marker_circle(entry):
+            key = plane_id, int(entry.get("circle_index", 0))
             stickers.append((key, centre, name))
         else:
             centers.append(centre)
             names.append(name)
-    if not pts:
+    if not rim_points:
         return None, None, None, [], stickers
-    return np.vstack(pts), np.asarray(lines, dtype=np.int64), centers, names, stickers
+    return np.vstack(rim_points), np.asarray(lines, dtype=np.int64), centers, names, stickers
 
 
 def _cone_axes(centers: np.ndarray, half_mm: float = 6.0):
@@ -62,14 +62,14 @@ def _cone_axes(centers: np.ndarray, half_mm: float = 6.0):
         ],
         dtype=np.float64,
     )
-    pts, lines = [], []
-    for c in centers:
-        k = len(pts)
-        for a in arms:
-            pts.append(c + a)
-        # three segments: x, y, z
-        lines.extend([2, k + 0, k + 1, 2, k + 2, k + 3, 2, k + 4, k + 5])
-    return np.asarray(pts, dtype=np.float64), np.asarray(lines, dtype=np.int64)
+    endpoints, lines = [], []
+    for centre in centers:
+        first_vertex = len(endpoints)
+        for arm in arms:
+            endpoints.append(centre + arm)
+        for start in range(first_vertex, first_vertex + len(arms), 2):
+            lines.extend([2, start, start + 1])
+    return np.asarray(endpoints, dtype=np.float64), np.asarray(lines, dtype=np.int64)
 
 
 class ScanMarkers:
@@ -100,16 +100,17 @@ class ScanMarkers:
     def _cone_observations(self, sid: str) -> list:
         """Cone (contact) marker observations for ``sid`` from markers.json."""
         self.ensure_observations()
-        ms = self._markers
-        if ms is None:
+        markers = self._markers
+        if markers is None:
             return []
-        return [o for o in ms.observations if o.scan == sid and o.kind == "cone"]
+        return [observation for observation in markers.observations
+                if observation.scan == sid and observation.kind == "cone"]
 
     def count(self, sid: str) -> int:
-        """Register: stickers in planes + cones in markers.json. Measure: planes."""
+        """Count circles fitted to planes and cone observations of the scan."""
         summaries = self.page.window().project_state.mark.summaries(sid)
-        n_stickers = sum(len(g.entities("circle")) for g in summaries)
-        return n_stickers + len(self._cone_observations(sid))
+        circle_count = sum(len(plane.entities("circle")) for plane in summaries)
+        return circle_count + len(self._cone_observations(sid))
 
     def observations_changed(self):
         """Rebuild the mark geometry when the observations or fits change."""
