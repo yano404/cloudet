@@ -1,10 +1,12 @@
 """Offer geometry commands and collect scalar parameters beside the object tree."""
 
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import QSignalBlocker, Qt, Signal
 from PySide6.QtWidgets import (
-    QCheckBox, QFormLayout, QGridLayout, QHBoxLayout, QLineEdit, QLabel, QMenu, QPushButton, QDoubleSpinBox, QVBoxLayout, QWidget,
+    QCheckBox, QFormLayout, QGridLayout, QLineEdit, QLabel, QMenu, QPushButton, QDoubleSpinBox, QSizePolicy, QVBoxLayout, QWidget,
 )
 
+from cloudet.gui.common.action_row import ActionRow
+from cloudet.gui.common.cards import InformationCard
 from cloudet.measure.ops import CONSTRUCTION_OPS
 
 
@@ -16,15 +18,16 @@ class BuildActions(QWidget):
     cancel = Signal()
     survey = Signal()
     changed = Signal()
+    slot_chosen = Signal(int)
 
     def __init__(self):
         super().__init__()
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
+        self._add_editor(layout)
         layout.addWidget(QLabel("CONSTRUCT"))
         layout.addLayout(self._construction_grid())
         layout.addLayout(self._file_grid())
-        self._add_editor(layout)
         self.parameters_by_key = {}
         self.editor.hide()
         self.hide()
@@ -81,29 +84,42 @@ class BuildActions(QWidget):
         return files
 
     def _add_editor(self, layout):
-        self.editor = QWidget()
-        form = QVBoxLayout(self.editor)
-        form.setContentsMargins(0, 0, 0, 0)
-        self.chosen = QLabel()
-        self.chosen.setWordWrap(True)
-        self.chosen.setTextFormat(Qt.PlainText)
-        form.addWidget(self.chosen)
-        inputs = QFormLayout()
+        self.editor = InformationCard(margins=(8, 8, 8, 8), active=True)
+        self.editor.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Minimum)
+        form = self.editor.layout()
+        form.setSpacing(5)
+        self.title = QLabel(objectName="sectionTitle")
+        self.title.setWordWrap(True)
+        self.description = self._editor_text()
+        form.addWidget(self.title)
+        form.addWidget(self.description)
+        self.slots = QVBoxLayout()
+        form.addLayout(self.slots)
+        self.parameters = QFormLayout()
+        form.addLayout(self.parameters)
+        self.name_form = QFormLayout()
         self.name = QLineEdit()
         self.name.textChanged.connect(lambda _text: self.changed.emit())
-        inputs.addRow("Name", self.name)
-        self.parameters = QFormLayout()
-        form.addLayout(inputs)
-        form.addLayout(self.parameters)
-        buttons = QHBoxLayout()
-        self.apply_button = QPushButton("Apply")
+        self.name_form.addRow("Name", self.name)
+        form.addLayout(self.name_form)
+        self.effects = self._editor_text()
+        form.addWidget(self.effects)
+        self.apply_button = QPushButton("Apply", default=True)
         self.apply_button.clicked.connect(self.apply.emit)
         self.cancel_button = QPushButton("Cancel")
         self.cancel_button.clicked.connect(self.cancel.emit)
-        buttons.addWidget(self.apply_button)
-        buttons.addWidget(self.cancel_button)
-        form.addLayout(buttons)
+        form.addLayout(ActionRow((self.apply_button, self.cancel_button), equal=True))
+        self.reason = self._editor_text()
+        form.addWidget(self.reason)
         layout.addWidget(self.editor)
+
+    @staticmethod
+    def _editor_text():
+        label = QLabel(objectName="muted")
+        label.setWordWrap(True)
+        label.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Minimum)
+        label.setTextFormat(Qt.PlainText)
+        return label
 
     def present_files(self, record, *, editable, marked, retained):
         """Offer recipe and export actions for the currently displayed measurement."""
@@ -138,6 +154,7 @@ class BuildActions(QWidget):
     def set_available(self, choices, *, editable, can_align):
         """Disable commands whose operand kinds have not been created."""
         kinds = {choice.kind for choice in choices}
+        editable = editable and self.editor.isHidden()
         for button in self.menus.values():
             actions = button.menu().actions()
             for action in actions:
@@ -147,26 +164,38 @@ class BuildActions(QWidget):
         self.commands["angle"].setEnabled(editable and bool(kinds & {"plane", "line"}))
         self.commands["centre"].setEnabled(editable and any(choice.face_id is not None for choice in choices))
         self.commands["align"].setEnabled(editable and can_align)
-        self.commands["survey"].setEnabled(bool(choices))
+        self.commands["survey"].setEnabled(bool(choices) and self.editor.isHidden())
 
-    def start(self, definition, name, *, show_name=True):
-        """Set up just the scalar fields needed by this command."""
+    def start(self, draft, name, *, show_name=True, title=None, values=None, effects=""):
+        """Set up the same editor for an empty or saved construction."""
+        self.title.setText(title or draft.name)
+        self.description.setText(draft.description)
+        self.effects.setText(effects)
+        self.effects.setVisible(bool(effects))
+        while self.slots.count():
+            self.slots.takeAt(0).widget().deleteLater()
+        for index, label in enumerate(draft.slots):
+            button = QPushButton(label, objectName="choiceSlot", checkable=True)
+            button.clicked.connect(lambda _checked=False, slot=index: self.slot_chosen.emit(slot))
+            self.slots.addWidget(button)
         while self.parameters.rowCount():
             self.parameters.removeRow(0)
         self.parameters_by_key.clear()
+        definition = draft.command if draft.is_construction else None
+        values = {} if values is None else values
         for field in definition.scalars if definition is not None else ():
             spin = QDoubleSpinBox()
             spin.setDecimals(field.decimals)
             spin.setRange(field.minimum, field.maximum)
             spin.setSuffix(field.suffix)
             spin.setSingleStep(field.step)
-            spin.setValue(field.default)
+            spin.setValue(values.get(field.step_key, field.default))
             self.parameters.addRow(field.label, spin)
             self.parameters_by_key[field.step_key] = spin
             spin.valueChanged.connect(lambda _value: self.changed.emit())
-        self.name.setVisible(show_name)
-        self.name.setText(name)
-        self.apply_button.setVisible(show_name)
+        self.name_form.setRowVisible(self.name, show_name)
+        with QSignalBlocker(self.name):
+            self.name.setText(name)
         self.apply_button.setEnabled(False)
         self.editor.show()
 
@@ -174,7 +203,16 @@ class BuildActions(QWidget):
         """Return the current scalar settings in recipe fields and units."""
         return {key: widget.value() for key, widget in self.parameters_by_key.items()}
 
-    def show_selection(self, operands, *, ready=False):
-        """Show the ordered names selected while the view carries their positions."""
-        self.chosen.setText(" · ".join(f"{number} {choice.label}" for number, choice in enumerate(operands, 1)))
+    def show_selection(self, draft, *, ready, reason):
+        """Show the chosen and outstanding operands without replacing the controls."""
+        for index, label in enumerate(draft.slots):
+            button = self.slots.itemAt(index).widget()
+            choice = draft.operands[index] if index < len(draft.operands) else None
+            value = f": {choice.label}" if choice is not None else " — choose in 3D or the tree"
+            button.setToolTip(f"{label}{value}")
+            button.setText(f"{index + 1}  {label}{value}")
+            button.setChecked(index == draft.active_slot)
+            button.setEnabled(index <= len(draft.operands))
         self.apply_button.setEnabled(ready)
+        self.reason.setText(reason)
+        self.reason.setVisible(bool(reason))

@@ -58,6 +58,7 @@ class BuildOperations:
         self.actions.cancel.connect(self.cancel)
         self.actions.survey.connect(lambda: self.toggle_axes(False))
         self.actions.changed.connect(self._preview)
+        self.actions.slot_chosen.connect(self._select_draft_slot)
         self.actions.fit.clicked.connect(lambda: self._guard(self.measure_faces))
         self.actions.load_recipe.clicked.connect(lambda: self._guard(self.file_operations.open_recipe))
         self.actions.save_recipe.clicked.connect(lambda: self._guard(partial(self.file_operations.write_recipe, self.record)))
@@ -163,35 +164,69 @@ class BuildOperations:
         if self.record is None or not self.record.is_current:
             raise UserError("Measure the current faces first.")
         self.draft = BuildDraft(command)
-        definition = self.draft.command if self.draft.is_construction else None
-        self.actions.start(definition, self.draft.name, show_name=command not in ("centre", "align"))
+        name = self._default_draft_name()
+        self.actions.start(self.draft, name, show_name=command not in ("centre", "align"))
+        self.actions.apply_button.setVisible(command != "align")
+        self._present()
         self._preview()
+
+    def _default_draft_name(self):
+        recipe = recipe_from_result(self.record)
+        names = {row.get("label", row["id"]) for section in ("construct", "measures") for row in recipe[section]}
+        number = 1
+        while f"{self.draft.name} {number}" in names:
+            number += 1
+        return f"{self.draft.name} {number}"
 
     def cancel(self):
         """Discard a preview and its ordered choices."""
+        if self.draft is None:
+            return
+        self.window.status_line.clear_owned(self.draft)
         self.draft = self.preview = None
         self.actions.editor.hide()
         self.page.stages.show_build_hint("")
+        self._present()
         self.page.refresh_face_guides()
+
+    def _select_draft_slot(self, index):
+        if self.draft is not None:
+            self.draft.select_slot(index)
+            self._preview()
 
     def _preview(self):
         draft = self.draft
         if draft is None:
             return
         self.preview = None
-        message = draft.prompt()
-        if not draft.possible_kinds() and self.actions.name.text().strip():
+        reason = ""
+        ready = draft.complete and draft.command == "centre"
+        name = self.actions.name.text().strip()
+        if not draft.complete:
+            kinds = " or ".join(sorted(draft.possible_kinds()))
+            reason = (f"Apply becomes available after 1 {kinds} is chosen." if len(draft.slots) == 1 else
+                      "Apply becomes available after all operands are chosen.")
+        elif not name and not ready:
+            reason = "Enter a name for the result."
+        elif not ready:
             try:
-                self.preview = draft.prepare(self.record, self.actions.name.text(), self.actions.parameters_values())
+                self.preview = draft.prepare(self.record, name, self.actions.parameters_values())
             except (ValueError, UserError) as error:
-                message = str(error)
-        self.actions.show_selection(draft.operands, ready=self.preview is not None)
+                reason = str(error)
+        self.actions.show_selection(draft, ready=ready or self.preview is not None, reason=reason)
+        message = draft.prompt()
         self.page.stages.show_build_hint(message)
+        self.window.show_owned_status(draft, message, workspace="measure")
         self.page.refresh_face_guides()
 
     def apply(self):
         """Keep the construction only after Apply."""
-        if self.preview is not None:
+        if self.draft is not None and self.draft.command == "centre" and self.draft.complete:
+            owner = self.page.objects.owner(self.draft.operands[0].face_id)
+            self.select_object(owner.id)
+            self.cancel()
+            self._automatic_centre(owner)
+        elif self.preview is not None:
             recipe, self.focus, _ = self.preview
             self.cancel()
             self._save(recipe)
@@ -227,10 +262,7 @@ class BuildOperations:
             if owner is None:
                 draft.operands.clear()
                 raise UserError("That face is unassigned. Choose a face of an object.")
-            self.select_object(owner.id)
-            self.cancel()
-            self._automatic_centre(owner)
-        elif draft.command == "align" and len(draft.operands) == 2:
+        if draft.command == "align" and draft.complete:
             self._align(*draft.operands)
         else:
             self._preview()

@@ -18,6 +18,9 @@ from .scene_content import CameraFit, SceneContent, ScreenLabels
 FOCUS_HALF_MM = 80.0
 
 
+HOVER_EDGE_WIDTH = 4  # Emphasize the selectable outline under the pointer.
+HOVER_POINT_SIZE = 9  # Keep an isolated selectable point visible under the pointer.
+
 SECTION_COLOURS = ("#111111", "#7c3aed")  # Registered u and v section lines.
 
 
@@ -41,6 +44,7 @@ class Scene:
         self._names = {}
         self._items = {}
         self._overlays = []
+        self._hovered = ()
         self._actor_revision = 0
 
     def draw(self, data, overlay):
@@ -333,6 +337,24 @@ class Scene:
                                       color=SECTION_COLOURS[index % len(SECTION_COLOURS)], line_width=4,
                                       reset_camera=False, pickable=False, render=False)
                 self._overlays.append(name)
+
+    def highlight_marks(self, marks, colour):
+        """Change just the outline or point under the pointer."""
+        if marks == self._hovered:
+            return False
+        for index in range(len(self._hovered)):
+            self.foreground.remove(self._name(("hover", index)))
+        self._hovered = marks
+        for index, mark in enumerate(marks):
+            name = self._name(("hover", index))
+            options = dict(name=name, color=colour, reset_camera=False, pickable=False, render=False)
+            if len(mark.points) > 1:
+                outline = lines_from_points(np.asarray(mark.points, float), close=mark.filled)
+                actor = self.plotter.add_mesh(outline, line_width=HOVER_EDGE_WIDTH, **options)
+            else:
+                actor = self.plotter.add_points(mark.points, point_size=HOVER_POINT_SIZE, **options)
+            self.foreground.put(name, actor)
+        return True
 
     def _fit_camera(self, data):
         content = data.content

@@ -43,6 +43,7 @@ def _build(window, qtbot):
     page = window.measure_page
     page.assembly.actions.commands["centre"].click()
     page.viewport.choose_scene_item(SceneItem(SceneItemKind.FACE, "left"))
+    page.assembly.actions.apply_button.click()
     qtbot.waitUntil(lambda: not window.job_queue.sequence.busy)
 
 

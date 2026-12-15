@@ -133,6 +133,7 @@ class PickTarget:
     open_actions: bool = False
     region_selectable: bool = False
     contains_world: Callable[[np.ndarray], bool] | None = None
+    highlight_on_hover: bool = False
 
 
 @dataclass(frozen=True, eq=False)

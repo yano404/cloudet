@@ -7,8 +7,8 @@ from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QToolButton, QVBoxLay
 class InformationCard(QFrame):
     """Provide a consistent frame and heading for caller-supplied content."""
 
-    def __init__(self, title="", *, margins=None, layout_type=QVBoxLayout):
-        super().__init__(objectName="card")
+    def __init__(self, title="", *, margins=None, layout_type=QVBoxLayout, active=False):
+        super().__init__(objectName="activeCard" if active else "card")
         content = layout_type(self)
         if margins is not None:
             content.setContentsMargins(*margins)

@@ -169,6 +169,17 @@ class SceneSelection(QObject):
             return True
         return False
 
+    def hovered_marks(self, position):
+        """Find the highlightable outline using the same hit test as a click."""
+        scene = self._selection_target()
+        if scene is None:
+            return ()
+        candidates = tuple(target for target in scene.targets if target.highlight_on_hover)
+        if not candidates:
+            return ()
+        key = self._mark_at(position, candidates)
+        return tuple(target for target in candidates if target.key == key)
+
     def _selection_target(self):
         shown = self._displayed_scene()
         if shown is not None and any((shown.on_pick, shown.on_context, shown.on_region, shown.on_escape)):

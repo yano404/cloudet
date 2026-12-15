@@ -85,6 +85,13 @@ class MeasureViewport:
         assembly = self.page.assembly.scene(self.coordinates.points)
         draft = self.page.assembly.draft
         can_pick_faces = draft is None or "plane" in draft.possible_kinds()
+        if draft is not None:
+            faces = self.page.faces.record.body["faces"] if self.page.faces.record is not None else {}
+            catalogue = replace(catalogue, targets=tuple(
+                replace(mark, highlight_on_hover=True) for mark in catalogue.targets
+                if mark.key.kind is SceneItemKind.FACE and faces.get(mark.key.identity, {}).get("plane") is not None
+            ))
+            assembly.targets = [replace(mark, highlight_on_hover=True) for mark in assembly.targets]
         return compose_scene(base, catalogue, review, inspection, assembly, can_pick_faces=can_pick_faces,
                              on_pick=self.choose_scene_item, on_context=None if historical else self.page.edits.scene_menu,
                              on_region=self.choose_photo_region if self.page.stage is not MeasureStage.BUILD else None,

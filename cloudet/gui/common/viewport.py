@@ -6,7 +6,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 
 import numpy as np
-from PySide6.QtCore import QEvent
+from PySide6.QtCore import QEvent, Qt
 from PySide6.QtWidgets import QLabel, QVBoxLayout, QWidget
 
 from .render_surface import mount_render_view
@@ -80,6 +80,7 @@ class View3D(QWidget):
         self.plotter = plotter
         self._set_axes()
         plotter.installEventFilter(self)
+        plotter.setMouseTracking(True)
         self.scene = Scene(plotter)
         self.selection = SceneSelection(plotter, lambda: self._displayed, lambda: self._receive_mark)
 
@@ -99,6 +100,7 @@ class View3D(QWidget):
         """Forget the active selection when a presentation leaves the canvas."""
         self._displayed = None
         self.cancel_selection()
+        self._highlight_marks(())
         if self.plotter is not None:
             self.plotter.disable_picking()
 
@@ -169,6 +171,7 @@ class View3D(QWidget):
         """Draw the current scene, applying its requested camera fit."""
         if self.scene is not None:
             self._displayed = data.content
+            self.scene.highlight_marks((), "")
             self.scene.draw(data, overlays)
             self.render()
 
@@ -176,7 +179,8 @@ class View3D(QWidget):
         """Change the actors while retaining the camera."""
         if self.scene is not None:
             self._displayed = data.content
-            if self.scene.restyle(data):
+            cleared = self.scene.highlight_marks((), "")
+            if self.scene.restyle(data) or cleared:
                 self.render()
 
     def focus_at(self, point, *, half_extent=None):
@@ -194,6 +198,7 @@ class View3D(QWidget):
             return
         if data is not None:
             self._displayed = data.content
+            self.scene.highlight_marks((), "")
             self.scene.update(data)
         if isinstance(camera, ActorCameraFit):
             self._fit_actor(camera)
@@ -272,7 +277,16 @@ class View3D(QWidget):
         if watched is self.plotter:
             if event.type() == QEvent.Resize:
                 self._size_axes(event.size())
+            elif event.type() == QEvent.MouseMove and self.selection is not None:
+                marks = self.selection.hovered_marks(event.position()) if event.buttons() == Qt.NoButton else ()
+                self._highlight_marks(marks)
+            elif event.type() == QEvent.Leave:
+                self._highlight_marks(())
             elif (event.type() == QEvent.ToolTip and self.selection is not None
                   and self.selection.show_tooltip(event)):
                 return True
         return super().eventFilter(watched, event)
+
+    def _highlight_marks(self, marks):
+        if self.scene is not None and self.scene.highlight_marks(marks, self.palette().highlight().color().name()):
+            self.render()

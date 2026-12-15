@@ -34,10 +34,24 @@ def muted_text(palette):
 
 def _appearance(palette):
     return f"""
-QLabel#card, QFrame#card {{
+QLabel#card, QFrame#card, QFrame#activeCard {{
     background: palette(base);
     border: 1px solid palette(mid);
     border-radius: 4px;
+}}
+QFrame#activeCard {{
+    border: 1px solid palette(highlight);
+}}
+QPushButton#choiceSlot {{
+    text-align: left;
+    padding: 4px;
+    border-radius: 4px;
+    background: palette(base);
+    border: 1px solid palette(mid);
+}}
+QPushButton#choiceSlot:checked {{
+    background: palette(alternate-base);
+    border-color: palette(highlight);
 }}
 QLabel#card {{ padding: 6px; }}
 QLabel#sectionTitle, QToolButton#sectionTitle {{

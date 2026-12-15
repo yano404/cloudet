@@ -15,6 +15,7 @@ class BuildDraft:
 
     command: object
     operands: list = field(default_factory=list)
+    chosen_slot: int | None = None
 
     @property
     def is_construction(self):
@@ -22,13 +23,60 @@ class BuildDraft:
 
     @property
     def name(self):
+        """Name the command in the editor and in the viewport."""
         if self.is_construction:
-            return self.command.menu_label.split(" → ")[-1] if " → " in self.command.menu_label else self.command.menu_label
+            return self.command.menu_label
+        if self.command == "centre":
+            return "Centre and size"
+        if self.command == "align":
+            return "Align view"
         return self.command.capitalize()
+
+    @property
+    def description(self):
+        """Explain which geometry the command will produce."""
+        if self.is_construction:
+            if self.command.recipe_op == "offset":
+                return "A plane parallel to a face, at a distance."
+            return self.command.hint or f"Create a {self.command.result_kind} from the chosen geometry."
+        return {"centre": "Use the faces of an object to find its centre and widths.",
+                "align": "Use a line and a point for the display axes.",
+                "distance": "Measure separation between the chosen geometry.",
+                "angle": "Measure the angle between the chosen directions."}[self.command]
+
+    @property
+    def slots(self):
+        """Label the operand slots, including those that have not been filled."""
+        if self.is_construction:
+            return tuple(operand.label for operand in self.command.operands)
+        if self.command == "centre":
+            return ("Object face",)
+        if self.command == "align":
+            return ("Z axis", "Origin")
+        return ("First operand", "Second operand")
+
+    @property
+    def active_slot(self):
+        """Return the operand currently offered to clicks."""
+        if self.chosen_slot is not None:
+            return self.chosen_slot
+        return len(self.operands) if not self.complete else None
+
+    @property
+    def complete(self):
+        """Tell whether every required operand has been chosen."""
+        return len(self.operands) == len(self.slots)
+
+    def select_slot(self, index):
+        """Choose an existing operand or the next empty slot to fill."""
+        if index <= len(self.operands) and index < len(self.slots):
+            self.chosen_slot = index
 
     def possible_kinds(self):
         """Return only the operand kinds that can continue the current choice."""
-        index = len(self.operands)
+        index = self.active_slot
+        if index is None:
+            return set()
         if self.is_construction:
             fields = self.command.operands
             return {fields[index].kind} if index < len(fields) else set()
@@ -37,36 +85,39 @@ class BuildDraft:
             return {fields[index]} if index < len(fields) else set()
         if index >= 2:
             return set()
+        retained = {slot: choice.kind for slot, choice in enumerate(self.operands) if slot != index}
         return {ordered[index] for definition in MEASURE_OPS if definition.op.startswith(self.command + "_")
                 for kinds in [tuple(operand.kind for operand in definition.operands)]
                 for ordered in (kinds, kinds[::-1])
-                if ordered[:index] == tuple(choice.kind for choice in self.operands)}
+                if all(ordered[slot] == kind for slot, kind in retained.items())}
 
     def add(self, choice):
         """Accept one correctly typed operand and keep its pick order."""
-        if choice.kind not in self.possible_kinds() or choice in self.operands:
+        slot = self.active_slot
+        if choice.kind not in self.possible_kinds() or any(
+                previous == choice for index, previous in enumerate(self.operands) if index != slot):
             return False
         if self.command == "centre" and choice.face_id is None:
             return False
-        self.operands.append(choice)
+        if slot == len(self.operands):
+            self.operands.append(choice)
+        else:
+            self.operands[slot] = choice
+        self.chosen_slot = None
         return True
 
     def prompt(self):
-        """Describe the next pick without making the user match names or IDs."""
-        if self.command == "centre":
-            return "Click a face of the object whose centre and widths you want."
-        if self.command == "align":
-            return "Click a line for Z." if not self.operands else "Click a point for the origin."
+        """Describe how many operands have been chosen in the current operation."""
         kinds = self.possible_kinds()
         if not kinds:
-            return "Name the result and press Apply."
+            return f"{self.name} · ready to apply"
         want = " or ".join(sorted(kinds))
-        position = ("first", "second", "third", "next")[min(len(self.operands), 3)]
-        return f"Click the {position} {want} in 3D, the object tree, or Construction."
+        count = len(self.slots)
+        return f"{self.name} · choose 1 {want} ({len(self.operands)} of {count})"
 
     def prepare(self, record, label, values):
         """Check the recipe and preview the result with the common geometry evaluation."""
-        if self.possible_kinds():
+        if not self.complete:
             raise UserError("Choose the remaining operands first.")
         if self.is_construction:
             fields = self.command.operands
