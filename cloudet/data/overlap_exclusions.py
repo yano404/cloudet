@@ -31,7 +31,7 @@ from cloudet.data.registration_files import registration_dir
 from cloudet.data.formats import EXCLUSIONS, load_payload, store_payload
 
 __all__ = ["EXCLUSIONS_VERSION", "EdgeExclusion", "add_edge_exclusion", "exclusions_doc", "exclusions_from_doc",
-           "exclusions_path", "load_edge_exclusions", "overlap_pair_label", "parse_pair", "remove_edge_exclusion",
+           "exclusions_path", "load_edge_exclusions", "overlap_exclusion", "overlap_pair_label", "parse_pair", "remove_edge_exclusion",
            "save_edge_exclusions", "temporary_exclusions"]
 
 EXCLUSIONS_VERSION = 1
@@ -63,8 +63,9 @@ class EdgeExclusion:
                 **({"temporary": True} if self.temporary else {})}
 
 
-def _make(a: str, b: str, reason: str, date: str = "", temporary: bool = False, extra=None, *,
+def overlap_exclusion(a: str, b: str, reason: str, date: str = "", temporary: bool = False, extra=None, *,
           reason_required: bool = True) -> EdgeExclusion:
+    """Validate and build a decision about the use of a scan pair."""
     a, b = str(a).strip(), str(b).strip()
     if not a or not b:
         raise ValueError("an excluded overlap needs two scans")
@@ -101,7 +102,7 @@ def exclusions_from_doc(items) -> list[EdgeExclusion]:
             raise ValueError(f"excluded edges: an entry needs its two scans: {d!r}")
         if "reason" not in d:  # Keep an empty reason when the user supplied none.
             raise ValueError(f"excluded edges: an entry needs its reason (may be empty): {d!r}")
-        e = _make(*d["scans"], d.get("reason", ""), d.get("date", ""), d.get("temporary", False),
+        e = overlap_exclusion(*d["scans"], d.get("reason", ""), d.get("date", ""), d.get("temporary", False),
                   {k: v for k, v in d.items() if k not in _KEYS}, reason_required=False)
         if e.pair in seen:
             raise ValueError(f"excluded edges: {overlap_pair_label(e.pair)} is there twice")
@@ -158,7 +159,7 @@ def add_edge_exclusion(root: str | Path, a: str, b: str, reason: str, *, date: s
     """Record the overlap a–b as left out, with why (today's date unless ``date``). A pair already recorded is
     refused (remove it first to change its reason). ``reason_required=False``: the observation's use checkbox,
     where the reason is optional (the date is kept all the same)."""
-    e = _make(a, b, reason, date if date is not None else _date.today().isoformat(),
+    e = overlap_exclusion(a, b, reason, date if date is not None else _date.today().isoformat(),
               reason_required=reason_required)
     cur = load_edge_exclusions(root)
     if any(x.pair == e.pair for x in cur):
@@ -202,7 +203,7 @@ def temporary_exclusions(pairs) -> list[EdgeExclusion]:
     """Exclusions for one run only (not recorded)."""
     out, seen = [], set()
     for a, b in pairs:
-        e = _make(a, b, TEMPORARY_REASON, temporary=True)
+        e = overlap_exclusion(a, b, TEMPORARY_REASON, temporary=True)
         if e.pair not in seen:
             seen.add(e.pair)
             out.append(e)

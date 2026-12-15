@@ -21,6 +21,7 @@ from cloudet.gui.common.jobs import JobName
 from cloudet.gui.window import ProjectWindow
 from cloudet.register.precheck import changes
 from tests.support.adjustment_window_testbed import qapp, walls  # noqa: E402,F401 - fixtures
+from tests.support.register_testbed import open_window
 from tests.support.window_actions import wait_for_result
 
 
@@ -216,3 +217,76 @@ def test_second_cone_reading_is_edited(window):
     assert readings == {1100.0: True, 1103.0: False}
     action = read_operation_history(root).operations[-1]
     assert action.targets == (f"cone:{rows[1].reading_id}",)
+
+
+@pytest.fixture(params=[
+    ("cone", ("cone", "a", "T1")),
+    ("sticker", ("sticker", "a", "S2")),
+    ("ICP overlap", ("overlap", "a", "b")),
+], ids=["cone", "sticker", "overlap"])
+def changed_observation(qtbot, walls, tmp_path, request):
+    kind, key = request.param
+    root = tmp_path / "changed"
+    shutil.copytree(walls, root)
+    save_markers(root, MarkerSet([
+        Observation("a", "T1", (2100., -400., 1100.)),
+        Observation("b", "T1", (2100., -400., 1100.)),
+        Observation("a", "S2", (2101., -399., 1100.3), kind="sticker", normal=(0, 0, 1), offset_mm=0.3,
+                    face_xyz=(2101., -399., 1100.), offset_n=500, offset_sigma_mm=0.002),
+    ], sigma_mm=0.03))
+    with open_window(qtbot, root) as window:
+        pane = window.register_panes.table
+        pane.set_kind(kind)
+        before = _shown_decision(window, key)
+        assert before[0] == Qt.Checked
+        _tick(window, key, False)
+        _wait_for_observations(qtbot, window)
+        unused = _shown_decision(window, key)
+        index = _observation_index(window, key, pane.NOTE)
+        index.model().setData(index, "Check this measurement", Qt.EditRole)
+        _wait_for_observations(qtbot, window)
+        assert _shown_decision(window, key) == (Qt.Unchecked, "Check this measurement")
+    return root, kind, key, before, unused
+
+
+def _shown_decision(window, key):
+    check = _observation_index(window, key).data(Qt.CheckStateRole)
+    note = _observation_index(window, key, window.register_panes.table.NOTE).data()
+    return check, note
+
+
+def _wait_for_observations(qtbot, window):
+    wait_for_result(qtbot, lambda: not window.job_queue.active and not window.job_queue.sequence.busy)
+
+
+def _undo_decision(qtbot, window):
+    root = window.project_state.view.root
+    latest = read_operation_history(root).latest_undo_candidate()
+    action = window.edit_history.action
+    assert action.isEnabled() and action.text() != "Undo"
+    action.trigger()
+    _wait_for_observations(qtbot, window)
+    assert read_operation_history(root).operations[-1].targets == (latest.identity,)
+
+
+def test_reopening_keeps_note_undo(qtbot, changed_observation):
+    root, kind, key, _, unchecked = changed_observation
+    with open_window(qtbot, root) as window:
+        window.register_panes.table.set_kind(kind)
+
+        _undo_decision(qtbot, window)
+
+        assert _shown_decision(window, key) == unchecked
+
+
+def test_repeated_undo_restores_use(qtbot, changed_observation):
+    root, kind, key, before, _ = changed_observation
+    with open_window(qtbot, root) as window:
+        window.register_panes.table.set_kind(kind)
+        _undo_decision(qtbot, window)
+    with open_window(qtbot, root) as window:
+        window.register_panes.table.set_kind(kind)
+
+        _undo_decision(qtbot, window)
+
+        assert _shown_decision(window, key) == before
