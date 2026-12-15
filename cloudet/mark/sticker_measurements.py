@@ -1,4 +1,4 @@
-"""Sticker measurements."""
+"""Measure sticker points and record their fit quality."""
 
 from __future__ import annotations
 
@@ -75,17 +75,17 @@ def detect_marker_point(c: Mapping, max_move_mm: float | None = None) -> tuple[f
     when Detect's centre is more than ``max_move_mm`` (default
     :data:`RIM_MAX_MOVE_MM`, the rim fit's own limit) from the rim fit's in
     the face: then it is another edge's, not this sticker's."""
-    top = marker_point(c)
-    centre = (c.get("rim_check") or {}).get("detect_center")
-    if top is None or centre is None:
+    point_on_dot = marker_point(c)
+    detected_center = (c.get("rim_check") or {}).get("detect_center")
+    if point_on_dot is None or detected_center is None:
         return None
-    n = np.asarray(c["dot"]["normal"], dtype=np.float64)
-    d = np.asarray(centre, dtype=np.float64) - np.asarray(c["center"], dtype=np.float64)
-    d = d - (d @ n) * n
-    if float(np.linalg.norm(d)) > (RIM_MAX_MOVE_MM if max_move_mm is None else float(max_move_mm)):
+    face_normal = np.asarray(c["dot"]["normal"], dtype=np.float64)
+    center_difference = np.asarray(detected_center, dtype=np.float64) - np.asarray(c["center"], dtype=np.float64)
+    inplane_shift = center_difference - (center_difference @ face_normal) * face_normal
+    if float(np.linalg.norm(inplane_shift)) > (RIM_MAX_MOVE_MM if max_move_mm is None else float(max_move_mm)):
         return None
-    p = np.asarray(top) + d
-    return (float(p[0]), float(p[1]), float(p[2]))
+    point = np.asarray(point_on_dot) + inplane_shift
+    return (float(point[0]), float(point[1]), float(point[2]))
 
 
 def dot_warnings(c: Mapping) -> list[str]:
@@ -125,23 +125,24 @@ def rim_check(c: Mapping, plane_points: np.ndarray, group_order: np.ndarray, fea
     coverage, …), all ``None`` when it finds no raised disc.
     """
     circle = circle_from_json(dict(c))
-    out = scan_line_coverage(plane_points, group_order, circle)
-    p = features or CircleFeatureParams()
+    quality = scan_line_coverage(plane_points, group_order, circle)
+    options = features or CircleFeatureParams()
     u, v = plane_uv_basis(circle.normal)
     best = None
     for side in (1.0, -1.0):
         frame = FeatureFrame.from_axes(circle.center, u, side * v, side * circle.normal)
-        fit = fit_circle_feature(plane_points, frame, (0.0, 0.0), circle.diameter_mm, p, from_click=False)
+        fit = fit_circle_feature(plane_points, frame, (0.0, 0.0), circle.diameter_mm, options, from_click=False)
         if fit is not None and (best is None or len(fit.warnings) < len(best.warnings)):
             best = fit
-    out["detect"] = None if best is None else best.metrics()
-    out["detect_offset_mm"] = None
-    out["detect_center"] = None
+    quality["detect"] = None if best is None else best.metrics()
+    quality["detect_offset_mm"] = None
+    quality["detect_center"] = None
     if best is not None:
-        out["detect_center"] = [float(x) for x in best.circle.center]
-        d = np.asarray(best.circle.center) - circle.center
-        out["detect_offset_mm"] = float(np.linalg.norm(d - (d @ circle.normal) * circle.normal))
-    return out
+        quality["detect_center"] = [float(x) for x in best.circle.center]
+        center_difference = np.asarray(best.circle.center) - circle.center
+        inplane_shift = center_difference - (center_difference @ circle.normal) * circle.normal
+        quality["detect_offset_mm"] = float(np.linalg.norm(inplane_shift))
+    return quality
 
 
 def with_rim_quality(quality: Mapping | None, chk: Mapping) -> dict:
@@ -161,10 +162,10 @@ def rim_circle_entry(cir_res, plane_points: np.ndarray, local, *, how: str,
     on (Detect's), when not the circle's normal side: heights are measured along it."""
     local = np.asarray(local, dtype=np.int64)
     marker = marker_circle_stats(plane_points[local], cir_res.circle, cir_res.inlier_mask, height_points=plane_points)
-    h, csig = marker["normal_offset_mm"], marker["center_sigma_mm"]
+    height_mm, center_sigma_mm = marker["normal_offset_mm"], marker["center_sigma_mm"]
     flipped = up_normal is not None and float(np.dot(cir_res.circle.normal, up_normal)) < 0
-    if flipped and h is not None:
-        h = -h  # the circle keeps its own normal; its sticker is on the other side
+    if flipped and height_mm is not None:
+        height_mm = -height_mm  # The sticker is on the other side of the circle's normal.
     entry = {
         **circle_to_json(cir_res.circle),
         "n_points": int(cir_res.n_inliers),
@@ -175,16 +176,17 @@ def rim_circle_entry(cir_res, plane_points: np.ndarray, local, *, how: str,
         "threshold_mm": cir_res.threshold,
         "inlier_local": local[np.flatnonzero(cir_res.inlier_mask)].astype(np.int64),
         "n_selected": int(len(local)),
-        "center_sigma_mm": csig,
-        "normal_offset_mm": h,
-        "feature_quality": {"feature_height_mm": h, "center_sigma_mm": csig, "warnings": list(warnings)},
+        "center_sigma_mm": center_sigma_mm,
+        "normal_offset_mm": height_mm,
+        "feature_quality": {"feature_height_mm": height_mm, "center_sigma_mm": center_sigma_mm,
+                            "warnings": list(warnings)},
     }
     if up_normal is not None:
         entry["feature_normal"] = [float(x) for x in np.asarray(up_normal) / np.linalg.norm(up_normal)]
     entry["dot"] = measure_marker_point(entry, plane_points)
-    chk = rim_check(entry, plane_points, np.asarray(plane_indices), features=features)
-    entry["rim_check"] = chk
-    entry["feature_quality"] = with_rim_quality(entry["feature_quality"], chk)
+    quality = rim_check(entry, plane_points, np.asarray(plane_indices), features=features)
+    entry["rim_check"] = quality
+    entry["feature_quality"] = with_rim_quality(entry["feature_quality"], quality)
     return entry
 
 
