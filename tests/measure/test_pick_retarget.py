@@ -10,10 +10,10 @@ from cloudet.data.object_source_edits import move_scan_sources
 from cloudet.data.object_storage import load_objects, objects_path, save_objects
 from cloudet.data.operations.catalogue_picks import record_measured_pick
 from cloudet.data.operations.operation_history import read_operation_history
-from cloudet.measure import timeline_changes
-from cloudet.measure.timeline import measure_timeline
-from cloudet.measure.timeline_changes import retarget_measure_action
-from cloudet.measure.timeline_retarget import timeline_replacements
+from cloudet.measure.history import changes
+from cloudet.measure.history.rows import measure_timeline
+from cloudet.measure.history.changes import retarget_measure_action
+from cloudet.measure.history.retarget import timeline_replacements
 from cloudet.surfaces.catalogue_edits import edit_objects
 from tests.measure.test_measure_assembly import fitted
 
@@ -64,10 +64,11 @@ def test_rolls_back_combined_region(recorded_addition, monkeypatch):
     attachments = objects_path(root).parent / "picks"
     before = set(attachments.glob("*.npy"))
 
-    def fail_saving(_root):
+    def fail_saving(_root, *, cancelled):
+        assert not cancelled()
         raise OSError("fixture refuses the refit")
 
-    monkeypatch.setattr(timeline_changes, "run_survey", fail_saving)
+    monkeypatch.setattr(changes, "run_survey", fail_saving)
     with pytest.raises(OSError, match="refuses the refit"):
         retarget_measure_action(*request, location, "right")
 

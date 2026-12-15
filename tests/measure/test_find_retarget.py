@@ -23,9 +23,9 @@ from cloudet.data.survey.editable_recipe import available_geometry
 from cloudet.measure.measure_records import load_active_survey
 from cloudet.measure.survey_workflow import refit_after_switch, refit_stale, run_survey
 from cloudet.data.survey.measurement_errors import InvalidMeasurement
-from cloudet.measure.timeline import measure_timeline
-from cloudet.measure.timeline_changes import retarget_measure_action, undo_measure_action
-from cloudet.measure.timeline_retarget import timeline_replacements
+from cloudet.measure.history.rows import measure_timeline
+from cloudet.measure.history.changes import retarget_measure_action, undo_measure_action
+from cloudet.measure.history.retarget import timeline_replacements
 from cloudet.register.results import use_in_measure
 from tests.measure.test_find_faces import changed_cloud, find, manually_claimed_mark, search_project
 from tests.measure.test_measure_assembly import _save_offset

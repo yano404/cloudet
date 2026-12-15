@@ -17,7 +17,7 @@ from cloudet.measure.find_faces import find_faces, revise_find
 from cloudet.data.operations.find_history import find_result_key
 from cloudet.data.survey.measurement_errors import InvalidMeasurement
 from cloudet.measure.survey_workflow import run_survey
-from cloudet.measure.timeline import measure_timeline
+from cloudet.measure.history.rows import measure_timeline
 from tests.measure.test_find_faces import find, manually_claimed_mark, search_project
 from tests.support.project_records import read_project_json, save_plane
 

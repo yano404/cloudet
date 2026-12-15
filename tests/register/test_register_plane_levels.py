@@ -15,8 +15,8 @@ from cloudet.data.photogrammetry import PhotoPoint, PhotoSet, save_photogrammetr
 from cloudet.surfaces import level_proposals
 from cloudet.surfaces.level_proposals import propose_levels
 from cloudet.gui.register.objects_ops import proposal_flag
-from cloudet.measure.timeline import measure_timeline
-from cloudet.measure.timeline_changes import change_measure_action
+from cloudet.measure.history.rows import measure_timeline
+from cloudet.measure.history.changes import change_measure_action
 from cloudet.register.object_tree import proposal_words
 from cloudet.surfaces.catalogue_edits import edit_objects
 from tests.support.object_samples import named_photo_points, sample_objects

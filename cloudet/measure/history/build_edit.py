@@ -4,7 +4,7 @@ from cloudet.measure.assembly_rows import assembly_geometry_labels
 from cloudet.data.survey.build_commands import build_command_revision, read_build_command
 from cloudet.data.survey.editable_recipe import GeometryChoice, available_geometry
 from cloudet.data.survey.measurement_errors import InvalidMeasurement
-from cloudet.measure.timeline_operands import TimelineOperand
+from cloudet.measure.history.operands import TimelineOperand
 
 
 def build_choices(command, recipe, record):

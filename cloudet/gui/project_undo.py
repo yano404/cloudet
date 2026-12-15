@@ -10,7 +10,7 @@ from cloudet.measure.measure_records import load_active_survey
 from cloudet.data.survey.recipe_operations import build_action_label, is_build_edit
 from cloudet.measure.survey_workflow import refit_after_edit, undo_build_action
 from cloudet.data.operations.find_history import FIND_LABEL, is_find_action
-from cloudet.measure.timeline_changes import undo_measure_action
+from cloudet.measure.history.changes import undo_measure_action
 from cloudet.register.observation_history import is_observation_decision, observation_action_label
 from cloudet.register.photo_history import (
     photo_registration_action_label, is_photo_registration_action, photo_registration_records, undo_photo_registration,

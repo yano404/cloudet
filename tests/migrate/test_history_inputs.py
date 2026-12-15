@@ -24,8 +24,8 @@ from cloudet.data.records import conversion_backup_path, record_input, write_rec
 from cloudet.data.scans import ScanSet, save_scans
 from cloudet.data.survey.measurement_errors import InvalidMeasurement
 from cloudet.data.survey.recipe_operations import replay_recipe
-from cloudet.measure.timeline import measure_timeline
-from cloudet.measure.timeline_retarget import require_timeline_action
+from cloudet.measure.history.rows import measure_timeline
+from cloudet.measure.history.retarget import require_timeline_action
 from cloudet.migrate.conversion_notice import project_conversion_notice
 from cloudet.migrate.project_formats import migrate_project
 from cloudet.register.position_history import CREATE_POSITION, replay_position_edits

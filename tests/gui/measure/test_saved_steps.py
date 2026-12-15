@@ -9,7 +9,7 @@ from PySide6.QtWidgets import QMenu
 from cloudet.data.operations.operation_history import read_operation_history
 from cloudet.gui.common.errors import UserError
 from cloudet.gui.measure.scene import SceneItem, SceneItemKind
-from cloudet.measure import timeline_changes
+from cloudet.measure.history import changes
 from cloudet.surfaces.catalogue_edits import edit_objects
 from tests.measure.test_measure_assembly import fitted
 from tests.measure.test_measure_history import opposing_project
@@ -79,14 +79,14 @@ def _trigger_edit(window, qtbot):
 def paused_revision(qtbot, dependent_build, monkeypatch):
     root, history, _ = dependent_build
     reached_measure, resume = Event(), Event()
-    survey = timeline_changes.run_survey
+    survey = changes.run_survey
 
     def hold_measure(project, *, cancelled):
         reached_measure.set()
         assert resume.wait(10)
         return survey(project, cancelled=cancelled)
 
-    monkeypatch.setattr(timeline_changes, "run_survey", hold_measure)
+    monkeypatch.setattr(changes, "run_survey", hold_measure)
     with open_window(qtbot, root) as window:
         try:
             window.set_workspace("measure")

@@ -18,13 +18,13 @@ from cloudet.data.survey.build_commands import geometry_command, result_command
 from cloudet.data.survey.editable_recipe import available_geometry, recipe_from_result
 from cloudet.data.survey.face_scope import face_point_digest
 from cloudet.data.survey.paths import SURVEY_RECIPE, result_path
-from cloudet.measure import timeline_changes
+from cloudet.measure.history import changes
 from cloudet.measure.find_faces import find_faces
 from cloudet.measure.inspection_edits import accept_face, fit_in_region, move_measured_face_points, separate_face
 from cloudet.measure.measure_records import load_active_survey
-from cloudet.measure.timeline import measure_timeline, preview_measure_action
-from cloudet.measure.timeline_changes import change_measure_action, retarget_measure_action, undo_measure_action
-from cloudet.measure.timeline_retarget import timeline_replacements
+from cloudet.measure.history.rows import measure_timeline, preview_measure_action
+from cloudet.measure.history.changes import change_measure_action, retarget_measure_action, undo_measure_action
+from cloudet.measure.history.retarget import timeline_replacements
 from cloudet.measure.survey_workflow import run_survey, save_survey_build
 from cloudet.register.results import use_in_measure
 from cloudet.surfaces.catalogue_edits import edit_objects
@@ -201,7 +201,7 @@ def test_cancel_restores_published_records(dependent_build, monkeypatch):
         stopped = True
         assert cancelled()
 
-    monkeypatch.setattr(timeline_changes, "run_survey", stop_at_measure)
+    monkeypatch.setattr(changes, "run_survey", stop_at_measure)
     result = change_measure_action(root, history.history_version, rows[0].operation.identity, DELETE_OPERATION,
                                    cancelled=lambda: stopped)
 

@@ -16,8 +16,8 @@ from cloudet.measure.inspection_edits import prepare_region_split
 from cloudet.data.survey.measurement_errors import InvalidMeasurement
 from cloudet.measure.survey_solution import resolve_survey_solution
 from cloudet.data.operations.find_history import timeline_find_key
-from cloudet.measure.timeline import preview_measure_action
-from cloudet.measure.timeline_placements import timeline_adjustments, timeline_clouds_recorded
+from cloudet.measure.history.rows import preview_measure_action
+from cloudet.measure.history.placements import timeline_adjustments, timeline_clouds_recorded
 
 
 _INSPECTION_KINDS = {"approval", "fit_scope", "scan_exclusion", "mark_exclusion", "region_exclusion", "split"}

@@ -22,7 +22,7 @@ from cloudet.data.survey.recipe_operations import is_build_edit, is_recipe_load,
 from cloudet.measure.recipe_files import load_recipe
 from cloudet.data.survey.paths import SURVEY_RECIPE
 from cloudet.measure.survey_workflow import run_survey, save_survey_build, save_survey_recipe, undo_build_action
-from cloudet.measure.timeline import measure_timeline
+from cloudet.measure.history.rows import measure_timeline
 from tests.support.survey_testbed import opposing_faces_project
 
 

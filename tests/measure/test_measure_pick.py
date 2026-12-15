@@ -17,7 +17,7 @@ from cloudet.data.survey.measurement_errors import InvalidMeasurement
 from cloudet.measure.pick_assignment import save_pick
 from cloudet.measure.pick_surface import RaySurface, collect_pick, find_ray_surfaces
 from cloudet.measure.survey_workflow import run_survey
-from cloudet.measure.timeline import measure_timeline, preview_measure_action
+from cloudet.measure.history.rows import measure_timeline, preview_measure_action
 
 from tests.support.project_records import save_plane
 from tests.support.survey_testbed import fixed_adjustment, placed_scan_project

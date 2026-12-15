@@ -19,8 +19,8 @@ from tests.support.project_records import sample_name_rules
 from tests.support.project_records import read_project_json
 from cloudet.data.records import UnsupportedRecord
 from cloudet.migrate.project_formats import migrate_project
-from cloudet.measure.timeline import measure_timeline
-from cloudet.measure.timeline_changes import change_measure_action
+from cloudet.measure.history.rows import measure_timeline
+from cloudet.measure.history.changes import change_measure_action
 from cloudet.data.input_versions import input_versions
 from cloudet.data.name_rules import FaceRule, NameRules, ObjectRule, PATTERN
 from cloudet.data.rules import RuleValues

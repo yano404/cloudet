@@ -21,9 +21,9 @@ from cloudet.gui.common.status_marks import test_colour
 from cloudet.gui.common.work_sequence import CancellableStep
 from cloudet.measure.build_step_edit import read_build_step_edit
 from cloudet.data.survey.recipe_operations import is_build_edit, is_suppressed_source
-from cloudet.measure.timeline import measure_timeline, preview_measure_action
-from cloudet.measure.timeline_changes import change_measure_action, retarget_measure_action
-from cloudet.measure.timeline_retarget import has_replaceable_targets, timeline_replacements
+from cloudet.measure.history.rows import measure_timeline, preview_measure_action
+from cloudet.measure.history.changes import change_measure_action, retarget_measure_action
+from cloudet.measure.history.retarget import has_replaceable_targets, timeline_replacements
 from cloudet.gui.measure.stages import MeasureStage
 
 

@@ -15,13 +15,13 @@ from cloudet.data.operations.catalogue_splits import REGION_SPLIT
 from cloudet.data.survey.measurement_errors import InvalidMeasurement
 from cloudet.data.survey.build_commands import read_build_command
 from cloudet.data.survey.recipe_operations import is_build_edit, is_recipe_load, replay_recipe
-from cloudet.measure.timeline import is_measure_action, preview_measure_action
+from cloudet.measure.history.rows import is_measure_action, preview_measure_action
 from cloudet.measure.find_faces import revise_find
 from cloudet.data.operations.find_history import find_result_key, is_find_action
-from cloudet.measure.timeline_operands import TargetChoice, TimelineOperand
-from cloudet.measure.timeline_build_edit import build_operand_edit, build_operands
-from cloudet.measure.timeline_catalogue_edit import catalogue_operand_edit, catalogue_operands, picked_operand_edit
-from cloudet.measure.timeline_inspection_edit import (
+from cloudet.measure.history.operands import TargetChoice, TimelineOperand
+from cloudet.measure.history.build_edit import build_operand_edit, build_operands
+from cloudet.measure.history.catalogue_edit import catalogue_operand_edit, catalogue_operands, picked_operand_edit
+from cloudet.measure.history.inspection_edit import (
     inspection_replacement, require_timeline_point_versions, retarget_region_split,
 )
 
