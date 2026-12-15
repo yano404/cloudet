@@ -1,7 +1,8 @@
 """Compare two stored adjustments and describe their observations and weights."""
 from __future__ import annotations
 
-from dataclasses import replace
+from collections import defaultdict
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 import numpy as np
@@ -52,10 +53,52 @@ def left_out_text(doc: dict, sol: SavedSolution | None = None) -> str:
     return " · ".join(parts) or "—"
 
 
-def _used_markers(doc: dict) -> dict:
-    """(scan, marker) -> kind of the marker observations the adjustment used (its observations are the used ones)."""
-    return {(o["scan"], o["marker"]): ("sticker" if o.get("kind") == "sticker" else "cone")
-            for o in doc.get("observations", [])}
+@dataclass(frozen=True)
+class _ComparedReading:
+    """One saved observation address shared by the report and prediction."""
+
+    scan: str
+    marker: str
+    kind: str
+    reading_id: str
+    repeated: bool
+
+    def omission_label(self):
+        """Qualify the name when several readings use the same marker."""
+        name = f"{self.kind} {self.marker} in {self.scan}"
+        return f"{name} · reading {self.reading_id}" if self.repeated else name
+
+    def matches_saved_reading(self, reading):
+        """Use the saved reading ID when the adjustment recorded one."""
+        return ((reading.scan, reading.marker, _marker_kind(reading.kind)) == (self.scan, self.marker, self.kind)
+                and (not self.reading_id or reading.reading_id == self.reading_id))
+
+
+def _marker_kind(kind):
+    return "sticker" if kind == "sticker" else "cone"
+
+
+def _used_markers(doc):
+    """Group the saved readings by scan, marker name and kind."""
+    readings = defaultdict(list)
+    for row in doc.get("observations", []):
+        readings[row["scan"], row["marker"], _marker_kind(row.get("kind"))].append(row.get("reading_id") or "")
+    return readings
+
+
+def _different_readings(keeping, leaving):
+    """Find omitted readings where their identities can be resolved."""
+    omitted, ambiguous = [], []
+    for (scan, marker, kind), kept in sorted(keeping.items()):
+        used = leaving.get((scan, marker, kind), ())
+        if len(kept) == len(used) == 1 and not (kept[0] and used[0]):
+            continue
+        repeated = max(len(kept), len(used), len(set(kept) | set(used))) > 1
+        if repeated and ("" in (*kept, *used) or len(kept) != len(set(kept)) or len(used) != len(set(used))):
+            ambiguous.append((scan, marker, kind))
+            continue
+        omitted.extend(_ComparedReading(scan, marker, kind, identity, repeated) for identity in kept if identity not in used)
+    return omitted, ambiguous
 
 
 def _frame_text(doc: dict) -> str:
@@ -81,17 +124,7 @@ def _differs(first: dict, second: dict) -> list[tuple[str, str, str]]:
     first_omitted, second_omitted = left_out_text(first), left_out_text(second)
     if first_omitted != second_omitted:
         differences.append(("left out", first_omitted, second_omitted))
-    first_markers, second_markers = _used_markers(first), _used_markers(second)
-    for kind, word in (("cone", "cones"), ("sticker", "stickers")):
-        setting = "use_cones" if kind == "cone" else "use_stickers"
-        if first_params.get(setting, True) and second_params.get(setting, True):
-            first_kind = {key for key, value in first_markers.items() if value == kind}
-            second_kind = {key for key, value in second_markers.items() if value == kind}
-            only_first = first_kind - second_markers.keys()
-            only_second = second_kind - first_markers.keys()
-            if only_first or only_second:
-                differences.append((f"{word} used", _marker_use(first_kind, only_first),
-                                    _marker_use(second_kind, only_second)))
+    differences.extend(_marker_choice_differences(first, second))
     first_frame, second_frame = _frame_text(first), _frame_text(second)
     if first_frame != second_frame:
         differences.append(("frame", first_frame, second_frame))
@@ -125,11 +158,30 @@ def _overlap_use(document, enabled):
     return f"{count} used"
 
 
-def _marker_use(markers, additional):
+def _marker_choice_differences(first, second):
+    first_markers, second_markers = _used_markers(first), _used_markers(second)
+    only_first, _ = _different_readings(first_markers, second_markers)
+    only_second, _ = _different_readings(second_markers, first_markers)
+    for kind in ("cone", "sticker"):
+        if not (_uses_marker_kind(first, kind) and _uses_marker_kind(second, kind)):
+            continue
+        added_first = [reading for reading in only_first if reading.kind == kind]
+        added_second = [reading for reading in only_second if reading.kind == kind]
+        first_count = sum(len(readings) for (_, _, group), readings in first_markers.items() if group == kind)
+        second_count = sum(len(readings) for (_, _, group), readings in second_markers.items() if group == kind)
+        if added_first or added_second or first_count != second_count:
+            yield f"{kind}s used", _marker_use(first_count, added_first), _marker_use(second_count, added_second)
+
+
+def _uses_marker_kind(document, kind):
+    return (document.get("params") or {}).get(f"use_{kind}s", True)
+
+
+def _marker_use(count, additional):
     if not additional:
-        return str(len(markers))
-    names = ", ".join(f"{marker}@{scan}" for scan, marker in sorted(additional)[:4])
-    return f"{len(markers)} (+ {names}{'…' if len(additional) > 4 else ''})"
+        return str(count)
+    names = ", ".join(f"{reading.marker}@{reading.scan}" for reading in additional[:4])
+    return f"{count} (+ {names}{'…' if len(additional) > 4 else ''})"
 
 
 def _sigmas(document: dict) -> dict:
@@ -169,11 +221,11 @@ def _used_photo_points(document):
 def _omitted_observations(keeping, leaving):
     edges = sorted(_used_overlaps(keeping) - _used_overlaps(leaving))
     points = sorted(_used_photo_points(keeping) - _used_photo_points(leaving))
-    kept_markers, used_markers = _used_markers(keeping), _used_markers(leaving)
-    params = leaving.get("params") or {}
-    marks = sorted(key for key, kind in kept_markers.items() if key not in used_markers
-                   and params.get("use_cones" if kind == "cone" else "use_stickers", True))
-    return edges, points, marks, kept_markers
+    omitted, ambiguous = _different_readings(_used_markers(keeping), _used_markers(leaving))
+    marks = [reading for reading in omitted if _uses_marker_kind(leaving, reading.kind)]
+    notes = [f"Repeated {kind} {marker} in {scan} could not be matched by reading ID."
+             for scan, marker, kind in ambiguous if _uses_marker_kind(leaving, kind)]
+    return edges, points, marks, " ".join(notes)
 
 
 def _prediction_inputs(root, params, name, document):
@@ -186,17 +238,17 @@ def _prediction_inputs(root, params, name, document):
 
 def _predict_left_out(root, params, keeper: str, leaver: str, keeping: dict, leaving: dict, cancelled=None):
     """Test the omitted observations against an adjustment reconstructed from the remaining ones."""
-    edges, points, marks, kinds = _omitted_observations(keeping, leaving)
+    edges, points, marks, note = _omitted_observations(keeping, leaving)
     if not edges and not points and not marks:
-        return [], ""
+        return [], note
     not_predicted = ([(_overlap_label(pair), None, "not predicted") for pair in edges]
                      + [(f"photogrammetry {name}", None, "not predicted") for name in points]
-                     + [(f"{kinds[(scan, marker)]} {marker} in {scan}", None, "not predicted") for scan, marker in marks])
+                     + [(reading.omission_label(), None, "not predicted") for reading in marks])
     try:
         leaving_params, leaving_inputs = _prediction_inputs(root, params, leaver, leaving)
         _, keeping_inputs = _prediction_inputs(root, params, keeper, keeping)
     except (ValueError, OSError) as error:
-        return not_predicted, str(error)
+        return not_predicted, " ".join(part for part in (note, str(error)) if part)
     leaving_weights = {kind: float(stats["weight_scale"]) for kind, stats in (leaving.get("classes") or {}).items()}
     options = replace(leaving_inputs.options(leaving_params), initial_weights=leaving_weights)
     adjustment = leaving_inputs.adjust(leaving_params, options=options)
@@ -205,11 +257,10 @@ def _predict_left_out(root, params, keeper: str, leaver: str, keeping: dict, lea
     keeping_weights = {kind: float(stats["weight_scale"]) for kind, stats in (keeping.get("classes") or {}).items()}
     prediction = ObservationPrediction(adjustment, keeping_weights)
     rows = []
-    adjusted_markers = {(kind.scan, kind.marker) for kind in adjustment.kinds if isinstance(kind, MarkerObservation)}
-    for scan, marker in marks:  # a cone / sticker it left out: against its prediction (Check's test)
-        key = (scan, marker)
-        test = None if key in adjusted_markers else _test_omitted_marker(prediction, keeping_inputs, key)
-        rows.append((f"{kinds[key]} {marker} in {scan}", test, "" if test is not None else "not predicted"))
+    adjusted_markers = [kind for kind in adjustment.kinds if isinstance(kind, MarkerObservation)]
+    for reading in marks:
+        test, reason = _test_omitted_marker(prediction, keeping_inputs, reading, adjusted_markers)
+        rows.append((reading.omission_label(), test, reason))
     by_pair = {(edge.source, edge.target): edge for edge in keeping_inputs.edges}
     for pair in edges:
         edge = by_pair.get(pair)
@@ -223,24 +274,27 @@ def _predict_left_out(root, params, keeper: str, leaver: str, keeping: dict, lea
             test = prediction.photo_test(photo.markers[index], photo, index)
             reason = "" if test is not None else "not predicted: its sticker is not in it"
         rows.append((f"photogrammetry {name}", test, reason))
-    return rows, ""
+    return rows, note
 
 
-def _test_omitted_marker(prediction, inputs, key):
+def _test_omitted_marker(prediction, inputs, omitted, adjusted_markers):
     if inputs.markers is None:
-        return None
-    reading = next((row for row in inputs.markers.observations if (row.scan, row.marker) == key), None)
-    if reading is None:
-        return None
-    observations = replace(inputs.markers, observations=[replace(reading, use=True)])
+        return None, "not predicted"
+    readings = [row for row in inputs.markers.observations if omitted.matches_saved_reading(row)]
+    if len(readings) != 1:
+        return None, "not predicted: the saved reading could not be identified"
+    if any(omitted.matches_saved_reading(marker) for marker in adjusted_markers):
+        return None, "not predicted"
+    observations = replace(inputs.markers, observations=[replace(readings[0], use=True)])
     scans, enabled = {scan.id for scan in inputs.scans.scans}, {scan.id for scan in inputs.scans.enabled()}
     candidates = marker_observations(observations, scans, enabled, None)
     if not candidates:
-        return None
+        return None, "not predicted"
     try:
-        return prediction.marker_test(candidates[0])
+        test = prediction.marker_test(candidates[0])
     except (KeyError, ValueError):
-        return None
+        test = None
+    return test, "" if test is not None else "not predicted"
 
 
 def _alignment_inputs(root, first: dict, second: dict) -> dict:
