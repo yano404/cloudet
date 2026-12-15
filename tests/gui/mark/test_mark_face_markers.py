@@ -107,7 +107,7 @@ def saved_marker_face(qtbot, mark_window):
 
 
 @pytest.fixture
-def marker_delete_prompts(saved_marker_face, mark_window, monkeypatch):
+def marker_delete_prompts(saved_marker_face, mark_window, monkeypatch, qtbot):
     from PySide6.QtCore import Qt
     from PySide6.QtTest import QTest
     from PySide6.QtWidgets import QMessageBox
@@ -120,11 +120,14 @@ def marker_delete_prompts(saved_marker_face, mark_window, monkeypatch):
         return QMessageBox.Cancel if len(prompts) == 1 else QMessageBox.Yes
 
     monkeypatch.setattr(mark_window.dialogs, "run", answer)
+    qtbot.waitUntil(lambda: not mark_window.job_queue.sequence.busy)
     table.setFocus()
     table.selectRow(0)
     QTest.keyClick(table, Qt.Key_Backspace)
+    qtbot.waitUntil(lambda: len(prompts) == 1)
     assert prompts == ["Delete S0?"] and table.model().rowCount() == 4
     QTest.keyClick(table, Qt.Key_Delete)
+    qtbot.waitUntil(lambda: len(prompts) == 2 and table.model().rowCount() == 3)
     return page, table, group, prompts
 
 
