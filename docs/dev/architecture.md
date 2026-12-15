@@ -31,6 +31,18 @@ The project state owns the current input view. Persistent formats and record ver
 
 An adjustment records the inputs and exclusions that produced it, including the device positions. Transforms and covariance are read as a matched pair. Measure records the solution and inputs used by each fit or construction. Consumers use the data layer to load or validate these records.
 
+### Saved actions and derived records
+
+The inputs include the scan point files, photogrammetry measurements, saved Mark planes and an adjustment. The project keeps its ordered actions in `operations.json`. Each action has a permanent identity, a kind, the identities it targets or creates, and the values needed to apply it. `project.seed` captures the initial state when the first action is saved. Explicit imported values can be recorded as project inputs. Opening a project reads its files; conversion is an explicit operation.
+
+Use `data.operations.operation_updates.record_operation` to create an action and `publish_project_actions` to save it alongside the files it changes. Use `publish_operations` when the operation already read the history and needs to publish against that version. Both paths commit their changes under the project writer and roll back a partial update.
+
+`data.operations.operation_replay.replay_operations` applies the effective operations in order. The object catalogue, Build recipe, photo table, sticker matches and individual observation decisions use replay to restore their state. Some Register edits, including position and cone imports, record what was saved for provenance. Compute overlaps, Pre-check, Adjust and Check run on explicit request. Their saved results keep the input versions for comparison with the current project.
+
+Find retains the point regions with the result key that identifies their faces and inputs. A solution's automatic Find can inherit an edited selection from another solution and become outdated when that selection changes. Result keys use the calculation kind, its values, its input versions and its calculation version. Measure uses the same fit, comparison and assembly sequence for a saved run, a Build edit and a Timeline preview. A preview reads the recorded state at the selected step without publishing it.
+
+Edit › Undo selects the latest action. For an undoable action, it appends an Undo record referring to that action and rebuilds the affected state under the project writer. Edit, Suppress and Delete in the Measure Timeline also append records referring to an earlier action. The action keeps its identity, so dependent operations can still refer to it. Replay reports any action whose operands have become unavailable. Mark's unsaved edits stay in the shared in-memory history until Save.
+
 ## Computation and views
 
 - Mark identifies features in exported scan coordinates and records their support points and fitted parameters.
@@ -81,7 +93,6 @@ Every worker callback receives one `JobContext`. The callback may query `cancell
 - The Pre-check diagram, Positions, Observations and Review share one overlap and face identity. The last diagram and table are disabled together while their input versions are out of date.
 - The opening used by Inspect and Mark compares locally fitted planes over the points observed on either side. A Merge preview prepares each supported face once, then uses the same fit and covariance across its pairwise comparisons.
 - Re-exporting stickers checks the old and new dot coordinates to retain use and exclusions. Refit can retain a name for the same physical sticker when its centre moves by less than its radius.
-- Edit › Undo works backwards through this project's successful edits. Mark's region button and Inspect's face controls pick the relevant entry from that same history. Each inverse checks the affected records and preserves unrelated edits. Undo reports and retires an expired edit before the next Undo can restore an earlier one. Mark restores the in-memory fit or name and uses the usual Save operation to publish it. Register and Measure write the inverse before notifying the active catalogue view.
 - A worker that accesses project records declares `JobAccess.PROJECT_RECORDS`. These workers and the steps of a project operation run in request order. Display preparation that does not read or write those records can run independently.
 
 ## Entry points by operation
@@ -92,5 +103,5 @@ Every worker callback receives one `JobContext`. The callback may query `cancell
 | Register catalogue and photo pairing | `gui.register.object_actions`, `gui.register.object_scene_edits`, `gui.register.sticker_pair_edits` |
 | Adjust and Review | `gui.register.commands`, `register.adjust`, `gui.register.review_operations` |
 | Measure assignments, inspection and results | `gui.measure.catalogue_loading`, `gui.measure.face_search`, `gui.measure.inspection_edits`, `gui.measure.build_operations` |
-| Restoring a project edit | `gui.common.edit_history`, `gui.common.catalogue_edits` |
+| Restoring a project edit | `gui.common.edit_history`, `gui.project_undo`, `data.operations.operation_replay` |
 | Explicit conversion of earlier records | `migrate.mark_plane_conversion`, `migrate.project_formats` |
