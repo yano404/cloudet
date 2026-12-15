@@ -59,6 +59,7 @@ class MarkerLink:
 
     @property
     def n_shared(self) -> int:
+        """Count the distinct markers measured by both scans."""
         return len(self.markers)
 
     def is_rigid(self, min_shared: int = 3) -> bool:
@@ -72,10 +73,10 @@ class MarkerLink:
 def _transverse_spread(points: np.ndarray) -> float:
     if len(points) < 3:
         return 0.0
-    c = points - points.mean(axis=0)
-    s = np.linalg.svd(c, compute_uv=False)
-    # rms distance from the best-fit line = sqrt((s1^2 + s2^2) / n)
-    return float(np.sqrt((s[1] ** 2 + (s[2] ** 2 if len(s) > 2 else 0.0)) / len(points)))
+    centered = points - points.mean(axis=0)
+    singular_values = np.linalg.svd(centered, compute_uv=False)
+    residual_sum = singular_values[1] ** 2 + (singular_values[2] ** 2 if len(singular_values) > 2 else 0.0)
+    return float(np.sqrt(residual_sum / len(points)))
 
 
 def marker_positions(observations, enabled_scans=None):
@@ -101,20 +102,20 @@ def marker_links(positions) -> list[MarkerLink]:
     return links
 
 
-def _components(nodes: list[str], edges: list[tuple[str, str]]) -> list[list[str]]:
-    parent = {n: n for n in nodes}
+def _components(scans: list[str], rigid_links: list[tuple[str, str]]) -> list[list[str]]:
+    parent = dict(zip(scans, scans))
 
-    def find(x: str) -> str:
-        while parent[x] != x:
-            parent[x] = parent[parent[x]]
-            x = parent[x]
-        return x
+    def representative(scan: str) -> str:
+        while parent[scan] != scan:
+            parent[scan] = parent[parent[scan]]
+            scan = parent[scan]
+        return scan
 
-    for a, b in edges:
-        parent[find(a)] = find(b)
+    for first, second in rigid_links:
+        parent[representative(first)] = representative(second)
     groups: dict[str, list[str]] = defaultdict(list)
-    for n in nodes:
-        groups[find(n)].append(n)
+    for scan in scans:
+        groups[representative(scan)].append(scan)
     return list(groups.values())
 
 
@@ -201,44 +202,44 @@ def _scan_coverage(positions, enabled, min_shared):
 
 
 def _position_checks(positions, max_disagreement_mm):
-    out = []
-    single = sorted(m for m, ps in positions.items() if len(ps) == 1)
-    if single:
-        shown = ", ".join(single[:10]) + (" ..." if len(single) > 10 else "")
-        out.append(
+    issues = []
+    single_scan_markers = sorted(name for name, per_scan in positions.items() if len(per_scan) == 1)
+    if single_scan_markers:
+        shown = ", ".join(single_scan_markers[:10]) + (" ..." if len(single_scan_markers) > 10 else "")
+        issues.append(
             Issue(
                 "info",
                 "single_scan_markers",
-                f"{len(single)} marker(s) were measured by one scan only and add no "
+                f"{len(single_scan_markers)} marker(s) were measured by one scan only and add no "
                 f"constraint: {shown}",
             )
         )
 
-    for name, ps in positions.items():
-        if len(ps) < 2:
+    for name, per_scan in positions.items():
+        if len(per_scan) < 2:
             continue
-        pts = np.array(list(ps.values()), dtype=float)
-        spread = float(np.max(np.linalg.norm(pts[:, None, :] - pts[None, :, :], axis=2)))
+        points = np.array(list(per_scan.values()), dtype=float)
+        spread = float(np.max(np.linalg.norm(points[:, None, :] - points[None, :, :], axis=2)))
         if spread > max_disagreement_mm:
-            out.append(
+            issues.append(
                 Issue(
                     "warning",
                     "marker_disagreement",
-                    f"marker {name!r}: scans {', '.join(map(repr, ps))} differ by "
+                    f"marker {name!r}: scans {', '.join(map(repr, per_scan))} differ by "
                     f"{spread:.3f} mm (> {max_disagreement_mm:g} mm); check the "
                     "marker name, scan id and coordinate frame",
                     marker=name,
                 )
             )
-    return out
+    return issues
 
 
 def _link_checks(positions, enabled, min_shared):
-    out = []
+    issues = []
     links = marker_links(positions)
     for link in links:
         if link.n_shared < min_shared:
-            out.append(
+            issues.append(
                 Issue(
                     "warning",
                     "weak_link",
@@ -248,7 +249,7 @@ def _link_checks(positions, enabled, min_shared):
                 )
             )
         elif link.transverse_spread_mm < _MIN_TRANSVERSE_SPREAD_MM:
-            out.append(
+            issues.append(
                 Issue(
                     "warning",
                     "collinear_link",
@@ -259,11 +260,11 @@ def _link_checks(positions, enabled, min_shared):
             )
 
     if enabled is not None:
-        edges = [(l.a, l.b) for l in links if l.is_rigid(min_shared)]
-        comps = _components(enabled, edges)
-        if len(comps) > 1:
-            parts = "; ".join("{" + ", ".join(sorted(c)) + "}" for c in comps)
-            out.append(
+        rigid_links = [(link.a, link.b) for link in links if link.is_rigid(min_shared)]
+        connected_groups = _components(enabled, rigid_links)
+        if len(connected_groups) > 1:
+            parts = "; ".join("{" + ", ".join(sorted(group)) + "}" for group in connected_groups)
+            issues.append(
                 Issue(
                     "warning",
                     "disconnected",
@@ -271,7 +272,7 @@ def _link_checks(positions, enabled, min_shared):
                     "Point-cloud overlap has to tie them together.",
                 )
             )
-    return out
+    return issues
 
 
 def check_manual_markers(root: str | Path, manual: Sequence) -> tuple[list[str], list[str]]:
@@ -284,16 +285,18 @@ def check_manual_markers(root: str | Path, manual: Sequence) -> tuple[list[str],
     scans = load_scans(root)
     known = set(known_scan_ids(scans))
     errors, warnings = [], []
-    position_ids = {p.id for p in scans.positions} if scans is not None else set()
-    for o in manual:
-        if o.kind == STICKER_CLASS:
-            errors.append(f"{o.scan}/{o.marker}: class 'sticker' comes from the fitted circles; use another class")
-        retained_file = o.kind == "cone" and is_polyworks_cones(source_file(o.source))
-        if o.scan not in known and o.position_id not in position_ids and not retained_file:
-            errors.append(f"{o.scan}/{o.marker}: scan {o.scan!r} is not in scans.json")
-    stickers = [o for o in (load_markers(root) or MarkerSet()).observations if o.kind == STICKER_CLASS]
+    position_ids = {position.id for position in scans.positions} if scans is not None else set()
+    for observation in manual:
+        label = f"{observation.scan}/{observation.marker}"
+        if observation.kind == STICKER_CLASS:
+            errors.append(f"{label}: class 'sticker' comes from the fitted circles; use another class")
+        retained_file = observation.kind == "cone" and is_polyworks_cones(source_file(observation.source))
+        if observation.scan not in known and observation.position_id not in position_ids and not retained_file:
+            errors.append(f"{label}: scan {observation.scan!r} is not in scans.json")
+    stickers = [observation for observation in (load_markers(root) or MarkerSet()).observations
+                if observation.kind == STICKER_CLASS]
     combined = MarkerSet(list(manual) + stickers)
-    names = {o.marker for o in manual}
+    names = {observation.marker for observation in manual}
     for issue in check_markers(combined, scans):
         if issue.code == "duplicate_observation" and issue.marker in names:
             errors.append(issue.message)

@@ -23,6 +23,7 @@ class MarkPlane:
 
     @property
     def key(self):
+        """Identify the Mark plane by its scan and persistent plane ID."""
         return self.scan, self.plane_id
 
 
@@ -35,20 +36,25 @@ class MarkAssignment:
 
 def assign_mark_planes(objs: Objects, marks: list[MarkPlane]) -> MarkAssignment:
     """Use saved Mark assignments for the planes currently in the project."""
-    named = {s.mark_key: f.id for _o, f in objs.faces() for s in f.sources if s.kind == "mark"}
-    return MarkAssignment(given={m.key: named[m.key] for m in marks if m.key in named},
-                          not_given=[(m, "no face selected") for m in marks if m.key not in named])
+    assigned_faces = {source.mark_key: face.id for _object, face in objs.faces()
+                      for source in face.sources if source.kind == "mark"}
+    return MarkAssignment(
+        given={mark.key: assigned_faces[mark.key] for mark in marks if mark.key in assigned_faces},
+        not_given=[(mark, "no face selected") for mark in marks if mark.key not in assigned_faces],
+    )
 
 
 def mark_sources(objs: Objects, marks: list[MarkPlane], a: MarkAssignment) -> dict:
-    """face id -> its Mark sources (as the face's LLP of each scan)."""
-    by_key = {m.key: m for m in marks}
-    saved = {s.mark_key: s for _, f in objs.faces() for s in f.sources if s.kind == "mark"}
-    out = {}
-    for key, fid in sorted(a.given.items()):
-        m = by_key[key]
-        out.setdefault(fid, []).append(saved.get(key) or Source("mark", m.scan, m.plane_id, plane=m.plane or None))
-    return out
+    """Group the Mark plane sources assigned to each object face."""
+    marks_by_key = {mark.key: mark for mark in marks}
+    saved_sources = {source.mark_key: source for _, face in objs.faces()
+                     for source in face.sources if source.kind == "mark"}
+    sources_by_face = {}
+    for key, face_id in sorted(a.given.items()):
+        mark = marks_by_key[key]
+        source = saved_sources.get(key) or Source("mark", mark.scan, mark.plane_id, plane=mark.plane or None)
+        sources_by_face.setdefault(face_id, []).append(source)
+    return sources_by_face
 
 
 def mark_links(objects, marks):
