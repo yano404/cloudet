@@ -42,8 +42,9 @@ _GENERATION = re.compile(r"[0-9a-f]{32}")
 
 
 def grid_cache_path(project_dir: str | Path, cell_size: float) -> Path:
-    tag = f"{float(cell_size):.6g}"
-    return cache_dir(project_dir) / f"voxel_grid_c{tag}"
+    """Locate the picker's index for this voxel cell size."""
+    size_tag = f"{float(cell_size):.6g}"
+    return cache_dir(project_dir) / f"voxel_grid_c{size_tag}"
 
 
 def display_cache_path(
@@ -54,8 +55,9 @@ def display_cache_path(
     backend: str,
     seed: int = 0,
 ) -> Path:
-    vtag = f"{float(voxel_size):.6g}"
-    name = f"display_v{vtag}_n{int(max_points)}_{str(backend).lower()}"
+    """Locate the display points for these sampling settings."""
+    size_tag = f"{float(voxel_size):.6g}"
+    name = f"display_v{size_tag}_n{int(max_points)}_{str(backend).lower()}"
     if int(seed):
         name += f"_s{int(seed)}"
     return cache_dir(project_dir) / name
@@ -71,15 +73,16 @@ def source_fingerprint(
     should_stop=None,
     **extras,
 ) -> dict:
+    """Record the source content and settings that determine cached data."""
     source = capture_cloud_source(source_path)
     source.require_same_cloud()
     identity = cloud_identity(source.path, memo_dir=memo_dir, write_memo=write_memo, should_stop=should_stop)
     source.require_same_cloud()
-    out = {"version": CACHE_VERSION, "n_points": int(n_points), **identity}
+    fingerprint = {"version": CACHE_VERSION, "n_points": int(n_points), **identity}
     if cell_size is not None:
-        out["cell_size"] = float(cell_size)
-    out.update(_canonical_fingerprint(extras))
-    return out
+        fingerprint["cell_size"] = float(cell_size)
+    fingerprint.update(_canonical_fingerprint(extras))
+    return fingerprint
 
 
 def _memo_dir(project_dir: str | Path) -> Path:
@@ -87,26 +90,22 @@ def _memo_dir(project_dir: str | Path) -> Path:
     return cache_dir(project_dir)
 
 
-def _canonical_fingerprint(doc: dict) -> dict:
-    out = {}
-    for key, value in doc.items():
+def _canonical_fingerprint(document: dict) -> dict:
+    fingerprint = {}
+    for key, value in document.items():
         if isinstance(value, (bool, np.bool_)):
-            out[key] = bool(value)
+            fingerprint[key] = bool(value)
         elif isinstance(value, (int, np.integer)):
-            out[key] = int(value)
+            fingerprint[key] = int(value)
         elif isinstance(value, (float, np.floating)):
-            out[key] = float(value)
+            fingerprint[key] = float(value)
         else:
-            out[key] = str(value)
-    return out
+            fingerprint[key] = str(value)
+    return fingerprint
 
 
-def _fingerprint_equal(a: dict, b: dict) -> bool:
-    return _canonical_fingerprint(a) == _canonical_fingerprint(b)
-
-
-def _atomic_write_json(path: Path, doc: dict) -> None:
-    store_cache(path, _kind(path.parent), CACHE_VERSION, doc, indent=None, sort_keys=True)
+def _write_cache_header(path: Path, header: dict) -> None:
+    store_cache(path, _kind(path.parent), CACHE_VERSION, header, indent=None, sort_keys=True)
 
 
 def _kind(directory: Path) -> str:
@@ -129,11 +128,11 @@ def _array_files(directory, fields, generation=None):
 
 
 def _load_cached_arrays(directory, source, fields, fingerprint, *, mmap_mode=None):
-    saved = _read_meta(directory)
-    if saved is None:
+    saved_header = _read_meta(directory)
+    if saved_header is None:
         return None
-    files = _array_files(directory, fields, saved.pop("generation", None))
-    if not _fingerprint_equal(saved, fingerprint()):
+    files = _array_files(directory, fields, saved_header.pop("generation", None))
+    if _canonical_fingerprint(saved_header) != _canonical_fingerprint(fingerprint()):
         return None
     arrays = {field: np.load(path, mmap_mode=mmap_mode, allow_pickle=False) for field, path in files.items()}
     source.require_same_cloud()
@@ -167,7 +166,7 @@ def _save_cached_arrays(directory, source, fingerprint, arrays, should_stop):
             if should_stop is not None and should_stop():
                 raise InterruptedError("Cache publication was stopped")
         source.require_same_cloud()
-        _atomic_write_json(directory / "meta.json", {**fingerprint, "generation": generation})
+        _write_cache_header(directory / "meta.json", {**fingerprint, "generation": generation})
     except (OSError, ValueError, TypeError, KeyError):
         for path in files.values():
             try:
@@ -228,9 +227,10 @@ def _load_grid_arrays(project_dir, source_path, n_points, cell_size, should_stop
                                  fingerprint, mmap_mode="r")
     if arrays is None:
         return None
-    origin, dims, keys, starts, order = (arrays[field] for field in _GRID_FIELDS)
-    if (origin.shape != (3,) or not np.isfinite(origin).all() or dims.shape != (3,) or np.any(dims < 1)
-            or dims.dtype.kind not in "iu" or keys.ndim != 1 or starts.shape != keys.shape
+    origin, dimensions, keys, starts, order = (arrays[field] for field in _GRID_FIELDS)
+    if (origin.shape != (3,) or not np.isfinite(origin).all()
+            or dimensions.shape != (3,) or np.any(dimensions < 1)
+            or dimensions.dtype.kind not in "iu" or keys.ndim != 1 or starts.shape != keys.shape
             or keys.dtype.kind not in "iu" or starts.dtype.kind not in "iu"
             or order.shape != (n_points,) or order.dtype.kind not in "iu"
             or (starts.size and not (starts[0] == 0 and 0 <= starts[-1] < n_points))
@@ -270,11 +270,13 @@ def save_voxel_grid(
     """Write ``grid`` next to the project. Returns the directory, or ``None`` on failure."""
     try:
         source = capture_cloud_source(source_path)
-        fp = source_fingerprint(source, len(grid.points), grid.cell_size, memo_dir=_memo_dir(project_dir),
-                                write_memo=True, should_stop=should_stop)
+        fingerprint = source_fingerprint(source, len(grid.points), grid.cell_size, memo_dir=_memo_dir(project_dir),
+                                         write_memo=True, should_stop=should_stop)
         directory = grid_cache_path(project_dir, grid.cell_size)
         arrays = grid.index_arrays()
-        return _save_cached_arrays(directory, source, fp, {field: arrays[field] for field in _GRID_FIELDS}, should_stop)
+        return _save_cached_arrays(
+            directory, source, fingerprint, {field: arrays[field] for field in _GRID_FIELDS}, should_stop,
+        )
     except (OSError, ValueError, TypeError, KeyError):
         return None
 
@@ -336,7 +338,7 @@ def save_display_xyz(
         if xyz.ndim != 2 or xyz.shape[1] != 3:
             raise ValueError("xyz must have shape (M, 3)")
         source = capture_cloud_source(source_path)
-        fp = _display_fingerprint(
+        fingerprint = _display_fingerprint(
             source,
             n_points,
             voxel_size=voxel_size,
@@ -354,7 +356,7 @@ def save_display_xyz(
             backend=backend,
             seed=seed,
         )
-        return _save_cached_arrays(directory, source, fp, {"xyz": xyz}, should_stop)
+        return _save_cached_arrays(directory, source, fingerprint, {"xyz": xyz}, should_stop)
     except (OSError, ValueError, TypeError, KeyError):
         return None
 
