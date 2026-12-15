@@ -3,6 +3,7 @@
 import numpy as np
 import pyvista as pv
 
+from cloudet.core.plane_geometry import plane_uv_basis
 from cloudet.data.schema import circle_from_json
 from cloudet.gui.common.scene_content import CloudMark, MeshMark, PickTarget, ScreenLabels, sticker_symbol
 from cloudet.gui.mark.entity_labels import circle_label
@@ -23,10 +24,7 @@ def _rings(circles: list[tuple[int, dict]], samples: int = 64):
             continue
         normal = np.asarray(circle.normal, dtype=np.float64)
         normal = normal / max(float(np.linalg.norm(normal)), 1e-12)
-        reference_axis = np.array([1.0, 0.0, 0.0]) if abs(normal[0]) < 0.9 else np.array([0.0, 1.0, 0.0])
-        u = np.cross(normal, reference_axis)
-        u /= np.linalg.norm(u)
-        v = np.cross(normal, u)
+        u, v = plane_uv_basis(normal, normalized=True)
         angles = np.linspace(0.0, 2.0 * np.pi, samples, endpoint=False)
         ring = np.asarray(circle.center) + 0.5 * float(circle.diameter_mm) * (
             np.cos(angles)[:, None] * u + np.sin(angles)[:, None] * v
