@@ -6,8 +6,12 @@ import re
 
 PATTERN = "Z{sym}{face}{num}"
 
+# Bound the patterns and per-rule expressions retained while testing edits.
+_PATTERN_CACHE_ENTRIES = 128
+_RULE_CACHE_ENTRIES = 512
 
-@lru_cache(maxsize=128)
+
+@lru_cache(maxsize=_PATTERN_CACHE_ENTRIES)
 def pattern_parts(pattern: str) -> tuple[tuple[str | None, str], ...]:
     """Split the pattern into named fields and literal runs, validating its fields."""
     parts = []
@@ -32,7 +36,7 @@ def pattern_parts(pattern: str) -> tuple[tuple[str | None, str], ...]:
     return tuple(parts)
 
 
-@lru_cache(maxsize=512)
+@lru_cache(maxsize=_RULE_CACHE_ENTRIES)
 def _number_ranges(text):
     if text.casefold() == "rest":
         return None
@@ -51,6 +55,8 @@ def _number_ranges(text):
 
 @dataclass(frozen=True)
 class FaceRule:
+    """One face letter with an explicit number range or the remaining numbers."""
+
     name: str
     letter: str
     numbers: str = "rest"
@@ -61,16 +67,20 @@ class FaceRule:
         _number_ranges(self.numbers)
 
     def takes(self, number):
+        """Check whether the marker falls in this face's explicit ranges."""
         ranges = _number_ranges(self.numbers)
         return number is not None and ranges is not None and any(lo <= number <= hi for lo, hi in ranges)
 
     @property
     def rest(self):
+        """Identify the fallback face for its letter."""
         return _number_ranges(self.numbers) is None
 
 
 @dataclass(frozen=True)
 class ObjectRule:
+    """The symbols and face rules associated with one object."""
+
     name: str
     symbols: tuple[str, ...]
     faces: tuple[FaceRule, ...] = ()
@@ -84,6 +94,8 @@ class ObjectRule:
 
 @dataclass(frozen=True)
 class NameMatch:
+    """A unique reading of a name under the project's rules."""
+
     symbol: str
     object_name: str
     direction: str | None
@@ -94,27 +106,32 @@ class NameMatch:
 
 @dataclass(frozen=True)
 class NameRules:
+    """Name-to-face rules for the project's photogrammetry points."""
+
     objects: tuple[ObjectRule, ...] = ()
     pattern: str = ""
 
     @classmethod
     def from_document(cls, doc):
-        objects = tuple(ObjectRule(o["name"], tuple(o["symbols"]),
-                                   tuple(FaceRule(**f) for f in o.get("faces", ())))
-                        for o in doc.get("objects", ()))
+        """Build the rules from their saved settings fields."""
+        objects = tuple(ObjectRule(entry["name"], tuple(entry["symbols"]),
+                                   tuple(FaceRule(**face) for face in entry.get("faces", ())))
+                        for entry in doc.get("objects", ()))
         return cls(objects, doc.get("pattern", ""))
 
     @property
     def configured(self):
+        """Check whether the pattern has enough rules to be used."""
         if not self.objects:
             return False
         try:
             parts = pattern_parts(self.pattern)
         except ValueError:
             return False
-        return all(token != "face" for token, _ in parts) or any(o.faces for o in self.objects)
+        return all(token != "face" for token, _ in parts) or any(rule.faces for rule in self.objects)
 
     def interpret(self, name):
+        """Read one name, returning a diagnostic when a unique result is unavailable."""
         if not self.configured:
             return None, "no name rules"
         parts = pattern_parts(self.pattern)
@@ -127,12 +144,12 @@ class NameRules:
                 groups = matched.groupdict()
                 direction = groups.get("face")
                 number = int(groups["num"]) if "num" in groups else None
-                faces = [f for f in obj.faces if f.letter == direction]
+                faces = [face for face in obj.faces if face.letter == direction]
                 if direction is None:
                     candidates[obj.name, None, number] = NameMatch(symbol, obj.name, None, None, number)
                     continue
-                picked = [f for f in faces if f.takes(number)] or [f for f in faces if f.rest]
-                taken = {f.name: f for f in picked}
+                picked = [face for face in faces if face.takes(number)] or [face for face in faces if face.rest]
+                taken = {face.name: face for face in picked}
                 if len(taken) > 1:
                     return None, f"{obj.name} · {number if number is not None else direction} in two faces: {', '.join(taken)}"
                 if not taken:
@@ -145,17 +162,17 @@ class NameRules:
         if len(candidates) == 1:
             return next(iter(candidates.values())), ""
         if candidates:
-            targets = ", ".join(f"{m.object_name} › {m.face_name or '—'}" for m in candidates.values())
+            targets = ", ".join(f"{match.object_name} › {match.face_name or '—'}" for match in candidates.values())
             return None, "ambiguous name: " + targets
         if problems:
             return None, problems[0]
         unknown = _expression(parts, None).fullmatch(name)
-        if unknown and not any(unknown["sym"] in o.symbols for o in self.objects):
+        if unknown and not any(unknown["sym"] in rule.symbols for rule in self.objects):
             return None, f"no object with {{sym}} {unknown['sym']}"
         return None, "name does not match the pattern"
 
 
-@lru_cache(maxsize=512)
+@lru_cache(maxsize=_RULE_CACHE_ENTRIES)
 def _expression(parts, symbol):
     fields = {
         "sym": re.escape(symbol) if symbol is not None else r"(?P<sym>[A-Z][A-Z0-9]*?)",

@@ -74,6 +74,8 @@ class ObjectScope:
 
 @dataclass
 class Objects:
+    """The project catalogue of objects, faces and their assignments."""
+
     objects: list = field(default_factory=list)
     unassigned: list = field(default_factory=list)  # faces no object holds
     proposals: list = field(default_factory=list)  # stepped faces' splits proposed, not applied
@@ -87,14 +89,17 @@ class Objects:
     # ------------------------------------------------------------------ finding
 
     def object(self, oid: str) -> Obj:
-        hit = next((o for o in self.objects if o.id == oid), None)
-        if hit is None:
+        """Find an object by its stable identifier."""
+        owner = next((item for item in self.objects if item.id == oid), None)
+        if owner is None:
             raise KeyError(f"no object {oid!r}")
-        return hit
+        return owner
 
     def faces(self) -> list[tuple[Obj | None, Face]]:
         """Every face with the object holding it (None: unassigned)."""
-        return [(o, f) for o in self.objects for f in o.faces] + [(None, f) for f in self.unassigned]
+        return [(owner, face) for owner in self.objects for face in owner.faces] + [
+            (None, face) for face in self.unassigned
+        ]
 
     def scopes(self, *, include_empty=False):
         """List objects in catalogue order followed by the unassigned faces."""
@@ -104,26 +109,29 @@ class Objects:
         return scopes
 
     def face(self, fid: str) -> Face:
-        hit = next((f for _o, f in self.faces() if f.id == fid), None)
-        if hit is None:
+        """Find an assigned or unassigned face by its stable identifier."""
+        found = next((face for _, face in self.faces() if face.id == fid), None)
+        if found is None:
             raise KeyError(f"no face {fid!r}")
-        return hit
+        return found
 
     def owner(self, fid: str) -> Obj | None:
-        return next((o for o, f in self.faces() if f.id == fid), None)
+        """Return the object that owns the face, when present."""
+        return next((owner for owner, face in self.faces() if face.id == fid), None)
 
     def face_of_photo(self, name: str) -> Face | None:
-        return next((f for _o, f in self.faces() if name in f.photo), None)
+        """Find the face to which a photogrammetry point is assigned."""
+        return next((face for _, face in self.faces() if name in face.photo), None)
 
     def allocate_face_id(self, base: str | None = None) -> str:
-        """Allocate a face ID, or check an explicit identity supplied by the caller."""
+        """Allocate a unique face identifier, using the given stem when supplied."""
         if base is None:
             return f"face-{uuid4().hex}"
         used = {_key(face.id) for _, face in self.faces()}
-        nid, k = base, 2
-        while _key(nid) in used:
-            nid, k = f"{base}_{k}", k + 1
-        return nid
+        candidate, suffix = base, 2
+        while _key(candidate) in used:
+            candidate, suffix = f"{base}_{suffix}", suffix + 1
+        return candidate
 
     def _name_free(self, name: str, owner: Obj | None, *, but=()) -> str:
         name = str(name).strip()
@@ -140,47 +148,49 @@ class Objects:
         return any(face.name == name and face.id not in excluding for face in faces)
 
     def problems(self) -> list[str]:
-        """What must hold across the faces and does not: ids unique ignoring case (objects, faces), face names
-        unique within each object or Unassigned, a photogrammetry name on one face, one pick per face and scan, a Register plane in one face."""
-        out = []
-        for what, ids in (("object", [o.id for o in self.objects]), ("face", [f.id for _o, f in self.faces()])):
+        """Explain conflicting identities, names or measurement assignments."""
+        problems = []
+        for kind, ids in (("object", [owner.id for owner in self.objects]),
+                          ("face", [face.id for _, face in self.faces()])):
             seen = {}
-            for i in ids:
-                if _key(i) in seen:
-                    out.append(f"two {what}s with one id (ignoring case): {seen[_key(i)]!r}, {i!r}")
-                seen.setdefault(_key(i), i)
-        names, photo, marks = {}, {}, {}
-        for owner, f in self.faces():
-            key = (owner.id if owner is not None else None, f.name)
-            if key in names:
+            for identity in ids:
+                normalized = _key(identity)
+                if normalized in seen:
+                    problems.append(f"two {kind}s with one id (ignoring case): {seen[normalized]!r}, {identity!r}")
+                seen.setdefault(normalized, identity)
+        named_faces, photo_owners, mark_owners = {}, {}, {}
+        for owner, face in self.faces():
+            key = (owner.id if owner is not None else None, face.name)
+            if key in named_faces:
                 where = f"{owner.name} ({owner.id})" if owner is not None else "Unassigned"
-                out.append(f"two faces named {f.name!r} in {where}: {names[key]}, {f.id}")
-            names.setdefault(key, f.id)
-            for n in unique_photo_names(f.photo):
-                if n in photo and photo[n] != f.id:
-                    out.append(f"photogrammetry point {n} on two faces: {photo[n]}, {f.id}")
-                photo.setdefault(n, f.id)
-            assumed = f.assumed_error_mm
+                problems.append(f"two faces named {face.name!r} in {where}: {named_faces[key]}, {face.id}")
+            named_faces.setdefault(key, face.id)
+            for name in unique_photo_names(face.photo):
+                if name in photo_owners and photo_owners[name] != face.id:
+                    problems.append(f"photogrammetry point {name} on two faces: {photo_owners[name]}, {face.id}")
+                photo_owners.setdefault(name, face.id)
+            assumed = face.assumed_error_mm
             if assumed is not None and (type(assumed) not in (int, float)
                                         or not math.isfinite(assumed) or assumed < 0):
-                out.append(f"{f.id}: assumed error must be finite and non-negative")
-            if (not isinstance(f.excluded_photo, (tuple, list))
-                    or any(not isinstance(name, str) for name in f.excluded_photo)
-                    or len(set(f.excluded_photo)) != len(f.excluded_photo)
-                    or not set(f.excluded_photo) <= set(f.photo)):
-                out.append(f"{f.id}: excluded points must be distinct photogrammetry points on this face")
-            scans = [s.scan for s in f.picks()]
-            for sid in sorted({x for x in scans if scans.count(x) > 1}):
-                out.append(f"{f.id}: two picks of {sid} (one per face and scan, joined)")
-            for s in f.sources:
-                if s.kind == "mark":
-                    if s.mark_key in marks and marks[s.mark_key] != f.id:
-                        out.append(f"{s.label()} in two faces: "
-                                   f"{marks[s.mark_key]}, {f.id}")
-                    elif s.mark_key in marks:
-                        out.append(f"{f.id}: {s.label()} twice")
-                    marks.setdefault(s.mark_key, f.id)
-        return out
+                problems.append(f"{face.id}: assumed error must be finite and non-negative")
+            excluded = face.excluded_photo
+            if (not isinstance(excluded, (tuple, list))
+                    or any(not isinstance(name, str) for name in excluded)
+                    or len(set(excluded)) != len(excluded)
+                    or not set(excluded) <= set(face.photo)):
+                problems.append(f"{face.id}: excluded points must be distinct photogrammetry points on this face")
+            scan_ids = [source.scan for source in face.picks()]
+            for scan_id in sorted({scan for scan in scan_ids if scan_ids.count(scan) > 1}):
+                problems.append(f"{face.id}: two picks of {scan_id} (one per face and scan, joined)")
+            for source in face.sources:
+                if source.kind == "mark":
+                    mark = source.mark_key
+                    if mark in mark_owners and mark_owners[mark] != face.id:
+                        problems.append(f"{source.label()} in two faces: {mark_owners[mark]}, {face.id}")
+                    elif mark in mark_owners:
+                        problems.append(f"{face.id}: {source.label()} twice")
+                    mark_owners.setdefault(mark, face.id)
+        return problems
 
     # Catalogue edits.
 

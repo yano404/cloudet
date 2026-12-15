@@ -93,6 +93,7 @@ class Source:
 
     @property
     def mark_key(self) -> tuple | None:
+        """Identify the saved Mark plane referred to by this source."""
         return (self.scan, self.plane_id) if self.kind == "mark" else None
 
     @property
@@ -103,6 +104,7 @@ class Source:
         return self.attachment.n if self.attachment is not None else None
 
     def label(self) -> str:
+        """Describe the scan and the measurement assigned from it."""
         if self.kind == "mark":
             return f"{self.scan}: Mark plane {self.plane or f'p{self.plane_id}'}"
         count = self.point_count
@@ -129,7 +131,8 @@ class Face:
         self.photo = unique_photo_names(self.photo)
 
     def picks(self, scan: str | None = None) -> list[Source]:
-        return [s for s in self.sources if s.kind == "pick" and (scan is None or s.scan == scan)]
+        """Return the attached Pick regions, optionally limited to a scan."""
+        return [source for source in self.sources if source.kind == "pick" and (scan is None or source.scan == scan)]
 
     def append_scan_source(self, source):
         """Append a source, uniting Pick regions from the same scan."""
