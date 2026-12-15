@@ -53,6 +53,7 @@ class CloudRamCache:
     _slots: dict[str, dict[str, Any]] = field(default_factory=dict)
 
     def clear(self) -> None:
+        """Drop every cached cloud and its position in the reuse order."""
         self._order.clear()
         self._slots.clear()
 
@@ -62,18 +63,18 @@ class CloudRamCache:
         self._evict()
 
     def total_points(self) -> int:
-        return sum(int(s.get("n_points", 0)) for s in self._slots.values())
+        return sum(int(slot.get("n_points", 0)) for slot in self._slots.values())
 
     def put(self, sid: str, slot: dict[str, Any], *, key: CloudCacheKey) -> bool:
         """Store ``slot`` under ``sid``. Returns False if rejected by budget."""
-        n = int(slot.get("n_points") or len(slot.get("points", ())))
-        if n <= 0:
+        point_count = int(slot.get("n_points") or len(slot.get("points", ())))
+        if point_count <= 0:
             return False
         # Alone must fit; otherwise never cache this cloud.
-        if n > int(self.max_points):
+        if point_count > int(self.max_points):
             return False
         payload = dict(slot)
-        payload["n_points"] = n
+        payload["n_points"] = point_count
         payload["key"] = key
         self._slots[sid] = payload
         if sid in self._order:
@@ -83,7 +84,7 @@ class CloudRamCache:
         return sid in self._slots
 
     def take(self, sid: str, *, key: CloudCacheKey | None) -> dict[str, Any] | None:
-        """Pop ``sid`` if present and ``key`` matches (or key is None)."""
+        """Remove the slot and return it only if the requested file state matches."""
         slot = self._slots.pop(sid, None)
         if sid in self._order:
             self._order.remove(sid)
@@ -102,8 +103,8 @@ class CloudRamCache:
 
     def _evict(self) -> None:
         while len(self._order) > int(self.max_entries):
-            old = self._order.pop(0)
-            self._slots.pop(old, None)
+            oldest_scan = self._order.pop(0)
+            self._slots.pop(oldest_scan, None)
         while self._order and self.total_points() > int(self.max_points):
-            old = self._order.pop(0)
-            self._slots.pop(old, None)
+            oldest_scan = self._order.pop(0)
+            self._slots.pop(oldest_scan, None)

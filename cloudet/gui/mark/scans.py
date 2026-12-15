@@ -62,34 +62,34 @@ class MarkScans:
             self.page.window().status("new project: add point clouds in Mark with Add scans (the top of its Browser)", workspace="mark")
         self.page.stickers.refresh_marker_rows(reload_disk=True)
 
-    def _open_first_scan(self, n: int) -> None:
+    def _open_first_scan(self, scan_count: int) -> None:
         """Open the project's first fixed scan (else its first) with its cloud, so the scan shown
         as open is. Its cloud missing (a disk not mounted) or unreadable: its planes and markers
         only, and the status says why (Open loads the cloud later)."""
-        fixed = [s.id for s in self.page.window().project_state.view.scans.enabled() if s.fixed]
-        sid = fixed[0] if fixed else self.project_scan_ids()[0]
-        scan = next(s for s in self.page.window().project_state.view.scans.scans if s.id == sid)
+        fixed = [scan.id for scan in self.page.window().project_state.view.scans.enabled() if scan.fixed]
+        scan_id = fixed[0] if fixed else self.project_scan_ids()[0]
+        scan = next(scan for scan in self.page.window().project_state.view.scans.scans if scan.id == scan_id)
         cloud = resolve_cloud_path(self.page.window().project_state.view.root, scan)
         why = None
         if cloud.is_file():
             try:
-                self.switch_scan(sid, load_cloud=True)
-            except Exception as e:  # unreadable PLY: the project still opens
-                why = f"could not read its cloud ({e})"
+                self.switch_scan(scan_id, load_cloud=True)
+            except Exception as error:  # unreadable PLY: the project still opens
+                why = f"could not read its cloud ({error})"
         else:
             why = f"its cloud is not found ({cloud})"
         if why is not None:
-            self.switch_scan(sid, load_cloud=False)
-            self.page.window().status(f"multi-scan project: {n} scans; {sid}: planes only, {why}", workspace="mark")
+            self.switch_scan(scan_id, load_cloud=False)
+            self.page.window().status(f"multi-scan project: {scan_count} scans; {scan_id}: planes only, {why}", workspace="mark")
             return
-        self.page.window().status(f"multi-scan project: {n} scans; {sid} open "
+        self.page.window().status(f"multi-scan project: {scan_count} scans; {scan_id} open "
                          f"({len(self.page.state.full_points):,} points)", workspace="mark")
 
-    def _point_source_for_save(self, sid: str) -> CloudSource:
-        selected = capture_cloud_source(self.scan_cloud_path(sid))
-        document = self.page.window().project_state.mark.doc(sid)
+    def _point_source_for_save(self, scan_id: str) -> CloudSource:
+        selected = capture_cloud_source(self.scan_cloud_path(scan_id))
+        document = self.page.window().project_state.mark.doc(scan_id)
         if document is not None and document.point_source is not None and selected != document.point_source:
-            raise OSError(f"{sid}: the scan points changed after they were opened. Unsaved planes were kept.")
+            raise OSError(f"{scan_id}: the scan points changed after they were opened. Unsaved planes were kept.")
         selected.require_same_cloud()
         return selected
 
@@ -129,6 +129,7 @@ class MarkScans:
         return self.page.window().project_state.mark.dirty_sids()
 
     def has_dirty_planes(self) -> bool:
+        """Report whether any loaded scan has unsaved plane edits."""
         return bool(self.dirty_scan_ids())
 
     def _cloud_cache_budget(self) -> int:
@@ -154,16 +155,16 @@ class MarkScans:
         key = cloud_cache_key(source)
         if key is None:
             return
-        ram = self._cloud_cache
-        if ram is None:
+        cache = self._cloud_cache
+        if cache is None:
             self._cloud_cache = CloudRamCache(
                 max_entries=int(self.CLOUD_CACHE_ENTRIES),
                 max_points=self._cloud_cache_budget(),
             )
-            ram = self._cloud_cache
-        ram.max_entries = int(self.CLOUD_CACHE_ENTRIES)
-        ram.max_points = self._cloud_cache_budget()
-        ram.put(
+            cache = self._cloud_cache
+        cache.max_entries = int(self.CLOUD_CACHE_ENTRIES)
+        cache.max_points = self._cloud_cache_budget()
+        cache.put(
             sid,
             {
                 "points": self.page.state.full_points,
@@ -177,11 +178,11 @@ class MarkScans:
         )
 
     def _take_cached_cloud(self, sid: str, cloud: Path | None = None) -> dict | None:
-        ram = self._cloud_cache
-        if ram is None:
+        cache = self._cloud_cache
+        if cache is None:
             return None
         key = cloud_cache_key(cloud) if cloud is not None else None
-        return None if key is None else ram.take(sid, key=key)
+        return None if key is None else cache.take(sid, key=key)
 
     def _restore_cached_cloud(self, slot: dict, cloud: Path) -> None:
         """Restore a cached cloud into the viewer (no PLY read)."""
@@ -197,9 +198,9 @@ class MarkScans:
         self.page.state.set_cloud_source(str(cloud))
         self.page.face.show_uv_for_selection()
         self.page.browser.sync_action_states()
-        n = len(self.page.state.full_points)
-        cached = " + index" if self.page.state.grid is not None else ""
-        self.page.window().status(f"restored {n:,} points from memory{cached}", workspace="mark")
+        point_count = len(self.page.state.full_points)
+        index_note = " + index" if self.page.state.grid is not None else ""
+        self.page.window().status(f"restored {point_count:,} points from memory{index_note}", workspace="mark")
 
     def _reusable_open_cloud(self, sid):
         state = self.page.state
