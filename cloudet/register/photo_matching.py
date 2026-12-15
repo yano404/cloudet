@@ -147,8 +147,9 @@ def _refine(data, transform, options):
     return transform, _assign(data, transform, options.tolerance_mm)
 
 
-def _result(data, transform, options, matches, previous, competing) -> MatchResult:
-    """Describe matched, retained and unmatched points in their recorded order."""
+def _finish_matching(data, initial_transform, options, previous, competing) -> MatchResult:
+    """Refine the alignment and retain earlier decisions in the match result."""
+    transform, matches = _refine(data, initial_transform, options)
     notes = _notes(previous)
     sticker_names, photo_names = data.sticker_names, data.photo_names
     pairs = [
@@ -167,12 +168,14 @@ def _result(data, transform, options, matches, previous, competing) -> MatchResu
     left_photos = sorted(data.free_photos - {j for _, j, _ in matches})
     best = len(matches) + len(data.fixed)
     warnings = _pair_warnings(data, transform, options, pairs, (left_stickers, left_photos), (best, competing))
-    return MatchResult(
+    result = MatchResult(
         similarity=transform, pairs=pairs, tolerance_mm=options.tolerance_mm, fixed_scale=options.fixed_scale,
         unmatched_photo=sorted(photo_names[j] for j in left_photos),
         unmatched_markers=sorted(sticker_names[i] for i in left_stickers),
         warnings=warnings, best_matches=best, second_matches=competing,
     )
+    result.edits = list(previous.edits) if previous else []
+    return result
 
 
 def _pair_warnings(data, transform, options, pairs, unmatched, counts):
@@ -212,23 +215,24 @@ def _unresolved_why(pair, data):
     return f"point {pair.photo} is not where it was ({np.linalg.norm(point - np.asarray(pair.photo_xyz)):.3f} mm off)"
 
 
-def _resolves(p: MatchPair, llp: dict, photo: dict) -> bool:
+def _resolves(pair: MatchPair, stickers: dict, photo_points: dict) -> bool:
     """The pair's point and sticker are there, and the point is the one it was made for."""
-    if p.marker not in llp or p.photo not in photo:
+    if pair.marker not in stickers or pair.photo not in photo_points:
         return False
-    return p.photo_xyz is None or np.max(np.abs(np.asarray(photo[p.photo]) - p.photo_xyz)) <= PHOTO_SAME_POINT_MM
+    return (pair.photo_xyz is None
+            or np.max(np.abs(np.asarray(photo_points[pair.photo]) - pair.photo_xyz)) <= PHOTO_SAME_POINT_MM)
 
 
-def _split_previous(previous: MatchResult | None, llp, photo):
+def _split_previous(previous: MatchResult | None, stickers, photo_points):
     """``(fixed pairs to use, pairs carried over as they are)`` of the previous
     matches: excluded pairs, and fixed ones that no longer resolve (shown,
     never dropped)."""
     fixed, kept = [], []
-    for p in previous.pairs if previous else []:
-        if p.excluded:
-            kept.append(p)
-        elif p.fixed:
-            (fixed if _resolves(p, llp, photo) else kept).append(p)
+    for pair in previous.pairs if previous else []:
+        if pair.excluded:
+            kept.append(pair)
+        elif pair.fixed:
+            (fixed if _resolves(pair, stickers, photo_points) else kept).append(pair)
     return fixed, kept
 
 
@@ -273,10 +277,7 @@ def match_auto(
     competing = _competing_overlay_size(best_pairs, scored[1:])
     if best_count < 3:
         raise ValueError(f"no layout match found (best overlay matches {best_count} points); give 3 pairs by hand")
-    transform, pairs = _refine(data, best_transform, options)
-    result = _result(data, transform, options, pairs, previous, competing)
-    result.edits = list(previous.edits) if previous else []
-    return result
+    return _finish_matching(data, best_transform, options, previous, competing)
 
 
 def _competing_overlay_size(best, alternatives):
@@ -322,9 +323,7 @@ def match_from_pairs(
     fixed, retained = _merge_fixed_pairs(previous, llp, photo, pairs)
     data = _PairingData.index_readings(llp, photo, fixed, retained)
     transform = data.fit_chosen_pairs(data.fixed, fixed_scale=options.fixed_scale)
-    transform, matches = _refine(data, transform, options)
-    result = _result(data, transform, options, matches, previous, 0)
-    result.edits = list(previous.edits) if previous else []
+    result = _finish_matching(data, transform, options, previous, 0)
     _record_manual_pins(result, previous, pairs, at)
     return result
 
