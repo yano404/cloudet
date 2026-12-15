@@ -162,8 +162,6 @@ def test_photo_datum_keeps_relative_result(tmp_path):
         rel = [np.linalg.inv(a.transforms[s1]) @ a.transforms[s2] for a in (by_scan, by_photo)]
         np.testing.assert_allclose(rel[1], rel[0], atol=1e-4)
     # the stickers now sit on the photogrammetry's coordinates
-    from cloudet.data.photogrammetry import load_photogrammetry
-
     pts = {p.name: np.asarray(p.xyz) for p in load_photogrammetry(root).points}
     for p in doc["photogrammetry"]["points"][:5]:
         assert np.linalg.norm(np.asarray(doc["markers"][p["marker"]]) - pts[p["name"]]) < 1.0
@@ -206,8 +204,6 @@ def test_anisotropy_uses_own_photo_axes():
 
     An anisotropic photogrammetry weighs along its own axes whatever its frame.
     """
-    from cloudet.core.se3 import so3_exp
-
     scans, markers, names, xyz, edges = observation_case()
     k = len(names)
     C = np.kron(np.eye(k), np.diag([0.22, 0.10, 0.18]) ** 2)

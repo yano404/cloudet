@@ -4,9 +4,11 @@ import numpy as np
 import pytest
 
 from cloudet.core.pose_uncertainty import PoseCovariance
-from cloudet.register.face_comparison import GapGrid, GapUncertainty, gap_summary
+from cloudet.register.face_comparison import GapGrid, GapUncertainty, compare_scans, gap_summary
 from cloudet.register.gap_tilt import fit_gap_tilt
 from cloudet.register.gap_uncertainty import median_reference_shares
+from cloudet.surfaces.constants import GAP_MIN_POINTS
+from cloudet.surfaces.face_sampling import OverlapFaceSamples
 
 
 @pytest.mark.parametrize("scales,correlation", [
@@ -40,10 +42,6 @@ def test_even_median_splits_middle_weight():
 ])
 def test_gap_sigma_matches_median_simulation(scales, correlation):
     """Reported gap sigma follows the simulated median."""
-    from cloudet.surfaces.constants import GAP_MIN_POINTS
-    from cloudet.register.face_comparison import compare_scans
-    from cloudet.surfaces.face_sampling import OverlapFaceSamples
-
     positions = ["target", "a", "b", "c"]
     heights = np.array([[0, 100, 200], [0, 200, 100], [100, 0, 200], [200, 100, 0]]) * 0.01
     covariance = np.outer(scales, scales) * (np.eye(3) * (1 - correlation) + correlation) * 1e-4

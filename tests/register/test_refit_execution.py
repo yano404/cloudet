@@ -14,7 +14,7 @@ from cloudet.data.registration_files import load_registration
 from cloudet.data.settings import CloudetSettings, load_settings, save_settings
 from cloudet.register import loo
 from cloudet.register.check_refits import CheckRefits, RefitState
-from cloudet.register.loo import CheckOptions, leave_one_out
+from cloudet.register.loo import CheckMode, CheckOptions, leave_one_out
 from cloudet.register.results import adjust_project
 from tests.support.reference_testbed import HELD, adjusted_with_a_moved_photo_point, saved_reference_project
 
@@ -66,8 +66,6 @@ def test_parallel_refits_keep_input_order(checked_reference):
 
 @pytest.fixture
 def screened_photo_checks(adjusted_with_a_moved_photo_point):
-    from cloudet.register.loo import CheckMode, leave_one_out
-
     root, name, _ = adjusted_with_a_moved_photo_point
     options = CheckOptions(kinds=("photogrammetry",), save=False)
     exact = leave_one_out(root, HELD, options=options)

@@ -6,8 +6,10 @@ import numpy as np
 import pytest
 from cloudet.core.plyio import write_ply_xyz
 from cloudet.core.picking import PickParams
+from cloudet.core.pose_uncertainty import PoseCovariance
 from cloudet.data import pose_files
 from cloudet.register.face_comparison import compare_scans
+from cloudet.surfaces import face_crops
 from cloudet.surfaces.face_sampling import band_points, pick_face
 
 
@@ -55,16 +57,14 @@ def compare_to_reference(face, reference, points, name):
 
 
 def write_placed_clouds(tmp_path, monkeypatch, clouds: dict):
-    """A project of these clouds (registered as they are) for face_gap_project."""
-    from cloudet.core.pose_uncertainty import PoseCovariance
-
-    for k, v in clouds.items():
-        write_ply_xyz(tmp_path / f"{k}.ply", v)
-    from cloudet.surfaces import face_crops
+    """Write placed scan clouds and supply their poses for gap calculations."""
+    for scan, points in clouds.items():
+        write_ply_xyz(tmp_path / f"{scan}.ply", points)
 
     monkeypatch.setattr(face_crops, "scan_cloud_path", lambda root, scan: tmp_path / f"{scan}.ply")
-    ids = {k: 6 * i for i, k in enumerate(clouds)}
-    pose = PoseCovariance(np.eye(6 * len(ids)) * 1e-8, np.zeros(3), ids, {k: np.eye(4) for k in ids})
+    pose_columns = {scan: 6 * i for i, scan in enumerate(clouds)}
+    covariance = np.eye(6 * len(pose_columns)) * 1e-8
+    pose = PoseCovariance(covariance, np.zeros(3), pose_columns, {scan: np.eye(4) for scan in pose_columns})
     provide_pose_snapshot(monkeypatch, pose)
 
 

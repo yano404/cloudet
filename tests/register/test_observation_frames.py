@@ -13,12 +13,12 @@ from dataclasses import replace
 import numpy as np
 import pytest
 
-from cloudet.register.adjust import AdjustOptions, adjust
-from tests.support.project_records import edge_prediction_test
-from cloudet.register.adjustment_observations import MarkerObservation, PhotogrammetryObservations
+from cloudet.core.se3 import adjoint_of, make_transform, so3_exp, translate
 from cloudet.data.scans import ScanSet
-from cloudet.core.se3 import adjoint_of, translate
-from tests.support.photo_network_testbed import photo_observations
+from cloudet.register.adjust import AdjustOptions, PairEdge, adjust
+from cloudet.register.adjustment_observations import MarkerObservation, PhotogrammetryObservations
+from tests.support.photo_network_testbed import TRUE_POSES, photo_observations
+from tests.support.project_records import edge_prediction_test
 from tests.support.reference_testbed import observation_case
 
 def _kinds():
@@ -189,8 +189,6 @@ def _move_scans(case, D: dict):
     """The same survey with scan s's exported frame moved by D[s] (x' = D x): its points and normals,
     the edges' transforms and information (target frame about its origin). Scan a (fixed) is not moved,
     so the common frame and the photogrammetry's start stay."""
-    from cloudet.register.adjust import PairEdge
-
     def moved_obs(o):
         M = D.get(o.scan, np.eye(4))
         R = M[:3, :3]
@@ -221,10 +219,6 @@ def test_per_scan_frame_shift_is_invariant(kind):
 
     Moving one scans own frame changes nothing.
     """
-    from tests.support.photo_network_testbed import TRUE_POSES
-
-    from cloudet.core.se3 import make_transform, so3_exp
-
     case = _kinds()[kind]
     D = {"b": make_transform(so3_exp([0.6, -0.9, 0.4]), [3000.0, -1200.0, 800.0]),
          "c": make_transform(so3_exp([-1.1, 0.3, 0.8]), [-2500.0, 900.0, 4000.0])}

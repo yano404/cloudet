@@ -1,12 +1,18 @@
 from __future__ import annotations
 
+import tracemalloc
+
 import numpy as np
 import pytest
+
 from cloudet.core.picking import PickParams
+from cloudet.core.pose_uncertainty import PoseCovariance, scan_block
+from cloudet.core.surface_sections import bin_medians_dense
+from cloudet.register.face_comparison import GapGrid, GapUncertainty, gap_summary
 from cloudet.register.face_descriptions import words
 from cloudet.register.face_plot import legend_entries, legend_rows
-from cloudet.surfaces.face_sampling import pick_face
 from cloudet.register.face_sections import face_gap_section
+from cloudet.surfaces.face_sampling import local_normals_exact, local_normals_ok_dense, pick_face
 from tests.support.face_gap_testbed import DOWN, NORTH, compare_to_reference, compare_two_scans, sample_plane, scene
 
 
@@ -151,8 +157,6 @@ def test_too_small_a_pick_is_refused():
 
 
 def _pose_ab():
-    from cloudet.core.pose_uncertainty import PoseCovariance
-
     rng = np.random.default_rng(23)
     A = rng.normal(size=(12, 12)) * 1e-4
     return PoseCovariance(A @ A.T, np.zeros(3), {"a": 0, "b": 6}, {"a": np.eye(4), "b": np.eye(4)})
@@ -160,11 +164,6 @@ def _pose_ab():
 
 def test_tilt_sigma_matches_full_formula():
     """The tilt sigma is the full formula with memory linear in the bins."""
-    import tracemalloc
-
-    from cloudet.register.face_comparison import GapGrid, GapUncertainty, gap_summary
-    from cloudet.core.pose_uncertainty import scan_block
-
     pose = _pose_ab()
     rng = np.random.default_rng(24)
     i, j = np.meshgrid(np.arange(-15, 15), np.arange(-15, 15))
@@ -203,17 +202,13 @@ def test_dense_matches_sorted_sums():
 
     The dense grid sums are the sorted ones.
     """
-    from cloudet.core.surface_sections import bin_medians_dense
-    from cloudet.surfaces.face_sampling import local_normals_ok_dense
-    from cloudet.surfaces.face_sampling import local_normals_exact as _local_normals_ok
-
     rng = np.random.default_rng(34)
     flat = sample_plane(rng, 200_000, size=400.0)
     flat[flat[:, 0] > 60, 2] += 1.5  # a step
     wall = np.c_[rng.normal(0, 0.01, 30_000), rng.uniform(-200, 200, 30_000), rng.uniform(0, 40, 30_000)]
     pts = np.vstack([flat, wall, rng.uniform(-200, 200, (3_000, 3))]) + [812.3, -455.1, 1290.7]
     n = np.array([0.0, 0.0, 1.0])
-    np.testing.assert_array_equal(local_normals_ok_dense(pts, n, 10.0), _local_normals_ok(pts, n, 10.0))
+    np.testing.assert_array_equal(local_normals_ok_dense(pts, n, 10.0), local_normals_exact(pts, n, 10.0))
     i, j = np.floor(pts[:, 0] / 5.0).astype(np.int64), np.floor(pts[:, 1] / 5.0).astype(np.int64)
     keys, pos = np.unique(i * 2_000_003 + j, return_inverse=True)
     first = np.unique(pos.ravel(), return_index=True)[1]  # one point of each bin: its (i, j)

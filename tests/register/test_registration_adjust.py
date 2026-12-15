@@ -7,7 +7,7 @@ import pytest
 
 from cloudet.data.markers import MarkerSet, Observation
 from cloudet.data.scans import Scan, ScanSet
-from cloudet.register.adjust import AdjustOptions, PairEdge, adjust, point_to_plane_information
+from cloudet.register.adjust import AdjustOptions, PairEdge, UndeterminedScans, adjust, point_to_plane_information
 from cloudet.core.se3 import apply, make_transform, shift_information, so3_exp, so3_log, translate, twist_retract
 
 # Survey-like magnitudes: thousands of mm from the origin.
@@ -462,8 +462,6 @@ def test_names_undetermined_scans():
 
     Scans the data do not determine are named.
     """
-    from cloudet.register.adjust import UndeterminedScans
-
     line = [(0.0, 0.0, 0.0), (100.0, 0.0, 0.0), (250.0, 0.0, 0.0)]
     square = [(0.0, 0.0, 0.0), (100.0, 0.0, 0.0), (0.0, 100.0, 0.0), (0.0, 0.0, 100.0)]
     obs = [Observation(s, f"L{k}", x, sigma_mm=0.05) for k, x in enumerate(line) for s in ("s1", "s2")]
