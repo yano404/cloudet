@@ -355,7 +355,8 @@ def test_selection_highlights_its_step(recorded_steps):
 
 
 
-def test_picks_an_already_selected_result(recorded_steps, qtbot):
+@pytest.mark.parametrize("gesture", ["click", "return"])
+def test_picks_an_already_selected_result(recorded_steps, qtbot, gesture):
     window, _ = recorded_steps
     page = window.measure_page
     tree = page.browser.tree
@@ -363,7 +364,13 @@ def test_picks_an_already_selected_result(recorded_steps, qtbot):
     tree.setCurrentIndex(index)
     page.assembly.actions.constructions["offset"].click()
 
-    _click_tree(qtbot, page, index)
+    if gesture == "return":
+        window.activateWindow()
+        tree.setFocus()
+        qtbot.waitUntil(tree.hasFocus)
+        qtbot.keyClick(tree, Qt.Key_Return)
+    else:
+        _click_tree(qtbot, page, index)
 
     assert page.assembly.actions.apply_button.isEnabled()
 

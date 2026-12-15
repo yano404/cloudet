@@ -4,9 +4,12 @@ from functools import partial
 
 import numpy as np
 
+from PySide6.QtCore import Qt
+from PySide6.QtGui import QKeySequence
 from PySide6.QtWidgets import QMessageBox
 
 from cloudet.gui.common.action_menu import action_menu
+from cloudet.gui.common.commands import command
 from cloudet.gui.common.errors import UserError
 from cloudet.gui.common.object_dialogs import ask_text
 from cloudet.gui.common.record_items import KEY_ROLE
@@ -43,9 +46,13 @@ class BuildResultsView:
         self.pending = ""
         self.survey = None
         self.page.browser.model.export_changed.connect(self._change_export)
-        self.page.browser.tree.clicked.connect(self._choose_from_browser)
-        self.page.browser.tree.activated.connect(self._choose_from_browser)
-        self.page.browser.tree.doubleClicked.connect(self._edit_from_browser)
+        tree = self.page.browser.tree
+        tree.clicked.connect(self._choose_from_browser)
+        tree.doubleClicked.connect(self._edit_from_browser)
+        accept = command(tree, "Use selected item", lambda: self._choose_from_browser(tree.currentIndex()),
+                         shortcuts=(QKeySequence(Qt.Key_Return), QKeySequence(Qt.Key_Enter)))
+        accept.setShortcutContext(Qt.WidgetShortcut)
+        tree.addAction(accept)
 
     def adopt_survey(self, record, retained):
         """Adopt the saved result or retain the table while a solution is being recalculated."""
