@@ -16,6 +16,7 @@ from typing import Iterable, Sequence
 import numpy as np
 
 from cloudet.core.picking import PickParams
+from cloudet.core.plyio import write_ply_xyz
 from cloudet.data import formats
 from cloudet.data.files import write_json_atomic
 from cloudet.data.formats import encode_payload, payload_versions
@@ -78,6 +79,30 @@ def write_project_record(path, kind, values):
 def write_earlier_operations(root, history):
     """Install a sequence written by an earlier version for a conversion test."""
     return write_record(operation_history_path(root), OPERATION_HISTORY, history.record_values(), root=root)
+
+
+def write_earlier_mark_group(scan, number, heights, *, marker=False, old_coefficients=False):
+    """Write a pre-conversion group and the vertex files it references."""
+    groups = scan / "groups"
+    groups.mkdir(parents=True, exist_ok=True)
+    stem = f"group_{number:03d}"
+    record = groups / f"{stem}.json"
+    points = np.array([[0, 0, height] for height in heights] + [[1, 0, 0], [0, 1, 0]], dtype=float)
+    write_ply_xyz(groups / f"{stem}.ply", points)
+    np.save(groups / f"{stem}_indices.npy", np.arange(len(points)))
+    fits = []
+    for index, height in enumerate(heights):
+        attachment = f"{stem}_p{index}_indices.npy"
+        np.save(groups / attachment, np.array([index]))
+        coefficients = {"abcd": [0, 0, 1, -height]} if old_coefficients else {"normal": [0, 0, 1], "d": -height}
+        fits.append({"plane_index": index, **coefficients, "inlier_indices_file": attachment})
+    circles = ([{"circle_index": 4, "support_plane_index": 1, "center": [0, 0, heights[1]],
+                 "normal": [0, 0, 1], "diameter_mm": 20.32,
+                 "dot": {"face_xyz": [0, 0, heights[1]], "height_mm": 0.15, "normal": [0, 0, 1]}}]
+               if marker else [])
+    record.write_text(json.dumps({"version": 2, "group_id": number, "name": f"G{number}",
+                                  "num_points": len(points), "fit": {"planes": fits, "circles": circles}}))
+    return record
 
 
 # --------------------------------------------------------------------------- a group on disk

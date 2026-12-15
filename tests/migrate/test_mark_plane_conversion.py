@@ -7,7 +7,6 @@ import numpy as np
 import pytest
 
 from cloudet.cli import main
-from cloudet.core.plyio import write_ply_xyz
 from cloudet.data.files import capture_reads, file_digest
 from cloudet.data.formats import GROUP, MARKERS, MARK_PLANE, MARK_PLANE_CONVERSION, OBJECTS, load_payload, store_payload
 from cloudet.data.layout import scan_dir
@@ -30,39 +29,16 @@ from cloudet.migrate.project_formats import migrate_project
 from cloudet.surfaces.mark_surfaces import mark_planes
 from tests.migrate.test_catalogue_undos import renamed_faces, save_recorded_faces
 from tests.migrate.test_history_inputs import recorded_project
-from tests.support.project_records import write_project_record
+from tests.support.project_records import write_earlier_mark_group, write_project_record
 from tests.support.survey_testbed import fixed_adjustment, picked_project
-
-
-def _old_group(scan, number, heights, *, marker=False, old_coefficients=False):
-    groups = scan / "groups"
-    groups.mkdir(parents=True, exist_ok=True)
-    stem = f"group_{number:03d}"
-    record = groups / f"{stem}.json"
-    points = np.array([[0, 0, height] for height in heights] + [[1, 0, 0], [0, 1, 0]], dtype=float)
-    write_ply_xyz(groups / f"{stem}.ply", points)
-    np.save(groups / f"{stem}_indices.npy", np.arange(len(points)))
-    fits = []
-    for index, height in enumerate(heights):
-        attachment = f"{stem}_p{index}_indices.npy"
-        np.save(groups / attachment, np.array([index]))
-        coefficients = {"abcd": [0, 0, 1, -height]} if old_coefficients else {"normal": [0, 0, 1], "d": -height}
-        fits.append({"plane_index": index, **coefficients, "inlier_indices_file": attachment})
-    circles = ([{"circle_index": 4, "support_plane_index": 1, "center": [0, 0, heights[1]],
-                 "normal": [0, 0, 1], "diameter_mm": 20.32,
-                 "dot": {"face_xyz": [0, 0, heights[1]], "height_mm": 0.15, "normal": [0, 0, 1]}}]
-               if marker else [])
-    record.write_text(json.dumps({"version": 2, "group_id": number, "name": f"G{number}",
-                                  "num_points": len(points), "fit": {"planes": fits, "circles": circles}}))
-    return record
 
 
 @pytest.fixture
 def previous_project(tmp_path):
     save_scans(tmp_path, ScanSet([Scan("a", "a.ply", fixed=True)]))
     scan = scan_dir(tmp_path, "a")
-    first = _old_group(scan, 2, [0, 1.2], marker=True)
-    _old_group(scan, 4, [2.0])
+    first = write_earlier_mark_group(scan, 2, [0, 1.2], marker=True)
+    write_earlier_mark_group(scan, 4, [2.0])
     markers = markers_path(tmp_path)
     markers.parent.mkdir(exist_ok=True)
     markers.write_text(json.dumps({"version": 3, "observations": [
@@ -273,7 +249,7 @@ def test_late_group_requires_conversion(previous_project):
     root, scan = previous_project
     convert_mark_planes(root)
 
-    _old_group(scan, 7, [13.])
+    write_earlier_mark_group(scan, 7, [13.])
 
     assert old_mark_work(root)
 
@@ -301,7 +277,7 @@ def repeated_marker_names(tmp_path):
     save_scans(tmp_path, ScanSet([Scan("a", "a.ply", fixed=True)]))
     scan = scan_dir(tmp_path, "a")
     for index, centre in enumerate(([0., 0., 0.], [5., 0., 0.])):
-        record = _old_group(scan, index, [0])
+        record = write_earlier_mark_group(scan, index, [0])
         old = json.loads(record.read_text())
         old["name"] = "same"
         old["fit"]["circles"] = [
@@ -422,7 +398,7 @@ def test_reexport_keeps_rounded_decision(repeated_marker_names):
 
 def test_keeps_catalogue_evidence(recorded_project):
     root, _, _ = recorded_project
-    _old_group(scan_dir(root, "scan"), 8, [2.5])
+    write_earlier_mark_group(scan_dir(root, "scan"), 8, [2.5])
     catalogue = objects_path(root)
     migrate_project(root)
     verified = catalogue.read_bytes()
@@ -438,7 +414,7 @@ def test_keeps_catalogue_evidence(recorded_project):
 def groups_with_saved_undo(renamed_faces):
     root, actions, objects = renamed_faces
     save_recorded_faces(root, actions, objects)
-    _old_group(scan_dir(root, "scan"), 8, [2.5, 3.0])
+    write_earlier_mark_group(scan_dir(root, "scan"), 8, [2.5, 3.0])
     return root
 
 
@@ -466,7 +442,7 @@ def test_converts_with_pending_undo(groups_with_saved_undo):
 @pytest.mark.parametrize("retain_receipt", [True, False])
 def test_refuses_unrecorded_catalogue(recorded_project, retain_receipt):
     root, history_path, _ = recorded_project
-    group_path = _old_group(scan_dir(root, "scan"), 8, [2.5])
+    group_path = write_earlier_mark_group(scan_dir(root, "scan"), 8, [2.5])
     catalogue = objects_path(root)
     receipts = read_record(catalogue, OBJECTS)["inputs"] if retain_receipt else ()
     payload = load_payload(catalogue, OBJECTS)

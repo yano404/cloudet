@@ -20,8 +20,7 @@ from cloudet.migrate.previous_mark_records import previous_mark_records
 from cloudet.migrate.project_formats import migrate_project
 from cloudet.register.polyworks_cones import read_polyworks_cones
 from cloudet.register.polyworks_import import preview_polyworks, save_polyworks_import
-from tests.migrate.test_mark_plane_conversion import _old_group
-from tests.support.project_records import read_project_json, write_project_record
+from tests.support.project_records import read_project_json, write_earlier_mark_group, write_project_record
 
 
 def test_restores_the_original_pick_region(tmp_path):
@@ -43,7 +42,7 @@ def test_restores_the_original_pick_region(tmp_path):
 
 def test_restores_the_original_group_points(tmp_path):
     root = tmp_path / "project"
-    path = _old_group(root, 0, [1.0], old_coefficients=True)
+    path = write_earlier_mark_group(root, 0, [1.0], old_coefficients=True)
     original, = previous_mark_records(root)
     points, indices = read_ply_xyz(original.ply), np.load(original.indices)
     migrate_project(root)
@@ -59,7 +58,7 @@ def test_restores_the_original_group_points(tmp_path):
 def test_restore_retries_failed_publication(tmp_path):
     """Restore can retry a failed publication."""
     root = tmp_path / "project"
-    path = _old_group(root, 0, [1.0], old_coefficients=True)
+    path = write_earlier_mark_group(root, 0, [1.0], old_coefficients=True)
     migrate_project(root)
     backup, = path.parent.glob("group_000.v*.bak.json")
     target = tmp_path / "restored" / "groups" / path.name
