@@ -3,18 +3,25 @@
 from PySide6.QtCore import QEvent, QObject, Qt
 from PySide6.QtGui import QGuiApplication, QPlatformSurfaceEvent
 from PySide6.QtWidgets import QLabel
+from vtkmodules import vtkRenderingOpenGL2
+from vtkmodules.vtkCommonCore import vtkVersion
+from vtkmodules.vtkRenderingCore import vtkRenderWindow
 
 from .errors import report_exception
 
 __all__ = ["cocoa_offscreen_window_type", "create_render_view", "mount_render_view"]
 
+try:
+    from pyvistaqt import QtInteractor
+except (ImportError, OSError) as error:
+    # The window can still open and report why its canvas is unavailable.
+    _interactor_problem = type(error), error.args
+else:
+    _interactor_problem = None
+
 
 def cocoa_offscreen_window_type():
     """Return the Cocoa backend if it can omit the hidden NSView and NSWindow."""
-    # Load backend bindings only when an offscreen canvas is requested.
-    from vtkmodules import vtkRenderingOpenGL2
-    from vtkmodules.vtkCommonCore import vtkVersion
-
     # Older versions create the window and view even with their connection disabled.
     version = vtkVersion.GetVTKMajorVersion(), vtkVersion.GetVTKMinorVersion()
     if version < (9, 3):
@@ -24,8 +31,9 @@ def cocoa_offscreen_window_type():
 
 def create_render_view(parent, **options):
     """Create a canvas whose drawing stops before its VTK surface is released."""
-    # Windows that never show a 3D view can start without VTK bindings.
-    from pyvistaqt import QtInteractor
+    if _interactor_problem is not None:
+        error_type, arguments = _interactor_problem
+        raise error_type(*arguments)
 
     class RenderView(QtInteractor):
         def __init__(self, *args, **kwargs):
@@ -91,9 +99,6 @@ def create_render_view(parent, **options):
 
 def _create_offscreen_view(view_type, parent, **options):
     """Build the offscreen canvas without asking Qt to create native ancestors."""
-    # Defer platform-specific VTK setup until the canvas is constructed.
-    from vtkmodules.vtkRenderingCore import vtkRenderWindow
-
     cocoa_window_type = cocoa_offscreen_window_type()
     render_window_type = cocoa_window_type or vtkRenderWindow
 

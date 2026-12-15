@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import numpy as np
+from pyvista import Color, PolyData, lines_from_points
+from vtkmodules.vtkRenderingCore import vtkActor2D, vtkBillboardTextActor3D, vtkPolyDataMapper2D, vtkRenderer
 
 # Number of straight segments in a round screen glyph.
 GLYPH_SEGMENTS = 24
@@ -21,9 +23,6 @@ class Foreground:
     def put(self, name, actor):
         """Transfer an actor into the foreground layer."""
         if self.renderer is None:
-            # Load VTK only when drawing into a real scene.
-            from vtkmodules.vtkRenderingCore import vtkRenderer
-
             self.renderer = vtkRenderer()
             self.renderer.SetLayer(1)
             self.renderer.InteractiveOff()
@@ -49,9 +48,6 @@ class Foreground:
         if symbol == "label":
             self.label(f"{name}-label", point, label, offset or (0, 0))
             return
-        # Geometry bindings are only needed once a view draws these marks.
-        from pyvista import Color, PolyData, lines_from_points
-
         white = (1., 1., 1.)
         rgb = Color(colour).float_rgb
         width = 3 if radius >= LARGE_GLYPH_RADIUS else 2
@@ -85,9 +81,6 @@ class Foreground:
         self.label(f"{name}-label", point, label, offset or (int(radius) + 3, int(radius) // 2))
 
     def _glyph(self, shape, point, name, colour, width):
-        # Keep the VTK actor dependency within the drawing path.
-        from vtkmodules.vtkRenderingCore import vtkActor2D, vtkPolyDataMapper2D
-
         mapper = vtkPolyDataMapper2D()
         mapper.SetInputData(shape)
         glyph = vtkActor2D()
@@ -102,9 +95,6 @@ class Foreground:
 
     def label(self, name, point, label, offset, colour=None):
         """Anchor a label in world coordinates with a screen-space offset."""
-        # Keep the VTK actor dependency within the drawing path.
-        from vtkmodules.vtkRenderingCore import vtkBillboardTextActor3D
-
         text = vtkBillboardTextActor3D()
         text.SetPosition(*point)
         text.SetDisplayOffset(*offset)
