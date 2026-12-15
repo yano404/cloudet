@@ -17,22 +17,22 @@ from tests.support.project_records import read_project_json
 SIGMA = 0.03
 
 
-def make_scene(rng):
+def make_scene(random):
     """Two coplanar patches (z=0, separated in x) and a perpendicular wall."""
     def plane_patch(x0, x1, y0, y1, n):
         p = np.column_stack([
-            rng.uniform(x0, x1, n),
-            rng.uniform(y0, y1, n),
-            rng.normal(0, SIGMA, n),
+            random.uniform(x0, x1, n),
+            random.uniform(y0, y1, n),
+            random.normal(0, SIGMA, n),
         ])
         return p
 
     main = plane_patch(-50, 50, -50, 50, 40_000)
     far = plane_patch(150, 250, -50, 50, 30_000)  # coplanar, disconnected
     wall = np.column_stack([
-        rng.normal(0, SIGMA, 20_000) + 60.0,
-        rng.uniform(-50, 50, 20_000),
-        rng.uniform(0, 100, 20_000),
+        random.normal(0, SIGMA, 20_000) + 60.0,
+        random.uniform(-50, 50, 20_000),
+        random.uniform(0, 100, 20_000),
     ])
     return np.vstack([main, far, wall])
 
@@ -43,20 +43,20 @@ def brute_neighbors(points, center, radius):
 
 
 def test_pick_connected_only():
-    rng = np.random.default_rng(0)
-    pts = make_scene(rng)
+    random = np.random.default_rng(0)
+    points = make_scene(random)
     clicked = np.array([0.0, 0.0, 0.0])
-    nb = brute_neighbors(pts, clicked, 10.0)
+    neighbor_indices = brute_neighbors(points, clicked, 10.0)
 
-    idx, plane = pick_plane_region(pts, clicked, nb, PickParams())
+    picked_indices, plane = pick_plane_region(points, clicked, neighbor_indices, PickParams())
     # z=0 plane recovered
     assert abs(abs(plane.normal[2]) - 1.0) < 1e-3
     # main patch in, far coplanar patch out, wall out
-    assert np.count_nonzero(idx < 40_000) > 38_000
-    in_far = np.count_nonzero((idx >= 40_000) & (idx < 70_000))
+    assert np.count_nonzero(picked_indices < 40_000) > 38_000
+    in_far = np.count_nonzero((picked_indices >= 40_000) & (picked_indices < 70_000))
     assert in_far == 0
     # wall contributes at most its bottom edge within 1 mm of z=0
-    assert np.count_nonzero(idx >= 70_000) < 1_000
+    assert np.count_nonzero(picked_indices >= 70_000) < 1_000
 
 
 def test_disconnected_pick_reaches_far_patch():
@@ -64,42 +64,42 @@ def test_disconnected_pick_reaches_far_patch():
 
     Pick without connectivity sweeps far patch.
     """
-    rng = np.random.default_rng(1)
-    pts = make_scene(rng)
+    random = np.random.default_rng(1)
+    points = make_scene(random)
     clicked = np.array([0.0, 0.0, 0.0])
-    nb = brute_neighbors(pts, clicked, 10.0)
+    neighbor_indices = brute_neighbors(points, clicked, 10.0)
 
-    idx, _ = pick_plane_region(
-        pts, clicked, nb, PickParams(connect=False, expand_step_mm=0.0)
+    picked_indices, _ = pick_plane_region(
+        points, clicked, neighbor_indices, PickParams(connect=False, expand_step_mm=0.0)
     )
-    assert np.count_nonzero((idx >= 40_000) & (idx < 70_000)) > 25_000
+    assert np.count_nonzero((picked_indices >= 40_000) & (picked_indices < 70_000)) > 25_000
 
 
 def test_pick_too_few_neighbors_raises():
-    rng = np.random.default_rng(2)
-    pts = make_scene(rng)
+    random = np.random.default_rng(2)
+    points = make_scene(random)
     with pytest.raises(ValueError, match="too few neighbor"):
-        pick_plane_region(pts, [0, 0, 0], np.arange(10), PickParams())
+        pick_plane_region(points, [0, 0, 0], np.arange(10), PickParams())
 
 
 def test_max_inplane_radius_limits_extent():
-    rng = np.random.default_rng(4)
-    pts = make_scene(rng)
+    random = np.random.default_rng(4)
+    points = make_scene(random)
     clicked = np.array([0.0, 0.0, 0.0])
-    nb = brute_neighbors(pts, clicked, 10.0)
-    idx, _ = pick_plane_region(
-        pts,
+    neighbor_indices = brute_neighbors(points, clicked, 10.0)
+    picked_indices, _ = pick_plane_region(
+        points,
         clicked,
-        nb,
+        neighbor_indices,
         PickParams(
             expand_step_mm=0.0,
             max_inplane_radius_mm=20.0,
             accumulate_threshold_mm=1.0,
         ),
     )
-    sel = pts[idx]
-    assert np.all(np.hypot(sel[:, 0], sel[:, 1]) <= 20.0 + 1.0)
-    assert len(idx) < 25_000
+    selected_points = points[picked_indices]
+    assert np.all(np.hypot(selected_points[:, 0], selected_points[:, 1]) <= 20.0 + 1.0)
+    assert len(picked_indices) < 25_000
 
 
 @pytest.fixture
@@ -147,45 +147,45 @@ def test_corner_pick_reaches_whole_face():
 
     Corner click covers whole face without diagonal cut.
     """
-    rng = np.random.default_rng(11)
+    random = np.random.default_rng(11)
     n_face = 400_000
     face = np.column_stack([
-        rng.uniform(-400, 400, n_face),
-        rng.uniform(-400, 400, n_face),
-        rng.normal(0, SIGMA, n_face),
+        random.uniform(-400, 400, n_face),
+        random.uniform(-400, 400, n_face),
+        random.normal(0, SIGMA, n_face),
     ])
     n_wall = 60_000
     wall = np.column_stack([
-        rng.normal(150.0, SIGMA, n_wall),
-        rng.uniform(-400, 400, n_wall),
-        rng.uniform(0, 200, n_wall),
+        random.normal(150.0, SIGMA, n_wall),
+        random.uniform(-400, 400, n_wall),
+        random.uniform(0, 200, n_wall),
     ])
     n_far = 40_000
     far = np.column_stack([  # coplanar but spatially disconnected
-        rng.uniform(900, 1200, n_far),
-        rng.uniform(-150, 150, n_far),
-        rng.normal(0, SIGMA, n_far),
+        random.uniform(900, 1200, n_far),
+        random.uniform(-150, 150, n_far),
+        random.normal(0, SIGMA, n_far),
     ])
-    pts = np.vstack([face, wall, far])
+    points = np.vstack([face, wall, far])
     clicked = np.array([-380.0, -380.0, 0.0])
 
-    idx, plane = pick_plane_region(
-        pts,
+    picked_indices, plane = pick_plane_region(
+        points,
         clicked,
-        brute_neighbors(pts, clicked, 15.0),
+        brute_neighbors(points, clicked, 15.0),
         PickParams(
             local_radius_mm=15.0, accumulate_threshold_mm=1.0, expand_step_mm=25.0
         ),
     )
 
     assert abs(abs(plane.normal[2]) - 1.0) < 1e-4
-    n_from_face = int(np.count_nonzero(idx < n_face))
-    assert n_from_face > 0.95 * n_face  # whole face, not a diagonal band
-    assert int(np.count_nonzero(idx >= n_face + n_wall)) == 0  # far patch excluded
+    points_on_face = int(np.count_nonzero(picked_indices < n_face))
+    assert points_on_face > 0.95 * n_face  # whole face, not a diagonal band
+    assert int(np.count_nonzero(picked_indices >= n_face + n_wall)) == 0  # far patch excluded
 
-    sel = pts[idx]
-    assert sel[:, 0].min() < -390 and sel[:, 0].max() > 390
-    assert sel[:, 1].min() < -390 and sel[:, 1].max() > 390
+    selected_points = points[picked_indices]
+    assert selected_points[:, 0].min() < -390 and selected_points[:, 0].max() > 390
+    assert selected_points[:, 1].min() < -390 and selected_points[:, 1].max() > 390
 
 
 @pytest.mark.parametrize("tilt_deg", [2.0, 10.0, 20.0])
@@ -194,53 +194,53 @@ def test_accumulated_refit_recovers_tilt(tilt_deg):
 
     Accumulate refit recovers whole face from tilted seed.
     """
-    rng = np.random.default_rng(7)
+    random = np.random.default_rng(7)
     n_face = 300_000
     face = np.column_stack([
-        rng.uniform(-300, 300, n_face),
-        rng.uniform(-300, 300, n_face),
-        rng.normal(0, SIGMA, n_face),
+        random.uniform(-300, 300, n_face),
+        random.uniform(-300, 300, n_face),
+        random.normal(0, SIGMA, n_face),
     ])
     n_far = 40_000
     far = np.column_stack([
-        rng.uniform(900, 1100, n_far),
-        rng.uniform(-100, 100, n_far),
-        rng.normal(0, SIGMA, n_far),
+        random.uniform(900, 1100, n_far),
+        random.uniform(-100, 100, n_far),
+        random.normal(0, SIGMA, n_far),
     ])
     theta = np.deg2rad(tilt_deg)
     params = PickParams(local_radius_mm=15.0, accumulate_threshold_mm=1.0, expand_step_mm=0.0)
     seed_count = max(params.min_neighbor_points, params.min_local_inliers)
-    seed_u, seed_v = rng.uniform(-3.0, 3.0, (2, seed_count))
+    seed_u, seed_v = random.uniform(-3.0, 3.0, (2, seed_count))
     seeds = np.column_stack([seed_u * np.cos(theta), seed_v, -seed_u * np.sin(theta)])
     points = np.vstack([face, far, seeds])
     neighbors = np.arange(n_face + n_far, len(points))
-    idx, plane = pick_plane_region(points, np.zeros(3), neighbors, params)
-    assert np.count_nonzero(idx < n_face) > 0.95 * n_face
-    assert not np.any((idx >= n_face) & (idx < n_face + n_far))
+    picked_indices, plane = pick_plane_region(points, np.zeros(3), neighbors, params)
+    assert np.count_nonzero(picked_indices < n_face) > 0.95 * n_face
+    assert not np.any((picked_indices >= n_face) & (picked_indices < n_face + n_far))
     assert np.degrees(plane.angle_to(Plane(np.array([0.0, 0.0, 1.0]), 0.0))) < 0.05
 
 
 def test_legacy_oneshot_still_available():
     """expand_step_mm=0 keeps a single full-slab accumulate (old behaviour)."""
-    rng = np.random.default_rng(0)
-    pts = make_scene(rng)
+    random = np.random.default_rng(0)
+    points = make_scene(random)
     clicked = np.array([0.0, 0.0, 0.0])
-    nb = brute_neighbors(pts, clicked, 10.0)
-    idx, plane = pick_plane_region(
-        pts, clicked, nb, PickParams(expand_step_mm=0.0)
+    neighbor_indices = brute_neighbors(points, clicked, 10.0)
+    picked_indices, plane = pick_plane_region(
+        points, clicked, neighbor_indices, PickParams(expand_step_mm=0.0)
     )
     assert abs(abs(plane.normal[2]) - 1.0) < 1e-3
-    assert np.count_nonzero(idx < 40_000) > 38_000
+    assert np.count_nonzero(picked_indices < 40_000) > 38_000
 
 
 def test_project_roundtrip(tmp_path):
-    rng = np.random.default_rng(3)
-    pts = rng.uniform(-10, 10, size=(5_000, 3))
-    indices = rng.choice(100_000, size=5_000, replace=False).astype(np.int64)
+    random = np.random.default_rng(3)
+    points = random.uniform(-10, 10, size=(5_000, 3))
+    indices = random.choice(100_000, size=5_000, replace=False).astype(np.int64)
     params = PickParams(accumulate_threshold_mm=2.5)
 
     save_plane(
-        tmp_path, 0, "TopFace", pts, indices,
+        tmp_path, 0, "TopFace", points, indices,
         coarse_plane=[0, 0, 1, -5], clicked=[1, 2, 3],
         color=[0.9, 0.25, 0.25], detection=params,
         fit_summary={"plane": {"normal": [0, 0, 1], "d": 0, "status": "ok", "mad_sigma_mm": 0.031}},
@@ -249,17 +249,17 @@ def test_project_roundtrip(tmp_path):
         tmp_path, SourceInfo(path="/data/scan.ply", n_points=100_000), params, n_planes=1
     )
 
-    (g,), bad = scan_plane_files(tmp_path)
-    assert not bad and g.doc["name"] == "TopFace"
-    assert np.array_equal(read_ply_xyz(g.ply), pts)
+    (saved_plane,), unreadable = scan_plane_files(tmp_path)
+    assert not unreadable and saved_plane.doc["name"] == "TopFace"
+    assert np.array_equal(read_ply_xyz(saved_plane.ply), points)
 
-    idx = load_plane_indices(tmp_path, 0)
-    assert np.array_equal(idx, indices)
+    saved_indices = load_plane_indices(tmp_path, 0)
+    assert np.array_equal(saved_indices, indices)
 
-    m = load_manifest(tmp_path)
-    assert m["units"] == "mm"
-    assert m["source"]["n_points"] == 100_000
-    assert m["detection"]["accumulate_threshold_mm"] == 2.5
+    manifest = load_manifest(tmp_path)
+    assert manifest["units"] == "mm"
+    assert manifest["source"]["n_points"] == 100_000
+    assert manifest["detection"]["accumulate_threshold_mm"] == 2.5
 
     doc = read_project_json(tmp_path / "planes" / "plane_000.json")
     assert doc["detection"]["accumulate_threshold_mm"] == 2.5
