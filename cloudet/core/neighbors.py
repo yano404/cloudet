@@ -1,10 +1,4 @@
-"""Neighbour search and display decimation.
-
-Replaces Open3D's KDTreeFlann in the GUI so that the Qt picker has no
-hard Open3D dependency for picking. Display downsampling may optionally
-use Open3D's C++ ``voxel_down_sample`` when installed (much faster on
-tens of millions of points); rendering itself stays in Qt/PyVista.
-"""
+"""Find nearby scan points and separate layers along a camera ray."""
 
 from __future__ import annotations
 
@@ -28,11 +22,8 @@ from cloudet.core.point_display import (
     voxel_downsample_indices,
 )
 
-_INDEX_CHUNK = 1_000_000
-# Above this many grid cells the Python cell walk loses to one vectorized pass.
-_MAX_QUERY_CELLS = 8_000
-# Display voxel/Open3D must not see the full survey cloud: Vector3dVector /
-# (N,3) int64 keys would duplicate tens of millions of points in RAM.
+_INDEX_CHUNK = 1_000_000  # Rows per pass when constructing the cell index.
+_MAX_QUERY_CELLS = 8_000  # Above this threshold, read the bounding box in slabs.
 
 
 def _as_xyz(points: np.ndarray) -> np.ndarray:
@@ -58,37 +49,37 @@ def _compact_ids(n_points: int, *arrays: np.ndarray) -> tuple[np.ndarray, ...]:
 
 def _keys_chunked(points: np.ndarray, origin: np.ndarray, cell_size: float):
     """Linear voxel keys without an (N, 3) int64 index (that alone is 8 bytes × 3N)."""
-    n = len(points)
-    inv = 1.0 / float(cell_size)
-    mx = np.zeros(3, dtype=np.int64)
-    for i in range(0, n, _INDEX_CHUNK):
-        sl = points[i : i + _INDEX_CHUNK]
-        ijk = np.floor((sl - origin) * inv).astype(np.int64)
-        np.maximum(mx, ijk.max(axis=0), out=mx)
-    dims = mx + 1
-    keys = np.empty(n, dtype=np.int64)
-    for i in range(0, n, _INDEX_CHUNK):
-        sl = points[i : i + _INDEX_CHUNK]
-        ijk = np.floor((sl - origin) * inv).astype(np.int64)
-        keys[i : i + len(sl)] = (
-            (ijk[:, 0] * dims[1] + ijk[:, 1]) * dims[2] + ijk[:, 2]
+    point_count = len(points)
+    inverse_cell_size = 1.0 / float(cell_size)
+    last_cell = np.zeros(3, dtype=np.int64)
+    for i in range(0, point_count, _INDEX_CHUNK):
+        chunk = points[i : i + _INDEX_CHUNK]
+        cell_coordinates = np.floor((chunk - origin) * inverse_cell_size).astype(np.int64)
+        np.maximum(last_cell, cell_coordinates.max(axis=0), out=last_cell)
+    dimensions = last_cell + 1
+    keys = np.empty(point_count, dtype=np.int64)
+    for i in range(0, point_count, _INDEX_CHUNK):
+        chunk = points[i : i + _INDEX_CHUNK]
+        cell_coordinates = np.floor((chunk - origin) * inverse_cell_size).astype(np.int64)
+        keys[i : i + len(chunk)] = (
+            (cell_coordinates[:, 0] * dimensions[1] + cell_coordinates[:, 1]) * dimensions[2] + cell_coordinates[:, 2]
         )
-    return keys, dims
+    return keys, dimensions
 
 
 def _unique_runs(keys: np.ndarray, order: np.ndarray):
     """Cell keys / start offsets from argsort, without copying all keys."""
-    n = len(order)
-    if n == 0:
+    point_count = len(order)
+    if point_count == 0:
         empty = np.empty(0, dtype=keys.dtype)
         return empty, np.empty(0, dtype=np.int64)
-    mask = np.empty(n, dtype=np.bool_)
-    mask[0] = True
-    for i in range(0, n - 1, _INDEX_CHUNK):
-        j = min(i + _INDEX_CHUNK, n - 1)
-        mask[i + 1 : j + 1] = keys[order[i + 1 : j + 1]] != keys[order[i:j]]
-    starts = np.flatnonzero(mask)
-    return keys[order[starts]], starts
+    cell_boundaries = np.empty(point_count, dtype=np.bool_)
+    cell_boundaries[0] = True
+    for i in range(0, point_count - 1, _INDEX_CHUNK):
+        j = min(i + _INDEX_CHUNK, point_count - 1)
+        cell_boundaries[i + 1 : j + 1] = keys[order[i + 1 : j + 1]] != keys[order[i:j]]
+    cell_starts = np.flatnonzero(cell_boundaries)
+    return keys[order[cell_starts]], cell_starts
 
 
 def _build_voxel_index(points: np.ndarray, cell_size: float):
@@ -190,31 +181,35 @@ class VoxelHashGrid:
     ) -> np.ndarray:
         """Walk the query AABB in slabs so we never meshgrid huge cell blocks."""
         center = np.asarray(center, dtype=np.float64).reshape(3)
-        r2 = float(radius) * float(radius)
+        squared_radius = float(radius) * float(radius)
         span = hi - lo + 1
         axis = int(np.argmax(span))
         parts: list[np.ndarray] = []
-        other = float(np.prod(span) / max(int(span[axis]), 1))
-        step = max(1, int(_MAX_QUERY_CELLS // max(other, 1.0)))
-        for s0 in range(int(lo[axis]), int(hi[axis]) + 1, step):
-            s1 = min(s0 + step - 1, int(hi[axis]))
-            lo2 = lo.copy()
-            hi2 = hi.copy()
-            lo2[axis] = s0
-            hi2[axis] = s1
-            cand = self._collect_cell_candidates(lo2, hi2)
-            if len(cand) == 0:
+        cross_section_cells = float(np.prod(span) / max(int(span[axis]), 1))
+        step = max(1, int(_MAX_QUERY_CELLS // max(cross_section_cells, 1.0)))
+        for slab_start in range(int(lo[axis]), int(hi[axis]) + 1, step):
+            slab_end = min(slab_start + step - 1, int(hi[axis]))
+            slab_lower = lo.copy()
+            slab_upper = hi.copy()
+            slab_lower[axis] = slab_start
+            slab_upper[axis] = slab_end
+            candidates = self._collect_cell_candidates(slab_lower, slab_upper)
+            if len(candidates) == 0:
                 continue
-            pts = np.asarray(self.points[cand], dtype=np.float64)
-            d2 = np.einsum(
-                "ij,ij->i", pts - center, pts - center, optimize=True
-            )
-            keep = cand[d2 <= r2]
+            keep = self._within_radius(candidates, center, squared_radius)
             if keep.size:
                 parts.append(keep)
         if not parts:
             return np.empty(0, dtype=np.int64)
         return np.concatenate(parts)
+
+    def _within_radius(self, candidates, center, squared_radius):
+        """Filter cell candidates against the sphere without changing their order."""
+        candidate_points = np.asarray(self.points[candidates], dtype=np.float64)
+        squared_distances = np.einsum(
+            "ij,ij->i", candidate_points - center, candidate_points - center, optimize=True,
+        )
+        return candidates[squared_distances <= squared_radius]
 
     def _collect_cell_candidates(
         self, lo: np.ndarray, hi: np.ndarray
@@ -224,21 +219,21 @@ class VoxelHashGrid:
         kk = np.arange(lo[2], hi[2] + 1, dtype=np.int64)
         I, J, K = np.meshgrid(ii, jj, kk, indexing="ij")
         keys = ((I * self.dims[1] + J) * self.dims[2] + K).ravel()
-        pos = np.searchsorted(self._cell_keys, keys)
-        in_range = pos < len(self._cell_keys)
-        pos = pos[in_range]
+        cell_indices = np.searchsorted(self._cell_keys, keys)
+        in_range = cell_indices < len(self._cell_keys)
+        cell_indices = cell_indices[in_range]
         keys = keys[in_range]
-        match = self._cell_keys[pos] == keys
-        pos = pos[match]
-        if len(pos) == 0:
+        match = self._cell_keys[cell_indices] == keys
+        cell_indices = cell_indices[match]
+        if len(cell_indices) == 0:
             return np.empty(0, dtype=np.int64)
         chunks = [
-            self._order[self._cell_starts[p] : (
-                self._cell_starts[p + 1]
-                if p + 1 < len(self._cell_starts)
+            self._order[self._cell_starts[cell_index] : (
+                self._cell_starts[cell_index + 1]
+                if cell_index + 1 < len(self._cell_starts)
                 else len(self._order)
             )]
-            for p in pos
+            for cell_index in cell_indices
         ]
         return np.concatenate(chunks)
 
@@ -246,29 +241,22 @@ class VoxelHashGrid:
         """Indices of all points within ``radius`` of ``center``."""
         center = np.asarray(center, dtype=np.float64)
         radius = float(radius)
-        lo = np.floor((center - radius - self.origin) / self.cell_size).astype(np.int64)
-        hi = np.floor((center + radius - self.origin) / self.cell_size).astype(np.int64)
-        lo = np.maximum(lo, 0)
-        hi = np.minimum(hi, self.dims - 1)
-        if np.any(hi < lo):
+        lower_cell = np.floor((center - radius - self.origin) / self.cell_size).astype(np.int64)
+        upper_cell = np.floor((center + radius - self.origin) / self.cell_size).astype(np.int64)
+        lower_cell = np.maximum(lower_cell, 0)
+        upper_cell = np.minimum(upper_cell, self.dims - 1)
+        if np.any(upper_cell < lower_cell):
             return np.empty(0, dtype=np.int64)
 
-        n_cells = int(np.prod(hi - lo + 1))
-        if n_cells > _MAX_QUERY_CELLS:
+        cell_count = int(np.prod(upper_cell - lower_cell + 1))
+        if cell_count > _MAX_QUERY_CELLS:
             # Never allocate ``(N, 3)`` against the full survey cloud.
-            return self._radius_indices_slabbed(center, radius, lo, hi)
+            return self._radius_indices_slabbed(center, radius, lower_cell, upper_cell)
 
-        cand = self._collect_cell_candidates(lo, hi)
-        if len(cand) == 0:
-            return cand
-        pts = np.asarray(self.points[cand], dtype=np.float64)
-        d2 = np.einsum(
-            "ij,ij->i",
-            pts - center,
-            pts - center,
-            optimize=True,
-        )
-        return cand[d2 <= radius * radius]
+        candidates = self._collect_cell_candidates(lower_cell, upper_cell)
+        if len(candidates) == 0:
+            return candidates
+        return self._within_radius(candidates, center, radius * radius)
 
 
 def depth_layers_along_ray(
