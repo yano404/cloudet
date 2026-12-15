@@ -31,23 +31,23 @@ from cloudet.data.spatial_cache import (
 from tests.support.project_records import read_project_json
 
 
-def _write_cloud(tmp_path: Path, pts: np.ndarray) -> Path:
+def _write_cloud(tmp_path: Path, points: np.ndarray) -> Path:
     path = tmp_path / "cloud.ply"
-    write_ply_xyz(path, pts)
+    write_ply_xyz(path, points)
     return path
 
 
 def test_save_load_roundtrip(tmp_path):
-    rng = np.random.default_rng(0)
-    pts = rng.uniform(-20, 20, size=(3_000, 3))
-    ply = _write_cloud(tmp_path, pts)
+    random = np.random.default_rng(0)
+    points = random.uniform(-20, 20, size=(3_000, 3))
+    cloud = _write_cloud(tmp_path, points)
     project = tmp_path / "proj"
-    grid = VoxelHashGrid(pts, cell_size=10.0)
-    saved = save_voxel_grid(project, grid, ply)
+    grid = VoxelHashGrid(points, cell_size=10.0)
+    saved = save_voxel_grid(project, grid, cloud)
     assert saved is not None
     assert saved == grid_cache_path(project, 10.0)
 
-    loaded = load_voxel_grid(project, pts, ply, 10.0)
+    loaded = load_voxel_grid(project, points, cloud, 10.0)
     assert loaded is not None
     center = np.array([0.0, 0.0, 0.0])
     assert np.array_equal(
@@ -57,37 +57,37 @@ def test_save_load_roundtrip(tmp_path):
 
 
 def test_fingerprint_n_points_mismatch(tmp_path):
-    rng = np.random.default_rng(1)
-    pts = rng.uniform(-10, 10, size=(1_000, 3))
-    ply = _write_cloud(tmp_path, pts)
+    random = np.random.default_rng(1)
+    points = random.uniform(-10, 10, size=(1_000, 3))
+    cloud = _write_cloud(tmp_path, points)
     project = tmp_path / "proj"
-    save_voxel_grid(project, VoxelHashGrid(pts, cell_size=5.0), ply)
-    other = pts[:-10]
-    assert load_voxel_grid(project, other, ply, 5.0) is None
+    save_voxel_grid(project, VoxelHashGrid(points, cell_size=5.0), cloud)
+    other = points[:-10]
+    assert load_voxel_grid(project, other, cloud, 5.0) is None
 
 
 def test_fingerprint_cell_size_mismatch(tmp_path):
-    rng = np.random.default_rng(2)
-    pts = rng.uniform(-10, 10, size=(800, 3))
-    ply = _write_cloud(tmp_path, pts)
+    random = np.random.default_rng(2)
+    points = random.uniform(-10, 10, size=(800, 3))
+    cloud = _write_cloud(tmp_path, points)
     project = tmp_path / "proj"
-    save_voxel_grid(project, VoxelHashGrid(pts, cell_size=10.0), ply)
-    assert load_voxel_grid(project, pts, ply, 4.0) is None
-    assert load_voxel_grid(project, pts, ply, 10.0) is not None
+    save_voxel_grid(project, VoxelHashGrid(points, cell_size=10.0), cloud)
+    assert load_voxel_grid(project, points, cloud, 4.0) is None
+    assert load_voxel_grid(project, points, cloud, 10.0) is not None
 
 
 def test_same_size_edit_invalidates_cache(tmp_path):
     """A cloud rewritten with the same size makes the cache stale."""
-    rng = np.random.default_rng(3)
-    pts = rng.uniform(-10, 10, size=(500, 3))
-    ply = _write_cloud(tmp_path, pts)
+    random = np.random.default_rng(3)
+    points = random.uniform(-10, 10, size=(500, 3))
+    cloud = _write_cloud(tmp_path, points)
     project = tmp_path / "proj"
-    save_voxel_grid(project, VoxelHashGrid(pts, cell_size=8.0), ply)
-    st = ply.stat()
-    write_ply_xyz(ply, pts[::-1].copy())  # same size, other content
-    os.utime(ply, ns=(st.st_atime_ns, st.st_mtime_ns))  # within the file system's time resolution: same mtime
-    assert ply.stat().st_mtime_ns == st.st_mtime_ns and ply.stat().st_size == st.st_size
-    assert load_voxel_grid(project, pts, ply, 8.0) is None
+    save_voxel_grid(project, VoxelHashGrid(points, cell_size=8.0), cloud)
+    original_stat = cloud.stat()
+    write_ply_xyz(cloud, points[::-1].copy())  # same size, other content
+    os.utime(cloud, ns=(original_stat.st_atime_ns, original_stat.st_mtime_ns))  # within the file system's time resolution: same mtime
+    assert cloud.stat().st_mtime_ns == original_stat.st_mtime_ns and cloud.stat().st_size == original_stat.st_size
+    assert load_voxel_grid(project, points, cloud, 8.0) is None
 
 
 @pytest.fixture
@@ -149,41 +149,41 @@ def test_relocated_cloud_keeps_display_cache(relocated_cloud):
 
 def test_absolute_cache_requires_rebuild(tmp_path):
     """A cache needs a content hash even if its source is still in place."""
-    rng = np.random.default_rng(8)
-    pts = rng.uniform(-10, 10, size=(600, 3))
-    ply = _write_cloud(tmp_path, pts)
+    random = np.random.default_rng(8)
+    points = random.uniform(-10, 10, size=(600, 3))
+    cloud = _write_cloud(tmp_path, points)
     project = tmp_path / "proj"
-    save_voxel_grid(project, VoxelHashGrid(pts, cell_size=8.0), ply)
+    save_voxel_grid(project, VoxelHashGrid(points, cell_size=8.0), cloud)
     meta = grid_cache_path(project, 8.0) / "meta.json"
     doc = read_project_json(meta)
     doc.pop("content_sha1")
     token = doc.pop("generation")
     for attachment in meta.parent.glob(f"*.{token}.npy"):
         attachment.rename(attachment.with_name(attachment.name.replace(f".{token}", "")))
-    st = ply.stat()
-    doc |= {"source_path": str(ply.resolve()), "mtime_ns": st.st_mtime_ns}  # how it used to be written
+    original_stat = cloud.stat()
+    doc |= {"source_path": str(cloud.resolve()), "mtime_ns": original_stat.st_mtime_ns}  # how it used to be written
     meta.write_text(json.dumps(doc))
-    assert load_voxel_grid(project, pts, ply, 8.0) is None
-    save_voxel_grid(project, VoxelHashGrid(pts, cell_size=8.0), ply)
-    assert load_voxel_grid(project, pts, ply, 8.0) is not None
+    assert load_voxel_grid(project, points, cloud, 8.0) is None
+    save_voxel_grid(project, VoxelHashGrid(points, cell_size=8.0), cloud)
+    assert load_voxel_grid(project, points, cloud, 8.0) is not None
 
 
 def test_corrupt_cache_returns_none(tmp_path):
-    rng = np.random.default_rng(5)
-    pts = rng.uniform(-5, 5, size=(200, 3))
-    ply = _write_cloud(tmp_path, pts)
+    random = np.random.default_rng(5)
+    points = random.uniform(-5, 5, size=(200, 3))
+    cloud = _write_cloud(tmp_path, points)
     project = tmp_path / "proj"
     path = grid_cache_path(project, 10.0)
     path.mkdir(parents=True)
     (path / "meta.json").write_text("{not json", encoding="utf-8")
-    assert load_voxel_grid(project, pts, ply, 10.0) is None
+    assert load_voxel_grid(project, points, cloud, 10.0) is None
 
 
 def test_missing_cache_returns_none(tmp_path):
-    rng = np.random.default_rng(4)
-    pts = rng.uniform(-5, 5, size=(100, 3))
-    ply = _write_cloud(tmp_path, pts)
-    assert load_voxel_grid(tmp_path / "proj", pts, ply, 10.0) is None
+    random = np.random.default_rng(4)
+    points = random.uniform(-5, 5, size=(100, 3))
+    cloud = _write_cloud(tmp_path, points)
+    assert load_voxel_grid(tmp_path / "proj", points, cloud, 10.0) is None
 
 
 def test_preparation_rebuilds_missing_array(relocated_cloud):
@@ -220,69 +220,69 @@ def test_interrupted_save_keeps_loaded_grid(relocated_cloud):
 
 def test_source_fingerprint_tracks_file(tmp_path):
 
-    pts = np.zeros((10, 3))
-    ply = _write_cloud(tmp_path, pts)
-    fp = source_fingerprint(ply, 10, 10.0)
-    assert fp["n_points"] == 10
-    assert fp["cell_size"] == 10.0
-    assert fp["size_bytes"] == ply.stat().st_size
-    assert fp["content_sha1"] == cloud_identity(ply)["content_sha1"]
-    assert "source_path" not in fp and "mtime_ns" not in fp
+    points = np.zeros((10, 3))
+    cloud = _write_cloud(tmp_path, points)
+    fingerprint = source_fingerprint(cloud, 10, 10.0)
+    assert fingerprint["n_points"] == 10
+    assert fingerprint["cell_size"] == 10.0
+    assert fingerprint["size_bytes"] == cloud.stat().st_size
+    assert fingerprint["content_sha1"] == cloud_identity(cloud)["content_sha1"]
+    assert "source_path" not in fingerprint and "mtime_ns" not in fingerprint
 
 
 def test_display_xyz_save_load_roundtrip(tmp_path):
-    rng = np.random.default_rng(6)
-    pts = rng.uniform(-30, 30, size=(5_000, 3))
-    ply = _write_cloud(tmp_path, pts)
+    random = np.random.default_rng(6)
+    points = random.uniform(-30, 30, size=(5_000, 3))
+    cloud = _write_cloud(tmp_path, points)
     project = tmp_path / "proj"
     kwargs = dict(voxel_size=2.0, max_points=800, backend="numpy")
-    xyz = display_xyz(pts, **kwargs)
-    saved = save_display_xyz(project, xyz, ply, len(pts), **kwargs)
+    display_points_xyz = display_xyz(points, **kwargs)
+    saved = save_display_xyz(project, display_points_xyz, cloud, len(points), **kwargs)
     assert saved is not None
     assert saved == display_cache_path(project, **kwargs)
-    loaded = load_display_xyz(project, len(pts), ply, **kwargs)
+    loaded = load_display_xyz(project, len(points), cloud, **kwargs)
     assert loaded is not None
-    assert np.array_equal(loaded, xyz)
+    assert np.array_equal(loaded, display_points_xyz)
 
 
 def test_display_xyz_settings_mismatch(tmp_path):
-    rng = np.random.default_rng(7)
-    pts = rng.uniform(-10, 10, size=(1_200, 3))
-    ply = _write_cloud(tmp_path, pts)
+    random = np.random.default_rng(7)
+    points = random.uniform(-10, 10, size=(1_200, 3))
+    cloud = _write_cloud(tmp_path, points)
     project = tmp_path / "proj"
-    xyz = display_xyz(pts, voxel_size=1.0, max_points=400, backend="numpy")
+    display_points_xyz = display_xyz(points, voxel_size=1.0, max_points=400, backend="numpy")
     save_display_xyz(
-        project, xyz, ply, len(pts), voxel_size=1.0, max_points=400, backend="numpy"
+        project, display_points_xyz, cloud, len(points), voxel_size=1.0, max_points=400, backend="numpy"
     )
     assert load_display_xyz(
-        project, len(pts), ply, voxel_size=2.0, max_points=400, backend="numpy"
+        project, len(points), cloud, voxel_size=2.0, max_points=400, backend="numpy"
     ) is None
     assert load_display_xyz(
-        project, len(pts), ply, voxel_size=1.0, max_points=200, backend="numpy"
+        project, len(points), cloud, voxel_size=1.0, max_points=200, backend="numpy"
     ) is None
     assert load_display_xyz(
-        project, len(pts) - 10, ply, voxel_size=1.0, max_points=400, backend="numpy"
+        project, len(points) - 10, cloud, voxel_size=1.0, max_points=400, backend="numpy"
     ) is None
     assert load_display_xyz(
-        project, len(pts), ply, voxel_size=1.0, max_points=400, backend="numpy"
+        project, len(points), cloud, voxel_size=1.0, max_points=400, backend="numpy"
     ) is not None
     assert load_display_xyz(
-        project, len(pts), ply, voxel_size=1.0, max_points=400, backend="open3d"
+        project, len(points), cloud, voxel_size=1.0, max_points=400, backend="open3d"
     ) is None
 
 
 def test_read_keeps_unknown_archive(tmp_path):
     """Reading leaves an unrecognized archive in place."""
-    rng = np.random.default_rng(8)
-    pts = rng.uniform(-5, 5, size=(100, 3))
-    ply = _write_cloud(tmp_path, pts)
+    random = np.random.default_rng(8)
+    points = random.uniform(-5, 5, size=(100, 3))
+    cloud = _write_cloud(tmp_path, points)
     project = tmp_path / "proj"
     cache = project / "cache"
     cache.mkdir(parents=True)
-    bomb = cache / "voxel_grid_c10.npz"
-    bomb.write_bytes(b"PK" + b"\x00" * 100)
-    assert load_voxel_grid(project, pts, ply, 10.0) is None
-    assert bomb.exists()
+    unrelated_archive = cache / "voxel_grid_c10.npz"
+    unrelated_archive.write_bytes(b"PK" + b"\x00" * 100)
+    assert load_voxel_grid(project, points, cloud, 10.0) is None
+    assert unrelated_archive.exists()
 
 
 
@@ -291,15 +291,15 @@ def test_any_cloud_change_updates_identity(tmp_path):
 
     A change anywhere in a large cloud changes its identity.
     """
-    rng = np.random.default_rng(9)
-    pts = rng.uniform(-100, 100, size=(400_000, 3))  # 9.6 MB
-    ply = _write_cloud(tmp_path, pts)
-    before = cloud_identity(ply)
-    moved = read_ply_xyz(ply)
+    random = np.random.default_rng(9)
+    points = random.uniform(-100, 100, size=(400_000, 3))  # 9.6 MB
+    cloud = _write_cloud(tmp_path, points)
+    before = cloud_identity(cloud)
+    moved = read_ply_xyz(cloud)
     moved[150_000:160_000] += 5.0
-    write_ply_xyz(ply, moved)
-    assert ply.stat().st_size == before["size_bytes"]
-    assert cloud_identity(ply) != before
+    write_ply_xyz(cloud, moved)
+    assert cloud.stat().st_size == before["size_bytes"]
+    assert cloud_identity(cloud) != before
 
 
 @pytest.fixture
@@ -382,14 +382,14 @@ def test_coarse_mtime_forces_new_hash(tmp_path):
 
     A record made within the time resolution of the files mtime is not trusted.
     """
-    pts = np.random.default_rng(12).uniform(-10, 10, size=(3_000, 3))
-    ply = _write_cloud(tmp_path, pts)
+    points = np.random.default_rng(12).uniform(-10, 10, size=(3_000, 3))
+    cloud = _write_cloud(tmp_path, points)
     memo = tmp_path / "proj" / "cache"
-    first = cloud_identity(ply, memo_dir=memo)  # just written: a racy record
-    original_times = ply.stat()
-    write_ply_xyz(ply, pts[::-1].copy())
-    os.utime(ply, ns=(original_times.st_atime_ns, original_times.st_mtime_ns))
-    assert cloud_identity(ply, memo_dir=memo) != first
+    first = cloud_identity(cloud, memo_dir=memo)  # just written: a racy record
+    original_times = cloud.stat()
+    write_ply_xyz(cloud, points[::-1].copy())
+    os.utime(cloud, ns=(original_times.st_atime_ns, original_times.st_mtime_ns))
+    assert cloud_identity(cloud, memo_dir=memo) != first
 
 
 def test_cancel_after_thinning_blocks_cache(tmp_path, monkeypatch):

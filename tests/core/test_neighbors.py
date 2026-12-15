@@ -16,15 +16,15 @@ from cloudet.core.neighbors import (
 
 
 def test_radius_matches_bruteforce():
-    rng = np.random.default_rng(0)
-    pts = rng.uniform(-100, 100, size=(50_000, 3))
-    grid = VoxelHashGrid(pts, cell_size=10.0)
+    random = np.random.default_rng(0)
+    points = random.uniform(-100, 100, size=(50_000, 3))
+    grid = VoxelHashGrid(points, cell_size=10.0)
     for _ in range(20):
-        center = rng.uniform(-100, 100, size=3)
-        radius = rng.uniform(1.0, 25.0)
-        got = np.sort(grid.radius_indices(center, radius))
-        want = np.flatnonzero(np.linalg.norm(pts - center, axis=1) <= radius)
-        assert np.array_equal(got, want)
+        center = random.uniform(-100, 100, size=3)
+        radius = random.uniform(1.0, 25.0)
+        actual = np.sort(grid.radius_indices(center, radius))
+        expected = np.flatnonzero(np.linalg.norm(points - center, axis=1) <= radius)
+        assert np.array_equal(actual, expected)
 
 
 def test_large_radius_matches_brute_force():
@@ -32,74 +32,74 @@ def test_large_radius_matches_brute_force():
 
     Large radius slabbed matches bruteforce.
     """
-    rng = np.random.default_rng(1)
-    pts = rng.uniform(-50, 50, size=(80_000, 3)).astype(np.float32)
-    grid = VoxelHashGrid(pts, cell_size=2.0)
+    random = np.random.default_rng(1)
+    points = random.uniform(-50, 50, size=(80_000, 3)).astype(np.float32)
+    grid = VoxelHashGrid(points, cell_size=2.0)
     assert grid.points.dtype == np.float32
     center = np.zeros(3)
     radius = 40.0  # (40 cells)^3 ≫ 8000
-    got = np.sort(grid.radius_indices(center, radius))
-    want = np.flatnonzero(np.linalg.norm(pts - center, axis=1) <= radius)
-    assert np.array_equal(got, want)
+    actual = np.sort(grid.radius_indices(center, radius))
+    expected = np.flatnonzero(np.linalg.norm(points - center, axis=1) <= radius)
+    assert np.array_equal(actual, expected)
 
 
 def test_radius_outside_bbox():
-    pts = np.zeros((10, 3))
-    grid = VoxelHashGrid(pts, cell_size=1.0)
+    points = np.zeros((10, 3))
+    grid = VoxelHashGrid(points, cell_size=1.0)
     assert len(grid.radius_indices([100, 100, 100], 5.0)) == 0
     assert len(grid.radius_indices([100, 100, 100], 200.0)) == 10
 
 
 def test_voxel_downsample():
-    rng = np.random.default_rng(1)
-    pts = rng.uniform(0, 10, size=(10_000, 3))
-    idx = voxel_downsample_indices(pts, 1.0)
+    random = np.random.default_rng(1)
+    points = random.uniform(0, 10, size=(10_000, 3))
+    indices = voxel_downsample_indices(points, 1.0)
     # at most 10^3 voxels, one point each
-    assert len(idx) <= 1000
+    assert len(indices) <= 1000
     # every voxel that has points is represented
-    ijk_all = np.floor((pts - pts.min(axis=0)) / 1.0).astype(np.int64)
-    ijk_kept = ijk_all[idx]
-    assert len(np.unique(ijk_all, axis=0)) == len(np.unique(ijk_kept, axis=0))
+    occupied_cells = np.floor((points - points.min(axis=0)) / 1.0).astype(np.int64)
+    retained_cells = occupied_cells[indices]
+    assert len(np.unique(occupied_cells, axis=0)) == len(np.unique(retained_cells, axis=0))
     # voxel_size=0 -> identity
-    assert np.array_equal(voxel_downsample_indices(pts, 0.0), np.arange(len(pts)))
+    assert np.array_equal(voxel_downsample_indices(points, 0.0), np.arange(len(points)))
 
 
 def test_display_indices_cap():
-    rng = np.random.default_rng(2)
-    pts = rng.uniform(0, 1000, size=(200_000, 3))
-    idx = display_indices(pts, voxel_size=0.0, max_points=50_000)
-    assert len(idx) == 50_000
-    assert len(np.unique(idx)) == 50_000
+    random = np.random.default_rng(2)
+    points = random.uniform(0, 1000, size=(200_000, 3))
+    indices = display_indices(points, voxel_size=0.0, max_points=50_000)
+    assert len(indices) == 50_000
+    assert len(np.unique(indices)) == 50_000
     # deterministic
-    idx2 = display_indices(pts, voxel_size=0.0, max_points=50_000)
-    assert np.array_equal(idx, idx2)
+    repeated_indices = display_indices(points, voxel_size=0.0, max_points=50_000)
+    assert np.array_equal(indices, repeated_indices)
 
 
 def test_ray_layers_separate_surfaces():
     """Depth layers along ray separates overlapping surfaces."""
 
-    rng = np.random.default_rng(0)
+    random = np.random.default_rng(0)
     # Three parallel planes along z, viewed from -z.
     front = np.column_stack([
-        rng.uniform(-20, 20, 2_000),
-        rng.uniform(-20, 20, 2_000),
-        rng.normal(100.0, 0.2, 2_000),
+        random.uniform(-20, 20, 2_000),
+        random.uniform(-20, 20, 2_000),
+        random.normal(100.0, 0.2, 2_000),
     ])
-    mid = np.column_stack([
-        rng.uniform(-20, 20, 2_000),
-        rng.uniform(-20, 20, 2_000),
-        rng.normal(250.0, 0.2, 2_000),
+    middle = np.column_stack([
+        random.uniform(-20, 20, 2_000),
+        random.uniform(-20, 20, 2_000),
+        random.normal(250.0, 0.2, 2_000),
     ])
     back = np.column_stack([
-        rng.uniform(-20, 20, 2_000),
-        rng.uniform(-20, 20, 2_000),
-        rng.normal(400.0, 0.2, 2_000),
+        random.uniform(-20, 20, 2_000),
+        random.uniform(-20, 20, 2_000),
+        random.normal(400.0, 0.2, 2_000),
     ])
-    pts = np.vstack([front, mid, back])
+    points = np.vstack([front, middle, back])
     origin = np.array([0.0, 0.0, 0.0])
     direction = np.array([0.0, 0.0, 1.0])
     layers = depth_layers_along_ray(
-        pts, origin, direction, cylinder_radius_mm=5.0, gap_mm=20.0, min_points=50
+        points, origin, direction, cylinder_radius_mm=5.0, gap_mm=20.0, min_points=50
     )
     assert len(layers) == 3
     depths = [L["depth_mm"] for L in layers]
@@ -121,20 +121,20 @@ def test_sparse_front_layer_wins():
     Front layer wins even when sparser than the back.
     """
 
-    rng = np.random.default_rng(1)
+    random = np.random.default_rng(1)
     sparse_front = np.column_stack([
-        rng.uniform(-10, 10, 120),
-        rng.uniform(-10, 10, 120),
-        rng.normal(50.0, 0.1, 120),
+        random.uniform(-10, 10, 120),
+        random.uniform(-10, 10, 120),
+        random.normal(50.0, 0.1, 120),
     ])
     dense_back = np.column_stack([
-        rng.uniform(-10, 10, 20_000),
-        rng.uniform(-10, 10, 20_000),
-        rng.normal(600.0, 0.1, 20_000),
+        random.uniform(-10, 10, 20_000),
+        random.uniform(-10, 10, 20_000),
+        random.normal(600.0, 0.1, 20_000),
     ])
-    pts = np.vstack([sparse_front, dense_back])
+    points = np.vstack([sparse_front, dense_back])
     layers = depth_layers_along_ray(
-        pts,
+        points,
         np.zeros(3),
         np.array([0.0, 0.0, 1.0]),
         cylinder_radius_mm=6.0,
@@ -149,16 +149,16 @@ def test_sparse_front_layer_wins():
 def test_ignores_points_behind_camera():
     """Points behind the camera are ignored."""
 
-    rng = np.random.default_rng(2)
+    random = np.random.default_rng(2)
     behind = np.column_stack([
-        rng.uniform(-5, 5, 500),
-        rng.uniform(-5, 5, 500),
-        rng.normal(-200.0, 0.1, 500),
+        random.uniform(-5, 5, 500),
+        random.uniform(-5, 5, 500),
+        random.normal(-200.0, 0.1, 500),
     ])
     ahead = np.column_stack([
-        rng.uniform(-5, 5, 500),
-        rng.uniform(-5, 5, 500),
-        rng.normal(300.0, 0.1, 500),
+        random.uniform(-5, 5, 500),
+        random.uniform(-5, 5, 500),
+        random.normal(300.0, 0.1, 500),
     ])
     layers = depth_layers_along_ray(
         np.vstack([behind, ahead]),
@@ -172,12 +172,12 @@ def test_ignores_points_behind_camera():
     assert abs(layers[0]["depth_mm"] - 300) < 5
 
 
-def _oblique_surface(t_start, t_end, step, rng):
+def _oblique_surface(t_start, t_end, step, random):
     """One flat surface seen so obliquely that decimation spaces it along t."""
     t = np.arange(t_start, t_end, step)
     return np.column_stack([
-        rng.normal(0.0, 0.3, len(t)),
-        rng.normal(0.0, 0.3, len(t)),
+        random.normal(0.0, 0.3, len(t)),
+        random.normal(0.0, 0.3, len(t)),
         t,
     ])
 
@@ -188,30 +188,30 @@ def test_adaptive_gap_keeps_oblique_surface():
     Adaptive gap keeps one oblique surface whole.
     """
 
-    rng = np.random.default_rng(7)
-    pts = _oblique_surface(100.0, 400.0, 12.0, rng)
-    args = (pts, np.zeros(3), np.array([0.0, 0.0, 1.0]))
+    random = np.random.default_rng(7)
+    points = _oblique_surface(100.0, 400.0, 12.0, random)
+    args = (points, np.zeros(3), np.array([0.0, 0.0, 1.0]))
 
     shattered = depth_layers_along_ray(
         *args, cylinder_radius_mm=6.0, gap_mm=8.0, min_points=1
     )
-    assert len(shattered) == len(pts)
+    assert len(shattered) == len(points)
 
     whole = depth_layers_along_ray(*args, cylinder_radius_mm=6.0, min_points=6)
     assert len(whole) == 1
-    assert whole[0]["n_points"] == len(pts)
+    assert whole[0]["n_points"] == len(points)
 
 
 def test_adaptive_gap_splits_separate_faces():
     """Adaptive gap still splits genuinely separated surfaces."""
 
-    rng = np.random.default_rng(8)
-    pts = np.vstack([
-        _oblique_surface(100.0, 250.0, 12.0, rng),
-        _oblique_surface(900.0, 1050.0, 12.0, rng),
+    random = np.random.default_rng(8)
+    points = np.vstack([
+        _oblique_surface(100.0, 250.0, 12.0, random),
+        _oblique_surface(900.0, 1050.0, 12.0, random),
     ])
     layers = depth_layers_along_ray(
-        pts,
+        points,
         np.zeros(3),
         np.array([0.0, 0.0, 1.0]),
         cylinder_radius_mm=6.0,
@@ -223,12 +223,12 @@ def test_adaptive_gap_splits_separate_faces():
 
 def test_display_xyz_numpy_matches_indices():
 
-    rng = np.random.default_rng(4)
-    pts = rng.uniform(0, 50, size=(20_000, 3))
-    xyz = display_xyz(pts, voxel_size=1.0, max_points=5_000, backend="numpy")
-    idx = display_indices(pts, voxel_size=1.0, max_points=5_000)
-    assert xyz.shape == (len(idx), 3)
-    assert np.allclose(xyz, pts[idx])
+    random = np.random.default_rng(4)
+    points = random.uniform(0, 50, size=(20_000, 3))
+    xyz = display_xyz(points, voxel_size=1.0, max_points=5_000, backend="numpy")
+    indices = display_indices(points, voxel_size=1.0, max_points=5_000)
+    assert xyz.shape == (len(indices), 3)
+    assert np.allclose(xyz, points[indices])
 
 
 def test_resolve_display_backend_auto():
@@ -239,12 +239,12 @@ def test_resolve_display_backend_auto():
 
 
 def test_display_xyz_open3d():
-    o3d = pytest.importorskip("open3d")
+    pytest.importorskip("open3d")
 
     assert resolve_display_backend("open3d") == "open3d"
-    rng = np.random.default_rng(5)
-    pts = rng.uniform(0, 20, size=(30_000, 3))
-    xyz = display_xyz(pts, voxel_size=1.0, max_points=10_000, backend="open3d")
+    random = np.random.default_rng(5)
+    points = random.uniform(0, 20, size=(30_000, 3))
+    xyz = display_xyz(points, voxel_size=1.0, max_points=10_000, backend="open3d")
     assert xyz.ndim == 2 and xyz.shape[1] == 3
     assert 0 < len(xyz) <= 10_000
 
@@ -269,12 +269,12 @@ def test_query_batches_large_cell_boxes(monkeypatch):
 
 
 def test_from_arrays_roundtrip_queries():
-    rng = np.random.default_rng(5)
-    pts = rng.uniform(-50, 50, size=(8_000, 3))
-    grid = VoxelHashGrid(pts, cell_size=5.0)
-    restored = VoxelHashGrid.from_arrays(pts, **grid.index_arrays())
+    random = np.random.default_rng(5)
+    points = random.uniform(-50, 50, size=(8_000, 3))
+    grid = VoxelHashGrid(points, cell_size=5.0)
+    restored = VoxelHashGrid.from_arrays(points, **grid.index_arrays())
     assert restored.cell_size == grid.cell_size
-    assert np.array_equal(restored._order, grid._order)
+    assert np.array_equal(restored.index_arrays()["order"], grid.index_arrays()["order"])
     center = np.array([1.0, -2.0, 3.0])
     assert np.array_equal(
         np.sort(restored.radius_indices(center, 8.0)),
@@ -283,12 +283,12 @@ def test_from_arrays_roundtrip_queries():
 
 
 def test_from_arrays_rejects_stale_origin():
-    pts = np.array([[0.0, 0.0, 0.0], [1.0, 0.0, 0.0]])
-    grid = VoxelHashGrid(pts, cell_size=1.0)
+    points = np.array([[0.0, 0.0, 0.0], [1.0, 0.0, 0.0]])
+    grid = VoxelHashGrid(points, cell_size=1.0)
     arrays = grid.index_arrays()
     arrays["origin"] = arrays["origin"] + 10.0
     with pytest.raises(ValueError, match="origin"):
-        VoxelHashGrid.from_arrays(pts, **arrays)
+        VoxelHashGrid.from_arrays(points, **arrays)
 
 
 def test_auto_display_avoids_open3d():
