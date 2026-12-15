@@ -15,9 +15,11 @@ from PySide6.QtGui import QTextDocument
 from cloudet.data.cache_paths import registration_points_paths
 from cloudet.data.registration_files import transforms_path
 from cloudet.data.scans import DevicePosition, load_scans, resolve_cloud_path
-from cloudet.data.settings import load_settings
+from cloudet.data.settings import load_settings, save_settings
 from cloudet.gui.common.jobs import JobName
 from cloudet.gui.register import precheck_control
+from cloudet.gui.window import ProjectWindow
+from cloudet.register import results
 from cloudet.register.precheck import precheck
 from cloudet.register.results import adjust_project
 from tests.support.overlap_testbed import OVERLAP_SETTINGS
@@ -249,8 +251,6 @@ def test_adjust_status_lists_used_inputs(qtbot, window):
 @pytest.mark.rendering
 def test_card_explains_missing_icp_points(qtbot, project):
     """Overlap card explains missing icp points."""
-    from cloudet.gui.window import ProjectWindow
-
     points, _ = registration_points_paths(project, "a", OVERLAP_SETTINGS.voxel_mm)
     points.unlink()
     window = ProjectWindow(project)
@@ -340,11 +340,6 @@ def test_automatic_failure_keeps_notice(window, qtbot, monkeypatch, ui_errors):
 
 @pytest.mark.rendering
 def test_closing_during_adjust_waits_for_it(qtbot, qapp, project, monkeypatch):
-    from threading import Event
-
-    from cloudet.gui.window import ProjectWindow
-    from cloudet.register import results
-
     started, released = Event(), Event()
     calculate = results.adjustment_with_inputs
 
@@ -411,17 +406,15 @@ def test_biggest_errors_use_position_names(window, monkeypatch, tested_solution)
 @pytest.mark.rendering
 def test_settings_keep_other_windows_edits(window, qapp):
     """The settings row keeps what the other window changed."""
-    from dataclasses import replace as dc_replace
+    root = window.project_state.view.root
+    settings = load_settings(root)
+    other_registration = replace(settings.registration, voxel_mm=5.0, use_cones=False)
+    save_settings(root, replace(settings, registration=other_registration))
 
-    from cloudet.data.settings import load_settings, save_settings
+    window.register_panes.summary.boxes["hold_photogrammetry"].setChecked(True)
 
-    w = window
-    s = load_settings(w.project_state.view.root)  # another window changes a setting this window has not read
-    save_settings(w.project_state.view.root, dc_replace(s, registration=dc_replace(s.registration, voxel_mm=5.0,
-                                                                        use_cones=False)))
-    w.register_panes.summary.boxes["hold_photogrammetry"].setChecked(True)
-    got = load_settings(w.project_state.view.root).registration
-    assert got.hold_photogrammetry is True and got.voxel_mm == 5.0 and got.use_cones is False
+    registration = load_settings(root).registration
+    assert registration.hold_photogrammetry is True and registration.voxel_mm == 5.0 and registration.use_cones is False
 
 
 def test_p_summary_omits_failed_refits():

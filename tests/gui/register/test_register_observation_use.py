@@ -15,12 +15,14 @@ from PySide6.QtCore import Qt
 from cloudet.data.markers import MarkerSet, Observation, load_markers, save_markers
 from cloudet.data.operations.operation_history import read_operation_history
 from cloudet.data.overlap_exclusions import load_edge_exclusions
-from cloudet.data.photo_matches import MatchPair, MatchResult, Similarity, save_matches
+from cloudet.data.photo_matches import MatchPair, MatchResult, Similarity, load_matches, save_matches
 from cloudet.data.photogrammetry import PhotoPoint, PhotoSet, save_photogrammetry
 from cloudet.data.references import load_references
+from cloudet.data.settings import load_settings, save_settings
 from cloudet.gui.common.jobs import JobName
 from cloudet.gui.window import ProjectWindow
 from cloudet.register.precheck import changes
+from cloudet.register.use_switch import set_note, set_use
 from tests.support.adjustment_window_testbed import walls
 from tests.support.register_testbed import open_window
 from tests.support.window_actions import wait_for_result
@@ -190,8 +192,6 @@ def test_sticker_needs_silver_dot_for_use(window):
 
 def test_used_sticker_note_is_not_lost(window):
     """A used sticker s note is not written where mark would drop it."""
-    from cloudet.register.use_switch import set_note, set_use
-
     w = window
     with pytest.raises(ValueError, match="untick it"):
         set_note(w.project_state.view.root, ("sticker", "a", "S2"), "why")
@@ -205,8 +205,6 @@ def test_used_sticker_note_is_not_lost(window):
 def test_photo_use_follows_its_pair(window):
 
     """A photogrammetry point is switched through its pair."""
-    from cloudet.data.photo_matches import load_matches
-
     w = window
     w.register_panes.table.set_kind("photogrammetry")
     assert not (_observation_index(w, ("photo", "P2")).flags() & Qt.ItemIsUserCheckable)  # no sticker: greyed
@@ -219,10 +217,6 @@ def test_photo_use_follows_its_pair(window):
 
 def test_rule_rejected_overlap_cannot_toggle(window):
     """An overlap left out by the rule cannot be switched."""
-    from dataclasses import replace
-
-
-    from cloudet.data.settings import load_settings, save_settings
 
     w = window
     s = load_settings(w.project_state.view.root)

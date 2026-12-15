@@ -1,6 +1,7 @@
 """Review and correct the correspondence between indicated measurements."""
 
 from dataclasses import replace
+from threading import Event, get_ident
 
 import numpy as np
 import pytest
@@ -14,6 +15,7 @@ from cloudet.data.markers import Observation, load_markers, save_markers
 from cloudet.data.photo_matches import MatchPair, MatchResult, Similarity, load_matches, save_matches
 from cloudet.data.photogrammetry import load_photogrammetry, save_photogrammetry
 from cloudet.data.registration_files import transforms_path
+from cloudet.gui.register import object_actions
 from cloudet.gui.register.object_scene import ObjectTarget, ObjectTargetKind
 from cloudet.gui.register.sticker_pair_scene import LINK_COLOUR, LONG_LINK_COLOUR
 from cloudet.register.matching import change_project_match
@@ -233,10 +235,6 @@ def test_stale_objects_read_keeps_feedback(qtbot, face_view):
 
 
 def test_matching_runs_off_the_window_thread(qtbot, face_view, monkeypatch):
-    from threading import Event, get_ident
-
-    from cloudet.gui.register import object_actions
-
     window, browser = face_view
     main_thread = get_ident()
     began, release = Event(), Event()

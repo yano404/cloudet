@@ -6,8 +6,9 @@ import numpy as np
 import pytest
 from PySide6.QtCore import Qt
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QComboBox, QMessageBox
+from PySide6.QtWidgets import QApplication, QComboBox, QDialogButtonBox, QLabel, QMessageBox
 
+from cloudet.core.plyio import read_ply_xyz
 from cloudet.gui.project_selection import FaceKey, PhotoPointKey
 from cloudet.data.formats import TRANSFORMS, load_payload, store_payload
 from cloudet.data.layout import scan_dir
@@ -16,8 +17,10 @@ from cloudet.data.object_faces import Face, Obj
 from cloudet.data.object_storage import load_objects, save_objects
 from cloudet.data.photo_matches import MatchPair, MatchResult, Similarity, save_matches
 from cloudet.data.photogrammetry import PhotoPoint, load_photogrammetry, save_photogrammetry
-from cloudet.data.registration_files import transforms_path
+from cloudet.data.registration_files import covariance_path, transforms_path
 from cloudet.gui.measure.scene import SceneItem, SceneItemKind
+from cloudet.mark.plane_model import ProjectModel
+from cloudet.mark.plane_repository import DiskPlaneRepository
 from cloudet.surfaces.catalogue_edits import edit_objects
 from tests.support.register_testbed import objects_root, open_window, root
 from tests.support.project_records import save_plane
@@ -378,8 +381,6 @@ def test_delete_face_is_reversible(qtbot, catalogue, monkeypatch):
 @pytest.mark.usefixtures("photo_destination")
 def test_blank_face_name_disables_create(qtbot, catalogue, monkeypatch):
     """Blank face name leaves create disabled."""
-    from PySide6.QtWidgets import QDialogButtonBox, QLabel
-
     window, _objects = catalogue
     select_unassigned_points(qtbot, window)
     messages = []
@@ -399,8 +400,6 @@ def test_blank_face_name_disables_create(qtbot, catalogue, monkeypatch):
 
 @pytest.fixture
 def measure_mark(qtbot, catalogue_project):
-    from cloudet.data.registration_files import covariance_path
-
     project = catalogue_project
     path = transforms_path(project)
     document = load_payload(path, TRANSFORMS)
@@ -460,10 +459,6 @@ def test_measure_menu_unlinks_mark_plane(qtbot, assigned_measure_mark):
 @pytest.mark.parametrize("workspace", ["register", "measure"])
 def test_stale_menu_refuses_changed_plane(qtbot, request, workspace):
     """An open assignment menu rejects a changed mark plane."""
-    from cloudet.core.plyio import read_ply_xyz
-    from cloudet.mark.plane_model import ProjectModel
-    from cloudet.mark.plane_repository import DiskPlaneRepository
-
     if workspace == "register":
         window, objects = request.getfixturevalue("catalogue")
         project = window.project_state.view.root

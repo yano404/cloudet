@@ -7,13 +7,15 @@ pytest.importorskip("open3d")
 
 from PySide6.QtCore import Qt
 
+from cloudet.data.overlap_exclusions import add_edge_exclusion
 from cloudet.data.scans import load_scans
 from cloudet.data.settings import load_settings
 from cloudet.gui.register.precheck_view import PrecheckView
+from cloudet.register.adjust import point_to_plane_information
 from cloudet.register.overlap_cache import read_overlap_points
 from cloudet.register.overlap_faces import OverlapFaceOptions, FacesFound, OverlapFace, directions, icp_points, overlap_faces
 from cloudet.register.overlaps import load_edges
-from cloudet.register.precheck import OverlapHold, PreCheck, ScanTies, changes, precheck
+from cloudet.register.precheck import OverlapHold, PreCheck, ScanTies, changes, cone_text, precheck
 from tests.support.window_actions import wait_for_result
 from tests.support.adjustment_window_testbed import adjusted, project, qapp, walls
 
@@ -68,8 +70,6 @@ def test_overlap_names_supporting_faces(results_with_overlap_faces):
 
 def test_cones_group_ranges_by_linked_scans():
     """Cones are written as runs of ids with the scans they tie."""
-    from cloudet.register.precheck import cone_text
-
     cones = [("T16", ["scan_3"]), ("T18", ["scan_3"]), ("T17", ["scan_3"]), ("T19", ["scan_5", "scan_6"]),
              ("T25", ["scan_8"])]
     assert cone_text(cones) == "T16–T18 (3), T19 (5, 6), T25 (8)"
@@ -94,8 +94,6 @@ def test_weakest_direction_names_faces():
 
 def test_free_direction_follows_face():
     """The unconstrained direction lies along the face."""
-    from cloudet.register.adjust import point_to_plane_information
-
     rng = np.random.default_rng(0)
     p = np.c_[rng.uniform(0, 500, 400), rng.uniform(0, 500, 400), np.zeros(400)]  # one plane z = 0
     H = point_to_plane_information(p, np.tile([0.0, 0.0, 1.0], (400, 1)), 0.02)
@@ -229,8 +227,6 @@ def test_card_explains_disabled_icp(qtbot, with_overlaps_disabled):
 
 def test_leaving_out_cannot_lower_sigma(project):
     """Leaving an overlap out never makes a precheck sigma smaller."""
-    from cloudet.data.overlap_exclusions import add_edge_exclusion
-
     params = load_settings(project).registration
     pc = precheck(project, params, face_cache={})
     assert pc.weights and all(v == 1.0 for v in pc.weights.values()), pc.weights  # the prior σ: no VCE
