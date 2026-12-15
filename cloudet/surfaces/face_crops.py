@@ -102,20 +102,57 @@ def _require_same_source(expected, current):
         raise CalculationRefused(f"{expected.path.name}: scan points changed while reading the selected region.")
 
 
-def _exact_cube(blocks, rotation, translation, centre, centre_exported, half, inside, offset):
-    extent = np.abs(rotation).T @ np.full(3, half)
-    lower = np.nextafter(centre_exported - extent, -np.inf)
-    upper = np.nextafter(centre_exported + extent, np.inf)
+@dataclass(frozen=True)
+class _PlacedCropCube:
+    """Locate the same cube in the registered and exported coordinate frames."""
+
+    rotation: np.ndarray
+    translation: np.ndarray
+    centre: np.ndarray
+    exported_centre: np.ndarray
+    half: float
+    exported_radius: float
+    offset: np.ndarray
+
+    @classmethod
+    def from_placement(cls, transform, centre, cube_mm):
+        """Prepare the cube and its relative coordinate origin for reading."""
+        rotation, translation = transform[:3, :3], transform[:3, 3]
+        centre = np.asarray(centre, dtype=np.float64)
+        half = cube_mm / 2.0
+        exported_centre = rotation.T @ (centre - translation)
+        return cls(rotation, translation, centre, exported_centre, half, half * np.sqrt(3.0),
+                   np.round(exported_centre))
+
+    def exported_extent(self):
+        """Return the half-widths of the axis-aligned box surrounding the cube."""
+        return np.abs(self.rotation).T @ np.full(3, self.half)
+
+    def contains_exported(self, points):
+        """Select the exported points whose placements are within the cube."""
+        # A box around the sphere rules out points before the full transform.
+        near = np.all(np.abs(points - self.exported_centre) <= self.exported_radius, axis=1)
+        if near.any():
+            placed = points[near] @ self.rotation.T + self.translation
+            near[near] = np.all(np.abs(placed - self.centre) <= self.half, axis=1)
+        return near
+
+
+def _exact_cube(blocks, cube):
+    extent = cube.exported_extent()
+    lower = np.nextafter(cube.exported_centre - extent, -np.inf)
+    upper = np.nextafter(cube.exported_centre + extent, np.inf)
     positions = blocks.positions(lower, upper)
     block_half = blocks.block_mm / 2.0
     exported_centres = blocks.corner(positions) + block_half
-    centres = exported_centres @ rotation.T + translation
-    block_extent = np.abs(rotation) @ np.full(3, block_half)
+    centres = exported_centres @ cube.rotation.T + cube.translation
+    block_extent = np.abs(cube.rotation) @ np.full(3, block_half)
     # Only skip the point test when even the farthest block corner is strictly inside.
-    rounding = np.spacing(max(np.max(np.abs(centre)), half)) * 8
-    covered = np.all(np.abs(centres - centre) + block_extent < half - rounding, axis=1)
-    covered &= np.all(np.abs(exported_centres - centre_exported) + block_half < half * np.sqrt(3.0), axis=1)
-    return blocks.source_points(positions, inside, offset, chunk=CROP_CHUNK_POINTS, interior=positions[covered])
+    rounding = np.spacing(max(np.max(np.abs(cube.centre)), cube.half)) * 8
+    covered = np.all(np.abs(centres - cube.centre) + block_extent < cube.half - rounding, axis=1)
+    covered &= np.all(np.abs(exported_centres - cube.exported_centre) + block_half < cube.exported_radius, axis=1)
+    return blocks.source_points(positions, cube.contains_exported, cube.offset, chunk=CROP_CHUNK_POINTS,
+                                interior=positions[covered])
 
 
 def read_crop(path: str | Path, scan: str, T: np.ndarray, centre, cube_mm: float = CUBE_MM, *, blocks=None,
@@ -126,49 +163,34 @@ def read_crop(path: str | Path, scan: str, T: np.ndarray, centre, cube_mm: float
 
     source = _identity(path)
     transform = np.asarray(T, dtype=np.float64)
-    rotation, translation = transform[:3, :3], transform[:3, 3]
-    registered_centre = np.asarray(centre, dtype=np.float64)
-    half = cube_mm / 2.0
-    exported_centre = rotation.T @ (registered_centre - translation)
-    offset = np.round(exported_centre)
-    exported_radius = half * np.sqrt(3.0)
-
-    def inside(exported_points):  # xyz in the cloud's frame (float64)
-        # Prefilter in the exported frame before applying the registration.
-        near = np.all(np.abs(exported_points - exported_centre) <= exported_radius, axis=1)
-        if near.any():
-            placed = exported_points[near] @ rotation.T + translation
-            near[near] = np.all(np.abs(placed - registered_centre) <= half, axis=1)
-        return near
+    cube = _PlacedCropCube.from_placement(transform, centre, cube_mm)
 
     if blocks is not None and exact_blocks:
-        relative_points, vertex_indices = _exact_cube(
-            blocks, rotation, translation, registered_centre, exported_centre, half, inside, offset,
-        )
+        relative_points, vertex_indices = _exact_cube(blocks, cube)
         via = "blocks"
     elif blocks is not None:
-        exported_extent = np.abs(rotation).T @ np.full(3, half)  # the turned cube's box in the cloud's frame
+        exported_extent = cube.exported_extent()
         block_points, vertex_indices = blocks.read(
-            exported_centre - exported_extent, exported_centre + exported_extent, offset,
+            cube.exported_centre - exported_extent, cube.exported_centre + exported_extent, cube.offset,
         )
         # the cube test in float32 about the cube's centre (it only decides in or out: 0.1 µm does not matter)
-        row_rotation = rotation.T.astype(np.float32)
-        centre_from_offset = (exported_centre - offset).astype(np.float32)
+        row_rotation = cube.rotation.T.astype(np.float32)
+        centre_from_offset = (cube.exported_centre - cube.offset).astype(np.float32)
         keep = np.zeros(len(block_points), dtype=bool)
         for start in range(0, len(block_points), CROP_CHUNK_POINTS):
             placed = (block_points[start:start + CROP_CHUNK_POINTS] - centre_from_offset) @ row_rotation
             np.abs(placed, out=placed)
-            keep[start:start + CROP_CHUNK_POINTS] = placed.max(axis=1) <= half
+            keep[start:start + CROP_CHUNK_POINTS] = placed.max(axis=1) <= cube.half
         relative_points, vertex_indices, via = block_points[keep], vertex_indices[keep], "blocks"
     else:
-        exported_points, vertex_indices = read_ply_xyz_in_box(source.path, inside)
-        relative_points, via = (exported_points - offset).astype(np.float32), "file"
+        exported_points, vertex_indices = read_ply_xyz_in_box(source.path, cube.contains_exported)
+        relative_points, via = (exported_points - cube.offset).astype(np.float32), "file"
     _require_same_source(source, _identity(path))
     vertex_indices = np.asarray(vertex_indices)
     index_type = np.int32 if len(vertex_indices) and vertex_indices.max() < 2**31 else np.int64
     return Crop(
-        scan, registered_centre, float(cube_mm), relative_points, vertex_indices.astype(index_type),
-        source, transform.copy(), offset, via,
+        scan, cube.centre, float(cube_mm), relative_points, vertex_indices.astype(index_type),
+        source, transform.copy(), cube.offset, via,
     )
 
 
