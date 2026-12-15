@@ -52,16 +52,16 @@ def _keys_chunked(points: np.ndarray, origin: np.ndarray, cell_size: float):
     point_count = len(points)
     inverse_cell_size = 1.0 / float(cell_size)
     last_cell = np.zeros(3, dtype=np.int64)
-    for i in range(0, point_count, _INDEX_CHUNK):
-        chunk = points[i : i + _INDEX_CHUNK]
+    for start in range(0, point_count, _INDEX_CHUNK):
+        chunk = points[start : start + _INDEX_CHUNK]
         cell_coordinates = np.floor((chunk - origin) * inverse_cell_size).astype(np.int64)
         np.maximum(last_cell, cell_coordinates.max(axis=0), out=last_cell)
     dimensions = last_cell + 1
     keys = np.empty(point_count, dtype=np.int64)
-    for i in range(0, point_count, _INDEX_CHUNK):
-        chunk = points[i : i + _INDEX_CHUNK]
+    for start in range(0, point_count, _INDEX_CHUNK):
+        chunk = points[start : start + _INDEX_CHUNK]
         cell_coordinates = np.floor((chunk - origin) * inverse_cell_size).astype(np.int64)
-        keys[i : i + len(chunk)] = (
+        keys[start : start + len(chunk)] = (
             (cell_coordinates[:, 0] * dimensions[1] + cell_coordinates[:, 1]) * dimensions[2] + cell_coordinates[:, 2]
         )
     return keys, dimensions
@@ -75,9 +75,9 @@ def _unique_runs(keys: np.ndarray, order: np.ndarray):
         return empty, np.empty(0, dtype=np.int64)
     cell_boundaries = np.empty(point_count, dtype=np.bool_)
     cell_boundaries[0] = True
-    for i in range(0, point_count - 1, _INDEX_CHUNK):
-        j = min(i + _INDEX_CHUNK, point_count - 1)
-        cell_boundaries[i + 1 : j + 1] = keys[order[i + 1 : j + 1]] != keys[order[i:j]]
+    for start in range(0, point_count - 1, _INDEX_CHUNK):
+        stop = min(start + _INDEX_CHUNK, point_count - 1)
+        cell_boundaries[start + 1 : stop + 1] = keys[order[start + 1 : stop + 1]] != keys[order[start:stop]]
     cell_starts = np.flatnonzero(cell_boundaries)
     return keys[order[cell_starts]], cell_starts
 
@@ -150,15 +150,15 @@ class VoxelHashGrid:
                 raise ValueError("order contains out-of-range indices")
             if not np.allclose(origin, points.min(axis=0)):
                 raise ValueError("cached origin does not match points")
-        obj = cls.__new__(cls)
-        obj.points = points
-        obj.cell_size = float(cell_size)
-        obj.origin = origin
-        obj.dims = dims
-        obj._cell_keys = cell_keys
-        obj._cell_starts = cell_starts
-        obj._order = order
-        return obj
+        grid = cls.__new__(cls)
+        grid.points = points
+        grid.cell_size = float(cell_size)
+        grid.origin = origin
+        grid.dims = dims
+        grid._cell_keys = cell_keys
+        grid._cell_starts = cell_starts
+        grid._order = order
+        return grid
 
     def index_arrays(self) -> dict:
         """Arrays needed to persist this index (points themselves are omitted)."""
@@ -177,20 +177,20 @@ class VoxelHashGrid:
         return max(float(radius_mm), 1.0)
 
     def _radius_indices_slabbed(
-        self, center: np.ndarray, radius: float, lo: np.ndarray, hi: np.ndarray
+        self, center: np.ndarray, radius: float, lower_cell: np.ndarray, upper_cell: np.ndarray
     ) -> np.ndarray:
         """Walk the query AABB in slabs so we never meshgrid huge cell blocks."""
         center = np.asarray(center, dtype=np.float64).reshape(3)
         squared_radius = float(radius) * float(radius)
-        span = hi - lo + 1
+        span = upper_cell - lower_cell + 1
         axis = int(np.argmax(span))
         parts: list[np.ndarray] = []
         cross_section_cells = float(np.prod(span) / max(int(span[axis]), 1))
         step = max(1, int(_MAX_QUERY_CELLS // max(cross_section_cells, 1.0)))
-        for slab_start in range(int(lo[axis]), int(hi[axis]) + 1, step):
-            slab_end = min(slab_start + step - 1, int(hi[axis]))
-            slab_lower = lo.copy()
-            slab_upper = hi.copy()
+        for slab_start in range(int(lower_cell[axis]), int(upper_cell[axis]) + 1, step):
+            slab_end = min(slab_start + step - 1, int(upper_cell[axis]))
+            slab_lower = lower_cell.copy()
+            slab_upper = upper_cell.copy()
             slab_lower[axis] = slab_start
             slab_upper[axis] = slab_end
             candidates = self._collect_cell_candidates(slab_lower, slab_upper)
@@ -212,13 +212,12 @@ class VoxelHashGrid:
         return candidates[squared_distances <= squared_radius]
 
     def _collect_cell_candidates(
-        self, lo: np.ndarray, hi: np.ndarray
+        self, lower_cell: np.ndarray, upper_cell: np.ndarray
     ) -> np.ndarray:
-        ii = np.arange(lo[0], hi[0] + 1, dtype=np.int64)
-        jj = np.arange(lo[1], hi[1] + 1, dtype=np.int64)
-        kk = np.arange(lo[2], hi[2] + 1, dtype=np.int64)
-        I, J, K = np.meshgrid(ii, jj, kk, indexing="ij")
-        keys = ((I * self.dims[1] + J) * self.dims[2] + K).ravel()
+        axes = [np.arange(lower, upper + 1, dtype=np.int64)
+                for lower, upper in zip(lower_cell, upper_cell)]
+        cell_x, cell_y, cell_z = np.meshgrid(*axes, indexing="ij")
+        keys = ((cell_x * self.dims[1] + cell_y) * self.dims[2] + cell_z).ravel()
         cell_indices = np.searchsorted(self._cell_keys, keys)
         in_range = cell_indices < len(self._cell_keys)
         cell_indices = cell_indices[in_range]
