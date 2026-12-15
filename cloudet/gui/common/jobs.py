@@ -72,6 +72,7 @@ class JobOptions:
     on_finished: Callable | None = None
     on_error: Callable | None = None
     error_label: str | None = None
+    error_feedback: Callable | None = None
     reject_if_running: bool = False
     versions: Callable | None = None
     current: Callable | None = None

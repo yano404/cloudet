@@ -320,6 +320,9 @@ class JobQueue:
             return
         if request.options.on_error is not None:
             request.options.on_error(job.error)
+        if request.options.error_feedback is not None:
+            request.options.error_feedback(f"error: {request.error_label}: {job.error}")
+            return
         raise UserError(f"{request.error_label}: {job.error}") from job.error
 
     def launch(self, purpose: JobPurpose, calculate, done, *, access=JobAccess.INDEPENDENT, report_as=None,

@@ -78,6 +78,7 @@ class PrecheckControl:
             options=JobOptions(
                 inputs=self.state.request(JobName.PRECHECK, versions=versions),
                 on_error=lambda error: self._failed(error, versions),
+                error_feedback=None if explicit else finish,
                 versions=self.state.registration_versions,
                 on_outdated=self.run,
             ),
@@ -95,14 +96,11 @@ class PrecheckControl:
         if explicit:
             self.window.status_now(message, workspace="register")
             return partial(self.window.status, workspace="register")
-        if not announce:
-            return None
         return self.window.status_line.start_background(
-            message, active=lambda: not self.window.closed and self.window.workspace == "register",
+            message, active=lambda: announce and not self.window.closed and self.window.workspace == "register",
         )
 
     def _publish(self, result, versions, *, finish):
         previous = self.result if self.result is not None and versions != self.versions else self.previous
-        if finish is not None:
-            finish(result.summary(), 10_000)
+        finish(result.summary(), 10_000)
         self.state.update(network_check=NetworkCheck(result, previous, versions))

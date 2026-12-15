@@ -76,10 +76,9 @@ class WindowStatus:
 
     def start_background(self, message, *, active):
         """Announce quiet work if the active page has no foreground message."""
-        if not active() or (self.snapshot()[1] and not isinstance(self._owner, _BackgroundMessage)):
-            return None
         owner = _BackgroundMessage()
-        self.show_owned(owner, message, immediate=True)
+        if active() and (not self.snapshot()[1] or isinstance(self._owner, _BackgroundMessage)):
+            self.show_owned(owner, message, immediate=True)
 
         def finish(result, timeout=0):
             if active() and self._owner is owner:

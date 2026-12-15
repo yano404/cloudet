@@ -148,6 +148,19 @@ def test_cone_use_logs_previous_value(window):
     assert edit["at"] and "use" not in edit["before"] and edit["after"]["use"] is False
 
 
+def test_objects_refresh_keeps_save_notice(window, qtbot):
+    panes = window.register_panes
+    panes.tabs.setCurrentWidget(panes.objects_tab.page)
+    panes.table.set_kind("cone")
+
+    _tick(window, ("cone", "a", "T1"), False)
+    wait_for_result(qtbot, lambda: not window.job_queue.active and panes.objects_tab.reads.worker is None
+                    and not panes.precheck.stale())
+
+    message = window.status_message(workspace="register")
+    assert "T1" in message and "next Adjust" in message
+
+
 def test_sticker_needs_silver_dot_for_use(window):
     """A sticker without a silver dot cannot be ticked."""
     observations = window.register_panes.table

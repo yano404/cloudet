@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from functools import partial
 from pathlib import Path
@@ -49,6 +50,7 @@ class _ObjectsRead:
     root: Path
     revision: int
     view: object
+    feedback: Callable[[str], None]
     started: float = field(default_factory=monotonic)
 
 
@@ -182,9 +184,9 @@ class ObjectsTab:
             if self.shows_objects():
                 self.present_catalogue_selection()
             return
-        request = _ObjectsRead(view.root, view.input_revision, view)
         message = "Reading the objects …" if self._current_completion() is None else "Updating Objects…"
-        self.window.status(message, workspace="register", started=request.started)
+        feedback = self.window.status_line.start_background(message, active=self.shows_objects)
+        request = _ObjectsRead(view.root, view.input_revision, view, feedback)
         self.reads.request(request)
 
     def after_stickers_saved(self, message, *, include_precheck=False, records=(), adopted=None):
@@ -232,6 +234,7 @@ class ObjectsTab:
         if worker.error is not None:
             self.window.files.note_read_problem("Objects", worker.error, blocks_adjust=False)
             self.summary.setText("")
+            request.feedback("The objects could not be read.")
             return
         inputs, previous = _display_inputs(request.view), self._shown_inputs
         only_objects = previous is not None and inputs[0].changed_records(previous[0]) == {"objects"} and all(
@@ -241,7 +244,7 @@ class ObjectsTab:
         if self.shows_objects():
             completion = self._current_completion()
             if completion is None or completion.revision != request.revision:
-                self.window.status("Objects ready", workspace="register", started=request.started)
+                request.feedback("Objects ready")
                 return
             self.window.status(completion.message, workspace="register", started=request.started)
             if not completion.include_precheck:

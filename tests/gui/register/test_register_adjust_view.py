@@ -17,6 +17,7 @@ from cloudet.data.registration_files import transforms_path
 from cloudet.data.scans import DevicePosition, load_scans, resolve_cloud_path
 from cloudet.data.settings import load_settings
 from cloudet.gui.common.jobs import JobName
+from cloudet.gui.register import precheck_control
 from cloudet.register.precheck import precheck
 from cloudet.register.results import adjust_project
 from tests.support.overlap_testbed import OVERLAP_SETTINGS
@@ -152,8 +153,6 @@ def test_return_updates_adjustment_summary(window, qtbot):
 @pytest.mark.rendering
 def test_return_shows_waiting_failure(window, qtbot, monkeypatch, ui_errors):
     """Returning to register displays a waiting precheck failure."""
-    from cloudet.gui.register import precheck_control
-
     panes = window.register_panes
     may_retry = Event()
     attempts = []
@@ -299,6 +298,30 @@ def test_automatic_check_keeps_save_notice(window, qtbot):
     wait_for_result(qtbot, lambda: not window.job_queue.active)
 
     assert window.status_message(workspace="register") == "Cone use saved"
+
+
+@pytest.mark.rendering
+def test_automatic_failure_keeps_notice(window, qtbot, monkeypatch, ui_errors):
+    started, release = Event(), Event()
+    panes = window.register_panes
+
+    def fail_check(*_args, **_kwargs):
+        started.set()
+        assert release.wait(10)
+        raise ValueError("invalid network input")
+
+    monkeypatch.setattr(precheck_control, "precheck", fail_check)
+    window.status_line.clear()
+    panes.precheck.after_reload()
+    try:
+        wait_for_result(qtbot, started.is_set)
+        window.status("Cone use restored", workspace="register")
+    finally:
+        release.set()
+    wait_for_result(qtbot, lambda: not window.job_queue.active)
+    ui_errors.expect(JobName.PRECHECK.value, ValueError)
+
+    assert window.status_message(workspace="register") == "Cone use restored"
 
 
 @pytest.mark.rendering
