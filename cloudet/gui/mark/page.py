@@ -7,7 +7,7 @@ from contextlib import ExitStack
 from copy import deepcopy
 from typing import Callable
 
-from PySide6.QtCore import QEvent, Qt
+from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QMessageBox, QVBoxLayout, QWidget
 
 from cloudet.gui.common.plot_settings import PlotSettings
@@ -31,6 +31,7 @@ from cloudet.gui.mark.scans import MarkScans
 from cloudet.gui.mark.scan_import import ScanImport
 from cloudet.gui.mark.scan_markers import ScanMarkers
 from cloudet.gui.mark.sticker_panel import StickerPanel
+from cloudet.gui.mark.widget_input import MarkWidgetInput
 from cloudet.gui.project_selection import CircleKey, PlaneKey
 from cloudet.mark.sticker_export import StickerRecording
 
@@ -66,7 +67,6 @@ class MarkPage(QWidget):
                                changed=self._edit_changed, unreadable=self._warn_unreadable)
         self.feedback = MarkFeedback(self.state, lambda: window.preferences.compute_backend)
         self.closed = False
-        self._input_widgets = ()
         self._plane_warnings = deque()
         self._work = ExitStack()
         self._work.callback(self._plane_warnings.clear)
@@ -110,7 +110,6 @@ class MarkPage(QWidget):
             save_pending_export=self._save_pending_sticker_export,
         )
         self._work.callback(self.browser.cloud.finish_background)
-        self._work.callback(self._unbind_widget_input)
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -119,7 +118,9 @@ class MarkPage(QWidget):
 
         self._build_point_sizes(plot_header)
         self.browser.plane_tree.refresh_tree()
-        self._bind_widget_input()
+        widget_input = MarkWidgetInput(self)
+        self._work.callback(widget_input.remove_from_controls)
+        widget_input.install_on_controls()
 
     def attach_mark_controls(self):
         """Connect the completed Mark controls to the window."""
@@ -198,18 +199,6 @@ class MarkPage(QWidget):
             self.stickers.fill_rows()
 
 
-    def _bind_widget_input(self):
-        plot = self.face.plots.widget
-        bin_editor = self.face.uv_bin_mm_spin
-        self._face_key_targets = (plot, plot.viewport())
-        self._input_widgets = (*self._face_key_targets, bin_editor, bin_editor.lineEdit(), self.browser.tree.viewport())
-        for widget in self._input_widgets:
-            widget.installEventFilter(self)
-
-    def _unbind_widget_input(self):
-        for widget in self._input_widgets:
-            widget.removeEventFilter(self)
-
     def start_project(self) -> None:
         self.window().status(self.feedback.ready_text(), workspace="mark")
         manifest = load_manifest(self.state.project_dir) or {}
@@ -279,25 +268,6 @@ class MarkPage(QWidget):
     def _deliver_plane_warnings(self):
         while self._plane_warnings and not self.closed and self.window().workspace == "mark":
             QMessageBox.warning(self, "Unreadable planes", self._plane_warnings.popleft())
-
-    def eventFilter(self, watched, event):  # noqa: N802 (Qt)
-        if self.closed:
-            return False
-        kind = event.type()
-        if kind in (QEvent.ToolTip, QEvent.Leave):
-            return self.browser.tooltip_event(watched, event)
-        if kind not in (QEvent.ShortcutOverride, QEvent.KeyPress):
-            return False
-        if self.face.display_key(watched, event):
-            return True
-        if (watched in self._face_key_targets and self.window().workspace == "mark"
-                and self.face.uv_fit_circle_btn.isChecked() and event.key() == Qt.Key_Escape):
-            # The graphics view can consume Escape before the dock's shortcut.
-            if kind == QEvent.KeyPress:
-                self.face.uv_fit_circle_btn.setChecked(False)
-            event.accept()
-            return True
-        return False
 
     def confirm_leave(self, activate):
         """Leave only after the chosen save or discard has completed."""
