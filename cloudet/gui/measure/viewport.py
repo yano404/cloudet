@@ -7,7 +7,7 @@ from PySide6.QtCore import Qt
 from cloudet.core.se3 import make_transform
 from cloudet.data.pose_files import lone_scan
 from cloudet.gui.common.face_regions import SELECTED_OUTLINE_WIDTH
-from cloudet.gui.common.scene_content import CameraFit, SceneContent
+from cloudet.gui.common.scene_content import CameraFit, REGISTERED_CAPTION_PREFIX, SceneContent
 from cloudet.gui.common.selection import selected_marks
 from cloudet.gui.measure.face_marks import face_marks
 from cloudet.gui.measure.scene import SceneItemKind, compose_scene, review_marks
@@ -68,7 +68,7 @@ class MeasureViewport:
         visible = tuple(scan.id for scan in placed if self.window.position_visibility.includes(scan.position_key))
         label = "scans shown: all" if visible and len(placed) == len(visible) else f"scans shown: {len(visible)}"
         fit = CameraFit.SCENE if self.placed.content is None else CameraFit.KEEP
-        prefix = "scan's own axes · " if fixed else "registered · "
+        prefix = "scan's own axes · " if fixed else REGISTERED_CAPTION_PREFIX
         transforms = poses if self.page.timeline.preview is not None else None
         if self.coordinates.frame is not None:
             prefix = "display axes · "

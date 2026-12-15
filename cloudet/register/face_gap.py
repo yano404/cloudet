@@ -14,7 +14,7 @@ from cloudet.core.pose_uncertainty import PoseCovariance
 from cloudet.data.pose_files import project_pose
 from cloudet.data.settings import load_settings
 from cloudet.surfaces.constants import GAP_MAX_CUBE_MM as MAX_CUBE_MM
-from cloudet.surfaces.face_collection import FaceSeed, RegionOptions, WORKERS, collect_face_regions, time_call
+from cloudet.surfaces.face_collection import FaceCollection, FaceSeed, RegionOptions, WORKERS, collect_face_regions, time_call
 from cloudet.register.face_comparison import Gap, compare_scans
 from cloudet.surfaces.face_crops import CropCache
 from cloudet.surfaces.face_sampling import OverlapFaceSamples, band_points
@@ -87,71 +87,72 @@ def _face_gap_once(root, seed, scans, *, options, cache, previous, placement, pr
     if seed.scan not in transforms:
         raise ValueError(f"{seed.scan} is not in the registration")
     fit = options.fit
-    options = options.regions
-    scan = seed.scan
+    regions = options.regions
     seed = replace(seed, point=np.asarray(seed.point, dtype=np.float64))
     cache = CropCache() if cache is None else cache
     cache.begin()
     say = progress or (lambda _text: None)
     collection = collect_face_regions(
         root, seed, scans, transforms=transforms, detection=fit.detection, cache=cache,
-        options=options, previous=previous, progress=say,
+        options=regions, previous=previous, progress=say,
     )
-    new = collection.face
-    skipped, screen, read, secs = collection.skipped, collection.shown_counts, collection.readings, collection.timings
-    others = [name for name in scans if name != scan]
+    scan_order = [seed.scan, *(name for name in scans if name != seed.scan)]
     say("comparing the scans on the face ...")
-    seen = _face_points(root, scan, others, collection, cache, transforms, options.cube_mm, options.band_mm)
-    new, out = compare_scans(new, seen, pose=placement.covariance, face_gap_surface_sigma_mm=fit.surface_sigma_mm,
-                             face_gap_block_mm=fit.block_mm)
-    out = _reported_gaps(new, out, scan, scans, others, skipped, screen)
-    return new, out, {"crop_points": cache.points(), "crop_bytes": cache.nbytes(), "crops": cache.sizes(),
-                      "skipped": skipped, "screen": screen, "read": read, "seconds": secs,
-                      "regions": {s: out[s].summary["region"] for s in out if "region" in out[s].summary},
-                      "refused": dict(new.refused), "rounds": collection.rounds}
+    seen = _face_points(root, scan_order, collection, cache, transforms, regions)
+    compared, gaps = compare_scans(collection.face, seen, pose=placement.covariance,
+                                   face_gap_surface_sigma_mm=fit.surface_sigma_mm, face_gap_block_mm=fit.block_mm)
+    gaps = _reported_gaps(compared, gaps, scan_order, collection)
+    return compared, gaps, {
+        "crop_points": cache.points(), "crop_bytes": cache.nbytes(), "crops": cache.sizes(),
+        "skipped": collection.skipped, "screen": collection.shown_counts, "read": collection.readings,
+        "seconds": collection.timings,
+        "regions": {scan: gap.summary["region"] for scan, gap in gaps.items() if "region" in gap.summary},
+        "refused": dict(compared.refused), "rounds": collection.rounds,
+    }
 
 
-
-def _face_points(root, scan, others, collection, cache, transforms, cube_mm, band_mm):
+def _face_points(root, scan_order, collection: FaceCollection, cache, transforms, options: RegionOptions):
     """Take each scan's picked region or, if needed, its points within the face's band."""
-    new = collection.face
-    read, secs = collection.readings, collection.timings
-    base = new.base if new.base is not None else new
-    seen = {scan: (new.uvh, np.asarray(base.index), "pick", base.mad_um)}
+    face = collection.face
+    base = face.base if face.base is not None else face
+    seed_scan, *others = scan_order
+    seen = {seed_scan: (face.uvh, np.asarray(base.index), "pick", base.mad_um)}
     bands = {}
     with ThreadPoolExecutor(max_workers=WORKERS) as pool:
         for name in others:
-            if name in new.regions:
-                region = new.regions[name]
+            if name in face.regions:
+                region = face.regions[name]
                 seen[name] = (region.uvh, np.asarray(region.index), "pick", region.mad_um)
             elif name in collection.examined:
                 started = perf_counter()
-                crop = cache.get_face(root, name, transforms[name], new, cube_mm, band_mm=band_mm)
-                read.setdefault(name, crop.via)
-                secs[f"read {name} (face)"] = perf_counter() - started
-                bands[name] = pool.submit(time_call, secs, f"points {name}", _face_band, new, crop, transforms[name], band_mm)
+                transform = transforms[name]
+                crop = cache.get_face(root, name, transform, face, options.cube_mm, band_mm=options.band_mm)
+                collection.readings.setdefault(name, crop.via)
+                collection.timings[f"read {name} (face)"] = perf_counter() - started
+                bands[name] = pool.submit(time_call, collection.timings, f"points {name}", _face_band,
+                                          face, crop, transform, options.band_mm)
         for name, task in bands.items():
             uvh, indices = task.result()
             seen[name] = (uvh, indices, "band", None)
-    return {name: seen[name] for name in [scan] + others if name in seen}
+    return {name: seen[name] for name in scan_order if name in seen}
 
 
-def _reported_gaps(new, out, scan, scans, others, skipped, screen):
+def _reported_gaps(face, gaps, scan_order, collection: FaceCollection):
     """Explain which shown scans supplied gaps, preserving the order of the scans."""
-    for s in others:
-        if s in skipped or s in out:
-            if s in out and s in new.refused:
-                out[s].summary["region_note"] = new.refused[s]
+    for scan in scan_order[1:]:
+        if scan in collection.skipped or scan in gaps:
+            if scan in gaps and scan in face.refused:
+                gaps[scan].summary["region_note"] = face.refused[scan]
             continue
-        out[s] = Gap(s, np.full(len(new.bins_i), np.nan), np.full(len(new.bins_i), np.nan), np.zeros((0, 3)),
-                     np.zeros(0, dtype=np.int64), {"n_bins": 0, "few_bins": True, "n_points": 0,
-                                                   "note": "this scan does not see this face",
-                                                   "screened": screen.get(s, 0)})
-    for s, n_seen in screen.items():
-        if s in out:
-            out[s].summary["screened"] = n_seen
-    order = [scan] + [s for s in scans if s != scan and s in out]
-    return {s: out[s] for s in order if s in out}
+        gaps[scan] = Gap(scan, np.full(len(face.bins_i), np.nan), np.full(len(face.bins_i), np.nan),
+                         np.zeros((0, 3)), np.zeros(0, dtype=np.int64), {
+                             "n_bins": 0, "few_bins": True, "n_points": 0,
+                             "note": "this scan does not see this face", "screened": collection.shown_counts.get(scan, 0),
+                         })
+    for scan, shown_count in collection.shown_counts.items():
+        if scan in gaps:
+            gaps[scan].summary["screened"] = shown_count
+    return {scan: gaps[scan] for scan in scan_order if scan in gaps}
 
 
 def _face_band(face, crop, transform, band_mm):
