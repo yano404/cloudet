@@ -15,9 +15,9 @@ from cloudet.core.plane_geometry import plane_uv_basis
 from cloudet.core.se3 import rotate_vector, transform_point
 from cloudet.data.cache_paths import registration_points_paths
 from cloudet.data.constants import REVIEW_BAND_MM
-from cloudet.data.files import FileVersion, content_digest, json_digest
+from cloudet.data.files import FileVersion, content_digest
+from cloudet.data.input_versions import file_states_version
 from cloudet.data.operations.operation_results import operation_result_key
-from cloudet.data.operations.operation_updates import record_operation
 from cloudet.data.scans import resolve_cloud_path
 
 from cloudet.register.cylinder_surface import cylinder_review
@@ -57,12 +57,25 @@ def _cloud_records(root, scan, voxel_mm):
     return tuple((path.resolve(), FileVersion.at_path(path)) for path in paths)
 
 
-def face_key(root, scans, geometry, params):
-    """Identify the ICP transform, thinned clouds and the files from which they came."""
+# Increment when the selection of patches over the two point clouds changes.
+OVERLAP_FACE_CALCULATION_VERSION = 1
+
+
+def _face_inputs(root, scans, geometry, params):
     pair = (geometry.source, geometry.target)
     files = tuple(_cloud_records(root, scans.get(scan), params.voxel_mm) for scan in pair)
-    return (pair, float(params.voxel_mm), float(params.overlap_mm),
-            content_digest(np.asarray(geometry.transform, float).tobytes()), files)
+    inputs = {"clouds": file_states_version(item for group in files for item in group),
+              "transform": content_digest(np.asarray(geometry.transform, float).tobytes())}
+    values = {"voxel_mm": float(params.voxel_mm), "overlap_mm": float(params.overlap_mm)}
+    key = operation_result_key("register.overlap.faces", values, inputs, targets=pair,
+                               calculation_version=OVERLAP_FACE_CALCULATION_VERSION)
+    return key, files
+
+
+def face_key(root, scans, geometry, params):
+    """Identify the placement, thinning and input point files for the shown patches."""
+    key, _ = _face_inputs(root, scans, geometry, params)
+    return key
 
 
 def look_at_overlap(root: str | Path, params, scans, rec, cache: dict | None = None) -> OverlapLook:
@@ -72,14 +85,13 @@ def look_at_overlap(root: str | Path, params, scans, rec, cache: dict | None = N
 
 def shared_overlap_faces(root, params, scans, geometry, cache, *, cloud_read=None):
     """Find the ICP faces for Positions or Pre-check, sharing only verified inputs."""
-    key = face_key(root, scans, geometry, params)
+    key, (source_files, target_files) = _face_inputs(root, scans, geometry, params)
     result = None if cache is None else cache.get(key)
     if result is not None:
         return result
     cloud_read = cloud_read or (lambda scan, _files: read_overlap_points(root, scan, params.voxel_mm))
     source, target = geometry.source, geometry.target
     transform = np.asarray(geometry.transform, float)
-    source_files, target_files = key[-1]
     first = cloud_read(scans.get(source), source_files)
     second = cloud_read(scans.get(target), target_files)
     missing = [result for result in (first, second) if result.points is None]
@@ -92,7 +104,7 @@ def shared_overlap_faces(root, params, scans, geometry, cache, *, cloud_read=Non
     why = "" if found.faces else "no planar patch among the ICP's points"
     if face_key(root, scans, geometry, params) != key:
         raise CalculationRefused("The overlap point files changed. Choose the overlap again.")
-    version = overlap_file_digest((*source_files, *target_files))
+    version = file_states_version((*source_files, *target_files))
     result = OverlapLook(source, target, transform, found, why, source_version=version,
                          cloud_sources=(source_files[0], target_files[0]))
     if cache is not None:
@@ -123,11 +135,6 @@ class ReviewRules:
                    FaceGapFit.from_settings(settings, compute_backend))
 
 
-def overlap_file_digest(files):
-    """Encode the file states used by an in-memory overlap computation."""
-    return json_digest([(str(path), None if version is None else asdict(version)) for path, version in files])
-
-
 def review_result_key(look, selection, rules, backend, inputs):
     """Reuse Review only for the same selected geometry and calculation values."""
     index, placement = selection
@@ -140,8 +147,8 @@ def review_result_key(look, selection, rules, backend, inputs):
         "limits": asdict(rules), "backend": backend,
         "overlap": content_digest(np.asarray(look.icp, float).tobytes()),
     }
-    operation = record_operation("register.review", targets=(look.source, look.target), values=geometry)
-    return operation_result_key(operation, inputs, calculation_version=_REVIEW_CALCULATION_VERSION)
+    return operation_result_key("register.review", geometry, inputs, calculation_version=_REVIEW_CALCULATION_VERSION,
+                                targets=(look.source, look.target))
 
 def _placements(look, placement, T_reg):
     Tt = np.asarray(T_reg[look.target], float)

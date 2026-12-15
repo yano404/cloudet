@@ -9,9 +9,9 @@ from cloudet.data.face_acquisition import (
 from cloudet.data.files import remove_file
 from cloudet.data.object_storage import load_objects
 from cloudet.data.operations.find_history import (
-    FIND_ACTION, derived_find_selection, edited_find_scope, find_result_key, timeline_find_key,
+    FIND_ACTION, derived_find_selection, edited_find_scope, find_calculation_key, timeline_find_key,
 )
-from cloudet.data.operations.operation_history import Operation, read_operation_history
+from cloudet.data.operations.operation_history import read_operation_history
 from cloudet.data.operations.operation_updates import record_operation
 from cloudet.data.operations.project_seed import publish_project_actions
 from cloudet.measure.acquisition_inputs import AcquisitionVersions, load_current_acquisition
@@ -60,30 +60,27 @@ def _restore_prior_find(root, adjustment, key):
 
 
 @dataclass(frozen=True)
-class FindRecording:
+class FindCalculation:
     """One search's explicit choices and the inputs that determine its results."""
 
-    operation: Operation
+    values: dict
     versions: AcquisitionVersions
     solution: str
     key: str
 
     @classmethod
-    def capture_discovery(cls, solution, objects, inputs, cloud_key, *, pairs=None, prior=None, derived_version=None):
-        """Record the search settings and the fixed face IDs in search order."""
-        versions = inputs.acquisition_versions(objects, cloud_key, pairs=pairs)
+    def capture_discovery(cls, solution, inputs, versions, *, derived_version=None, creates=()):
+        """Capture the search settings and fixed face IDs in search order."""
         scans = [source.scan for source in inputs.scans.sources]
         rules = inputs.settings.rules
         assignments = inputs.search_ownership(versions.ownership)
-        values = {"adjustment": solution, "assignments": assignments, "scans": scans, "scan_inputs": cloud_key,
+        values = {"adjustment": solution, "assignments": assignments, "scans": scans, "scan_inputs": versions.scan_inputs,
                   "detection": asdict(inputs.settings.detection),
                   "limits": [rules.pick_same_face_mm, rules.pick_angle_mrad, rules.circle_plane_mm, rules.circle_plane_deg]}
         if derived_version is not None:
             values["derived_find_version"] = derived_version
-        targets = tuple(versions.faces)
-        operation = (record_operation(FIND_ACTION, targets=targets, values=values) if prior is None else
-                     replace(prior, targets=targets, values=values))
-        return cls(operation, versions, solution, find_result_key(operation))
+        key = find_calculation_key(versions.faces, values, creates=creates)
+        return cls(values, versions, solution, key)
 
     def reusable(self, root, *, retained=False):
         """Read a previous result only if the entire search key still applies."""
@@ -105,8 +102,12 @@ class FindRecording:
         with publish_project_actions(root, (operation,), prepared.paths) as provenance:
             return prepared.store(root, inputs=(provenance,))
 
-    def with_outcome(self, acquisition, previous_key):
+    def with_outcome(self, acquisition, previous_key, *, prior=None):
         """Retain the number found and the acquisition that preceded this search."""
         outcome = {"previous_result_key": previous_key,
                    "found": sum(bool(face.sources) for face in acquisition.faces.values())}
-        return replace(self.operation, values={**self.operation.values, "outcome": outcome})
+        values = {**self.values, "outcome": outcome}
+        targets = tuple(self.versions.faces)
+        if prior is None:
+            return record_operation(FIND_ACTION, targets=targets, values=values)
+        return replace(prior, targets=targets, values=values)

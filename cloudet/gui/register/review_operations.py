@@ -13,7 +13,8 @@ from cloudet.data.settings import load_settings
 from cloudet.data.scans import load_scans, resolve_cloud_path
 from cloudet.register.overlap_faces import LABELS, named_faces
 from cloudet.register import overlap_review
-from cloudet.register.overlap_review import OverlapLook, ReviewRules, overlap_file_digest, review_result_key
+from cloudet.data.input_versions import file_states_version
+from cloudet.register.overlap_review import OverlapLook, ReviewRules, review_result_key
 from cloudet.register.review_blocks import ReviewBlocks
 from cloudet.gui.common.errors import UserError
 
@@ -179,7 +180,7 @@ class ReviewOperations:
         paths = (transforms_path(view.root), covariance_path(view.root))
         files = tuple((path.resolve(), FileVersion.at_path(path)) for path in paths)
         sources = _cloud_sources(view.root, look) if sources is None else sources
-        inputs = {"adjustment": view.adjustment_id, "read_files": overlap_file_digest(files + sources),
+        inputs = {"adjustment": view.adjustment_id, "read_files": file_states_version(files + sources),
                   "surface": look.source_version}
         return review_result_key(look, (index, placement), rules, self._compute_backend(look, index), inputs)
 

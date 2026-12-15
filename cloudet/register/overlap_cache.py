@@ -27,8 +27,27 @@ from cloudet.data.formats import load_cache, store_cache
 from cloudet.data.project_updates import project_update
 from cloudet.data.scans import Scan, resolve_cloud_path
 from cloudet.data.overlap_files import overlap_generation_ready
+from cloudet.data.operations.operation_results import operation_result_key
 
-__all__ = ["ReusableEdges", "reusable_edges", "same_cloud", "scan_cloud_identity"]
+__all__ = ["ReusableEdges", "edge_key", "reusable_edges", "same_cloud", "scan_cloud_identity"]
+
+# Increment when the calculation interprets the stored ICP conditions differently.
+OVERLAP_CALCULATION_VERSION = 1
+
+
+def edge_key(conditions):
+    """Identify the ICP settings independently of their on-disk number spelling."""
+    if not isinstance(conditions, dict):
+        return None
+    values = {name: _condition_value(value) for name, value in conditions.items()}
+    return operation_result_key("register.overlaps.compute", values, {},
+                                calculation_version=OVERLAP_CALCULATION_VERSION)
+
+
+def _condition_value(value):
+    if isinstance(value, bool) or (isinstance(value, float) and value.is_integer()):
+        return int(value)
+    return value
 
 
 def scan_cloud_identity(root: Path, scan: Scan, *, write_memo: bool = True) -> dict:
@@ -146,7 +165,7 @@ class ReusableEdges:
     unverified_generation: bool = False
 
 
-def reusable_edges(index: dict | None, fps: dict[str, dict], key: dict, root: Path,
+def reusable_edges(index: dict | None, fps: dict[str, dict], key: str, root: Path,
                    scans_by_id: dict[str, Scan], records: dict) -> ReusableEdges:
     """The rule of reuse: a pair is reused when the index was computed with the settings ``key``
     and both its scans' clouds are unchanged; every other pair is to compute."""
@@ -155,7 +174,7 @@ def reusable_edges(index: dict | None, fps: dict[str, dict], key: dict, root: Pa
     centers: dict[str, list] = {}
     prior = {}
     unverified = False
-    if index is not None and index.get("params") == key:
+    if index is not None and edge_key(index.get("params")) == key:
         recorded = index.get("scans", {})
         fresh = {sid for sid, fp in fps.items() if same_cloud(recorded.get(sid), fp, root, scans_by_id[sid])}
         pairs = {pair: record for pair, record in records.items()

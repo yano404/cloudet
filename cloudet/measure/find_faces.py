@@ -23,7 +23,7 @@ from cloudet.data.mark_assignment import mark_links
 from cloudet.surfaces.mark_guides import MAX_OUTLINE_SAMPLES
 from cloudet.data.survey.point_claims import FacePointClaims
 from cloudet.data.operations.find_history import FIND_CALCULATION_VERSION, derived_find_selection, edited_find_scope
-from cloudet.measure.find_recording import FindRecording
+from cloudet.measure.find_recording import FindCalculation
 from cloudet.measure.measurement_errors import InvalidMeasurement
 from cloudet.core.block_plane_fit import MIN_SURFACE_POINTS
 from cloudet.measure.photogrammetry_seed import photogrammetry_seed
@@ -219,7 +219,7 @@ def _acquisition_record(recording, results, notices):
     versions = recording.versions
     return FaceAcquisition(recording.solution, results, notices, versions.ownership, recording.key,
                            scan_input_version=versions.scan_inputs, mark_claims=versions.mark_claims,
-                           derived_find_version=recording.operation.values.get("derived_find_version"))
+                           derived_find_version=recording.values.get("derived_find_version"))
 
 
 def _find_scope(root, inputs, reuse):
@@ -262,8 +262,9 @@ def find_faces(root, *, cancelled, progress, found=None, solution=None, reuse=Fa
             if cancelled():
                 return None
             raise
-        recording = FindRecording.capture_discovery(
-            inputs.solution, inputs.objects, inputs.acquisition, cloud_key, pairs=pairs,
+        versions = inputs.acquisition.acquisition_versions(inputs.objects, cloud_key, pairs=pairs)
+        recording = FindCalculation.capture_discovery(
+            inputs.solution, inputs.acquisition, versions,
             derived_version=None if derived is None else derived.version,
         )
         plan = _plan_search(inputs, cloud_key, pairs)
@@ -349,7 +350,7 @@ def _require_find_evidence(root, action, inputs, pairs, recording, evidence_key)
         if any((scan, plane) not in marks or marks[scan, plane] != version
                for scan, plane, version in values.get("mark_surfaces", ())):
             raise InvalidMeasurement(f"{face.name}: a recorded Mark plane that held scan points has changed.")
-    if (saved.mark_claims or marks) and action.values["assignments"] != recording.operation.values["assignments"]:
+    if (saved.mark_claims or marks) and action.values["assignments"] != recording.values["assignments"]:
         raise InvalidMeasurement("The original Mark vertices could not be verified. Run Find again.")
 
 
@@ -368,7 +369,8 @@ def _find_revision_inputs(root, action, objects, identities, records, options):
         raise InvalidMeasurement("Choose faces that were available when this Find was run.")
     scans = inputs.acquisition.scans
     key = scans.cloud_content_version(root, cancelled=cancelled, remember=True)
-    recording = FindRecording.capture_discovery(inputs.solution, objects, inputs.acquisition, key, pairs=pairs, prior=action)
+    versions = inputs.acquisition.acquisition_versions(objects, key, pairs=pairs)
+    recording = FindCalculation.capture_discovery(inputs.solution, inputs.acquisition, versions, creates=action.creates)
     _require_find_evidence(root, action, inputs, pairs, recording, evidence_key)
     return _plan_search(inputs, key, pairs), recording
 
@@ -383,5 +385,6 @@ def revise_find(root, action, objects, identities, *, evidence_key, cancelled):
     if results is None:
         return None
     acquisition = _acquisition_record(recording, results, plan.notices)
-    operation = recording.with_outcome(acquisition, action.values.get("outcome", {}).get("previous_result_key"))
+    previous_key = action.values.get("outcome", {}).get("previous_result_key")
+    operation = recording.with_outcome(acquisition, previous_key, prior=action)
     return FindRevision(operation, acquisition, SurveyReadSet(root, records), plan.inputs.acquisition.scans)

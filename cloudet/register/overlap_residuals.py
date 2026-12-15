@@ -5,8 +5,9 @@ Load the wider overlap analysis only when its points or face differences are req
 
 from __future__ import annotations
 
-import hashlib
 import numpy as np
+from cloudet.data.files import content_digest
+from cloudet.data.operations.operation_results import operation_result_key
 from cloudet.data.scans import load_scans
 from cloudet.core.se3 import transform_rows
 from cloudet.register.constants import OVERLAP_CELL_MM as CELL_MM
@@ -81,22 +82,28 @@ class FaceD:
         return float(np.median(dist[keep]) * 1e3) if keep.sum() >= 20 else None
 
 
-def _digest(M) -> str:
-    return hashlib.sha256(np.round(np.asarray(M, float), 9).tobytes()).hexdigest()[:16]
+# Increment when the local point-to-plane residual calculation changes.
+RESIDUAL_CALCULATION_VERSION = 1
 
 
-def face_d_key(look, k_all: int, placement_M, voxel_mm: float) -> tuple:
-    """What a face's 2 mm d depends on: the overlap's ICP result, the face itself (its points: how it was found,
-    whatever its number), the clouds' thinning, the placement."""
-    f = look.found.faces[k_all]
-    on = look.found.points[look.found.labels == k_all]
-    face = hashlib.sha256(np.round(on, 4).tobytes() + np.asarray(f.normal, float).tobytes()).hexdigest()[:16]
-    return (look.source, look.target, _digest(look.icp), face, float(voxel_mm), _digest(placement_M))
+def face_residual_key(look, face_index: int, placement, voxel_mm: float) -> str:
+    """Identify the reference patch, point files and placements used by the residual."""
+    face = look.found.faces[face_index]
+    points = look.found.points[look.found.labels == face_index]
+    values = {"voxel_mm": float(voxel_mm), "kind": face.kind, "normal": np.asarray(face.normal).tolist()}
+    if face.kind == "cylinder":
+        values["axis"] = np.asarray(face.axis).tolist()
+        values["axis_point"] = np.asarray(face.axis_point).tolist()
+    inputs = {"clouds": look.source_version, "points": content_digest(np.round(points, 4).tobytes()),
+              "overlap": content_digest(np.round(np.asarray(look.icp, float), 9).tobytes()),
+              "placement": content_digest(np.round(np.asarray(placement, float), 9).tobytes())}
+    return operation_result_key("register.overlap.residual", values, inputs, targets=(look.source, look.target),
+                                calculation_version=RESIDUAL_CALCULATION_VERSION)
 
 
 def faces_d(root, look, T_reg: dict, voxel_mm: float, cache: dict, clouds: dict, cancelled=None, only=None):
     """Every face shown's d with both placements ({named index: (d Solution, d ICP only)}), from the ICP's
-    thinned clouds (read once into ``clouds``); ``cache`` keeps each (face, placement)'s d (:func:`face_d_key`)."""
+    thinned clouds (read once into ``clouds``); ``cache`` keeps each (face, placement)'s d (:func:`face_residual_key`)."""
     from cloudet.register.overlap_faces import named_faces
 
     found = look.found
@@ -111,20 +118,23 @@ def faces_d(root, look, T_reg: dict, voxel_mm: float, cache: dict, clouds: dict,
         if only is not None and k not in only:
             continue
         ka = found.faces.index(f)
-        keys = {"joint": face_d_key(look, ka, joint, voxel_mm) if joint is not None else None,
-                "alone": face_d_key(look, ka, look.icp, voxel_mm)}
+        keys = {"joint": face_residual_key(look, ka, joint, voxel_mm) if joint is not None else None,
+                "alone": face_residual_key(look, ka, look.icp, voxel_mm)}
         if all(kk is None or kk in cache for kk in keys.values()):
             out[k] = tuple(cache.get(keys[p]) if keys[p] else None for p in ("joint", "alone"))
             continue
-        for sid in (look.source, look.target):
-            if (sid, voxel_mm) not in clouds:
-                sc = {x.id: x for x in load_scans(root).scans}[sid]
-                available = read_overlap_points(root, sc, voxel_mm)
+        cloud_keys = [(scan, voxel_mm, look.source_version) for scan in (look.source, look.target)]
+        for cloud_key in cloud_keys:
+            if cloud_key not in clouds:
+                scan_id = cloud_key[0]
+                scan = load_scans(root).get(scan_id)
+                available = read_overlap_points(root, scan, voxel_mm)
                 if available.points is None:
                     raise ValueError(available.problem)
-                clouds[(sid, voxel_mm)] = available.points
+                clouds[cloud_key] = available.points
+        source_points, target_points = (clouds[cloud_key] for cloud_key in cloud_keys)
         try:
-            fd = FaceD(clouds[(look.source, voxel_mm)], clouds[(look.target, voxel_mm)], look.icp, found, ka)
+            fd = FaceD(source_points, target_points, look.icp, found, ka)
         except (ValueError, IndexError):  # this face only: said "—", the others go on
             out[k] = (None, None)
             continue

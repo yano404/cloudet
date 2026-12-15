@@ -11,7 +11,7 @@ from cloudet.data.markers import load_markers, save_markers
 from cloudet.data.scans import DevicePosition, load_scans, save_scans
 from cloudet.data.settings import load_settings, save_settings
 from cloudet.gui.project_selection import FaceKey, ObjectKey, PhotoPointKey, ReferenceConeKey
-from cloudet.register.overlaps import edge_key, load_edges, read_index
+from cloudet.register.overlaps import overlap_conditions, load_edges, read_index
 from tests.support.register_testbed import objects_root, objects_window, open_window, register, root
 from tests.support.window_actions import button, headers, tab, table_rows
 from tests.support.window_actions import wait_for_result
@@ -208,7 +208,7 @@ def test_compute_records_icp_settings(qtbot, root):
         window.register_panes.scans_tab.compute_btn.click()
         assert "Computing the overlaps" in window.statusBar().currentMessage()
         wait_for_result(qtbot, lambda: window.register_panes.scans_tab.worker is None and not window.job_queue.active)
-        assert read_index(root)["params"] == edge_key(params)
+        assert read_index(root)["params"] == overlap_conditions(params)
         assert load_edges(root, required_for=params).records
 
 

@@ -18,6 +18,7 @@ from cloudet.gui.register.overlap_rows import overlap_rows
 from cloudet.data.overlap_exclusions import load_edge_exclusions
 from cloudet.gui.common.errors import UserError
 from cloudet.gui.common.scene_content import CameraFit, SceneContent
+from cloudet.register.overlap_cache import edge_key
 from cloudet.register import overlaps
 from cloudet.register.overlaps import load_edges_for_browser, overlap_refresh_note
 from cloudet.register.position_edits import cone_files
@@ -315,7 +316,7 @@ class Positions:
 
         def compute(job):
             return overlaps.compute_edges(root, params, cancelled=job.cancelled,
-                                          expected_conditions=overlaps.edge_key(params))
+                                          expected_conditions=edge_key(overlaps.overlap_conditions(params)))
 
         queue.submit(JobName.COMPUTE_OVERLAPS, compute,
                      done, options=JobOptions(

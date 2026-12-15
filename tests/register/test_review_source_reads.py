@@ -2,6 +2,7 @@
 
 import json
 import os
+from dataclasses import replace
 
 import numpy as np
 import pytest
@@ -14,6 +15,8 @@ from cloudet.data.formats import cache_document, load_cache
 from cloudet.data.scans import Scan, ScanSet, save_scans
 from cloudet.surfaces import face_crops
 from cloudet.surfaces.face_crops import CropCache, read_crop, read_slab
+from cloudet.register.overlap_faces import FacesFound, OverlapFace
+from cloudet.register.overlap_residuals import face_residual_key
 from cloudet.register.overlap_review import OverlapLook, review_start_message
 
 
@@ -32,6 +35,15 @@ def placement():
     transform[:3, :3] = so3_exp(np.array([0.2, -0.1, 0.4]))
     transform[:3, 3] = (20.0, -5.0, 11.0)
     return transform
+
+
+def test_residual_key_tracks_cloud_version(placement):
+    face = OverlapFace((0., 0., 1.), 1, (0., 0., 0.))
+    found = FacesFound([face], 1, np.zeros((1, 3)), np.zeros(1, dtype=int))
+    before = OverlapLook("source", "target", placement, found, source_version="one")
+    after = replace(before, source_version="two")
+
+    assert face_residual_key(before, 0, placement, 2.) != face_residual_key(after, 0, placement, 2.)
 
 
 def test_cube_keeps_source_precision(cloud, placement):

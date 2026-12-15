@@ -10,7 +10,7 @@ from cloudet.data.records import conversion_backup_path, record_inputs
 from cloudet.data.registration_files import edges_dir, load_registration, transforms_path
 from cloudet.data.scans import Scan, ScanSet, save_scans
 from cloudet.migrate.project_formats import migrate_project
-from cloudet.register.overlaps import compute_edges, edge_freshness, edge_key
+from cloudet.register.overlaps import compute_edges, edge_freshness, overlap_conditions
 from cloudet.data.settings import RegistrationParams
 
 
@@ -30,7 +30,7 @@ def saved_pair(project_root):
     write_overlap_result(result, IcpResult(np.eye(4), np.eye(6), (0.0, 0.0, 0.0), 4000, 3500, 3100,
                                           0.02, 0.03, 0.8, n_blocks=12))
     document = {
-        "generation": "saved-pairs", "scans": clouds, "params": edge_key(RegistrationParams()),
+        "generation": "saved-pairs", "scans": clouds, "params": overlap_conditions(RegistrationParams()),
         "centers": {scan_id: points.mean(axis=0).tolist() for scan_id in clouds},
         "pairs": [{"source": "left", "target": "right", "status": "ok", "overlap_points": 3800,
                    "n_inliers": 3500, "n_blocks": 12, "rmse_mm": 0.02, "fitness": 0.8}],

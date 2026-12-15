@@ -29,7 +29,7 @@ from cloudet.data.files import (
 )
 from cloudet.register.icp import IcpOptions, pair_icp
 from cloudet.register.overlap_cache import (
-    capture_overlap_cloud, prepare_overlap_points, prepare_review_geometry,
+    capture_overlap_cloud, edge_key, prepare_overlap_points, prepare_review_geometry,
     reusable_edges, scan_cloud_identity, verify_overlap_cloud,
 )
 from cloudet.register.overlap_grid import estimate_overlap
@@ -49,7 +49,7 @@ __all__ = [
     "EdgeRecord",
     "EdgeSet",
     "estimate_overlap",
-    "edge_key",
+    "overlap_conditions",
     "read_index",
     "edge_freshness",
     "load_edges",
@@ -104,7 +104,8 @@ class EdgeSet:
         return [r for r in self.records.values() if r.acceptance(params)[0]]
 
 
-def edge_key(params: RegistrationParams) -> dict:
+def overlap_conditions(params: RegistrationParams) -> dict:
+    """Return the settings fields written with a generation of overlaps."""
     return {k: getattr(params, "icp_block_mm" if k == "block_mm" else k) for k in EDGE_KEYS}
 
 
@@ -134,7 +135,7 @@ def _load_edges(root, scans, *, required_for, exclude_scans):
         doc, attachments = read_overlap_index(folder / "index.json")
     except (OSError, ValueError):
         doc, attachments = None, {}
-    if required_for is not None and (doc is None or doc.get("params") != edge_key(required_for)):
+    if required_for is not None and (doc is None or edge_key(doc.get("params")) != edge_key(overlap_conditions(required_for))):
         message = "ICP overlaps have not been computed" if doc is None else "ICP settings have changed"
         raise CalculationRefused(f"{message}. Run Compute overlaps.")
     if doc is None:
@@ -183,7 +184,7 @@ def overlap_refresh_note(root: str | Path, params: RegistrationParams) -> str:
     index = read_index(Path(root))
     if index is None:
         return ""
-    if index.get("params") != edge_key(params):
+    if edge_key(index.get("params")) != edge_key(overlap_conditions(params)):
         return "ICP settings have changed. Run Compute overlaps."
     if not overlap_generation_ready(index):
         return ("Run cloudet migrate to check whether these overlaps can be kept. Computing them again can "
@@ -246,11 +247,11 @@ def edge_freshness(root: str | Path, params: RegistrationParams | None = None) -
     if scans is None:
         return EdgeFreshness(computed=False)
     published, current = indexed_edges(root, scans)
-    key = edge_key(params)
+    key = edge_key(overlap_conditions(params))
     index, saved = overlap_resume_input(root, scans, key, published, current)
     scan_by_id = {scan.id: scan for scan in scans.enabled()}
-    params_changed = published is not None and published.get("params") != key
-    if index is None or index.get("params") != key:
+    params_changed = published is not None and edge_key(published.get("params")) != key
+    if index is None or edge_key(index.get("params")) != key:
         return EdgeFreshness(published is not None, params_changed=params_changed,
                              todo=list(itertools.combinations(scan_by_id, 2)))
     fingerprints: dict[str, dict] = {}
@@ -277,7 +278,7 @@ def compute_edges(
     force: bool = False,
     progress: Progress | None = None,
     cancelled: Callable[[], bool] | None = None,
-    expected_conditions: dict | None = None,
+    expected_conditions: str | None = None,
 ) -> EdgeSet:
     """ICP over every pair of enabled scans that overlaps.
 
@@ -302,7 +303,7 @@ def compute_edges(
 
 def _compute_edges(root, params, *, force, progress, cancelled, expected_conditions):
     params = params or RegistrationParams()
-    saved_conditions = edge_key(load_settings(root).registration)
+    saved_conditions = edge_key(overlap_conditions(load_settings(root).registration))
     if expected_conditions is not None and expected_conditions != saved_conditions:
         raise CalculationRefused("ICP settings changed. Compute overlaps again.")
     catalogue_version = FileVersion.at_path(scans_path(root))
@@ -317,7 +318,8 @@ def _compute_edges(root, params, *, force, progress, cancelled, expected_conditi
 
     sources = {sid: capture_overlap_cloud(root, scan) for sid, scan in by_id.items()}
     fps = {sid: source.identity for sid, source in sources.items()}
-    key = edge_key(params)
+    conditions = overlap_conditions(params)
+    key = edge_key(conditions)
     pending = edges_dir(root) / _PENDING_FOLDER
     index, saved = overlap_resume_input(root, scans, key, published, current) if not force else (None, EdgeSet())
     reuse = reusable_edges(index, fps, key, root, by_id, saved.records)
@@ -353,7 +355,7 @@ def _compute_edges(root, params, *, force, progress, cancelled, expected_conditi
     out.records.update((pair, replace(reuse.pairs[pair])) for pair in pairs if pair in reuse.pairs)
 
     if todo:
-        _start_pending_overlaps(root, pending, out, fps, key)
+        _start_pending_overlaps(root, pending, out, fps, conditions)
     for source, target in todo:
         if cancelled is not None and cancelled():
             return current
@@ -365,15 +367,15 @@ def _compute_edges(root, params, *, force, progress, cancelled, expected_conditi
             for sid in (source, target):
                 verify_overlap_cloud(sid, sources[sid])
             _store_pair_result(pending, record)
-            write_overlap_index(root, pending, out, fps, key)
+            write_overlap_index(root, pending, out, fps, conditions)
         done += 1
     if cancelled is not None and cancelled():
         return current
     with project_writer(root):
         _require_overlap_inputs(root, sources, catalogue_version, saved_conditions)
         operation = record_operation("register.overlaps.compute", targets=tuple(f"scan:{scan_id}" for scan_id in fps),
-                                     values={"settings": key, "source_clouds": fps})
-        _publish_overlaps(root, pending, out, sources, key, operation)
+                                     values={"settings": conditions, "source_clouds": fps})
+        _publish_overlaps(root, pending, out, sources, conditions, operation)
     prepare_review_geometry(root, by_id, out, prepare_points, progress, cancelled)
     if progress:
         progress("edges done", 1.0)
@@ -389,7 +391,7 @@ def _start_pending_overlaps(root, pending, overlaps, fingerprints, conditions):
 
 
 def _published_overlaps_ready(index, reuse, fingerprints, key):
-    return (index.get("params") == key and not reuse.unverified_generation and not reuse.todo
+    return (edge_key(index.get("params")) == key and not reuse.unverified_generation and not reuse.todo
             and set(reuse.centers) == fingerprints.keys() and index.get("scans", {}).keys() == fingerprints.keys())
 
 
@@ -397,14 +399,14 @@ def _require_overlap_inputs(root, sources, catalogue_version, saved_conditions):
     for sid, source in sources.items():
         verify_overlap_cloud(sid, source)
     if (catalogue_version != FileVersion.at_path(scans_path(root))
-            or edge_key(load_settings(root).registration) != saved_conditions):
+            or edge_key(overlap_conditions(load_settings(root).registration)) != saved_conditions):
         raise CalculationRefused("Scans or ICP settings changed. Compute overlaps again.")
 
 
 def overlap_resume_input(root, scans, key, published, current):
     """Resume matching work, falling back to the published overlap generation."""
     index, staged = indexed_edges(root, scans, folder=edges_dir(root) / _PENDING_FOLDER)
-    return (index, staged) if index is not None and index.get("params") == key else (published, current)
+    return (index, staged) if index is not None and edge_key(index.get("params")) == key else (published, current)
 
 
 def _store_pair_result(folder, record):

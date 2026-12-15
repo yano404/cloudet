@@ -1,6 +1,6 @@
 """Select the saved discovery result applicable to an operation history."""
 
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 
 from cloudet.data.files import json_digest
 from cloudet.data.operations.operation_controls import effective_actions
@@ -29,10 +29,15 @@ class DerivedFindSelection:
 
 def find_result_key(operation):
     """Locate the result of the inputs and settings saved by an explicit Find."""
-    values = operation.values
-    action = replace(operation, values={name: value for name, value in values.items() if name != "outcome"})
-    return operation_result_key(action, {"adjustment": values["adjustment"], "assignments": values["assignments"]},
-                                calculation_version=FIND_CALCULATION_VERSION)
+    return find_calculation_key(operation.targets, operation.values, creates=operation.creates)
+
+
+def find_calculation_key(targets, values, *, creates=()):
+    """Identify the search without its reporting fields or an operation ID."""
+    settings = {name: value for name, value in values.items() if name != "outcome"}
+    inputs = {"adjustment": values["adjustment"], "assignments": values["assignments"]}
+    return operation_result_key(FIND_ACTION, settings, inputs, calculation_version=FIND_CALCULATION_VERSION,
+                                targets=targets, creates=creates)
 
 
 def is_find_action(operation):

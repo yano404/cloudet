@@ -4,13 +4,13 @@ from __future__ import annotations
 
 import hashlib
 import json
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from os.path import abspath
 from pathlib import Path
 
 from cloudet.core.calculation_errors import CalculationRefused
 from cloudet.data.calculation_values import calculation_input_version, fitted_photo_input_version, registration_settings_values
-from cloudet.data.files import content_digest, json_bytes, read_bytes
+from cloudet.data.files import content_digest, json_bytes, json_digest, read_bytes
 from cloudet.data.osfiles import glob_files
 from cloudet.data.photogrammetry import load_photogrammetry, photogrammetry_path
 from cloudet.data.records import record_inputs
@@ -52,6 +52,11 @@ def _digest(path: Path, kind: str, recorded=None) -> str:
     key = path.resolve()
     data = recorded[key] if key in recorded else path.read_bytes()
     return record_input_fingerprint(data, kind)
+
+
+def file_states_version(files):
+    """Identify the ordered file paths and stat evidence captured during a session."""
+    return json_digest([(str(path), None if version is None else asdict(version)) for path, version in files])
 
 
 def record_input_fingerprint(data: bytes, kind: str) -> str:

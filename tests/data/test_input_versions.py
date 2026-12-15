@@ -12,7 +12,8 @@ from cloudet.data.records import record_inputs
 from cloudet.data.registration_files import covariance_path, transforms_path
 from cloudet.data.scans import Scan, ScanSet, save_scans
 from cloudet.data.settings import RegistrationParams
-from cloudet.register.overlaps import edge_key
+from cloudet.register.overlap_cache import edge_key
+from cloudet.register.overlaps import overlap_conditions
 from cloudet.register.precheck import precheck
 from cloudet.register.results import adjust_project
 from tests.support.project_records import write_project_record
@@ -32,7 +33,7 @@ def test_precheck_rejects_stale_icp(tmp_path):
     """Precheck rejects changed icp settings."""
     two_scans(tmp_path)
     index = tmp_path / "registration" / "edges" / "index.json"
-    store_payload(index, EDGES, {"params": edge_key(RegistrationParams(voxel_mm=3.0)), "pairs": []}, root=tmp_path)
+    store_payload(index, EDGES, {"params": overlap_conditions(RegistrationParams(voxel_mm=3.0)), "pairs": []}, root=tmp_path)
     assert "ICP settings have changed" in precheck(tmp_path, RegistrationParams(voxel_mm=2.0)).reason
 
 
@@ -97,3 +98,7 @@ def test_convergence_is_a_boolean(tmp_path):
     write_project_record(path, TRANSFORMS, {"converged": "False"})
     with pytest.raises(ValueError, match="converged: expected true or false"):
         read_pose_snapshot(tmp_path)
+
+
+def test_equal_overlap_numbers_share_a_key():
+    assert edge_key({"voxel_mm": 2.0}) == edge_key({"voxel_mm": 2})
