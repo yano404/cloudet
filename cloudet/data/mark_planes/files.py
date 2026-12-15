@@ -10,6 +10,8 @@ from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 
+if sys.platform == "darwin":
+    import fcntl
 
 from cloudet.data.files import publish_generation
 from cloudet.data.layout import SCANS_SUBDIR
@@ -159,8 +161,6 @@ class PartialCommit(Exception):
 
 def _sync_fd(fd: int) -> None:
     if sys.platform == "darwin":
-        import fcntl
-
         try:
             fcntl.fcntl(fd, fcntl.F_FULLFSYNC)  # fsync leaves the data in the drive's cache on macOS
             return

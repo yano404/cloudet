@@ -15,6 +15,11 @@ from threading import local
 from typing import Any
 from uuid import uuid4
 
+if os.name == "nt":
+    import msvcrt
+else:
+    import fcntl
+
 import numpy as np
 
 from cloudet.core.calculation_errors import CalculationRefused
@@ -244,6 +249,7 @@ class FileLock:
         self.handle = None
 
     def acquire(self, *, wait: bool = True, shared: bool = False) -> bool:
+        """Hold a shared or exclusive lock, or return False when it is busy."""
         if self.directory:
             handle = os.open(self.path, os.O_RDONLY)
         elif shared:
@@ -253,8 +259,6 @@ class FileLock:
             handle = self.path.open("a+b")
         try:
             if os.name == "nt":
-                import msvcrt
-
                 handle.seek(0)
                 if shared:
                     mode = msvcrt.LK_RLCK if wait else msvcrt.LK_NBRLCK
@@ -262,8 +266,6 @@ class FileLock:
                     mode = msvcrt.LK_LOCK if wait else msvcrt.LK_NBLCK
                 msvcrt.locking(handle.fileno(), mode, 1)
             else:
-                import fcntl
-
                 mode = fcntl.LOCK_SH if shared else fcntl.LOCK_EX
                 fcntl.flock(handle, mode | (0 if wait else fcntl.LOCK_NB))
         except OSError as error:
@@ -275,6 +277,7 @@ class FileLock:
         return True
 
     def release(self) -> None:
+        """Release the lock by closing its handle."""
         if self.handle is not None:
             self._close(self.handle)
             self.handle = None
