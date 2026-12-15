@@ -95,12 +95,13 @@ def _construction_cells(row, export, requirement, retained):
     return CatalogueCells(ConstructionKey(row.identity), (
         RecordCell(name, "\n".join(filter(None, (row.name, sources, row.warning))), colour=colour),
         RecordCell(value, tooltip="\n".join(filter(None, (value, detail))), alignment=_NUMERIC, colour=colour),
-        RecordCell(_compact_sigma(row), tooltip=detail, alignment=_NUMERIC, colour=colour),
+        RecordCell(combined_uncertainty_text(row), tooltip=detail, alignment=_NUMERIC, colour=colour),
         export,
     ))
 
 
-def _compact_sigma(row):
+def combined_uncertainty_text(row):
+    """Show the largest combined standard uncertainty in each unit."""
     largest_by_unit = {}
     for sigma, unit in zip(row.uncertainty.get("combined", ()), row.sigma_units):
         largest_by_unit[unit] = max(sigma, largest_by_unit.get(unit, 0.0))

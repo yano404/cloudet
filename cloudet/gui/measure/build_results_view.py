@@ -13,7 +13,7 @@ from cloudet.gui.common.commands import command
 from cloudet.gui.common.errors import UserError
 from cloudet.gui.common.object_dialogs import ask_text
 from cloudet.gui.common.record_items import KEY_ROLE
-from cloudet.gui.measure.build_catalogue import build_catalogue_rows, centre_notices
+from cloudet.gui.measure.build_catalogue import build_catalogue_rows, centre_notices, combined_uncertainty_text
 from cloudet.gui.measure.build_scene import BuildScene
 from cloudet.gui.measure.stages import MeasureStage
 from cloudet.gui.project_selection import ConstructionKey, FaceKey
@@ -142,11 +142,9 @@ class BuildResultsView:
         for row in self.rows:
             identity = row.identity
             if identity in self.shapes and identity not in self.hidden:
-                errors = row.uncertainty.get("combined")
-                sigma = (errors[0], row.sigma_units[0]) if errors else None
                 selected = identity == selected_result or (operand is not None and identity == operand.identity)
                 scene.shape(identity, row.name, self.shapes[identity], selected=selected,
-                            sigma=sigma,
+                            uncertainty_text=combined_uncertainty_text(row) if row.measurement else "",
                             approved=self.requirements.get(identity, {}).get("status") == "meets",
                             width_label=self.width_labels.get(identity),
                             selectable=draft is None or identity in editable_results or

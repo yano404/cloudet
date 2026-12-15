@@ -62,6 +62,17 @@ def test_scene_names_the_selected_item(assembly, with_width, qtbot, view):
     assert _geometry_names(page)[0].startswith("Housing width x · 30.000 mm")
 
 
+def test_uncertainty_matches_scene_label(assembly, with_width):
+    window, _ = assembly
+    page = window.measure_page
+    width = "centre:housing:x:size"
+    page.viewport.choose_scene_item(SceneItem(SceneItemKind.QUANTITY, width))
+
+    uncertainty = with_width.catalogue_index(ConstructionKey(width)).siblingAtColumn(2).data()
+    label, = _geometry_names(page)
+    assert label.partition(" ± ")[2].removesuffix(" ✓") == uncertainty
+
+
 def test_branch_name_has_a_tooltip(with_width):
     branch = with_width.catalogue_index(BuildSection.DIMENSIONS)
     assert branch.data(Qt.ToolTipRole) == "Dimensions"

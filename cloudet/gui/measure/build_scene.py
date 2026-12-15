@@ -43,7 +43,7 @@ class BuildScene:
             return vertices
         return None
 
-    def shape(self, identity, name, shape, *, selected=False, preview=False, sigma=None, approved=False,
+    def shape(self, identity, name, shape, *, selected=False, preview=False, uncertainty_text="", approved=False,
               width_label=None, selectable=True):
         """Add one construction and the click targets of its visible geometry."""
         colour = PREVIEW_COLOUR if preview else SELECTED_COLOUR if selected else GEOMETRY_COLOUR
@@ -65,7 +65,7 @@ class BuildScene:
             target, centre = self._dimension(key, shape, colour, width, width_axis)
         label = name if identity == self.named_quantity else ""
         if shape.amount is not None and (label or preview):
-            error = "" if sigma is None else f" ± {sigma[0]:.0f} {sigma[1]}"
+            error = f" ± {uncertainty_text}" if uncertainty_text else ""
             value = f"{shape.amount:.3f} {shape.unit}{error}"
             label = f"{label} · {value}" if label else value
         if label and approved:
