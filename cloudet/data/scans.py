@@ -57,6 +57,7 @@ __all__ = [
     "SCANS_FILE",
     "SCANS_VERSION",
     "DevicePosition",
+    "PositionMembership",
     "Scan",
     "ScanSet",
     "cloud_path_for_record",
@@ -113,8 +114,20 @@ def position_event(event, actor="edited"):
     return {"at": datetime.now(timezone.utc).isoformat(timespec="seconds"), "event": event, "decided_by": actor}
 
 
+class PositionMembership:
+    """Identify a scan or observation's optional device position."""
+
+    position: str
+    position_id: str
+
+    @property
+    def position_key(self) -> str:
+        """Prefer the recorded ID, falling back to the name in older records."""
+        return self.position_id or self.position
+
+
 @dataclass(frozen=True)
-class Scan:
+class Scan(PositionMembership):
     """One point-cloud file and how it takes part in registration."""
 
     id: str
@@ -138,12 +151,6 @@ class Scan:
         if not isinstance(self.position, str):
             raise ValueError(f"scan {self.id!r}: position must be a string")
         object.__setattr__(self, "position", self.position.strip())
-
-
-    @property
-    def position_key(self):
-        """Return the recorded position identifier or its earlier name."""
-        return self.position_id or self.position
 
 
 @dataclass

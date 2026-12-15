@@ -12,7 +12,7 @@ from cloudet.data.formats import REFERENCES, load_payload, store_payload
 from cloudet.data.markers import load_markers, manual_digest
 from cloudet.data.record_backups import backup_contents
 from cloudet.data.records import edit_entry, record_backup_paths
-from cloudet.data.scans import require_known_positions
+from cloudet.data.scans import PositionMembership, require_known_positions
 
 __all__ = ["RefObservation", "RefPoint", "References", "WORLD_USES", "World",
            "load_references", "references_path", "save_references"]
@@ -69,7 +69,7 @@ class World:
 
 
 @dataclass
-class RefObservation:
+class RefObservation(PositionMembership):
     """One probe reading in the frame of its scan or device position."""
 
     scan: str
@@ -82,11 +82,6 @@ class RefObservation:
     position: str = ""
     position_id: str = ""
     reading_id: str = field(default="", compare=False)
-
-    @property
-    def position_key(self):
-        """Identify the position by its ID when recorded, otherwise by name."""
-        return self.position_id or self.position
 
     def __post_init__(self):
         self.xyz = tuple(float(x) for x in self.xyz)

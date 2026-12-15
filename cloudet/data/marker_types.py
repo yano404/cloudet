@@ -11,6 +11,7 @@ from typing import Mapping
 import numpy as np
 
 from cloudet.data.files import json_digest
+from cloudet.data.scans import PositionMembership
 
 
 DEFAULT_CLASS = "cone"
@@ -41,7 +42,7 @@ def reading_test_key(scan, marker, reading_id=""):
 
 
 @dataclass(frozen=True)
-class Observation:
+class Observation(PositionMembership):
     """Scan ``scan`` measured marker ``marker`` at ``xyz`` (mm, scan's frame)."""
 
     scan: str
@@ -135,11 +136,6 @@ class Observation:
                 sigma = getattr(self, name)
                 if not (math.isfinite(sigma) and sigma > 0):
                     raise ValueError(f"{where}: {name} must be a positive number")
-
-    @property
-    def position_key(self):
-        """Identify the device position, accepting a name from earlier records."""
-        return self.position_id or self.position
 
     @property
     def circle_key(self):
