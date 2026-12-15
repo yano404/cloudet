@@ -1,4 +1,4 @@
-"""Cylinder surface."""
+"""Compare the radial heights of two scans on a fitted cylinder."""
 
 from __future__ import annotations
 
@@ -26,20 +26,21 @@ class CylinderSamplesUnavailable(CalculationRefused):
     """The chosen band lacks enough comparable cylinder points."""
 
 
-def _radial_surface(X, p, a, *, cell_mm: float = CYLINDER_NORMAL_CELL_MM,
+def _radial_surface(points, axis_point, axis, *, cell_mm: float = CYLINDER_NORMAL_CELL_MM,
                     max_deg: float = CYLINDER_NORMAL_TOLERANCE_DEG, max_rms_mm: float = CYLINDER_NORMAL_RMS_MM):
-    """Whether each point's 10 mm cell is planar and faces out from the axis (p, a) within ``max_deg``: the
-    cylinder's own points, not a wall or flange it meets (a plane's band keeps its points the same way)."""
-    if not len(X):
+    """Keep points in planar cells whose normals are radial to the cylinder."""
+    if not len(points):
         return np.zeros(0, bool)
-    keys, c, n, rms, cnt = cell_planes(X, cell_mm)
-    d = c - p
-    radial = d - np.outer(d @ a, a)
+    keys, centres, normals, rms, counts = cell_planes(points, cell_mm)
+    from_axis_point = centres - axis_point
+    radial = from_axis_point - np.outer(from_axis_point @ axis, axis)
     radial /= np.maximum(np.linalg.norm(radial, axis=1, keepdims=True), 1e-12)
-    ok = ((rms <= max_rms_mm) & (cnt >= CYLINDER_NORMAL_MIN_POINTS)
-          & (np.abs(np.einsum("ij,ij->i", n, radial)) >= np.cos(np.radians(max_deg))))
-    pos = np.searchsorted(keys, voxel_key(np.floor(X / cell_mm).astype(np.int64)))
-    return ok[pos]
+    faces_out = (
+        (rms <= max_rms_mm) & (counts >= CYLINDER_NORMAL_MIN_POINTS)
+        & (np.abs(np.einsum("ij,ij->i", normals, radial)) >= np.cos(np.radians(max_deg)))
+    )
+    point_cells = np.searchsorted(keys, voxel_key(np.floor(points / cell_mm).astype(np.int64)))
+    return faces_out[point_cells]
 
 
 def cylinder_review(root, look, f, transforms, *, band_mm: float = REVIEW_BAND_MM, bin_mm: float = GAP_BIN_MM,
@@ -48,55 +49,67 @@ def cylinder_review(root, look, f, transforms, *, band_mm: float = REVIEW_BAND_M
 
     The plane-based uncertainty model is inapplicable to these radial differences.
     """
-    a, p, r, anchor, own = _registered_cylinder(look.found, f, transforms[look.target])
-    d0 = anchor - p
-    v0 = float(d0 @ a)
-    e1 = d0 - v0 * a
-    e1 /= np.linalg.norm(e1)
-    e2 = np.cross(a, e1)
+    axis, axis_point, radius, anchor, support_points = _registered_cylinder(look.found, f, transforms[look.target])
+    anchor_offset = anchor - axis_point
+    anchor_height = float(anchor_offset @ axis)
+    radial_axis = anchor_offset - anchor_height * axis
+    radial_axis /= np.linalg.norm(radial_axis)
+    tangent_axis = np.cross(axis, radial_axis)
 
-    def uvh(P):
-        d = P - p
-        v = d @ a - v0
-        q = d - np.outer(d @ a, a)
-        rho = np.linalg.norm(q, axis=1)
-        th = np.arctan2(q @ e2, q @ e1)
-        return np.c_[r * th, v, rho - r]
+    def unroll(points):
+        from_axis_point = points - axis_point
+        axial_distance = from_axis_point @ axis - anchor_height
+        radial_offsets = from_axis_point - np.outer(from_axis_point @ axis, axis)
+        radii = np.linalg.norm(radial_offsets, axis=1)
+        angles = np.arctan2(radial_offsets @ tangent_axis, radial_offsets @ radial_axis)
+        return np.c_[radius * angles, axial_distance, radii - radius]
 
-    if not len(own):
+    if not len(support_points):
         raise CylinderSamplesUnavailable("No cylinder face points were available for Review.")
-    U = uvh(own)
-    lo = U[:, :2].min(axis=0) - CYLINDER_REVIEW_MARGIN_MM
-    hi = U[:, :2].max(axis=0) + CYLINDER_REVIEW_MARGIN_MM
-    centre = own.mean(axis=0)
-    cube = float(min(GAP_CUBE_MM, 2.0 * np.max(np.ptp(own, axis=0)) + CYLINDER_CROP_PADDING_MM))
+    unrolled_support = unroll(support_points)
+    lower_bounds = unrolled_support[:, :2].min(axis=0) - CYLINDER_REVIEW_MARGIN_MM
+    upper_bounds = unrolled_support[:, :2].max(axis=0) + CYLINDER_REVIEW_MARGIN_MM
+    centre = support_points.mean(axis=0)
+    cube_mm = float(min(GAP_CUBE_MM, 2.0 * np.max(np.ptp(support_points, axis=0)) + CYLINDER_CROP_PADDING_MM))
     cache = face_crops.CropCache(exact_blocks=True) if cache is None else cache
-    seen = {}
-    for s in (look.target, look.source):
+    samples = {}
+    for scan_id in (look.target, look.source):
         if progress is not None:
-            progress(f"reading {s} around the cylinder ...")
-        path = cache.crop_source(root, s)
-        blocks = cache.blocks_for(root, s, path)
+            progress(f"reading {scan_id} around the cylinder ...")
+        path = cache.crop_source(root, scan_id)
+        blocks = cache.blocks_for(root, scan_id, path)
         options = {"blocks": blocks, "exact_blocks": True} if blocks is not None and blocks.has_source_coordinates else {}
-        crop = face_crops.read_crop(path, s, transforms[s], centre, cube, **options)
-        X = crop.registered(transforms[s])
-        Q = uvh(X)
-        keep = (np.abs(Q[:, 2]) <= band_mm) & np.all(Q[:, :2] >= lo, axis=1) & np.all(Q[:, :2] <= hi, axis=1)
-        keep[keep] = _radial_surface(X[keep], p, a)  # its local surface faces out from the axis (not a flange)
-        seen[s] = (Q[keep], np.flatnonzero(keep), "band", None)
-    bins = _cylinder_bins((sample[0] for sample in seen.values()), bin_mm)
-    ut = seen[look.target][0]
-    mad = float(GAUSSIAN_MAD_SCALE * np.median(np.abs(ut[:, 2] - np.median(ut[:, 2])))) * 1e3 if len(ut) else 0.0
-    face = OverlapFaceSamples(scan=look.target, seed=anchor, origin=anchor, n=e1, u=e2, v=a, bin_mm=bin_mm, n_points=len(ut),
-                mad_um=mad, beyond=False, bins_i=bins[:, 0], bins_j=bins[:, 1], h=np.full(len(bins), np.nan),
-                uvh=ut, index=np.arange(len(ut)), surface="cylinder", radius_mm=r)
-    face, gaps = compare_scans(face, seen, pose=None)
+        crop = face_crops.read_crop(path, scan_id, transforms[scan_id], centre, cube_mm, **options)
+        registered_points = crop.registered(transforms[scan_id])
+        unrolled_points = unroll(registered_points)
+        keep = (
+            (np.abs(unrolled_points[:, 2]) <= band_mm)
+            & np.all(unrolled_points[:, :2] >= lower_bounds, axis=1)
+            & np.all(unrolled_points[:, :2] <= upper_bounds, axis=1)
+        )
+        keep[keep] = _radial_surface(registered_points[keep], axis_point, axis)
+        samples[scan_id] = (unrolled_points[keep], np.flatnonzero(keep), "band", None)
+    bins = _cylinder_bins((sample[0] for sample in samples.values()), bin_mm)
+    target_samples = samples[look.target][0]
+    target_heights = target_samples[:, 2]
+    mad_um = (
+        float(GAUSSIAN_MAD_SCALE * np.median(np.abs(target_heights - np.median(target_heights)))) * 1e3
+        if len(target_samples) else 0.0
+    )
+    face = OverlapFaceSamples(
+        scan=look.target, seed=anchor, origin=anchor, n=radial_axis, u=tangent_axis, v=axis,
+        bin_mm=bin_mm, n_points=len(target_samples), mad_um=mad_um, beyond=False,
+        bins_i=bins[:, 0], bins_j=bins[:, 1], h=np.full(len(bins), np.nan),
+        uvh=target_samples, index=np.arange(len(target_samples)), surface="cylinder", radius_mm=radius,
+    )
+    face, gaps = compare_scans(face, samples, pose=None)
     if not any(gap.has.any() for gap in gaps.values()):
         raise CylinderSamplesUnavailable("No cylinder bins have enough points from both scans. Check the face band.")
 
     def to_world(u, v):
-        th = u / r
-        return p + (v + v0) * a + r * (np.cos(th) * e1 + np.sin(th) * e2)
+        angle = u / radius
+        radial = np.cos(angle) * radial_axis + np.sin(angle) * tangent_axis
+        return axis_point + (v + anchor_height) * axis + radius * radial
 
     return face, gaps, to_world
 
