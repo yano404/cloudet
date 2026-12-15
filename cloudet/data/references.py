@@ -1,12 +1,4 @@
-"""Reference points (cones): each point's observations per scan (in that scan's frame) and its world position
-(optional), in ``objects/references.json``.
-
-A world position is used as one of: ``none`` (estimated: the default, and how every cone is used now), ``fixed``,
-``uncertain`` (with its covariance) or ``initial`` (a starting value only). A covariance (or σ) is either not in
-the file (None) or given — and a given 0 is 0, not "unknown". Values typed or corrected by hand keep when and
-the value before (``edits``).
-
-"""
+"""Store each reference point's scan readings and optional world position."""
 
 from __future__ import annotations
 
@@ -28,8 +20,12 @@ __all__ = ["RefObservation", "RefPoint", "References", "WORLD_USES", "World",
 REFERENCES_VERSION = 1
 WORLD_USES = ("none", "fixed", "uncertain", "initial")
 
+# Allow small negative eigenvalues from roundoff relative to the matrix scale.
+_COVARIANCE_ROUNDOFF_TOLERANCE = 1e-12
+
 
 def references_path(root: str | Path) -> Path:
+    """Locate the project's reference-point details."""
     return Path(root) / "objects" / "references.json"
 
 
@@ -39,18 +35,26 @@ def interrupted_reference_path(root: str | Path) -> Path:
     return path.with_name(path.name + ".interrupted")
 
 
-def _cov(v) -> np.ndarray | None:
-    if v is None:
+def _validated_covariance(value) -> np.ndarray | None:
+    if value is None:
         return None
-    a = np.asarray(v, dtype=np.float64)
-    if a.shape != (3, 3) or not np.all(np.isfinite(a)) or not np.allclose(a, a.T) or \
-            np.linalg.eigvalsh(a).min() < -1e-12 * max(1.0, float(np.abs(a).max())):
-        raise ValueError(f"a covariance is a symmetric 3 × 3 matrix, not negative (got {v!r})")
-    return a
+    covariance = np.asarray(value, dtype=np.float64)
+    if (covariance.shape != (3, 3) or not np.all(np.isfinite(covariance))
+            or not np.allclose(covariance, covariance.T)
+            or np.linalg.eigvalsh(covariance).min()
+            < -_COVARIANCE_ROUNDOFF_TOLERANCE * max(1.0, float(np.abs(covariance).max()))):
+        raise ValueError(f"a covariance is a symmetric 3 × 3 matrix, not negative (got {value!r})")
+    return covariance
 
 
 @dataclass
 class World:
+    """World coordinates and the way they constrain the adjustment.
+
+    The coordinates can be fixed, used with a covariance, used only to start
+    the fit, or left unconstrained. A zero covariance represents exact values.
+    """
+
     xyz: tuple
     covariance: np.ndarray | None = None  # None: not in the file (≠ zeros: known exactly)
     use: str = "none"
@@ -59,13 +63,15 @@ class World:
         if self.use not in WORLD_USES:
             raise ValueError(f"a world position is used as one of {WORLD_USES}, not {self.use!r}")
         self.xyz = tuple(float(x) for x in self.xyz)
-        self.covariance = _cov(self.covariance)
+        self.covariance = _validated_covariance(self.covariance)
         if self.use == "uncertain" and self.covariance is None:
             raise ValueError("a world position used with its uncertainty needs a covariance")
 
 
 @dataclass
 class RefObservation:
+    """One probe reading in the frame of its scan or device position."""
+
     scan: str
     xyz: tuple
     covariance: np.ndarray | None = None  # None: not in the file
@@ -79,15 +85,18 @@ class RefObservation:
 
     @property
     def position_key(self):
+        """Identify the position by its ID when recorded, otherwise by name."""
         return self.position_id or self.position
 
     def __post_init__(self):
         self.xyz = tuple(float(x) for x in self.xyz)
-        self.covariance = _cov(self.covariance)
+        self.covariance = _validated_covariance(self.covariance)
 
 
 @dataclass
 class RefPoint:
+    """World position and local readings that describe the same target."""
+
     name: str
     world: World | None = None
     observations: list = field(default_factory=list)
@@ -95,22 +104,25 @@ class RefPoint:
 
 @dataclass
 class References:
+    """Reference-point details with their recorded manual edits."""
+
     points: list = field(default_factory=list)
     edits: list = field(default_factory=list)
     read_notice: str = field(default="", compare=False, repr=False)
 
     def point(self, name: str) -> RefPoint:
-        hit = next((p for p in self.points if p.name == name), None)
-        if hit is None:
+        """Find a reference point by name or raise when it is absent."""
+        point = next((point for point in self.points if point.name == name), None)
+        if point is None:
             raise KeyError(f"no reference point {name!r}")
-        return hit
+        return point
 
     def set_world(self, name: str, xyz, *, covariance=None, use: str = "none", at: str | None = None) -> None:
         """Type or correct a point's world position (kept: when, and the value before)."""
-        p = self.point(name)
-        before = None if p.world is None else world_payload(p.world)
-        p.world = World(xyz, covariance, use)
-        self.edits.append(edit_entry("set world", name, before, world_payload(p.world), at))
+        point = self.point(name)
+        before = None if point.world is None else world_payload(point.world)
+        point.world = World(xyz, covariance, use)
+        self.edits.append(edit_entry("set world", name, before, world_payload(point.world), at))
 
     def set_observation(self, name: str, scan: str, xyz, *, covariance=None, use: bool = True, note: str = "",
                         kind: str = "cone", source: str = "typed", position: str = "", position_id: str = "", at: str | None = None) -> None:
@@ -121,14 +133,15 @@ class References:
         except KeyError:
             point = RefPoint(name)
             self.points.append(point)
-        old = next((o for o in point.observations if o.scan == scan), None)
-        new = RefObservation(scan, xyz, covariance, use, note, source, kind, position, position_id,
-                             "" if old is None else old.reading_id)
-        if old is None:
-            point.observations.append(new)
+        previous = next((reading for reading in point.observations if reading.scan == scan), None)
+        reading = RefObservation(scan, xyz, covariance, use, note, source, kind, position, position_id,
+                                 "" if previous is None else previous.reading_id)
+        if previous is None:
+            point.observations.append(reading)
         else:
-            point.observations[point.observations.index(old)] = new
-        self.edits.append(edit_entry("set observation", f"{name}@{scan}", None if old is None else reference_reading_payload(old), reference_reading_payload(new), at))
+            point.observations[point.observations.index(previous)] = reading
+        before = None if previous is None else reference_reading_payload(previous)
+        self.edits.append(edit_entry("set observation", f"{name}@{scan}", before, reference_reading_payload(reading), at))
 
     def change_reading(self, name, scan, reading_id, *, use=None, note=None):
         """Change one probe reading's selection or note, without replacing its values."""
@@ -147,14 +160,14 @@ class References:
     def remove_observation(self, name: str, scan: str, *, at: str | None = None) -> None:
         """Remove one scan's observation of a point (kept: when, and the value before); a point left with neither
         observations nor a world position goes too."""
-        p = self.point(name)
-        old = next((o for o in p.observations if o.scan == scan), None)
-        if old is None:
+        point = self.point(name)
+        reading = next((reading for reading in point.observations if reading.scan == scan), None)
+        if reading is None:
             raise KeyError(f"no observation of {name!r} in {scan!r}")
-        p.observations.remove(old)
-        if not p.observations and p.world is None:
-            self.points.remove(p)
-        self.edits.append(edit_entry("remove observation", f"{name}@{scan}", reference_reading_payload(old), None, at))
+        point.observations.remove(reading)
+        if not point.observations and point.world is None:
+            self.points.remove(point)
+        self.edits.append(edit_entry("remove observation", f"{name}@{scan}", reference_reading_payload(reading), None, at))
 
 
 def world_payload(world: World) -> dict:
@@ -188,10 +201,12 @@ def reference_reading_payload(o: RefObservation) -> dict:
 
 
 def reference_points_payload(refs: References) -> dict:
+    """Encode reference points, readings and the decisions that edited them."""
     return {"version": REFERENCES_VERSION, "units": "mm",
-            "points": [{"name": p.name, **({"world": world_payload(p.world)} if p.world is not None else {}),
-                        "observations": [reference_reading_payload(o) for o in p.observations]} for p in refs.points],
-            "edits": [dict(e) for e in refs.edits]}
+            "points": [{"name": point.name, **({"world": world_payload(point.world)} if point.world is not None else {}),
+                        "observations": [reference_reading_payload(reading) for reading in point.observations]}
+                       for point in refs.points],
+            "edits": [dict(edit) for edit in refs.edits]}
 
 
 def reference_reading_from_payload(values: dict) -> RefObservation:
@@ -207,6 +222,7 @@ def world_from_payload(values: dict) -> World:
 
 
 def references_from_payload(doc: dict) -> References:
+    """Decode the reference details and the record of manual edits."""
     if int(doc.get("version", 1)) > REFERENCES_VERSION:
         raise ValueError(f"references.json version {doc.get('version')} is newer than this cloudet reads")
     points = []
@@ -219,12 +235,12 @@ def references_from_payload(doc: dict) -> References:
 
 def prior_reference_version(document, read_markers):
     """Identify the earlier cone observations if saving stopped before publication."""
-    sync = document.get("sync") or {}
-    if not sync or sync.get("before") == sync.get("after"):
+    publication = document.get("sync") or {}
+    if not publication or publication.get("before") == publication.get("after"):
         return None
     markers = read_markers()
     version = manual_digest([row for row in markers or () if row.kind != "sticker"])
-    return version if version == sync.get("before") else None
+    return version if version == publication.get("before") else None
 
 
 def _prior_observation_version(root, document):
@@ -249,17 +265,17 @@ def _before_interrupted_save(path: Path, version: str) -> References:
 
 def _keep_interrupted_record(root, path):
     try:
-        previous = read_bytes(path)
+        source_bytes = read_bytes(path)
     except FileNotFoundError:
         return
-    if _prior_observation_version(root, load_payload(path, REFERENCES, contents=previous)) is None:
+    if _prior_observation_version(root, load_payload(path, REFERENCES, contents=source_bytes)) is None:
         return
-    copy = interrupted_reference_path(root)
-    if copy.is_file():
-        if read_bytes(copy) != previous:
+    preserved_record = interrupted_reference_path(root)
+    if preserved_record.is_file():
+        if read_bytes(preserved_record) != source_bytes:
             raise ValueError("A different interrupted reference record is already kept.")
     else:
-        write_atomic(copy, lambda output: output.write(previous), sync=True)
+        write_atomic(preserved_record, lambda output: output.write(source_bytes), sync=True)
 
 
 def save_references(root: str | Path, refs: References) -> Path:
