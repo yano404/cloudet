@@ -13,7 +13,7 @@ from cloudet.data.formats import SCANS
 from cloudet.data.scans import (
     Scan,
     ScanSet,
-    _relative_cloud_path,
+    cloud_path_for_record,
     is_valid_scan_id,
     load_scans,
     natural_key,
@@ -261,10 +261,10 @@ def test_absolute_paths_stay_absolute():
 def test_windows_paths_use_forward_slashes():
     """Scans added on windows are written with forward slashes."""
     proj = r"D:\survey\20261118\survey_project"
-    assert _relative_cloud_path(proj, r"D:\survey\20261118\ply\scan_5.ply", pathmod=ntpath) == "../ply/scan_5.ply"
-    assert _relative_cloud_path(proj, r"D:\survey\20261118\survey_project\ply\a.ply", pathmod=ntpath) == "ply/a.ply"
+    assert cloud_path_for_record(proj, r"D:\survey\20261118\ply\scan_5.ply", pathmod=ntpath) == "../ply/scan_5.ply"
+    assert cloud_path_for_record(proj, r"D:\survey\20261118\survey_project\ply\a.ply", pathmod=ntpath) == "ply/a.ply"
     # another drive: no relative path exists, the absolute one is kept (forward slashes)
-    assert _relative_cloud_path(proj, r"E:\ply\scan_5.ply", pathmod=ntpath) == "E:/ply/scan_5.ply"
+    assert cloud_path_for_record(proj, r"E:\ply\scan_5.ply", pathmod=ntpath) == "E:/ply/scan_5.ply"
 
 
 def test_relative_paths_allow_relocation(tmp_path):

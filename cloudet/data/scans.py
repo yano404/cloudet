@@ -59,6 +59,7 @@ __all__ = [
     "DevicePosition",
     "Scan",
     "ScanSet",
+    "cloud_path_for_record",
     "is_valid_scan_id",
     "load_scans",
     "require_known_positions",
@@ -337,9 +338,8 @@ def scans_from_payload(path: Path, doc: dict) -> ScanSet:
                    tuple(DevicePosition(**position) for position in doc.get("positions", ())))
 
 
-def _relative_cloud_path(project_dir: str | Path, cloud: str | Path, *, pathmod=os.path) -> str:
-    """``cloud`` relative to ``project_dir``, with ``/`` (``pathmod``: the
-    machine's ``os.path``; ``ntpath`` lets tests write as Windows does)."""
+def cloud_path_for_record(project_dir: str | Path, cloud: str | Path, *, pathmod=os.path) -> str:
+    """Store a project-relative cloud path with slashes, or keep another drive's path."""
     try:
         relative_path = pathmod.relpath(str(cloud), str(project_dir))
     except ValueError:  # different drive on Windows: keep the path as given
@@ -411,7 +411,7 @@ def scan_set_from_files(
     scans = [
         Scan(
             id=scan_id,
-            cloud=_relative_cloud_path(project_dir, cloud_file),
+            cloud=cloud_path_for_record(project_dir, cloud_file),
             fixed=bool(fixed_first and index == 0),
         )
         for index, (scan_id, cloud_file) in enumerate(zip(ids, files))
