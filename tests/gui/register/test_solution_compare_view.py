@@ -360,7 +360,7 @@ def test_table_keeps_each_placements_degrees(qtbot, adjusted, qapp):
 
 @pytest.mark.parametrize(("raw", "upper"), ((0.3, 0.5), (3., 5.), (30., 50.), (48., 50.), (300., 500.), (1234., 2000.)))
 def test_glyph_scales_use_125_steps(raw, upper):
-    displacement = np.array([150000. / raw, 0., 0.])
+    displacement = np.array([420000. / raw, 0., 0.])
     turning = np.array([0., raw / 0.3, 0.])
     poses = {"scan": np.eye(4)}
     result = {"moves": SimpleNamespace(moves=(("scan", displacement, turning),)),
@@ -373,7 +373,7 @@ def test_glyph_scales_use_125_steps(raw, upper):
     assert translation <= raw and rotation == upper
 
 
-@pytest.mark.parametrize(("cloud_extent", "extent", "scale"), [(150.0, 200.0, 200.0), (500.0, 500.0, 500.0)])
+@pytest.mark.parametrize(("cloud_extent", "extent", "scale"), [(150.0, 200.0, 500.0), (500.0, 500.0, 2000.0)])
 def test_larger_extent_scales_marks(cloud_extent, extent, scale):
     displacement = np.array([100.0, 0., 0.])
     rotation = np.array([0., 100.0, 0.])
@@ -384,7 +384,7 @@ def test_larger_extent_scales_marks(cloud_extent, extent, scale):
 
     _, arrow_scale, _, radius = comparison_marks(result, cloud_extent_mm=cloud_extent)
 
-    assert (arrow_scale, radius) == (scale, 0.025 * extent)
+    assert (arrow_scale, radius) == (scale, 0.075 * extent)
 
 
 def test_scan_column_sorts_numerically(qtbot):

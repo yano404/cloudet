@@ -11,12 +11,13 @@ from cloudet.gui.common.scene_content import Arrow, LabelledPoint, PickTarget, S
 MARK_COLOUR = "#193b78"
 SELECTED_COLOUR = "#c45a12"
 
-# Widths of the selected scan's rotation strokes, in pixels.
-SELECTED_STROKE_WIDTHS = {"axis": 3.0, "needle": 1.75, "arc": 3.25}
+# Widths of the rotation strokes, in pixels.
+STROKE_WIDTHS = {"axis": 2.5, "needle": 1.25, "arc": 2.5}
+SELECTED_STROKE_WIDTHS = {"axis": 3.5, "needle": 2.0, "arc": 3.5}
 
 # Scale against the longest axis of the scans' extents in the displayed frame.
-ARROW_FRACTION = 0.15
-ARC_RADIUS_FRACTION = 0.025
+ARROW_FRACTION = 0.42
+ARC_RADIUS_FRACTION = 0.075
 MINIMUM_MARK_EXTENT_MM = 100.0
 SINGLE_SCAN_FALLBACK_MM = 1000.0
 
@@ -87,7 +88,7 @@ class ComparisonGeometry:
             scene, selected_scan=scan, fit=fit,
             arrows=tuple(replace(arrow, colour=SELECTED_COLOUR, width=2.2)
                          if arrow.key == scan else arrow for arrow in scene.arrows),
-            points=tuple(replace(point, colour=SELECTED_COLOUR, size=9)
+            points=tuple(replace(point, colour=SELECTED_COLOUR, size=10)
                          if point.key == scan else point for point in scene.points),
             strokes=tuple(replace(stroke, colour=SELECTED_COLOUR, width=SELECTED_STROKE_WIDTHS[stroke.key[1]])
                           if stroke.key[0] == scan else stroke for stroke in scene.strokes),
@@ -119,24 +120,24 @@ def _comparison_geometry(result, labels, pick, extent):
         targets.append(PickTarget(scan, np.array([centre, end]), True))
         for index, (start, stop) in enumerate(axis):
             dash = np.array([start, stop])
-            strokes.append(Stroke((scan, "axis", index), dash, MARK_COLOUR, 2.0, front=True))
+            strokes.append(Stroke((scan, "axis", index), dash, MARK_COLOUR, STROKE_WIDTHS["axis"], front=True))
             targets.append(PickTarget(scan, dash, True))
         if len(arc) >= 2:
             needle = np.array([centre, arc[0]])
-            strokes.append(Stroke((scan, "needle"), needle, MARK_COLOUR, 1.0, front=True))
-            strokes.append(Stroke((scan, "arc"), arc, MARK_COLOUR, 2.0, front=True))
+            strokes.append(Stroke((scan, "needle"), needle, MARK_COLOUR, STROKE_WIDTHS["needle"], front=True))
+            strokes.append(Stroke((scan, "arc"), arc, MARK_COLOUR, STROKE_WIDTHS["arc"], front=True))
             targets.extend((PickTarget(scan, needle, True), PickTarget(scan, arc, True)))
             tangent = arc[-1] - arc[-2]
             if (segment := np.linalg.norm(tangent)) > 0:
                 radial = (arc[-1] - centre) / radius
                 length = 2 * np.linalg.norm(arc[-1] - arc[0])
                 tips.append(_arc_tip(scan, arc[-1], tangent, segment, radial,
-                                     min(radius * 0.17, length), MARK_COLOUR, 1.25))
+                                     min(radius * 0.17, length), MARK_COLOUR, 1.5))
                 selected_tips[scan] = _arc_tip(
                     scan, arc[-1], tangent, segment, radial,
-                    min(radius * 0.23, length), SELECTED_COLOUR, 2.25,
+                    min(radius * 0.23, length), SELECTED_COLOUR, 2.5,
                 )
-        points.append(LabelledPoint(scan, centre, MARK_COLOUR, scan.removeprefix("scan_"), 6,
+        points.append(LabelledPoint(scan, centre, MARK_COLOUR, scan.removeprefix("scan_"), 7,
                                     front=True, bare_label=True))
     transforms = result["align"]["Ta"]
     scene = SceneContent(
