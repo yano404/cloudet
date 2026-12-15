@@ -2,17 +2,39 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from pathlib import Path
+
 import matplotlib
 import numpy as np
+
 from cloudet.core.surface_sections import PointSection, SECTION_BAND_MM, SECTION_SMOOTH_MM as SMOOTH_MM, height_range, thin
 from cloudet.data.exports import export_directory, identified_export, json_export, publish_exports
-from cloudet.register.face_comparison import (spread_per_bin)
-from cloudet.surfaces.face_sampling import (OverlapFaceSamples)
+from cloudet.register.face_comparison import Gap, spread_per_bin
 from cloudet.register.face_sections import face_gap_section
+from cloudet.surfaces.face_sampling import OverlapFaceSamples
 
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
+
+
+@dataclass(frozen=True)
+class _FacePlot:
+    """Share face geometry and presentation between the two exported figures."""
+
+    face: OverlapFaceSamples
+    gaps: list[Gap]
+    section: PointSection
+    along: str
+    at_mm: float
+    limits: tuple[float, float, float, float]
+    colours: dict
+    legend: list[tuple[str, str, bool]]
+
+    @property
+    def scans_in_draw_order(self) -> list[str]:
+        """List the scans in the drawing and legend order."""
+        return [gap.scan for gap in self.gaps]
 
 
 def legend_rows(face: OverlapFaceSamples, gaps) -> list[tuple[str, str, bool]]:
@@ -80,11 +102,13 @@ def save_pictures(face: OverlapFaceSamples, gaps, out_dir: str | Path, *, projec
         legend.append(("", f"{n_unseen} other scan{'s' if n_unseen > 1 else ''} shown do{'' if n_unseen > 1 else 'es'} "
                            "not see this face", False))
     gaps = seeing + [g for g in gaps if g not in seeing and len(g.uvh)]
-    order = [g.scan for g in gaps]
     zoom_path = out / f"{stem}_zoom.png"
     projection_path = out / f"{stem}_projection.png"
     record_path = out / f"{stem}.json"
-    limits = _face_limits(face)
+    plot = _FacePlot(
+        face=face, gaps=gaps, section=section, along=along, at_mm=at_mm,
+        limits=_face_limits(face), colours=colours, legend=legend,
+    )
     document = json_export(record_path, "face_gap", {
         "scan": face.scan, "seed": face.seed.tolist(), "origin": face.origin.tolist(), "n": face.n.tolist(),
         "u": face.u.tolist(), "v": face.v.tolist(), "bin_mm": face.bin_mm, "n_points": face.n_points, "mad_um": face.mad_um,
@@ -99,12 +123,10 @@ def save_pictures(face: OverlapFaceSamples, gaps, out_dir: str | Path, *, projec
                     }},
     }, inputs=inputs)
     png_header = b"\x89PNG\r\n\x1a\n"
-    zoom = identified_export(zoom_path, lambda path: _save_zoom(
-        path, gaps, order, section.extent, along, at_mm, limits, colours, k, shown_points, legend,
-    ), prefix=png_header, companion=document)
-    projection = identified_export(projection_path, lambda path: _save_projection(
-        path, face, gaps, order, section, along, at_mm, limits, colours, band_mm, smooth_mm, legend,
-    ), prefix=png_header, companion=document)
+    zoom = identified_export(zoom_path, lambda path: _save_zoom(path, plot, k, shown_points),
+                             prefix=png_header, companion=document)
+    projection = identified_export(projection_path, lambda path: _save_projection(path, plot, band_mm, smooth_mm),
+                                   prefix=png_header, companion=document)
     return list(publish_exports((zoom, projection, document), project=project, inputs=inputs))
 
 
@@ -115,45 +137,50 @@ def _face_limits(face):
             face.bins_j.min() * size, (face.bins_j.max() + 1) * size)
 
 
-def _save_zoom(destination, gaps, order, line_extent, along, at_mm, limits, colours, k, shown_points, legend):
+def _save_zoom(destination, plot: _FacePlot, height_scale: int, point_limit: int):
     """Draw the displayed points with exaggerated height."""
-    lo_u, hi_u, lo_v, hi_v = limits
-    line_u, line_v = (line_extent, (at_mm, at_mm)) if along == "u" else ((at_mm, at_mm), line_extent)
-    fig = plt.figure(figsize=(9, 7))
-    ax = fig.add_subplot(projection="3d")
-    for g in sorted(gaps, key=lambda g: order.index(g.scan)):
-        q = thin(len(g.uvh), shown_points, g.scan)
-        if len(q):
-            ax.scatter(g.uvh[q, 0], g.uvh[q, 1], g.uvh[q, 2] * k, s=0.3, c=colours[g.scan], depthshade=False,
-                       label=f"{g.scan} ({len(q):,} of {len(g.uvh):,} points)", rasterized=True)
-    ax.plot(line_u, line_v, (0, 0), "k-", lw=1.5)
-    hz = [g.uvh[:, 2] * k for g in gaps if len(g.uvh)]
-    hz = np.concatenate(hz) if hz else np.zeros(1)
-    zl, zh = np.quantile(hz, [0.002, 0.998])
-    ax.set_zlim(zl, zh)
-    ax.set_box_aspect((hi_u - lo_u, hi_v - lo_v, max(zh - zl, 0.05 * (hi_u - lo_u))))  # mm on screen, as in the GUI
-    ax.set_xlabel("u (mm), right in the view")
-    ax.set_ylabel("v (mm), up in the view")
-    ax.set_zlabel(f"height × {k} (mm on screen = µm × {k}/1000)")
-    ax.set_title(f"×{k}: every scan's points on the face, height from P × {k} (up = nearer to you)\n"
-                 + "\n".join(t for _s, t, _w in legend), fontsize=7)
-    ax.view_init(elev=10, azim=-80)  # low: the layers lie one above another on the picture
-    ax.legend(fontsize=7, loc="upper left", markerscale=10)
-    fig.tight_layout()
-    fig.savefig(destination, dpi=110)
-    plt.close(fig)
+    lo_u, hi_u, lo_v, hi_v = plot.limits
+    line_extent = plot.section.extent
+    line_at = (plot.at_mm, plot.at_mm)
+    line_u, line_v = (line_extent, line_at) if plot.along == "u" else (line_at, line_extent)
+    figure = plt.figure(figsize=(9, 7))
+    axes = figure.add_subplot(projection="3d")
+    order = plot.scans_in_draw_order
+    for gap in sorted(plot.gaps, key=lambda gap: order.index(gap.scan)):
+        shown = thin(len(gap.uvh), point_limit, gap.scan)
+        if len(shown):
+            axes.scatter(gap.uvh[shown, 0], gap.uvh[shown, 1], gap.uvh[shown, 2] * height_scale,
+                         s=0.3, c=plot.colours[gap.scan], depthshade=False,
+                         label=f"{gap.scan} ({len(shown):,} of {len(gap.uvh):,} points)", rasterized=True)
+    axes.plot(line_u, line_v, (0, 0), "k-", lw=1.5)
+    scaled_heights = [gap.uvh[:, 2] * height_scale for gap in plot.gaps if len(gap.uvh)]
+    heights = np.concatenate(scaled_heights) if scaled_heights else np.zeros(1)
+    bottom, top = np.quantile(heights, [0.002, 0.998])
+    axes.set_zlim(bottom, top)
+    axes.set_box_aspect((hi_u - lo_u, hi_v - lo_v, max(top - bottom, 0.05 * (hi_u - lo_u))))
+    axes.set_xlabel("u (mm), right in the view")
+    axes.set_ylabel("v (mm), up in the view")
+    axes.set_zlabel(f"height × {height_scale} (mm on screen = µm × {height_scale}/1000)")
+    axes.set_title(f"×{height_scale}: every scan's points on the face, height from P × {height_scale} (up = nearer to you)\n"
+                   + "\n".join(text for _, text, _ in plot.legend), fontsize=7)
+    axes.view_init(elev=10, azim=-80)
+    axes.legend(fontsize=7, loc="upper left", markerscale=10)
+    figure.tight_layout()
+    figure.savefig(destination, dpi=110)
+    plt.close(figure)
 
 
-def _save_projection(destination, face, gaps, order, sec, along, at_mm, limits, colours, band_mm,
-                     smooth_mm, legend):
+def _save_projection(destination, plot: _FacePlot, band_mm: float, smooth_mm: float):
     """Draw the face and the position and data of its section."""
-    lo_u, hi_u, lo_v, hi_v = limits
+    face = plot.face
+    along, at_mm = plot.along, plot.at_mm
+    lo_u, hi_u, lo_v, hi_v = plot.limits
     b = face.bin_mm
     if along == "u":
         fig, (ax0, ax1) = plt.subplots(2, 1, figsize=(10, 9), sharex=True, gridspec_kw={"height_ratios": [3, 2]})
     else:
         fig, (ax0, ax1) = plt.subplots(1, 2, figsize=(13, 7), sharey=True, gridspec_kw={"width_ratios": [3, 2]})
-    spread = spread_per_bin(gaps) * 1e3  # µm: how far the scans' heights lie apart in each bin
+    spread = spread_per_bin(plot.gaps) * 1e3  # µm: how far the scans' heights lie apart in each bin
     for i0, j0 in zip(face.bins_i, face.bins_j):
         ax0.add_patch(plt.Rectangle((i0 * b, j0 * b), b, b, color="#dddddd", lw=0))
     ok = np.isfinite(spread)
@@ -173,19 +200,20 @@ def _save_projection(destination, face, gaps, order, sec, along, at_mm, limits, 
         ax0.set_xlabel("u (mm), right in the view")
     ax0.set_title(f"the face seen as at the pick (grey: the range, the union of the picks; colour: how far the "
                   f"scans lie apart; band: the section ±{band_mm:g} mm)", fontsize=9)
-    _draw_section(ax1, sec, colours, order, rotated=along == "v")
+    _draw_section(ax1, plot.section, plot.colours, plot.scans_in_draw_order, rotated=along == "v")
     if along == "u":
         ax1.set_xlabel("u (mm), right in the view")
         ax1.set_ylabel("height from the plane (µm), ↑ nearer to you")
     else:
         ax1.set_xlabel("height from the plane (µm), → nearer to you")
-    hr = height_range(sec)
+    hr = height_range(plot.section)
     if hr is not None:
         (ax1.set_ylim if along == "u" else ax1.set_xlim)(*hr)
     ax1.grid(alpha=0.3)
     ax1.legend(fontsize=7, title=f"lines: moving median over {smooth_mm:g} mm of the same points", title_fontsize=7)
     where = (f"line v = {at_mm:.1f} mm" if along == "u" else f"line u = {at_mm:.1f} mm") + f" (±{band_mm:g} mm)"
-    ax1.set_title(f"every scan's points near the {where}\n" + "\n".join(t for _s, t, _w in legend), fontsize=7)
+    ax1.set_title(f"every scan's points near the {where}\n"
+                  + "\n".join(text for _, text, _ in plot.legend), fontsize=7)
     fig.tight_layout()
     fig.savefig(destination, dpi=110)
     plt.close(fig)
