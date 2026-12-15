@@ -104,7 +104,7 @@ class MarkerObservation(ObservationKind):
 
     def classes(self) -> list:
         """Count this observation once in each of its variance classes."""
-        return [(c, 1, dim) for c, dim in self.parts]
+        return [(class_name, 1, dimensions) for class_name, dimensions in self.parts]
 
     def parents(self) -> dict:
         """Group directional sticker classes under the same marker kind."""
@@ -124,17 +124,20 @@ class MarkerObservation(ObservationKind):
     def weights(self, R: np.ndarray, scale: dict) -> list:
         """``[(class, 3 × 3 weight)]`` (``R``: its scan's rotation)."""
         if self.direction is None:
-            ((cls, _),) = self.parts
-            return [(cls, scale[cls] / self.sigma ** 2 * np.eye(3))]
-        nr = R @ self.direction[0]
-        P = np.outer(nr, nr)
-        (cn, _), (ct, _) = self.parts
-        return [(cn, scale[cn] / self.direction[1] ** 2 * P), (ct, scale[ct] / self.direction[2] ** 2 * (np.eye(3) - P))]
+            ((class_name, _),) = self.parts
+            return [(class_name, scale[class_name] / self.sigma ** 2 * np.eye(3))]
+        registered_normal = R @ self.direction[0]
+        normal_projection = np.outer(registered_normal, registered_normal)
+        (normal_class, _), (tangent_class, _) = self.parts
+        return [
+            (normal_class, scale[normal_class] / self.direction[1] ** 2 * normal_projection),
+            (tangent_class, scale[tangent_class] / self.direction[2] ** 2 * (np.eye(3) - normal_projection)),
+        ]
 
     def registered(self, sol: SolverState) -> np.ndarray:
         """Place the measured point in the shifted common frame."""
-        T = sol.T[self.scan]
-        return transform_point(T, self._corrected(sol, self.xs))
+        transform = sol.T[self.scan]
+        return transform_point(transform, self._corrected(sol, self.xs))
 
     def _shift_position(self, sol: SolverState) -> str | None:
         position = sol.position_of.get(self.scan, self.scan)
@@ -150,15 +153,15 @@ class MarkerObservation(ObservationKind):
 
     def linearize(self, sol: SolverState) -> Linear:
         """Compute the position residual and sensitivities to pose, marker and cone shift."""
-        y = self.registered(sol)
-        r = y - sol.X[self.marker]
+        registered_point = self.registered(sol)
+        residual = registered_point - sol.X[self.marker]
         blocks = []
         if self.scan in sol.scan_col:
-            blocks.append((sol.scan_col[self.scan], np.hstack([-skew(y), np.eye(3)])))
+            blocks.append((sol.scan_col[self.scan], np.hstack([-skew(registered_point), np.eye(3)])))
         blocks.append((sol.marker_col[self.marker], -np.eye(3)))
         self._shift_block(sol, blocks)
-        cols, J = dense_jacobian(blocks)
-        return Linear(r, cols, J, self.weights(sol.T[self.scan][:3, :3], sol.scale), [slice(0, 3)])
+        columns, jacobian = dense_jacobian(blocks)
+        return Linear(residual, columns, jacobian, self.weights(sol.T[self.scan][:3, :3], sol.scale), [slice(0, 3)])
 
     def normals(self, sol: SolverState) -> list:
         """Rotate the sticker's measured normal into the common frame."""
@@ -191,29 +194,32 @@ class MarkerObservation(ObservationKind):
         predicts it."""
         if self.scan not in b.T:
             return None
-        T = b.T[self.scan]
-        y = transform_point(T, self._corrected(b, self.x - b.o))
+        transform = b.T[self.scan]
+        registered_point = transform_point(transform, self._corrected(b, self.x - b.o))
         blocks = []
         if self.scan in b.scan_col:
-            blocks.append((b.scan_col[self.scan], np.hstack([-skew(y), np.eye(3)])))
-        C_pred = np.zeros((3, 3))
+            blocks.append((b.scan_col[self.scan], np.hstack([-skew(registered_point), np.eye(3)])))
+        prediction_covariance = np.zeros((3, 3))
         if self.marker in b.marker_col:
-            pred = b.X[self.marker]
+            predicted_point = b.X[self.marker]
             blocks.append((b.marker_col[self.marker], -np.eye(3)))
         elif photo is not None and photo_point is not None and photo.k:
-            p, C_point = photo_point
-            Y = photo.s * photo.R @ (np.asarray(p, dtype=np.float64) - photo.centroid)
-            pred = Y + photo.t
-            C_pred = rotate_scaled_covariance(photo.R, C_point, photo.s) / scales.get(PHOTO, 1.0)
+            photo_coordinates, photo_covariance = photo_point
+            scaled_displacement = photo.s * photo.R @ (np.asarray(photo_coordinates, dtype=np.float64) - photo.centroid)
+            predicted_point = scaled_displacement + photo.t
+            prediction_covariance = rotate_scaled_covariance(photo.R, photo_covariance, photo.s) / scales.get(PHOTO, 1.0)
             if photo.width:
-                blk = np.hstack([-skew(Y), np.eye(3)] + ([Y[:, None]] if photo.width == 7 else []))
-                blocks.append((photo.col, -blk))
+                scale_column = [scaled_displacement[:, None]] if photo.width == 7 else []
+                photo_jacobian = np.hstack([-skew(scaled_displacement), np.eye(3)] + scale_column)
+                blocks.append((photo.col, -photo_jacobian))
         else:
             return None
         self._shift_block(b, blocks)
-        W = sum(Wc for _c, Wc in self.weights(b.T[self.scan][:3, :3], ClassScales(scales)))
-        cols, J = dense_jacobian(blocks)
-        return prediction_test(y - pred, J, cols, np.linalg.inv(W) + C_pred, b.Ninv)
+        weight = sum(class_weight for _, class_weight in self.weights(transform[:3, :3], ClassScales(scales)))
+        columns, jacobian = dense_jacobian(blocks)
+        return prediction_test(
+            registered_point - predicted_point, jacobian, columns, np.linalg.inv(weight) + prediction_covariance, b.Ninv,
+        )
 
 
 @dataclass
@@ -250,19 +256,19 @@ class EdgeObservation(ObservationKind):
         self.H = shift_information(self.edge.information, self.edge.information_origin, o)
 
     def _blocks(self, sol: SolverState) -> list:
-        A = adjoint_of(np.linalg.inv(sol.T[self.target]))  # a scan's correction seen in the target's frame
+        target_adjoint = adjoint_of(np.linalg.inv(sol.T[self.target]))  # a scan's correction seen in the target's frame
         blocks = []
         if self.source in sol.scan_col:
-            blocks.append((sol.scan_col[self.source], A))
+            blocks.append((sol.scan_col[self.source], target_adjoint))
         if self.target in sol.scan_col:
-            blocks.append((sol.scan_col[self.target], -A))
+            blocks.append((sol.scan_col[self.target], -target_adjoint))
         return blocks
 
     def linearize(self, sol: SolverState) -> Linear:
         """Compare the relative pose with the ICP observation in the target frame."""
-        e = relative_pose_residual(sol.T[self.source], self.Tij, sol.T[self.target])
-        cols, J = dense_jacobian(self._blocks(sol))
-        return Linear(e, cols, J, [(EDGES, sol.scale[EDGES] * self.H)], [slice(0, 6)])
+        residual = relative_pose_residual(sol.T[self.source], self.Tij, sol.T[self.target])
+        columns, jacobian = dense_jacobian(self._blocks(sol))
+        return Linear(residual, columns, jacobian, [(EDGES, sol.scale[EDGES] * self.H)], [slice(0, 6)])
 
     def report(self, sol: SolverState, tests: list, Rg: np.ndarray, ctx: dict) -> None:
         """Report the overlap's residual, weighted error and test."""
@@ -283,26 +289,33 @@ class EdgeObservation(ObservationKind):
 
         if self.source not in b.T or self.target not in b.T:
             return None
-        p = np.asarray(self.edge.information_origin, dtype=np.float64)
-        Ti = pose_in_shifted_frames(pose_from_shifted_frames(b.T[self.source], b.o), p)
-        Tj = pose_in_shifted_frames(pose_from_shifted_frames(b.T[self.target], b.o), p)
-        gap = relative_pose_residual(Ti, pose_in_shifted_frames(self.edge.transform, p), Tj)
-        H = weight_scale * self.edge.information
-        w, U = np.linalg.eigh(0.5 * (H + H.T))
-        seen = w > w.max() * 1e-12 if w.size and w.max() > 0 else np.zeros(6, dtype=bool)
-        if not seen.any():
+        information_origin = np.asarray(self.edge.information_origin, dtype=np.float64)
+        source_pose = pose_in_shifted_frames(pose_from_shifted_frames(b.T[self.source], b.o), information_origin)
+        target_pose = pose_in_shifted_frames(pose_from_shifted_frames(b.T[self.target], b.o), information_origin)
+        measured_pose = pose_in_shifted_frames(self.edge.transform, information_origin)
+        gap = relative_pose_residual(source_pose, measured_pose, target_pose)
+        information = weight_scale * self.edge.information
+        eigenvalues, eigenvectors = np.linalg.eigh(0.5 * (information + information.T))
+        observed_directions = (
+            eigenvalues > eigenvalues.max() * 1e-12
+            if eigenvalues.size and eigenvalues.max() > 0 else np.zeros(6, dtype=bool)
+        )
+        if not observed_directions.any():
             return None
-        # a correction twist (about b's origin, b's frame) seen in the target's frame about p
-        A = adjoint_of(translate(-p) @ np.linalg.inv(pose_from_shifted_frames(b.T[self.target], b.o)) @ translate(b.o))
+        # Express the predicted correction twist in the target frame about the information origin.
+        unshifted_target_pose = pose_from_shifted_frames(b.T[self.target], b.o)
+        target_adjoint = adjoint_of(
+            translate(-information_origin) @ np.linalg.inv(unshifted_target_pose) @ translate(b.o),
+        )
         blocks = []
         if self.source in b.scan_col:
-            blocks.append((b.scan_col[self.source], A))
+            blocks.append((b.scan_col[self.source], target_adjoint))
         if self.target in b.scan_col:
-            blocks.append((b.scan_col[self.target], -A))
-        cols, J = dense_jacobian(blocks)
-        Us = U[:, seen]
-        C_obs = Us @ np.diag(1.0 / w[seen]) @ Us.T
-        return prediction_test(gap, J, cols, C_obs, b.Ninv, observed=Us)
+            blocks.append((b.scan_col[self.target], -target_adjoint))
+        columns, jacobian = dense_jacobian(blocks)
+        observed_basis = eigenvectors[:, observed_directions]
+        covariance = observed_basis @ np.diag(1.0 / eigenvalues[observed_directions]) @ observed_basis.T
+        return prediction_test(gap, jacobian, columns, covariance, b.Ninv, observed=observed_basis)
 
 
 def marker_observations(markers, known: set, in_use: set, default_sigma_mm: float | None) -> list:
