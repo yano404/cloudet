@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from threading import Event
 from types import SimpleNamespace
 
 import numpy as np
@@ -7,29 +8,38 @@ import pytest
 
 pytest.importorskip("open3d")
 
-from PySide6.QtCore import QItemSelectionModel, Qt
+from PySide6.QtCore import QItemSelectionModel, QPoint, Qt
+from scipy.spatial.transform import Rotation
 
 from cloudet.core.se3 import make_transform, so3_exp
+from cloudet.data.markers import MarkerSet, Observation, save_markers
+from cloudet.data.registration_files import ACTIVE_SOLUTION
+from cloudet.gui.common.errors import UserError
 from cloudet.gui.common.record_items import KEY_ROLE
 from cloudet.gui.register.comparison import CompareView
 from cloudet.gui.register.comparison_marks import comparison_marks
+from cloudet.gui.register.solutions import NAME
+from cloudet.register import solution_comparison
 from cloudet.register.overlap_cache import read_overlap_points
 from cloudet.register.overlap_faces import named_faces
 from cloudet.register.overlap_residuals import OverlapResidual
-from cloudet.register.solution_align import ALIGN_FIXED, AlignmentLimit, aligned_moves
-
-from tests.support.window_actions import wait_for_result
+from cloudet.register.solution_align import (
+    ALIGN_ALL,
+    ALIGN_FIXED,
+    AlignmentLimit,
+    aligned_moves,
+    kabsch,
+)
+from cloudet.register.solution_comparison import compare_solutions
+from cloudet.register.use_switch import set_use
 from tests.support.adjustment_window_testbed import adjust_and_save, adjusted, project, qapp, walls
+from tests.support.window_actions import wait_for_result
 
 
 @pytest.mark.rendering
 @pytest.mark.parametrize("used_first", [True, False])
 def test_either_selection_order_can_compare(qtbot, adjusted, used_first):
     """Compare the two is available in either selection order."""
-    from PySide6.QtCore import QPoint, Qt
-
-    from cloudet.gui.register.solutions import NAME
-    from cloudet.data.registration_files import ACTIVE_SOLUTION
 
     window = adjusted
     window.show()
@@ -62,7 +72,6 @@ def test_changed_settings_keep_prediction(qtbot, adjusted, qapp):
     trial = adjust_and_save(w, qtbot, "no a–c")
     w.register_panes.summary.boxes["hold_sticker_normal"].setChecked(True)  # the next Adjust's settings: not the trial's
     wait_for_result(qtbot, lambda: not w.job_queue.active, timeout=60_000)
-    from cloudet.register.solution_comparison import compare_solutions
 
     res = compare_solutions(w.project_state.view.root, w.project_state.view.settings.registration, base, trial)
     assert res["left_out"] and res["left_out"][0]["rows"][0][1] is not None, res["left_out"]
@@ -70,8 +79,6 @@ def test_changed_settings_keep_prediction(qtbot, adjusted, qapp):
 
 @pytest.fixture
 def comparison_variants(qtbot, adjusted, qapp):
-    from cloudet.register.use_switch import set_use
-    from cloudet.data.markers import MarkerSet, Observation, save_markers
 
     w = adjusted
     save_markers(w.project_state.view.root, MarkerSet([Observation("a", "T1", (2100.0, -400.0, 1100.0)),
@@ -96,7 +103,6 @@ def comparison_variants(qtbot, adjusted, qapp):
 @pytest.mark.rendering
 def test_lists_one_sided_cone_exclusions(comparison_variants):
     """Comparison lists cone excluded from one solution."""
-    from cloudet.register.solution_comparison import compare_solutions
 
     root, config, full, without_cone, _ = comparison_variants
     comparison = compare_solutions(root, config, full, without_cone)
@@ -108,7 +114,6 @@ def test_lists_one_sided_cone_exclusions(comparison_variants):
 @pytest.mark.rendering
 def test_checks_exclusions_both_ways(comparison_variants):
     """Comparison tests exclusions in both directions."""
-    from cloudet.register.solution_comparison import compare_solutions
 
     root, config, _, first, second = comparison_variants
     comparison = compare_solutions(root, config, first, second)
@@ -118,10 +123,6 @@ def test_checks_exclusions_both_ways(comparison_variants):
 @pytest.mark.rendering
 def test_refuses_overlapping_comparisons(qtbot, adjusted, qapp, monkeypatch):
     """A second compare while one runs is refused."""
-    from threading import Event
-
-    from cloudet.register import solution_comparison
-    from cloudet.gui.common.errors import UserError
 
     real = solution_comparison.compare_solutions
     release = Event()
@@ -148,9 +149,6 @@ def test_refuses_overlapping_comparisons(qtbot, adjusted, qapp, monkeypatch):
 
 def test_alignment_removes_shared_motion():
     """Compare aligns the two solutions so a common motion is no difference."""
-    from scipy.spatial.transform import Rotation
-
-    from cloudet.register.solution_align import ALIGN_ALL, ALIGN_FIXED, aligned_moves
 
     rng = np.random.default_rng(2)
     Ta, pts, centres = {}, {}, {}
@@ -185,9 +183,6 @@ def test_alignment_removes_shared_motion():
 
 @pytest.fixture
 def comparison_in_flight(qtbot, adjusted, qapp, monkeypatch):
-    from threading import Event
-
-    from cloudet.register import solution_comparison
 
     window = adjusted
     base = adjust_and_save(window, qtbot, "base")
@@ -296,7 +291,6 @@ def test_old_pair_is_labelled_stale(comparison_in_flight, qtbot):
 
 @pytest.fixture(scope="module")
 def alignment_scene():
-    from scipy.spatial.transform import Rotation
 
     rng = np.random.default_rng(4)
     first, points, centres = {}, {}, {}
@@ -315,7 +309,6 @@ def alignment_scene():
 
 def test_shared_motion_ignores_alignment(alignment_scene):
     """Common motion is independent of alignment method."""
-    from cloudet.register.solution_align import ALIGN_ALL, ALIGN_FIXED, aligned_moves
 
     first, second, points, centres, _ = alignment_scene
     all_scans = aligned_moves(first, second, points, centres, mode=ALIGN_ALL)
@@ -339,7 +332,6 @@ def test_insufficient_geometry_uses_anchor(count, limit):
 
 def test_mirrored_points_use_proper_rotation(alignment_scene):
     """Alignment of mirrored points uses proper rotation."""
-    from cloudet.register.solution_align import kabsch
 
     *_, points = alignment_scene
     alignment = kabsch(points, points * np.array([1.0, 1.0, -1.0]))

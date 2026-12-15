@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from hashlib import sha256
 import json
 import os
 
@@ -10,8 +11,27 @@ import pytest
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PySide6.QtCore import Qt
+from PySide6.QtWidgets import QDialog, QInputDialog, QLabel, QMessageBox, QPlainTextEdit, QTextEdit
+
+from cloudet.cli import main
 from cloudet.data.markers import load_markers
+from cloudet.data.object_storage import load_objects, objects_path
+from cloudet.data.photo_edits import load_point_edits
+from cloudet.data.photogrammetry import (
+    PhotoPoint,
+    PhotoSet,
+    load_photogrammetry,
+    photogrammetry_path,
+    save_photogrammetry,
+)
+from cloudet.data.references import load_references
+from cloudet.data.scans import load_scans
+from cloudet.data.settings import CloudetSettings, save_settings
+from cloudet.gui.common.errors import UserError
+from cloudet.gui.register.table_dialog import TableDialog
+from cloudet.register.reference_points import load_reference_points, parse_rows, validate_cone_rows
 from tests.support.photo_testbed import make_photo_window, open_inputs, qapp, window, write_photo_project  # noqa: E402,F401
+from tests.support.project_records import sample_name_rules
 
 VENDOR = ("Point Label,X,Y,Z,Sigma X,Sigma Y,Sigma Z\n"
           "ZBL1D11,133.324,140.803,-6606.566,0.222,0.099,0.157\n"
@@ -22,7 +42,6 @@ VENDOR = ("Point Label,X,Y,Z,Sigma X,Sigma Y,Sigma Z\n"
 
 
 def _accept(seen=None):
-    from PySide6.QtWidgets import QDialog
 
     def run(dlg):
         if seen is not None:
@@ -34,10 +53,6 @@ def _accept(seen=None):
 @pytest.mark.rendering
 def test_multi_file_import_previews_mapping(window, tmp_path):
     """Selecting multiple polyworks files previews mappings then saves."""
-    from PySide6.QtWidgets import QLabel
-
-    from cloudet.data.references import load_references
-    from cloudet.data.scans import load_scans
 
     files = [tmp_path / name for name in ("markers_位置1.txt", "markers_位置 2 (3).txt", "markers_位置 15.txt")]
     for i, file in enumerate(files, 1):
@@ -120,8 +135,6 @@ def test_edit_menu_undoes_reference_csv(window):
 @pytest.mark.rendering
 def test_vendor_import_matches_cli(window, tmp_path_factory):
     """The window reads the vendor file into the same photogrammetry json as the cli."""
-    from cloudet.cli import main
-    from cloudet.data.photogrammetry import photogrammetry_path
 
     w = window
     csv = tmp_path_factory.mktemp("in") / "marker_points.csv"
@@ -135,7 +148,6 @@ def test_vendor_import_matches_cli(window, tmp_path_factory):
     write_photo_project(other)
     assert main(["photogrammetry", str(other), "import", str(csv)]) == 0
     cli = json.loads(photogrammetry_path(other).read_bytes())
-    from hashlib import sha256
     for key in ("format", "version", "units", "body"):
         assert cli[key] == gui[key]
     assert gui["inputs"][0]["digest"] == cli["inputs"][0]["digest"] == sha256(csv.read_bytes()).hexdigest()
@@ -163,7 +175,6 @@ def duplicate_photo_file(window, tmp_path_factory):
 
 @pytest.mark.rendering
 def test_a_duplicate_photo_name_is_refused(window, duplicate_photo_file):
-    from cloudet.gui.common.errors import UserError
 
     with pytest.raises(UserError, match="twice"):
         window.register_panes.inputs.read_photogrammetry_file(duplicate_photo_file)
@@ -172,8 +183,6 @@ def test_a_duplicate_photo_name_is_refused(window, duplicate_photo_file):
 @pytest.mark.rendering
 def test_refused_photo_import_keeps_record(window, duplicate_photo_file):
     """A refused photo import leaves the record untouched."""
-    from cloudet.data.photogrammetry import photogrammetry_path
-    from cloudet.gui.common.errors import UserError
 
     record = photogrammetry_path(window.project_state.view.root)
     before = record.read_bytes()
@@ -185,9 +194,6 @@ def test_refused_photo_import_keeps_record(window, duplicate_photo_file):
 @pytest.mark.rendering
 def test_read_rejects_header_without_points(window, tmp_path, monkeypatch):
     """Read file rejects a header without points."""
-    from PySide6.QtWidgets import QMessageBox
-
-    from cloudet.data.photogrammetry import photogrammetry_path
 
     source = tmp_path / "empty.csv"
     source.write_text("name,x,y,z\n")
@@ -213,7 +219,6 @@ def test_read_rejects_header_without_points(window, tmp_path, monkeypatch):
 @pytest.mark.parametrize("text", ["", "name,x,y,z\n"])
 def test_paste_rejects_empty_points(window, text):
     """Paste rejects a table without points."""
-    from cloudet.gui.register.table_dialog import TableDialog
 
     dialog = TableDialog(window, window.register_panes.inputs, "photogrammetry")
     before = dialog.photo.rows()
@@ -226,7 +231,6 @@ def test_paste_rejects_empty_points(window, text):
 @pytest.mark.rendering
 def test_anisotropic_sigma_flags_one_row(window):
     """A probe value with sigma per axis is an error on its row only."""
-    from cloudet.register.reference_points import load_reference_points
 
     w = window
     text = ("scan,marker,x,y,z,sx,sy,sz\n"
@@ -247,7 +251,6 @@ def test_anisotropic_sigma_flags_one_row(window):
 
 
 def _text(dlg) -> str:
-    from PySide6.QtWidgets import QLabel, QPlainTextEdit, QTextEdit
 
     out = [lb.text() for lb in dlg.findChildren(QLabel)]
     out += [t.toPlainText() for t in dlg.findChildren(QPlainTextEdit) + dlg.findChildren(QTextEdit)]
@@ -256,7 +259,6 @@ def _text(dlg) -> str:
 
 def test_missing_sigma_is_not_a_notice(tmp_path):
     """A probe value without sigma is told not counted as a notice."""
-    from cloudet.register.reference_points import validate_cone_rows
 
     rows = [{"scan": s, "id": "T1", "x": "1", "y": "2", "z": "3", "sigma": "", "use": "true", "class": "cone",
              "note": "", "source": "typed"} for s in ("scan_1", "scan_2")]
@@ -270,7 +272,6 @@ def test_missing_sigma_is_not_a_notice(tmp_path):
 @pytest.mark.rendering
 def test_default_sigma_is_not_a_notice(window):
     """The table dialog counts no notice for the file default."""
-    from cloudet.gui.register.table_dialog import TableDialog
 
     w = window
     dlg = TableDialog(w, w.register_panes.inputs, "cones")
@@ -284,9 +285,6 @@ def test_default_sigma_is_not_a_notice(window):
 
 @pytest.fixture
 def edited_photo_table(window):
-    from cloudet.gui.register.table_dialog import TableDialog
-    from cloudet.data.photo_edits import load_point_edits
-    from cloudet.data.photogrammetry import load_photogrammetry
 
     w = window
     before = load_photogrammetry(w.project_state.view.root)
@@ -329,9 +327,6 @@ def test_photo_edit_records_previous_point(edited_photo_table):
 @pytest.mark.rendering
 def test_photo_table_rejects_concurrent_save(window):
     """The photogrammetry table does not overwrite a file saved meanwhile."""
-    from cloudet.gui.register.table_dialog import TableDialog
-    from cloudet.data.photogrammetry import PhotoPoint, PhotoSet, load_photogrammetry, save_photogrammetry
-    from cloudet.gui.common.errors import UserError
 
     w = window
     dlg = TableDialog(w, w.register_panes.inputs, "photogrammetry")
@@ -347,8 +342,6 @@ def test_photo_table_rejects_concurrent_save(window):
 @pytest.mark.rendering
 def test_invalid_photo_row_blocks_save(window):
     """A photogrammetry row with an error stops the save."""
-    from cloudet.gui.register.table_dialog import TableDialog
-    from cloudet.gui.common.errors import UserError
 
     w = window
     dlg = TableDialog(w, w.register_panes.inputs, "photogrammetry")
@@ -365,9 +358,6 @@ def test_invalid_photo_row_blocks_save(window):
 @pytest.mark.rendering
 def test_vendor_points_build_objects(open_inputs, tmp_path_factory):
     """Create objects directly from the imported photo points."""
-    from cloudet.data.object_storage import load_objects
-    from tests.support.project_records import sample_name_rules
-    from cloudet.data.settings import CloudetSettings, save_settings
 
     settings = CloudetSettings(name_rules=sample_name_rules())
     w = open_inputs(lambda project: save_settings(project, settings))
@@ -387,7 +377,6 @@ def test_vendor_points_build_objects(open_inputs, tmp_path_factory):
 @pytest.mark.rendering
 def test_use_is_first_column(window):
     """Use is the first column in each table."""
-    from cloudet.gui.register.table_dialog import TableDialog
 
     dialog = TableDialog(window, window.register_panes.inputs, "cones")
     for table in (dialog.cones.table, dialog.photo.table, dialog.world_table):
@@ -397,9 +386,6 @@ def test_use_is_first_column(window):
 @pytest.mark.rendering
 def test_headerless_paste_matches_parser(window):
     """Pasting without a header matches the cone parser."""
-
-    from cloudet.gui.register.table_dialog import TableDialog
-    from cloudet.register.reference_points import parse_rows
 
     w = window
     dlg = TableDialog(w, w.register_panes.inputs, "cones")
@@ -421,9 +407,6 @@ def test_headerless_paste_matches_parser(window):
 @pytest.mark.rendering
 def test_unassigned_is_reserved(window, monkeypatch):
     """New object cannot use the unassigned name."""
-    from PySide6.QtWidgets import QDialog, QInputDialog, QMessageBox
-
-    from cloudet.data.object_storage import objects_path
 
     pane = window.register_panes.objects_tab
     window.actions.raise_errors = False

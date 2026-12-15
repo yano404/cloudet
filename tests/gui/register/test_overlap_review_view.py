@@ -8,22 +8,34 @@ import pytest
 
 pytest.importorskip("open3d")
 
-from tests.support.window_actions import wait_for_result
 from PySide6.QtCore import Qt
 
+from cloudet.core.plyio import write_ply_xyz
+from cloudet.data.pose_files import read_pose_snapshot
+from cloudet.data.scans import Scan, ScanSet, save_scans
 from cloudet.data.settings import load_settings, save_settings
 from cloudet.gui.common.jobs import JobName
 from cloudet.gui.common.scene_content import CameraFit
-from cloudet.register import overlap_review
+from cloudet.register import face_gap, overlap_residuals, overlap_review
+from cloudet.register.cylinder_surface import cylinder_review
+from cloudet.register.face_plot import legend_entries
+from cloudet.register.overlap_faces import (
+    FacesFound,
+    OverlapFace,
+    OverlapFaceOptions,
+    named_faces,
+    overlap_faces,
+)
+from cloudet.register.overlap_review import OverlapLook
+from cloudet.register.review_presentation import overlap_presentation
+from cloudet.surfaces.face_sampling import OverlapFaceSamples, datum_words
 from tests.support.adjustment_window_testbed import adjusted, project, qapp, walls
+from tests.support.window_actions import wait_for_result
 
 
 @pytest.mark.rendering
 def test_both_placements_show_faces(qtbot, adjusted, qapp, monkeypatch):
     """Overlap faces can be reviewed in both placements."""
-    from cloudet.data.settings import load_settings
-    from cloudet.register import face_gap
-    from cloudet.register.overlap_faces import named_faces
 
     w = adjusted
     w.register_panes.tabs.setCurrentWidget(w.register_panes.scans_tab.page)
@@ -101,10 +113,6 @@ def test_both_placements_show_faces(qtbot, adjusted, qapp, monkeypatch):
 @pytest.mark.rendering
 def test_pair_uses_icp_placement(qtbot, adjusted, qapp, monkeypatch):
     """This overlap alone places the source by the icp."""
-    import numpy as np
-
-    from cloudet.register import overlap_review
-    from cloudet.register import face_gap
 
     w = adjusted
     w.register_panes.tabs.setCurrentWidget(w.register_panes.scans_tab.page)
@@ -114,8 +122,6 @@ def test_pair_uses_icp_placement(qtbot, adjusted, qapp, monkeypatch):
     wait_for_result(qtbot, lambda: not w.job_queue.active, timeout=60_000)
     lk = st.look_result
     seen = {}
-
-    from cloudet.data.pose_files import read_pose_snapshot
 
     def spy(*args, placement, **kwargs):
         seen[len(seen)] = placement.transforms
@@ -150,11 +156,6 @@ def test_late_review_keeps_new_selection(qtbot, adjusted, qapp):
 
 @pytest.fixture(scope="module")
 def cylinder_review_result(tmp_path_factory):
-    from cloudet.register.cylinder_surface import cylinder_review
-    from cloudet.register.overlap_review import OverlapLook
-    from cloudet.core.plyio import write_ply_xyz
-    from cloudet.data.scans import Scan, ScanSet, save_scans
-    from cloudet.register.overlap_faces import OverlapFaceOptions, overlap_faces
 
     rng = np.random.default_rng(5)
     angles = rng.uniform(0, np.pi, 60_000)
@@ -195,8 +196,6 @@ def test_map_unrolls_circumference(cylinder_review_result):
 
 def test_legend_names_radial_directions(cylinder_review_result):
     """Cylinder legend describes radial directions."""
-    from cloudet.register.face_plot import legend_entries
-    from cloudet.surfaces.face_sampling import datum_words
 
     _, face, gaps, _ = cylinder_review_result
     assert face.surface == "cylinder" and "the cylinder" in datum_words(face, short=True)
@@ -206,7 +205,6 @@ def test_legend_names_radial_directions(cylinder_review_result):
 
 @pytest.mark.rendering
 def test_review_displays_cylinder_sections(adjusted, qapp, cylinder_review_result):
-    from cloudet.register.review_presentation import overlap_presentation
 
     _, face, gaps, to_world = cylinder_review_result
     review = adjusted.register_panes.face_review.review
@@ -219,10 +217,6 @@ def test_review_displays_cylinder_sections(adjusted, qapp, cylinder_review_resul
 @pytest.mark.rendering
 def test_apply_refreshes_cylinder_band(qtbot, adjusted, qapp, monkeypatch):
     """Apply refreshes the displayed cylinder with the saved band."""
-    from cloudet.register import overlap_review
-    from cloudet.data.settings import load_settings
-    from cloudet.register.overlap_faces import FacesFound, OverlapFace
-    from cloudet.surfaces.face_sampling import OverlapFaceSamples
 
     w = adjusted
     view = w.register_panes.face_review
@@ -259,7 +253,6 @@ def test_apply_refreshes_cylinder_band(qtbot, adjusted, qapp, monkeypatch):
 
 @pytest.fixture
 def reviewed_overlap(qtbot, adjusted, qapp):
-    from PySide6.QtCore import Qt
 
     window = adjusted
     panes = window.register_panes
@@ -361,16 +354,10 @@ def test_review_request_survives_use_switch(qtbot, adjusted, qapp):
 @pytest.mark.rendering
 def test_late_result_keeps_current_selection(qtbot, adjusted, qapp, monkeypatch):
     """Results finishing after another row is chosen never take the card or the review."""
-    from threading import Event
-
-    from PySide6.QtCore import Qt
-
-    from cloudet.register import overlap_review
 
     w = adjusted
     w.register_panes.tabs.setCurrentWidget(w.register_panes.scans_tab.page)
     st = w.register_panes.scans_tab
-    from cloudet.register import overlap_residuals
 
     real_d, real_look = overlap_residuals.measure_face_residuals, overlap_review.look_at_overlap
     release_faces = Event()
@@ -416,10 +403,6 @@ def test_late_result_keeps_current_selection(qtbot, adjusted, qapp, monkeypatch)
 @pytest.mark.rendering
 def test_return_shows_completed_faces(qtbot, adjusted, qapp, monkeypatch):
     """Overlap faces are presented on return to register."""
-    from threading import Event
-
-    from cloudet.gui.common.jobs import JobName
-    from cloudet.register import overlap_review
 
     window = adjusted
     panes = window.register_panes

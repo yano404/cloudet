@@ -1,15 +1,35 @@
 from __future__ import annotations
 
 import os
+import subprocess
+import sys
+
 import numpy as np
 import pytest
 
 pytest.importorskip("open3d")
 
 from PySide6.QtCore import Qt
+from PySide6.QtTest import QTest
+from PySide6.QtWidgets import QDialog, QInputDialog, QLabel, QMessageBox
 
-from tests.support.window_actions import wait_for_result
+from cloudet.data import solution_catalogue
+from cloudet.data.files import track_publications
+from cloudet.data.markers import MarkerSet, Observation, save_markers
+from cloudet.data.registration_files import (
+    ACTIVE_SOLUTION,
+    covariance_path,
+    load_registration,
+    registration_dir,
+    transforms_path,
+)
+from cloudet.data.solution_catalogue import measure_solution, solution_doc, solution_names
+from cloudet.data.solutions import load_solutions
+from cloudet.gui.common.errors import UserError
+from cloudet.gui.register.solutions import INPUTS_MARK, NAME
+from cloudet.register.results import use_in_measure
 from tests.support.adjustment_window_testbed import adjust_and_save, adjusted, project, qapp, walls
+from tests.support.window_actions import wait_for_result
 
 
 @pytest.fixture
@@ -29,7 +49,6 @@ def _rename_row(solutions, identity, name):
 
 @pytest.mark.rendering
 def test_editing_solution_cell_saves_name(editable_solution_list):
-    from cloudet.data.solution_catalogue import solution_names
 
     window, solutions, other = editable_solution_list
     _rename_row(solutions, other, "second")
@@ -38,7 +57,6 @@ def test_editing_solution_cell_saves_name(editable_solution_list):
 
 @pytest.mark.rendering
 def test_editing_to_taken_name_restores_cell(editable_solution_list):
-    from cloudet.data.solution_catalogue import solution_names
 
     window, solutions, other = editable_solution_list
     _rename_row(solutions, other, "second")
@@ -55,8 +73,6 @@ def test_editing_to_taken_name_restores_cell(editable_solution_list):
 @pytest.mark.rendering
 def test_renaming_active_keeps_it_in_use(editable_solution_list):
     """Naming current solution keeps it in use."""
-    from cloudet.data.registration_files import ACTIVE_SOLUTION
-    from cloudet.data.solution_catalogue import measure_solution, solution_names
 
     window, solutions, _ = editable_solution_list
     assert ACTIVE_SOLUTION in solutions.solution_ids
@@ -68,7 +84,6 @@ def test_renaming_active_keeps_it_in_use(editable_solution_list):
 
 
 def accepted_dialog_result():
-    from PySide6.QtWidgets import QDialog
 
     return QDialog.Accepted
 
@@ -77,8 +92,6 @@ def accepted_dialog_result():
 def test_changed_inputs_are_flagged(qtbot, adjusted, qapp):
     """A run whose inputs changed is marked."""
     w = adjusted
-    from cloudet.gui.register.solutions import INPUTS_MARK, NAME
-    from cloudet.data.markers import MarkerSet, Observation, save_markers
 
     rid = adjust_and_save(w, qtbot, "base")
     w.register_panes.scans_tab.exclude(("b", "c"), "for the next trial")  # the run records its own overlaps left out: not stale
@@ -95,8 +108,6 @@ def test_changed_inputs_are_flagged(qtbot, adjusted, qapp):
 @pytest.mark.parametrize("damage", ["missing", "incomplete", "wrong adjustment"])
 def test_incomplete_solution_cannot_be_used(qtbot, adjusted, qapp, damage):
     """Refusing a damaged solution leaves the catalogue and current pose intact."""
-    from cloudet.register.results import use_in_measure
-    from cloudet.data.registration_files import covariance_path, registration_dir
 
     root = adjusted.project_state.view.root
     identity = adjust_and_save(adjusted, qtbot, "base")
@@ -120,9 +131,6 @@ def test_incomplete_solution_cannot_be_used(qtbot, adjusted, qapp, damage):
 @pytest.mark.rendering
 def test_interrupted_switch_keeps_whole_fit(qtbot, adjusted, qapp):
     """Use in measure cut short leaves one whole solution in use."""
-    from cloudet.register.results import use_in_measure
-    from cloudet.data.files import track_publications
-    from cloudet.data.registration_files import covariance_path, load_registration, transforms_path
 
     w = adjusted
     before = transforms_path(w.project_state.view.root).read_bytes()
@@ -147,14 +155,11 @@ def test_interrupted_switch_keeps_whole_fit(qtbot, adjusted, qapp):
 @pytest.mark.rendering
 def test_duplicate_name_prevents_save(qtbot, adjusted, qapp):
     """A name taken is refused before the solution is written."""
-    from cloudet.data.solutions import load_solutions
-    from cloudet.gui.common.errors import UserError
 
     w = adjusted
     adjust_and_save(w, qtbot, "base")
     w.register_panes.summary.buttons["Adjust"].click()
     wait_for_result(qtbot, lambda: not w.job_queue.active, timeout=60_000)
-    from PySide6.QtWidgets import QInputDialog
 
     def answer(dlg):
         if isinstance(dlg, QInputDialog):
@@ -169,12 +174,6 @@ def test_duplicate_name_prevents_save(qtbot, adjusted, qapp):
 @pytest.mark.rendering
 def test_other_window_recovery_keeps_active(qtbot, adjusted, qapp):
     """A recovery from the other window does not break use in measure."""
-    import subprocess
-    import sys
-
-    from cloudet.register.results import use_in_measure
-    from cloudet.data.files import track_publications
-    from cloudet.data.registration_files import covariance_path, load_registration, transforms_path
 
     w = adjusted
     rid = adjust_and_save(w, qtbot, "base")
@@ -200,11 +199,6 @@ def test_other_window_recovery_keeps_active(qtbot, adjusted, qapp):
 @pytest.mark.rendering
 def test_switch_preserves_unrecorded_fit(qtbot, adjusted, qapp):
     """The solution in use without a record is kept before it leaves measure."""
-    from cloudet.gui.register.solutions import INPUTS_MARK, NAME
-    from cloudet.data.solution_catalogue import measure_solution, solution_doc
-    from cloudet.register.results import use_in_measure
-    from cloudet.data.solutions import load_solutions
-    from cloudet.data.registration_files import load_registration
 
     w = adjusted
     first = load_registration(w.project_state.view.root)["adjustment_id"]  # in use, no record
@@ -227,9 +221,6 @@ def test_switch_preserves_unrecorded_fit(qtbot, adjusted, qapp):
 @pytest.mark.rendering
 def test_failed_name_keeps_saved_result(qtbot, adjusted, qapp, monkeypatch):
     """A name that fails after the record still leaves one saved solution."""
-    from cloudet.data import solution_catalogue
-    from cloudet.data.solutions import load_solutions
-    from cloudet.gui.common.errors import UserError
 
     w = adjusted
     w.register_panes.summary.buttons["Adjust"].click()
@@ -238,7 +229,6 @@ def test_failed_name_keeps_saved_result(qtbot, adjusted, qapp, monkeypatch):
     def broken(*a, **k):
         raise OSError("disk full")
     monkeypatch.setattr(solution_catalogue, "initialize_solution_name", broken)
-    from PySide6.QtWidgets import QDialog, QInputDialog
 
     w.dialogs.run = lambda dlg: (dlg.setTextValue("base") if isinstance(dlg, QInputDialog) else None) or QDialog.Accepted
     with pytest.raises(UserError, match="without a name"):
@@ -249,9 +239,6 @@ def test_failed_name_keeps_saved_result(qtbot, adjusted, qapp, monkeypatch):
 @pytest.mark.rendering
 def test_keyboard_does_not_switch_measure(qtbot, adjusted, qapp):
     """A key on the measure radios changes nothing."""
-    from PySide6.QtTest import QTest
-
-    from cloudet.data.solution_catalogue import measure_solution
 
     w = adjusted
     adjust_and_save(w, qtbot, "base")
@@ -268,9 +255,6 @@ def test_keyboard_does_not_switch_measure(qtbot, adjusted, qapp):
 @pytest.mark.rendering
 def test_damaged_solution_warns_inline(qtbot, adjusted, qapp):
     """A damaged solution keeps the file warning without a dialog."""
-    from PySide6.QtWidgets import QLabel, QMessageBox
-
-    from cloudet.data.registration_files import transforms_path
 
     window = adjusted
     window.show()
@@ -288,9 +272,6 @@ def test_damaged_solution_warns_inline(qtbot, adjusted, qapp):
 @pytest.mark.rendering
 def test_partial_rename_shows_disk_state(qtbot, adjusted, qapp, monkeypatch):
     """Naming the solution in use that fails halfway shows what is on the disk."""
-    from cloudet.data import solution_catalogue
-    from cloudet.data.registration_files import ACTIVE_SOLUTION
-    from cloudet.data.solution_catalogue import measure_solution
 
     w = adjusted
     adjust_and_save(w, qtbot, "base")
