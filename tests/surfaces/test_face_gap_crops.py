@@ -1,15 +1,28 @@
 from __future__ import annotations
 
+import os
+from pathlib import Path
+from types import SimpleNamespace
+
 import numpy as np
 import pytest
-from cloudet.core.plyio import write_ply_xyz
+
 from cloudet.core.picking import PickParams
-from cloudet.surfaces.face_crops import CropCache, read_crop
-from cloudet.surfaces.face_collection import FaceSeed, RegionOptions
+from cloudet.core.plyio import write_ply_xyz
+from cloudet.core.pose_uncertainty import PoseCovariance
+from cloudet.core.se3 import so3_exp
+from cloudet.data import cloud_identity
+from cloudet.data.block_cache import blocks_dir, build_blocks, load_blocks
+from cloudet.data.osfiles import list_dir
 from cloudet.register.face_gap import FaceGapOptions, face_gap_project
 from cloudet.register.face_plot import legend_entries, legend_rows
+from cloudet.surfaces import face_crops
+from cloudet.surfaces.face_collection import FaceSeed, RegionOptions
+from cloudet.surfaces.face_crops import CropCache, read_crop
 from cloudet.surfaces.face_sampling import band_points, pick_face
-from tests.support.face_gap_testbed import DOWN, NORTH, compare_two_scans, sample_plane, write_placed_clouds, provide_pose_snapshot
+from tests.support.face_gap_testbed import (
+    DOWN, NORTH, compare_two_scans, provide_pose_snapshot, sample_plane, write_placed_clouds,
+)
 
 
 @pytest.fixture(scope="module")
@@ -48,7 +61,6 @@ def test_identifies_registered_point_indices(cube_sample):
 
 def test_cache_matches_file(tmp_path):
     """The block cache gives the same crop as the file."""
-    from cloudet.data.block_cache import blocks_dir, build_blocks, load_blocks
 
     rng = np.random.default_rng(31)
     pts = rng.uniform(-1200, 1800, (300_000, 3))
@@ -82,11 +94,6 @@ def test_cache_matches_file(tmp_path):
 
 @pytest.fixture
 def changed_cached_cloud(tmp_path, monkeypatch):
-    import os
-    from types import SimpleNamespace
-
-    from cloudet.data import cloud_identity
-    from cloudet.data.block_cache import build_blocks
 
     rng = np.random.default_rng(32)
     path = tmp_path / "c.ply"
@@ -103,7 +110,6 @@ def changed_cached_cloud(tmp_path, monkeypatch):
 
 def test_detects_changes_despite_same_mtime(tmp_path, changed_cached_cloud):
     """Cache detects changed points with the old mtime."""
-    from cloudet.data.block_cache import load_blocks
 
     path = changed_cached_cloud
     assert load_blocks(tmp_path, "s", path) is None
@@ -111,7 +117,6 @@ def test_detects_changes_despite_same_mtime(tmp_path, changed_cached_cloud):
 
 @pytest.fixture
 def stopped_block_rebuild(tmp_path, changed_cached_cloud):
-    from cloudet.data.block_cache import build_blocks
 
     path = changed_cached_cloud
     calls = []
@@ -126,8 +131,6 @@ def stopped_block_rebuild(tmp_path, changed_cached_cloud):
 
 def test_cancelled_build_cleans_staging(tmp_path, stopped_block_rebuild):
     """Cancelled block build leaves no staging files."""
-    from cloudet.data.osfiles import list_dir
-    from cloudet.data.block_cache import blocks_dir, load_blocks
 
     path = stopped_block_rebuild
     left = sorted(p.name for p in list_dir(blocks_dir(tmp_path, "s")))
@@ -137,8 +140,6 @@ def test_cancelled_build_cleans_staging(tmp_path, stopped_block_rebuild):
 
 def test_rebuild_replaces_old_blocks(tmp_path, stopped_block_rebuild):
     """Rebuilding the cache removes earlier block data."""
-    from cloudet.data.osfiles import list_dir
-    from cloudet.data.block_cache import blocks_dir, build_blocks, load_blocks
 
     path = stopped_block_rebuild
     b = build_blocks(tmp_path, "s", path)
@@ -157,9 +158,8 @@ def crop_cloud(tmp_path_factory):
 
 @pytest.fixture
 def crop_cache_with_an_entry(tmp_path, monkeypatch, crop_cloud):
-    import cloudet.surfaces.face_crops as pd
 
-    monkeypatch.setattr(pd, "scan_cloud_path", lambda root, scan: crop_cloud)
+    monkeypatch.setattr(face_crops, "scan_cloud_path", lambda root, scan: crop_cloud)
     cache = CropCache(max_points=5_000)
     a = cache.get(tmp_path, "s", np.eye(4), [0, 0, 0])
     return cache, a
@@ -181,15 +181,14 @@ def test_evicts_unused_crop_at_limit(tmp_path, crop_cache_with_an_entry):
 
 def _counting_cache(tmp_path, monkeypatch, scans, max_points):
     """A cache over identical PLY files (one per scan) that counts the reads."""
-    import cloudet.surfaces.face_crops as pd
 
     rng = np.random.default_rng(21)
     for sc in scans:
         write_ply_xyz(tmp_path / f"{sc}.ply", rng.uniform(-3000, 3000, (100_000, 3)))
-    monkeypatch.setattr(pd, "scan_cloud_path", lambda root, scan: tmp_path / f"{scan}.ply")
+    monkeypatch.setattr(face_crops, "scan_cloud_path", lambda root, scan: tmp_path / f"{scan}.ply")
     reads = []
-    real = pd.read_crop
-    monkeypatch.setattr(pd, "read_crop", lambda *a, **k: reads.append(a[1]) or real(*a, **k))
+    real = face_crops.read_crop
+    monkeypatch.setattr(face_crops, "read_crop", lambda *a, **k: reads.append(a[1]) or real(*a, **k))
     return CropCache(max_points=max_points), reads
 
 
@@ -235,15 +234,13 @@ def test_other_scan_ignores_cached_reads(tmp_path, monkeypatch):
 
     Another scan sees the whole face whatever was read before.
     """
-    import cloudet.surfaces.face_crops as pd
 
     rng = np.random.default_rng(22)
     S = sample_plane(rng, 1_200_000, size=1000.0)  # to ±500 mm: the earlier crop of s (to +380) misses a part
     s = sample_plane(rng, 600_000, size=1000.0, z=0.4)
     write_ply_xyz(tmp_path / "ref.ply", S)  # (the file system may ignore case: not "S" and "s")
     write_ply_xyz(tmp_path / "other.ply", s)
-    monkeypatch.setattr(pd, "scan_cloud_path", lambda root, scan: tmp_path / f"{scan}.ply")
-    from cloudet.core.pose_uncertainty import PoseCovariance
+    monkeypatch.setattr(face_crops, "scan_cloud_path", lambda root, scan: tmp_path / f"{scan}.ply")
 
     pose = PoseCovariance(np.eye(12) * 1e-8, np.zeros(3), {"ref": 0, "other": 6},
                                {"ref": np.eye(4), "other": np.eye(4)})
@@ -263,22 +260,20 @@ def test_skips_scan_outside_display(tmp_path, monkeypatch):
 
     A scan whose display points miss the face is not read.
     """
-    import cloudet.surfaces.face_crops as pd
-    from cloudet.core.pose_uncertainty import PoseCovariance
 
     rng = np.random.default_rng(33)
     clouds = {"ref": sample_plane(rng, 300_000), "near": sample_plane(rng, 200_000, z=0.4), "away": sample_plane(rng, 200_000, z=40.0)}
     for k, v in clouds.items():
         write_ply_xyz(tmp_path / f"{k}.ply", v)
-    monkeypatch.setattr(pd, "scan_cloud_path", lambda root, scan: tmp_path / f"{scan}.ply")
+    monkeypatch.setattr(face_crops, "scan_cloud_path", lambda root, scan: tmp_path / f"{scan}.ply")
     ids = {"ref": 0, "near": 6, "away": 12}
     pose = PoseCovariance(np.eye(18) * 1e-8, np.zeros(3), ids, {k: np.eye(4) for k in ids})
     provide_pose_snapshot(monkeypatch, pose)
     reads = []
-    real = pd.read_crop
-    monkeypatch.setattr(pd, "read_crop", lambda *a, **k: reads.append(a[1]) or real(*a, **k))
-    real_slab = pd.read_slab  # another scan's own pick reads only a slab about P
-    monkeypatch.setattr(pd, "read_slab", lambda *a, **k: reads.append(a[1]) or real_slab(*a, **k))
+    real = face_crops.read_crop
+    monkeypatch.setattr(face_crops, "read_crop", lambda *a, **k: reads.append(a[1]) or real(*a, **k))
+    real_slab = face_crops.read_slab  # another scan's own pick reads only a slab about P
+    monkeypatch.setattr(face_crops, "read_slab", lambda *a, **k: reads.append(a[1]) or real_slab(*a, **k))
     display = {k: v[::100] for k, v in clouds.items()}  # 1 in 100, as decimated display points
     face, gaps, info = face_gap_project(tmp_path, FaceSeed("ref", [0, 0, 0], DOWN, NORTH), ["near", "away"],
                                         options=FaceGapOptions(regions=RegionOptions(display=display)))
@@ -297,8 +292,6 @@ def test_slab_matches_whole_crop_gap(tmp_path, monkeypatch):
 
     The face slab from the blocks gives the gap of the whole crop.
     """
-    import cloudet.surfaces.face_crops as pd
-    from cloudet.data.block_cache import build_blocks
 
     rng = np.random.default_rng(35)
     S = sample_plane(rng, 300_000)
@@ -307,7 +300,7 @@ def test_slab_matches_whole_crop_gap(tmp_path, monkeypatch):
     T[:3, :3] = [[0.0, -1.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]]
     T[:3, 3] = [120.0, -40.0, 3.0]
     write_ply_xyz(tmp_path / "other.ply", (other - T[:3, 3]) @ T[:3, :3])  # its file frame
-    monkeypatch.setattr(pd, "scan_cloud_path", lambda root, scan: tmp_path / f"{scan}.ply")
+    monkeypatch.setattr(face_crops, "scan_cloud_path", lambda root, scan: tmp_path / f"{scan}.ply")
     face = pick_face(S, np.arange(len(S)), [0, 0, 0], DOWN, NORTH, PickParams(), scan="S")
     build_blocks(tmp_path, "other", tmp_path / "other.ply")
     whole = CropCache(use_blocks=False).get_face(tmp_path, "other", T, face)
@@ -322,7 +315,6 @@ def test_slab_matches_whole_crop_gap(tmp_path, monkeypatch):
 
 @pytest.fixture
 def cloud_with_abandoned_blocks(tmp_path):
-    from cloudet.data.block_cache import blocks_dir
     rng = np.random.default_rng(36)
     path = tmp_path / "c.ply"
     write_ply_xyz(path, rng.uniform(-500, 500, (20_000, 3)))
@@ -337,7 +329,6 @@ def cloud_with_abandoned_blocks(tmp_path):
 
 def test_cancelled_hash_leaves_no_index(tmp_path, cloud_with_abandoned_blocks):
     """Cancelling during hashing leaves no index."""
-    from cloudet.data.block_cache import build_blocks
 
     path, d = cloud_with_abandoned_blocks
     assert build_blocks(tmp_path, "s", path, should_stop=lambda: True) is None  # stopped in the hash
@@ -346,7 +337,6 @@ def test_cancelled_hash_leaves_no_index(tmp_path, cloud_with_abandoned_blocks):
 
 @pytest.fixture
 def rebuilt_blocks(tmp_path, cloud_with_abandoned_blocks):
-    from cloudet.data.block_cache import build_blocks
 
     path, directory = cloud_with_abandoned_blocks
     build_blocks(tmp_path, "s", path, should_stop=lambda: True)
@@ -356,8 +346,6 @@ def rebuilt_blocks(tmp_path, cloud_with_abandoned_blocks):
 
 def test_rebuild_cleans_abandoned_blocks(rebuilt_blocks):
     """Block rebuild removes abandoned cache files."""
-    from pathlib import Path
-    from cloudet.data.osfiles import list_dir
 
     _, d, b = rebuilt_blocks
     # The build lock remains available to serialize later writers.
@@ -368,7 +356,6 @@ def test_rebuild_cleans_abandoned_blocks(rebuilt_blocks):
 
 def test_read_can_skip_digest_memo(tmp_path, rebuilt_blocks):
     """Reading blocks can leave the digest memo unwritten."""
-    from cloudet.data.block_cache import load_blocks
 
     path, d, _ = rebuilt_blocks
     memo = d.parent / "cloud_identity.json"
@@ -382,9 +369,6 @@ def test_slab_keeps_tilted_points(tmp_path, monkeypatch):
 
     The face slab holds every point of a tilted face across block edges.
     """
-    import cloudet.surfaces.face_crops as pd
-    from cloudet.data.block_cache import build_blocks
-    from cloudet.core.se3 import so3_exp
 
     rng = np.random.default_rng(37)
     R = so3_exp(np.array([0.5, -0.7, 0.3]))
@@ -396,7 +380,7 @@ def test_slab_keeps_tilted_points(tmp_path, monkeypatch):
     T[:3, :3] = so3_exp(np.array([-0.2, 0.4, 1.1]))
     T[:3, 3] = [33.0, -71.0, 12.0]
     write_ply_xyz(tmp_path / "o.ply", (np.vstack([face_pts + 0.3 * n, noise]) - T[:3, 3]) @ T[:3, :3])
-    monkeypatch.setattr(pd, "scan_cloud_path", lambda root, scan: tmp_path / f"{scan}.ply")
+    monkeypatch.setattr(face_crops, "scan_cloud_path", lambda root, scan: tmp_path / f"{scan}.ply")
     up = R @ np.array([0.0, 1.0, 0.0])
     face = pick_face(face_pts, np.arange(len(face_pts)), face_pts[0], -n, up, PickParams(), scan="S")
     build_blocks(tmp_path, "o", tmp_path / "o.ply")
@@ -418,7 +402,6 @@ def test_pick_slab_stays_near_pick(tmp_path, monkeypatch):
     other = np.vstack([sample_plane(rng, 100_000, z=0.2), sample_plane(rng, 100_000, z=30.0)])  # the face, and a plate 30 mm above
     write_placed_clouds(tmp_path, monkeypatch, {"ref": S, "other": other})
     seen = {}
-    from cloudet.surfaces import face_crops
 
     real = face_crops.read_slab
     monkeypatch.setattr(face_crops, "read_slab", lambda *a, **k: seen.setdefault(a[1], real(*a, **k)))

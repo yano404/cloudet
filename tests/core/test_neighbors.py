@@ -1,9 +1,18 @@
+import subprocess
+import sys
 from math import prod
 
 import numpy as np
 import pytest
 
-from cloudet.core.neighbors import VoxelHashGrid, display_indices, voxel_downsample_indices
+from cloudet.core.neighbors import (
+    VoxelHashGrid,
+    depth_layers_along_ray,
+    display_indices,
+    display_xyz,
+    resolve_display_backend,
+    voxel_downsample_indices,
+)
 
 
 def test_radius_matches_bruteforce():
@@ -68,7 +77,6 @@ def test_display_indices_cap():
 
 def test_ray_layers_separate_surfaces():
     """Depth layers along ray separates overlapping surfaces."""
-    from cloudet.core.neighbors import depth_layers_along_ray
 
     rng = np.random.default_rng(0)
     # Three parallel planes along z, viewed from -z.
@@ -112,7 +120,6 @@ def test_sparse_front_layer_wins():
 
     Front layer wins even when sparser than the back.
     """
-    from cloudet.core.neighbors import depth_layers_along_ray
 
     rng = np.random.default_rng(1)
     sparse_front = np.column_stack([
@@ -141,7 +148,6 @@ def test_sparse_front_layer_wins():
 
 def test_ignores_points_behind_camera():
     """Points behind the camera are ignored."""
-    from cloudet.core.neighbors import depth_layers_along_ray
 
     rng = np.random.default_rng(2)
     behind = np.column_stack([
@@ -181,7 +187,6 @@ def test_adaptive_gap_keeps_oblique_surface():
 
     Adaptive gap keeps one oblique surface whole.
     """
-    from cloudet.core.neighbors import depth_layers_along_ray
 
     rng = np.random.default_rng(7)
     pts = _oblique_surface(100.0, 400.0, 12.0, rng)
@@ -199,7 +204,6 @@ def test_adaptive_gap_keeps_oblique_surface():
 
 def test_adaptive_gap_splits_separate_faces():
     """Adaptive gap still splits genuinely separated surfaces."""
-    from cloudet.core.neighbors import depth_layers_along_ray
 
     rng = np.random.default_rng(8)
     pts = np.vstack([
@@ -218,7 +222,6 @@ def test_adaptive_gap_splits_separate_faces():
 
 
 def test_display_xyz_numpy_matches_indices():
-    from cloudet.core.neighbors import display_xyz
 
     rng = np.random.default_rng(4)
     pts = rng.uniform(0, 50, size=(20_000, 3))
@@ -229,7 +232,6 @@ def test_display_xyz_numpy_matches_indices():
 
 
 def test_resolve_display_backend_auto():
-    from cloudet.core.neighbors import resolve_display_backend
 
     resolved = resolve_display_backend("auto")
     assert resolved in ("numpy", "open3d", "cupy")
@@ -238,7 +240,6 @@ def test_resolve_display_backend_auto():
 
 def test_display_xyz_open3d():
     o3d = pytest.importorskip("open3d")
-    from cloudet.core.neighbors import display_xyz, resolve_display_backend
 
     assert resolve_display_backend("open3d") == "open3d"
     rng = np.random.default_rng(5)
@@ -295,8 +296,6 @@ def test_auto_display_avoids_open3d():
 
     Auto display backend does not import open3d.
     """
-    import subprocess
-    import sys
 
     code = (
         "import sys\n"

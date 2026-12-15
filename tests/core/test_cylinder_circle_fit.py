@@ -2,18 +2,17 @@
 
 from __future__ import annotations
 
-
 import numpy as np
 import pytest
 
 from cloudet.core.circle import Circle, robust_fit_circle
 from cloudet.core.cylinder import Cylinder, distances_to_axis, refine_cylinder_geometric
 from cloudet.core.picking import PickParams
-from cloudet.data.mark_planes.fits import load_plane_fit
+from cloudet.core.plane import Plane
 from cloudet.data.manifest import SourceInfo, save_manifest
+from cloudet.data.mark_planes.fits import load_plane_fit
 from cloudet.data.schema import circle_from_json, circle_to_json
-from tests.support.project_records import save_plane
-from tests.support.project_records import read_project_json
+from tests.support.project_records import load_inlier_indices, read_project_json, save_plane
 
 
 def _circle_cloud(
@@ -107,7 +106,6 @@ def test_robust_fit_keeps_given_plane():
 
     Robust fit circle locks provided plane.
     """
-    from cloudet.core.plane import Plane
 
     true_d = 50.0
     # Tilted support plane; points have small out-of-plane noise so a re-fit
@@ -190,12 +188,6 @@ def test_circle_json_roundtrip(tmp_path):
 
 
 def test_saved_circles_keep_their_indices(tmp_path):
-    from cloudet.core.circle import Circle
-    from cloudet.data.schema import circle_to_json
-    from cloudet.data.manifest import save_manifest
-    from tests.support.project_records import save_plane
-    from cloudet.data.manifest import SourceInfo
-    from cloudet.core.picking import PickParams
 
     pts = np.zeros((30, 3), dtype=np.float64)
     pts[:, 0] = np.linspace(-10, 10, 30)
@@ -219,8 +211,6 @@ def test_saved_circles_keep_their_indices(tmp_path):
 
 def test_circle_inlier_indices_roundtrip(tmp_path):
     """Circle inliers persist like plane ``*_p*_indices.npy``."""
-    from cloudet.data.mark_planes.fits import load_plane_fit
-    from tests.support.project_records import load_inlier_indices
 
     pts = _circle_cloud(n=120, seed=9)
     group_idx = np.arange(500, 620, dtype=np.int64)

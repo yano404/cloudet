@@ -1,22 +1,24 @@
 from __future__ import annotations
 
+from dataclasses import replace
+
 import numpy as np
 import pytest
 
 pytest.importorskip("open3d")
 
 from cloudet.data.formats import MARKERS
-from tests.support.project_records import write_project_record
-from cloudet.data.registration_files import load_registration
+from cloudet.data.markers import load_markers
+from cloudet.data.registration_files import load_registration, transforms_path
+from cloudet.register.adjustment_types import UndeterminedScans
+from cloudet.register.registration_serialization import save_registration
 from cloudet.register.results import adjust_project
-from cloudet.data.registration_files import transforms_path
-from tests.support.project_records import read_project_json
-from tests.support.overlap_testbed import OVERLAP_SETTINGS, keep_stickers, unadjusted_copy, project_with_stickers, project
+from tests.support.overlap_testbed import OVERLAP_SETTINGS, keep_stickers, project, project_with_stickers, unadjusted_copy
+from tests.support.project_records import read_project_json, write_project_record
 
 
 def test_settings_supply_sticker_sigmas(project, tmp_path):
     """Stickers are weighted with the sigmas of the settings."""
-    from dataclasses import replace
 
     root = project_with_stickers(project, tmp_path)
     p = replace(OVERLAP_SETTINGS, variance_components=False, sticker_sigma_normal_mm=0.12, sticker_sigma_tangent_mm=0.33)
@@ -32,9 +34,6 @@ def test_old_export_does_not_override_sigma(project, tmp_path):
 
     Sticker sigmas written by an older export do not override the settings.
     """
-    from dataclasses import replace
-
-    from cloudet.data.markers import load_markers
 
     root = project_with_stickers(project, tmp_path)
     path = root / "registration" / "markers.json"
@@ -51,7 +50,6 @@ def test_old_export_does_not_override_sigma(project, tmp_path):
 @pytest.mark.parametrize("hold_n, hold_t", [(False, False), (True, False), (False, True), (True, True)])
 def test_noise_parts_can_be_held_separately(project, tmp_path, hold_n, hold_t):
     """Each part of the sticker noise is held or estimated."""
-    from dataclasses import replace
 
     root = project_with_stickers(project, tmp_path)
     p = replace(OVERLAP_SETTINGS, hold_sticker_normal=hold_n, hold_sticker_tangent=hold_t)
@@ -92,8 +90,6 @@ def test_transforms_keep_residual_sigmas(saved_sticker_residuals):
 
 def test_comparison_saves_with_own_name(project, tmp_path):
     """A comparison adjustment is saved under its own name."""
-    from cloudet.data.registration_files import load_registration
-    from cloudet.register.registration_serialization import save_registration
 
     root = project_with_stickers(project, tmp_path)
     main_res = adjust_project(root, OVERLAP_SETTINGS)
@@ -107,7 +103,6 @@ def test_comparison_saves_with_own_name(project, tmp_path):
 
 def test_excluded_classes_are_omitted(project, tmp_path):
     """Kinds of observation left out are not used nor reported."""
-    from dataclasses import replace
 
     root = project_with_stickers(project, tmp_path)
     no_edges = adjust_project(root, replace(OVERLAP_SETTINGS, use_edges=False), save=False)
@@ -132,9 +127,6 @@ def project_with_scan_connected_only_by_edges(project, tmp_path):
 
 def test_undetermined_scan_is_not_saved(project_with_scan_connected_only_by_edges):
     """Adjustment names undetermined scan without writing."""
-    from dataclasses import replace
-
-    from cloudet.register.adjustment_types import UndeterminedScans
 
     root = project_with_scan_connected_only_by_edges
     with pytest.raises(UndeterminedScans) as error:
@@ -145,7 +137,6 @@ def test_undetermined_scan_is_not_saved(project_with_scan_connected_only_by_edge
 
 def test_saved_fit_omits_excluded_scan(project_with_scan_connected_only_by_edges):
     """Saved adjustment omits excluded scan."""
-    from dataclasses import replace
 
     root = project_with_scan_connected_only_by_edges
     result = adjust_project(root, replace(OVERLAP_SETTINGS, use_edges=False), exclude=["c"])

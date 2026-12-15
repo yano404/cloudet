@@ -1,15 +1,20 @@
 from __future__ import annotations
 
+from dataclasses import replace
 from types import SimpleNamespace
 
 import numpy as np
 import pytest
+
 from cloudet.core.plyio import write_ply_xyz
+from cloudet.core.se3 import so3_exp
 from cloudet.data.scans import Scan, ScanSet, save_scans
 from cloudet.register.cylinder_surface import cylinder_review
-from cloudet.surfaces.face_collection import FaceSeed
+from cloudet.register.face_comparison import spread_per_bin
 from cloudet.register.face_gap import face_gap_project
-from cloudet.surfaces.face_sampling import band_points
+from cloudet.register.face_plot import legend_entries
+from cloudet.surfaces.face_collection import FaceSeed
+from cloudet.surfaces.face_sampling import band_points, datum_words
 from tests.support.face_gap_testbed import DOWN, NORTH, sample_half_plane, sample_plane, write_placed_clouds, scene
 
 
@@ -20,7 +25,6 @@ def test_pick_plane_preserves_gaps(tmp_path, monkeypatch):
 
     P as the common plane keeps the gaps between scans.
     """
-    from cloudet.surfaces.face_sampling import datum_words
 
     rng = np.random.default_rng(51)
     tilt = sample_plane(rng, 150_000)
@@ -59,9 +63,6 @@ def test_kept_points_are_frame_invariant(scene):
 
     The points kept do not depend on the frame.
     """
-    from dataclasses import replace
-
-    from cloudet.core.se3 import so3_exp
 
     _S, _s, face = scene
     pts = sample_plane(np.random.default_rng(3), 150_000)
@@ -179,7 +180,6 @@ def test_off_scan_has_the_only_large_gap(tmp_path, monkeypatch):
 
     With one scan off only its d is large.
     """
-    from cloudet.register.face_comparison import spread_per_bin
 
     rng = np.random.default_rng(48)
     clouds = {"a": sample_plane(rng, 150_000), "b": sample_plane(rng, 150_000), "c": sample_plane(rng, 150_000),
@@ -237,7 +237,6 @@ def test_parallel_shifts_keep_plane_tilt(tmp_path, monkeypatch):
     assert float(np.arccos(min(1.0, abs(face.n @ true_n)))) * 1e6 < 20.0
     assert gaps["b"].summary["pairs"]["a"]["median_um"] == pytest.approx(300.0, abs=5.0)
     assert gaps["c"].summary["pairs"]["a"]["median_um"] == pytest.approx(-200.0, abs=5.0)
-    from cloudet.register.face_plot import legend_entries
 
     rows, _ = legend_entries(face, gaps.values())
     assert all("Its own plane against P:" in e.detail and " mrad about u" in e.detail for e in rows)

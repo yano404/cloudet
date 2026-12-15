@@ -1,9 +1,26 @@
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 import numpy as np
 import pytest
+
+from cloudet.core import circle as circle_mod
 from cloudet.core.circle import Circle, marker_circle_stats
 from cloudet.core.circle_features import rim_fit_finish, rim_fit_from_seed, scan_line_coverage
+from cloudet.core.plane import Plane
+from cloudet.mark import sticker_measurements
+from cloudet.mark.sticker_measurements import measure_scan_markers
+from cloudet.mark.stickers import (
+    DETECT_DISAGREE_MM,
+    DETECT_DISAGREE_WARNING,
+    NO_DETECT_WARNING,
+    SPARSE_LINES_WARNING,
+    rim_check,
+    rim_check_warnings,
+    rim_fit_from_detect,
+    with_rim_quality,
+)
 from tests.support.sticker_testbed import STICKER_RADIUS_MM, sticker_circle, _lined_sticker
 
 
@@ -69,7 +86,6 @@ def test_missing_ring_points_omit_offset():
 
 def test_off_centre_seed_can_find_rim():
     """Rim fit from seed finds the rim from off centre seeds."""
-    from cloudet.core.plane import Plane
 
     pts = sticker_cloud(np.random.default_rng(0))
     plane = Plane(np.array([0.0, 0.0, 1.0]), 0.0)
@@ -108,13 +124,6 @@ def test_coverage_measures_scan_line_spacing():
 
 def test_rim_check_compares_centres():
     """Rim check compares the rim centre with an independent one."""
-    from cloudet.mark.stickers import (
-        DETECT_DISAGREE_MM,
-        DETECT_DISAGREE_WARNING,
-        SPARSE_LINES_WARNING,
-        rim_check,
-        rim_check_warnings,
-    )
 
     assert DETECT_DISAGREE_MM == 0.3
     pts, order = _lined_sticker(spacing=0.2)
@@ -136,7 +145,6 @@ def test_rim_check_compares_centres():
 
 
 def _rim_fit_without_an_independent_centre():
-    from cloudet.mark.stickers import rim_check, with_rim_quality
 
     pts, order = _lined_sticker(spacing=0.2, h=0.0)                            # nothing raised
     rim = sticker_circle(0, (0.0, 0.0, 0.0), reasons=["circular_feature", "uv_selection"], diameter_mm=2 * STICKER_RADIUS_MM)
@@ -150,7 +158,6 @@ def test_missing_second_centre_warns():
 
     A rim fit without an independent centre is said.
     """
-    from cloudet.mark.stickers import NO_DETECT_WARNING, rim_check_warnings
 
     c = _rim_fit_without_an_independent_centre()
     assert c["rim_check"]["detect"] is None and c["rim_check"]["detect_offset_mm"] is None
@@ -187,7 +194,6 @@ def _rim_scene(rng, decoy=None):
 
 def test_nearby_starts_find_same_centre():
     """The rim fit finish converges to one centre from any nearby start."""
-    from cloudet.core.plane import Plane
 
     rng = np.random.default_rng(4)
     pts = _rim_scene(rng)
@@ -204,7 +210,6 @@ def test_nearby_starts_find_same_centre():
     again, _sel, rounds = rim_fit_finish(pts, plane, 2 * STICKER_RADIUS_MM, np.array([*ends[0], 0.0]), threshold=0.5)
     assert rounds == 1 and np.linalg.norm(np.asarray(again.circle.center)[:2] - ends[0]) < 1e-4
     # no random sampling in the rounds (a RANSAC each round cycled between centres on real stickers)
-    import cloudet.core.circle as circle_mod
 
     def no_ransac(*a, **k):
         raise AssertionError("the finish sampled at random")
@@ -222,7 +227,6 @@ def test_nearby_starts_find_same_centre():
 
 @pytest.fixture
 def rim_with_nearby_decoy():
-    from cloudet.core.plane import Plane
 
     points = _rim_scene(np.random.default_rng(5), decoy=(5.0, 0.0))
     plane = Plane(np.array([0.0, 0.0, 1.0]), 0.0)
@@ -237,7 +241,6 @@ def test_wider_band_can_fit_nearby_edge(rim_with_nearby_decoy):
 
 
 def test_detect_refit_stays_on_sticker(rim_with_nearby_decoy):
-    from cloudet.mark.stickers import rim_fit_from_detect
 
     points, plane, seed = rim_with_nearby_decoy
     refit = rim_fit_from_detect(points, plane, seed, 2 * STICKER_RADIUS_MM, plane_indices=np.arange(len(points)))
@@ -247,9 +250,6 @@ def test_detect_refit_stays_on_sticker(rim_with_nearby_decoy):
 
 @pytest.fixture(params=[np.nan, np.inf])
 def invalid_rim_fit(request, monkeypatch):
-    from types import SimpleNamespace
-
-    from cloudet.mark import sticker_measurements
 
     invalid_center = np.array([request.param, 0.0, 0.0])
     result = SimpleNamespace(circle=SimpleNamespace(center=invalid_center))
@@ -257,7 +257,6 @@ def invalid_rim_fit(request, monkeypatch):
 
 
 def test_detect_rejects_nonfinite_rim_fit(invalid_rim_fit, rim_with_nearby_decoy):
-    from cloudet.mark.stickers import rim_fit_from_detect
 
     points, plane, center = rim_with_nearby_decoy
     refit = rim_fit_from_detect(points, plane, center, 2 * STICKER_RADIUS_MM, plane_indices=np.arange(len(points)))
@@ -268,9 +267,6 @@ def test_detect_rejects_nonfinite_rim_fit(invalid_rim_fit, rim_with_nearby_decoy
 
 def test_nonfinite_rim_is_saved_as_failed(invalid_rim_fit):
     """Saved rim records nonfinite fit as failure."""
-    from types import SimpleNamespace
-
-    from cloudet.mark.sticker_measurements import measure_scan_markers
 
     points = sticker_cloud(np.random.default_rng(0))
     circle = sticker_circle(0, (5.0, -3.0, 0.0), reasons=["circular_feature", "rim_click"],
