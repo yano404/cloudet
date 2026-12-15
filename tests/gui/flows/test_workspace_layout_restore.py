@@ -123,24 +123,30 @@ def test_added_pane_keeps_saved_arrangement(qtbot, make_photo_window):
     assert built.isHidden()
 
 
-def test_places_construct_from_prior_state(qtbot, make_photo_window):
-    names = [pane.name for pane in MEASURE_LAYOUT.panes if pane.name != "measure_construct"]
+@pytest.mark.parametrize("version", [5, 6])
+def test_build_defaults_from_old_state(qtbot, make_photo_window, version):
+    """Open Build using its default layout after an older arrangement."""
+    names = [pane.name for pane in MEASURE_LAYOUT.panes if version == 6 or pane.name != "measure_construct"]
     old = QMainWindow()
     qtbot.addWidget(old)
     for name in names:
         dock = QDockWidget(old, objectName=f"n2_dock_{name}")
         old.addDockWidget(Qt.TopDockWidgetArea, dock)
-    docks.layout_settings().setValue("layout/measure", {"panes": names, "state": old.saveState(5)})
+    docks.layout_settings().setValue("layout/measure", {"panes": names, "state": old.saveState(version)})
 
     window = make_photo_window()
     window.show()
     window.set_workspace("measure")
-    construct = window.dockset.docks["measure_construct"]
+    panes = window.dockset.docks
+    construct = panes["measure_construct"]
     assert construct.isHidden()
     window.measure_page.choose_stage(MeasureStage.BUILD)
 
     assert construct.isVisible()
     assert window.dockWidgetArea(construct) == Qt.RightDockWidgetArea
+    assert window.dockWidgetArea(panes["measure_browser"]) == Qt.LeftDockWidgetArea
+    assert window.dockWidgetArea(panes["measure_timeline"]) == Qt.BottomDockWidgetArea
+    assert panes["measure_build"].isHidden()
 
 
 def test_construct_uses_native_visibility(make_photo_window):
