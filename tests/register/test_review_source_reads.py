@@ -256,11 +256,11 @@ def _replace_overlap_points(root, scan, points, voxel):
 
 def test_residual_refuses_a_changed_patch(overlap_points_project):
     root, source, points, look, transforms, voxel = overlap_points_project
-    assert overlap_residuals.faces_d(root, look, transforms, voxel, {}, {}) == {0: (0., 0.)}
+    assert overlap_residuals.measure_face_residuals(root, look, transforms, voxel, {}, {}) == {0: (0., 0.)}
     _replace_overlap_points(root, source, points + (0., 0., 0.5), voxel)
 
     with pytest.raises(CalculationRefused, match="point files changed"):
-        overlap_residuals.faces_d(root, look, transforms, voxel, {}, {})
+        overlap_residuals.measure_face_residuals(root, look, transforms, voxel, {}, {})
 
 
 def test_changed_points_leave_cache_intact(overlap_points_project, monkeypatch):
@@ -276,6 +276,6 @@ def test_changed_points_leave_cache_intact(overlap_points_project, monkeypatch):
     monkeypatch.setattr(overlap_residuals, "read_overlap_points", changed_on_read)
     cache, clouds = {}, {}
     with pytest.raises(CalculationRefused, match="point files changed"):
-        overlap_residuals.faces_d(root, look, transforms, voxel, cache, clouds)
+        overlap_residuals.measure_face_residuals(root, look, transforms, voxel, cache, clouds)
 
     assert (cache, clouds) == ({}, {})

@@ -30,6 +30,24 @@ OVERLAP_MIN_CELL_POINTS = 10
 # Minimum fraction of overlap points for naming a face.
 OVERLAP_MIN_SHARE = 0.02
 
+# Padding to include points near the selected overlap cells (mm).
+RESIDUAL_CROP_PADDING_MM = 5.0
+
+# Minimum number of target points to fit a residual reference plane in a cell.
+RESIDUAL_MIN_PLANE_POINTS = 5
+
+# Maximum RMS of a residual reference plane in a cell (mm).
+RESIDUAL_PLANE_RMS_MM = 0.3
+
+# Maximum source-point distance for admission under the ICP placement (mm).
+RESIDUAL_ADMISSION_MM = 3.0
+
+# Maximum retained separation after placing the source for comparison (mm).
+RESIDUAL_COMPARISON_MM = 2.0
+
+# Minimum number of retained distances for a median residual.
+RESIDUAL_MIN_COMPARISON_POINTS = 20
+
 # Special warning for a gap measured over fewer bins.
 FEW_BINS = 20
 

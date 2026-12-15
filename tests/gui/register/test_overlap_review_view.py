@@ -372,14 +372,14 @@ def test_late_result_keeps_current_selection(qtbot, adjusted, qapp, monkeypatch)
     st = w.register_panes.scans_tab
     from cloudet.register import overlap_residuals
 
-    real_d, real_look = overlap_residuals.faces_d, overlap_review.look_at_overlap
+    real_d, real_look = overlap_residuals.measure_face_residuals, overlap_review.look_at_overlap
     release_faces = Event()
 
     def faces_after_release(*args, **kwargs):
         assert release_faces.wait(15), "the test did not release face residuals"
         return real_d(*args, **kwargs)
 
-    monkeypatch.setattr(overlap_residuals, "faces_d", faces_after_release)
+    monkeypatch.setattr(overlap_residuals, "measure_face_residuals", faces_after_release)
     keys = [k for k in st.items if (d := st.items[k].data(Qt.UserRole)) and d[0] == "overlap"]
     st.tree.setCurrentIndex(st.items[keys[0]])
     try:

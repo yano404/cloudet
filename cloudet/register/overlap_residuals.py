@@ -1,87 +1,110 @@
-"""Overlap residuals.
-
-Load the wider overlap analysis only when its points or face differences are requested.
-"""
+"""Measure source-to-target residuals over the ICP overlap cells."""
 
 from __future__ import annotations
 
 import numpy as np
+
+from cloudet.core.calculation_errors import CalculationRefused
+from cloudet.core.local_planes import voxel_key
+from cloudet.core.se3 import transform_rows
 from cloudet.data.files import content_digest
 from cloudet.data.operations.operation_results import operation_result_key
-from cloudet.core.calculation_errors import CalculationRefused
 from cloudet.data.scans import load_scans
-from cloudet.core.se3 import transform_rows
-from cloudet.register.constants import OVERLAP_CELL_MM as CELL_MM
+from cloudet.register.constants import (
+    OVERLAP_CELL_MM,
+    RESIDUAL_ADMISSION_MM,
+    RESIDUAL_COMPARISON_MM,
+    RESIDUAL_CROP_PADDING_MM,
+    RESIDUAL_MIN_COMPARISON_POINTS,
+    RESIDUAL_MIN_PLANE_POINTS,
+    RESIDUAL_PLANE_RMS_MM,
+)
 from cloudet.register.overlap_cache import OVERLAP_POINTS_CHANGED, overlap_point_files, read_overlap_points
 from cloudet.register.overlap_faces import named_faces
 
 
-def _normal_at(f, x):
-    """A face's normal at x (target frame): a plane's; a cylinder's radial direction there; curved: its mean."""
-    if f.kind == "cylinder":
-        a = np.asarray(f.axis, float)
-        d = np.asarray(x, float) - np.asarray(f.axis_point, float)
-        q = d - (d @ a) * a
-        nq = np.linalg.norm(q)
-        return q / nq if nq > 0 else np.asarray(f.normal, float)
-    return np.asarray(f.normal, float)
+def _normal_at(face, point):
+    """Orient along the outward radius of a cylinder or the face normal."""
+    if face.kind == "cylinder":
+        axis = np.asarray(face.axis, float)
+        offset = np.asarray(point, float) - np.asarray(face.axis_point, float)
+        radial = offset - (offset @ axis) * axis
+        length = np.linalg.norm(radial)
+        if length > 0:
+            return radial / length
+    return np.asarray(face.normal, float)
 
 
-class FaceD:
-    """A face's d from the ICP's thinned (2 mm) points, for any placement: per 10 mm cell of the face (its ICP
-    points' cells) the target's local plane (its points there, RMS ≤ 0.3 mm); the source's points near those planes
-    (chosen once under the ICP's placement, ±3 mm); per placement M (source → target exported frame): the placed
-    source points' signed distances to their cell's plane, those within ±2 mm, their median (µm). The sign: along
-    the face's normal as found (a cylinder: + outside) — the source's side, as the Review's d of the source."""
+def _cell_points(points, lower, upper):
+    """Find the points inside the crop and their voxel keys."""
+    indices = np.flatnonzero(np.all((points >= lower) & (points <= upper), axis=1))
+    return indices, voxel_key(np.floor(points[indices] / OVERLAP_CELL_MM).astype(np.int64))
 
-    def __init__(self, src, tgt, icp, found, k_all):
-        from cloudet.core.local_planes import voxel_key
 
-        f = found.faces[k_all]
-        on = found.points[found.labels == k_all]
-        cells = np.unique(np.floor(on / CELL_MM).astype(np.int64), axis=0)
-        ckeys = np.sort(voxel_key(cells))
-        lo, hi = cells.min(axis=0) * CELL_MM - 5, (cells.max(axis=0) + 1) * CELL_MM + 5
-        idx = np.flatnonzero(np.all((tgt >= lo) & (tgt <= hi), axis=1))
-        kt = voxel_key(np.floor(tgt[idx] / CELL_MM).astype(np.int64))
-        m_in = np.isin(kt, ckeys)
-        T, kT = tgt[idx[m_in]], kt[m_in]
-        pos = np.searchsorted(ckeys, kT)
-        n = len(ckeys)
-        cent, nrm, ok = np.zeros((n, 3)), np.zeros((n, 3)), np.zeros(n, bool)
-        order = np.argsort(pos, kind="stable")
-        bounds = np.searchsorted(pos[order], np.arange(n + 1))
-        for i in range(n):
-            Q = T[order[bounds[i]:bounds[i + 1]]]
-            if len(Q) < 5:
-                continue
-            m = Q.mean(axis=0)
-            w, V = np.linalg.eigh((Q - m).T @ (Q - m))
-            nn = V[:, 0]
-            if nn @ _normal_at(f, m) < 0:
-                nn = -nn
-            cent[i], nrm[i], ok[i] = m, nn, np.sqrt(max(w[0], 0.0) / len(Q)) <= 0.3
-        M = np.asarray(icp, float)
-        S = transform_rows(M, src)
-        sidx = np.flatnonzero(np.all((S >= lo) & (S <= hi), axis=1))
-        ks = voxel_key(np.floor(S[sidx] / CELL_MM).astype(np.int64))
-        ci = np.clip(np.searchsorted(ckeys, ks), 0, max(n - 1, 0))
-        good = (ckeys[ci] == ks) & ok[ci] if n else np.zeros(len(sidx), bool)
-        sidx, ci = sidx[good], ci[good]
-        dist = np.einsum("ij,ij->i", S[sidx] - cent[ci], nrm[ci])
-        near = np.abs(dist) <= 3.0
-        self.src = src[sidx[near]]
-        self.ci = ci[near]
-        self.cent, self.nrm = cent, nrm
+def _reference_planes(face, cell_keys, points, positions):
+    """Fit and orient a plane for each adequately sampled target cell."""
+    cell_count = len(cell_keys)
+    centres = np.zeros((cell_count, 3))
+    normals = np.zeros((cell_count, 3))
+    planar = np.zeros(cell_count, bool)
+    order = np.argsort(positions, kind="stable")
+    limits = np.searchsorted(positions[order], np.arange(cell_count + 1))
+    for cell_index in range(cell_count):
+        local_points = points[order[limits[cell_index]:limits[cell_index + 1]]]
+        if len(local_points) < RESIDUAL_MIN_PLANE_POINTS:
+            continue
+        centre = local_points.mean(axis=0)
+        # Separate arrays keep BLAS from taking the symmetric product path,
+        # which can round differently even for identical offsets.
+        eigenvalues, eigenvectors = np.linalg.eigh((local_points - centre).T @ (local_points - centre))
+        normal = eigenvectors[:, 0]
+        if normal @ _normal_at(face, centre) < 0:
+            normal = -normal
+        centres[cell_index] = centre
+        normals[cell_index] = normal
+        rms = np.sqrt(max(eigenvalues[0], 0.0) / len(local_points))
+        planar[cell_index] = rms <= RESIDUAL_PLANE_RMS_MM
+    return centres, normals, planar
 
-    def d_um(self, M) -> float | None:
-        if not len(self.src):
+
+class OverlapResidual:
+    """Measure one face's signed median separation with the same source points."""
+
+    def __init__(self, source_points, target_points, icp, found, face_index):
+        face = found.faces[face_index]
+        face_points = found.points[found.labels == face_index]
+        cells = np.unique(np.floor(face_points / OVERLAP_CELL_MM).astype(np.int64), axis=0)
+        cell_keys = np.sort(voxel_key(cells))
+        lower = cells.min(axis=0) * OVERLAP_CELL_MM - RESIDUAL_CROP_PADDING_MM
+        upper = (cells.max(axis=0) + 1) * OVERLAP_CELL_MM + RESIDUAL_CROP_PADDING_MM
+
+        target_indices, target_keys = _cell_points(target_points, lower, upper)
+        in_face = np.isin(target_keys, cell_keys)
+        target_cells = np.searchsorted(cell_keys, target_keys[in_face])
+        centres, normals, planar = _reference_planes(face, cell_keys, target_points[target_indices[in_face]],
+                                                     target_cells)
+        placed = transform_rows(np.asarray(icp, float), source_points)
+        source_indices, source_keys = _cell_points(placed, lower, upper)
+        cell_indices = np.clip(np.searchsorted(cell_keys, source_keys), 0, len(cell_keys) - 1)
+        matched = (cell_keys[cell_indices] == source_keys) & planar[cell_indices]
+        source_indices, cell_indices = source_indices[matched], cell_indices[matched]
+        distances = np.einsum("ij,ij->i", placed[source_indices] - centres[cell_indices], normals[cell_indices])
+        admitted = np.abs(distances) <= RESIDUAL_ADMISSION_MM
+        self.source_points = source_points[source_indices[admitted]]
+        self.cell_indices = cell_indices[admitted]
+        self.centres = centres
+        self.normals = normals
+
+    def median_um(self, placement) -> float | None:
+        """Return the median near the target plane in the given placement."""
+        if not len(self.source_points):
             return None
-        M = np.asarray(M, float)
-        S = transform_rows(M, self.src)
-        dist = np.einsum("ij,ij->i", S - self.cent[self.ci], self.nrm[self.ci])
-        keep = np.abs(dist) <= 2.0
-        return float(np.median(dist[keep]) * 1e3) if keep.sum() >= 20 else None
+        placed = transform_rows(np.asarray(placement, float), self.source_points)
+        distances = np.einsum("ij,ij->i", placed - self.centres[self.cell_indices], self.normals[self.cell_indices])
+        near = np.abs(distances) <= RESIDUAL_COMPARISON_MM
+        if near.sum() < RESIDUAL_MIN_COMPARISON_POINTS:
+            return None
+        return float(np.median(distances[near]) * 1e3)
 
 
 # Increment when the local point-to-plane residual calculation changes.
@@ -118,49 +141,46 @@ def _require_residual_sources(root, scans, look, voxel_mm):
         raise CalculationRefused(OVERLAP_POINTS_CHANGED)
 
 
-def faces_d(root, look, T_reg: dict, voxel_mm: float, cache: dict, clouds: dict, cancelled=None, only=None):
-    """Every face shown's d with both placements ({named index: (d Solution, d ICP only)}), from the ICP's
-    thinned clouds (read once into ``clouds``); ``cache`` keeps each (face, placement)'s d (:func:`face_residual_key`)."""
+def measure_face_residuals(root, look, transforms, voxel_mm, cache, clouds, cancelled=None, only=None):
+    """Return each requested face's median residual under the solution and ICP."""
     scans = load_scans(root)
     _require_residual_sources(root, scans, look, voxel_mm)
     current_cache, current_clouds = dict(cache), dict(clouds)
     found = look.found
-    shown = named_faces(found)
+    shown_faces = named_faces(found)
     joint = None
-    if look.source in T_reg and look.target in T_reg:
-        joint = np.linalg.inv(np.asarray(T_reg[look.target], float)) @ np.asarray(T_reg[look.source], float)
-    out = {}
-    for k, f in enumerate(shown):
+    if look.source in transforms and look.target in transforms:
+        joint = np.linalg.inv(np.asarray(transforms[look.target], float)) @ np.asarray(transforms[look.source], float)
+    residuals = {}
+    for named_index, face in enumerate(shown_faces):
         if cancelled is not None and cancelled():
             break
-        if only is not None and k not in only:
+        if only is not None and named_index not in only:
             continue
-        ka = found.faces.index(f)
-        keys = {"joint": face_residual_key(look, ka, joint, voxel_mm) if joint is not None else None,
-                "alone": face_residual_key(look, ka, look.icp, voxel_mm)}
-        if all(kk is None or kk in current_cache for kk in keys.values()):
-            out[k] = tuple(current_cache.get(keys[p]) if keys[p] else None for p in ("joint", "alone"))
-            continue
-        cloud_keys = [(scan, voxel_mm, look.source_version) for scan in (look.source, look.target)]
-        for cloud_key in cloud_keys:
-            if cloud_key not in current_clouds:
-                scan_id = cloud_key[0]
-                scan = scans.get(scan_id)
-                available = read_overlap_points(root, scan, voxel_mm)
-                if available.points is None:
-                    raise ValueError(available.problem)
-                current_clouds[cloud_key] = available.points
-        source_points, target_points = (current_clouds[cloud_key] for cloud_key in cloud_keys)
-        try:
-            fd = FaceD(source_points, target_points, look.icp, found, ka)
-        except (ValueError, IndexError):  # this face only: said "—", the others go on
-            out[k] = (None, None)
-            continue
-        for p, M in (("joint", joint), ("alone", look.icp)):
-            if keys[p] is not None and keys[p] not in current_cache:
-                current_cache[keys[p]] = fd.d_um(M)
-        out[k] = tuple(current_cache.get(keys[p]) if keys[p] else None for p in ("joint", "alone"))
+        face_index = found.faces.index(face)
+        placements = (joint, look.icp)
+        keys = (face_residual_key(look, face_index, joint, voxel_mm) if joint is not None else None,
+                face_residual_key(look, face_index, look.icp, voxel_mm))
+        if any(key is not None and key not in current_cache for key in keys):
+            cloud_keys = [(scan, voxel_mm, look.source_version) for scan in (look.source, look.target)]
+            for cloud_key in cloud_keys:
+                if cloud_key not in current_clouds:
+                    scan = scans.get(cloud_key[0])
+                    available = read_overlap_points(root, scan, voxel_mm)
+                    if available.points is None:
+                        raise ValueError(available.problem)
+                    current_clouds[cloud_key] = available.points
+            source_points, target_points = (current_clouds[cloud_key] for cloud_key in cloud_keys)
+            try:
+                measure = OverlapResidual(source_points, target_points, look.icp, found, face_index)
+            except (ValueError, IndexError):
+                residuals[named_index] = None, None
+                continue
+            for key, placement in zip(keys, placements):
+                if key is not None and key not in current_cache:
+                    current_cache[key] = measure.median_um(placement)
+        residuals[named_index] = tuple(current_cache.get(key) if key is not None else None for key in keys)
     _require_residual_sources(root, load_scans(root), look, voxel_mm)
     cache.update(current_cache)
     clouds.update(current_clouds)
-    return out
+    return residuals

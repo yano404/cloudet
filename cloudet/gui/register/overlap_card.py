@@ -283,7 +283,7 @@ class OverlapCard:
                                  current=lambda: current() and queue.accepts(inputs, version_now))
 
         queue.submit(JobName.OVERLAP_RESIDUALS,
-                     lambda job: overlap_residuals.faces_d(root, look, transforms, voxel, cache, clouds,
+                     lambda job: overlap_residuals.measure_face_residuals(root, look, transforms, voxel, cache, clouds,
                                                                  job.cancelled, only={index}),
                      done, options=JobOptions(inputs=inputs, versions=version_now, current=current,
                                               on_outdated=outdated))

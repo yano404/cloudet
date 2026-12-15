@@ -15,7 +15,7 @@ from cloudet.gui.register.comparison import CompareView
 from cloudet.gui.register.comparison_marks import comparison_marks
 from cloudet.register.overlap_cache import read_overlap_points
 from cloudet.register.overlap_faces import named_faces
-from cloudet.register.overlap_residuals import FaceD
+from cloudet.register.overlap_residuals import OverlapResidual
 from cloudet.register.solution_align import ALIGN_FIXED, AlignmentLimit, aligned_moves
 
 from tests.support.window_actions import wait_for_result
@@ -360,10 +360,10 @@ def test_table_keeps_each_placements_degrees(qtbot, adjusted, qapp):
     src = read_overlap_points(w.project_state.view.root, by[lk.source], w.project_state.view.settings.registration.voxel_mm).points
     tgt = read_overlap_points(w.project_state.view.root, by[lk.target], w.project_state.view.settings.registration.voxel_mm).points
     f = named_faces(lk.found)[0]
-    fd = FaceD(src, tgt, lk.icp, lk.found, lk.found.faces.index(f))
+    fd = OverlapResidual(src, tgt, lk.icp, lk.found, lk.found.faces.index(f))
     T = w.project_state.view.transforms
     joint = np.linalg.inv(T[lk.target]) @ T[lk.source]
-    assert st.overlap_card.d2[0][0] == pytest.approx(fd.d_um(joint)) and st.overlap_card.d2[0][1] == pytest.approx(fd.d_um(lk.icp))
+    assert st.overlap_card.d2[0][0] == pytest.approx(fd.median_um(joint)) and st.overlap_card.d2[0][1] == pytest.approx(fd.median_um(lk.icp))
 
 
 @pytest.mark.parametrize(("raw", "upper"), ((0.3, 0.5), (3., 5.), (30., 50.), (48., 50.), (300., 500.), (1234., 2000.)))
