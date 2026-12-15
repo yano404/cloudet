@@ -208,7 +208,7 @@ class SummaryPanel:
         g.addWidget(QLabel("Frame"), r, 0)
         self.frame = QComboBox()
         self.frame.currentIndexChanged.connect(lambda _i: self.window.guard(lambda: self._changed("reference")))
-        g.addWidget(self.frame, r, 1)
+        g.addWidget(self.frame, r, 1, 1, 2)
         self.frame.setToolTip("The frame of the next Adjust (recorded in the solution)")
         self._filling = False
         return w

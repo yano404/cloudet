@@ -196,7 +196,7 @@ class RegisterPanes:
         view = self.window.project_state.view
         empty = view.root is not None and not view.scans
         self.open_mark.setEnabled(not self.window.files.read_only)
-        self.scan_prompt.show_message(ADD_SCANS_PROMPT if empty else "", self.open_mark)
+        self.scan_prompt.show_message(ADD_SCANS_PROMPT if empty else "", self.open_mark, empty_scene=empty)
 
     def _show_precheck(self):
         self.show_centre(self.precheck_view)

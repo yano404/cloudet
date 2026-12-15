@@ -72,4 +72,5 @@ class MeasureStages:
         self.find.setEnabled(finding)
         self.cancel.setVisible(faces_stage and running)
         guidance = message if not running and (faces_stage or destination == "mark") else ""
-        self.prompt.show_message(guidance, self.prompt_find if finding else self.destinations.get(destination))
+        self.prompt.show_message(guidance, self.prompt_find if finding else self.destinations.get(destination),
+                                 empty_scene=destination in ("mark", "objects"))

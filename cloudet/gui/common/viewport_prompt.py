@@ -1,6 +1,6 @@
 """Place a small interactive prompt over the main view without resizing it."""
 
-from PySide6.QtCore import QEvent, QObject
+from PySide6.QtCore import QEvent, QObject, Qt
 
 
 class ViewportPrompt(QObject):
@@ -23,7 +23,9 @@ class ViewportPrompt(QObject):
         """Fit the notice within the available viewport without changing its layout."""
         area = self.canvas.contentsRect()
         widget = self.widget
-        size = widget.sizeHint().boundedTo(area.size())
-        widget.resize(size)
-        widget.move(area.center() - widget.rect().center())
+        if widget.sizePolicy().expandingDirections() == (Qt.Horizontal | Qt.Vertical):
+            widget.setGeometry(area)
+        else:
+            widget.resize(widget.sizeHint().boundedTo(area.size()))
+            widget.move(area.center() - widget.rect().center())
         widget.raise_()

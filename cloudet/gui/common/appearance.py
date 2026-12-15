@@ -54,6 +54,15 @@ QPushButton#choiceSlot:checked {{
     border-color: palette(highlight);
 }}
 QLabel#card {{ padding: 6px; }}
+QFrame#emptyScenePrompt {{ background: #121212; }}
+QFrame#emptyScenePrompt QLabel#sectionTitle {{ color: #f1f1f1; font-size: 14px; font-weight: 400; }}
+QFrame#emptyScenePrompt QLabel#viewportPromptDetail {{ color: #b1b1b1; font-size: 13px; }}
+QFrame#emptyScenePrompt QPushButton {{
+    color: #222; background: white; border: 1px solid #b1b1b1; border-radius: 4px;
+}}
+QFrame#emptyScenePrompt QPushButton:pressed {{ background: #dedede; }}
+QFrame#emptyScenePrompt QPushButton:focus {{ border-color: palette(highlight); }}
+QFrame#emptyScenePrompt QPushButton:disabled {{ color: #777; background: #ddd; }}
 QLabel#sectionTitle, QToolButton#sectionTitle {{
     color: palette(text);
     font-size: 11px;

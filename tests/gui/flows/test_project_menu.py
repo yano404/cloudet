@@ -113,24 +113,31 @@ def test_open_leaves_history_unwritten(windows, empty_catalogue):
     assert (path.stat().st_mtime_ns, path.read_bytes()) == original
 
 
-@pytest.mark.parametrize("workspace", ("register", "measure"))
-def test_missing_scans_guides_to_mark(windows, empty_catalogue, workspace):
-    """Both placed workspaces guide the operator to add scans."""
+@pytest.mark.parametrize(("workspace", "destination", "title", "detail"), (
+    ("register", "mark", "No scans yet", "Add scans in Mark."),
+    ("measure", "mark", "No scans yet", "Add scans in Mark."),
+    ("measure", "objects", "No objects yet", "Create objects and faces in Register › Objects."),
+))
+def test_empty_scene_offers_next_step(windows, empty_catalogue, workspace, destination, title, detail):
+    """A shared notice guides the operator to the workspace supplying the input."""
+    if destination == "objects":
+        _with_one_scan(empty_catalogue)
     windows.start(empty_catalogue)
     window = windows.current
     window.set_workspace(workspace)
     if workspace == "register":
         prompt = window.register_panes.scan_prompt
-        open_mark = window.register_panes.open_mark
+        action = window.register_panes.open_mark
     else:
         stages = window.measure_page.stages
         prompt = stages.prompt
-        open_mark = stages.destinations["mark"]
-    assert prompt.title.text() == "No scans yet"
-    assert prompt.detail.text() == "Add scans in Mark."
-    assert open_mark.isVisible()
-    open_mark.click()
-    assert window.workspace == "mark"
+        action = stages.destinations[destination]
+    assert prompt.title.text() == title
+    assert prompt.detail.text() == detail
+    assert prompt.objectName() == "emptyScenePrompt"
+    assert action.isVisible()
+    action.click()
+    assert window.workspace == ("mark" if destination == "mark" else "register")
     assert not prompt.isVisible()
 
 
@@ -145,11 +152,15 @@ def test_no_scans_disables_registration(windows, empty_catalogue):
     assert window.view3d.caption.text() == "scans shown: 0"
 
 
-def test_unplaced_scan_has_no_frame_claim(windows, empty_catalogue):
-    project = empty_catalogue
+def _with_one_scan(project):
     points = np.array([[0.0, 0.0, 0.0], [2.0, 0.0, 0.0], [0.0, 2.0, 0.0]])
     write_ply_xyz(project / "scan.ply", points)
     save_scans(project, ScanSet([Scan("one", "scan.ply", fixed=True)]))
+
+
+def test_unplaced_scan_has_no_frame_claim(windows, empty_catalogue):
+    project = empty_catalogue
+    _with_one_scan(project)
     windows.start(project)
     window = windows.current
     window.set_workspace("register")

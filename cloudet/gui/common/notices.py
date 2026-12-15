@@ -1,7 +1,7 @@
 """Show short persistent messages with a shared visual role."""
 
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QFrame, QLabel, QToolButton, QVBoxLayout
+from PySide6.QtWidgets import QFrame, QLabel, QSizePolicy, QToolButton, QVBoxLayout
 
 
 ADD_SCANS_PROMPT = "No scans yet\nAdd scans in Mark."
@@ -32,17 +32,21 @@ class PrerequisiteNotice(QFrame):
     def __init__(self, buttons):
         super().__init__(objectName="card", autoFillBackground=True)
         layout = QVBoxLayout(self)
+        layout.addStretch()
         self.title = QLabel(objectName="sectionTitle", textFormat=Qt.PlainText)
         layout.addWidget(self.title)
-        self.detail = QLabel(alignment=Qt.AlignCenter, textFormat=Qt.PlainText, wordWrap=True)
+        self.detail = QLabel(objectName="viewportPromptDetail", alignment=Qt.AlignCenter,
+                             textFormat=Qt.PlainText, wordWrap=True)
         layout.addWidget(self.detail)
         self.buttons = tuple(buttons)
         for button in self.buttons:
             layout.addWidget(button, 0, Qt.AlignHCenter)
+        layout.addStretch()
         self.hide()
 
-    def show_message(self, message="", action=None):
+    def show_message(self, message="", action=None, *, empty_scene=False):
         """Display a title, optional detail and at most one action."""
+        self._present_on_canvas(empty_scene)
         title, _, detail = message.partition("\n")
         self.title.setText(title)
         self.title.setVisible(bool(title))
@@ -51,6 +55,19 @@ class PrerequisiteNotice(QFrame):
         for button in self.buttons:
             button.setVisible(button is action)
         self.setVisible(bool(message))
+
+    def _present_on_canvas(self, empty_scene):
+        """Fill an empty view and keep guidance over active geometry compact."""
+        role = "emptyScenePrompt" if empty_scene else "card"
+        if self.objectName() == role:
+            return
+        self.setObjectName(role)
+        policy = QSizePolicy.Expanding if empty_scene else QSizePolicy.Preferred
+        self.setSizePolicy(policy, policy)
+        self.title.setAlignment(Qt.AlignCenter if empty_scene else Qt.AlignLeft | Qt.AlignVCenter)
+        for widget in (self, self.title, self.detail, *self.buttons):
+            widget.style().unpolish(widget)
+            widget.style().polish(widget)
 
 
 class StatusNotices:
