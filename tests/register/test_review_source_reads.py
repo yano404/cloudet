@@ -13,11 +13,14 @@ from cloudet.core.se3 import so3_exp
 from cloudet.data.block_cache import build_blocks, has_source_blocks
 from cloudet.data.formats import cache_document, load_cache
 from cloudet.data.scans import Scan, ScanSet, save_scans
+from cloudet.data.settings import RegistrationParams
 from cloudet.surfaces import face_crops
 from cloudet.surfaces.face_crops import CropCache, read_crop, read_slab
+from cloudet.register import overlap_residuals
+from cloudet.register.overlap_cache import capture_overlap_cloud, prepare_overlap_points
 from cloudet.register.overlap_faces import FacesFound, OverlapFace
 from cloudet.register.overlap_residuals import face_residual_key
-from cloudet.register.overlap_review import OverlapLook, review_start_message
+from cloudet.register.overlap_review import OverlapGeometry, OverlapLook, review_start_message, shared_overlap_faces
 
 
 @pytest.fixture
@@ -227,3 +230,52 @@ def test_replacement_during_read_is_refused(cloud, placement, monkeypatch):
 
     with pytest.raises(CalculationRefused, match="scan points changed"):
         read_crop(cloud, "side", placement, [0., 0., 0.], 175.0)
+
+
+@pytest.fixture
+def overlap_points_project(tmp_path):
+    scans = ScanSet([Scan("source", "source.ply"), Scan("target", "target.ply")])
+    save_scans(tmp_path, scans)
+    coordinates = 0.22 + np.arange(72) * 0.72
+    x, y = np.meshgrid(coordinates, coordinates)
+    points = np.column_stack((x.ravel(), y.ravel(), np.zeros(x.size)))
+    voxel = 0.08
+    for scan in scans:
+        _replace_overlap_points(tmp_path, scan, points, voxel)
+    geometry = OverlapGeometry("source", "target", np.eye(4))
+    look = shared_overlap_faces(tmp_path, RegistrationParams(voxel_mm=voxel), scans, geometry, {})
+    assert len(look.found.faces) == 1, look.why
+    transforms = {scan.id: np.eye(4) for scan in scans}
+    return tmp_path, scans.get("source"), points, look, transforms, voxel
+
+
+def _replace_overlap_points(root, scan, points, voxel):
+    write_ply_xyz(root / scan.cloud, points)
+    prepare_overlap_points(root, scan, voxel, capture_overlap_cloud(root, scan))
+
+
+def test_residual_refuses_a_changed_patch(overlap_points_project):
+    root, source, points, look, transforms, voxel = overlap_points_project
+    assert overlap_residuals.faces_d(root, look, transforms, voxel, {}, {}) == {0: (0., 0.)}
+    _replace_overlap_points(root, source, points + (0., 0., 0.5), voxel)
+
+    with pytest.raises(CalculationRefused, match="point files changed"):
+        overlap_residuals.faces_d(root, look, transforms, voxel, {}, {})
+
+
+def test_changed_points_leave_cache_intact(overlap_points_project, monkeypatch):
+    root, source, points, look, transforms, voxel = overlap_points_project
+    read = overlap_residuals.read_overlap_points
+
+    def changed_on_read(project, scan, voxel_mm):
+        result = read(project, scan, voxel_mm)
+        if scan == source:
+            _replace_overlap_points(project, scan, points + (0., 0., 0.5), voxel_mm)
+        return result
+
+    monkeypatch.setattr(overlap_residuals, "read_overlap_points", changed_on_read)
+    cache, clouds = {}, {}
+    with pytest.raises(CalculationRefused, match="point files changed"):
+        overlap_residuals.faces_d(root, look, transforms, voxel, cache, clouds)
+
+    assert (cache, clouds) == ({}, {})

@@ -22,7 +22,8 @@ from cloudet.core.plyio import check_ply, read_ply_xyz, validate_xyz
 from cloudet.data.block_cache import build_blocks, load_blocks
 from cloudet.data.cache_paths import registration_points_paths, scan_cache_dir
 from cloudet.data.cloud_identity import cloud_identity, matches_cloud_identity, prepare_cloud_identity
-from cloudet.data.files import project_reader, write_npy_atomic
+from cloudet.data.files import FileVersion, project_reader, write_npy_atomic
+from cloudet.data.input_versions import file_states_version
 from cloudet.data.formats import load_cache, store_cache
 from cloudet.data.project_updates import project_update
 from cloudet.data.scans import Scan, resolve_cloud_path
@@ -33,6 +34,30 @@ __all__ = ["ReusableEdges", "edge_key", "reusable_edges", "same_cloud", "scan_cl
 
 # Increment when the calculation interprets the stored ICP conditions differently.
 OVERLAP_CALCULATION_VERSION = 1
+OVERLAP_POINTS_CHANGED = "The overlap point files changed. Choose the overlap again."
+
+
+@dataclass(frozen=True)
+class OverlapPointFiles:
+    """The files that identify both sides' thinned points in one overlap."""
+
+    source: tuple
+    target: tuple
+
+    @property
+    def version(self):
+        """Identify the file evidence shared by the overlap faces and residuals."""
+        return file_states_version((*self.source, *self.target))
+
+
+def overlap_point_files(root, scans, pair, voxel_mm):
+    """Capture the original cloud, thinned point and identity files of each scan."""
+    evidence = []
+    for identity in pair:
+        scan = scans.get(identity)
+        paths = (resolve_cloud_path(root, scan), *registration_points_paths(root, identity, voxel_mm))
+        evidence.append(tuple((path.resolve(), FileVersion.at_path(path)) for path in paths))
+    return OverlapPointFiles(*evidence)
 
 
 def edge_key(conditions):

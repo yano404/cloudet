@@ -11,6 +11,7 @@ from cloudet.gui.common.jobs import JobName, JobOptions
 from cloudet.core.se3 import transform_point, transform_rows
 from cloudet.core.text import counted
 from cloudet.gui.common.scene_content import CameraFit, CloudMark, LabelledPoint, PickTarget, SceneContent
+from cloudet.register.overlap_cache import OVERLAP_POINTS_CHANGED
 from cloudet.register.overlap_faces import LABELS, face_hint, named_faces
 from cloudet.register import overlap_residuals, overlap_review
 
@@ -248,9 +249,19 @@ class OverlapCard:
         cache, clouds = self.face_residuals, self._clouds
         queue = self.window.job_queue
         panes = self.window.register_panes
-        inputs = state.request(JobName.OVERLAP_RESIDUALS, (look.source, look.target, index), (view.adjustment_id, voxel))
+        versions = (view.adjustment_id, voxel, look.source_version)
+        inputs = state.request(JobName.OVERLAP_RESIDUALS, (look.source, look.target, index), versions)
         if index == 0:
             self.window.status_now("Measuring the faces over the ICP points …", workspace="register")
+
+        def version_now():
+            current_view = state.view
+            cloud_version = overlap_residuals.residual_source_version(root, current_view.scans, look, voxel)
+            return current_view.adjustment_id, current_view.settings.registration.voxel_mm, cloud_version
+
+        def outdated():
+            if current():
+                self.window.status(OVERLAP_POINTS_CHANGED, workspace="register")
 
         def present(differences):
             self.d2.update(differences)
@@ -263,12 +274,13 @@ class OverlapCard:
 
         def done(differences):
             panes.present_result(JobName.OVERLAP_RESIDUALS, lambda _: present(differences),
-                                 current=lambda: current() and queue.accepts(inputs))
+                                 current=lambda: current() and queue.accepts(inputs, version_now))
 
         queue.submit(JobName.OVERLAP_RESIDUALS,
                      lambda job: overlap_residuals.faces_d(root, look, transforms, voxel, cache, clouds,
                                                                  job.cancelled, only={index}),
-                     done, options=JobOptions(inputs=inputs, current=current))
+                     done, options=JobOptions(inputs=inputs, versions=version_now, current=current,
+                                              on_outdated=outdated))
 
     def _difference_text(self, index, placement):
         if index not in self.d2:

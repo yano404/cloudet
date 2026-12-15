@@ -13,16 +13,13 @@ import numpy as np
 from cloudet.core.calculation_errors import CalculationRefused
 from cloudet.core.plane_geometry import plane_uv_basis
 from cloudet.core.se3 import rotate_vector, transform_point
-from cloudet.data.cache_paths import registration_points_paths
 from cloudet.data.constants import REVIEW_BAND_MM
-from cloudet.data.files import FileVersion, content_digest
-from cloudet.data.input_versions import file_states_version
+from cloudet.data.files import content_digest
 from cloudet.data.operations.operation_results import operation_result_key
-from cloudet.data.scans import resolve_cloud_path
 
 from cloudet.register.cylinder_surface import cylinder_review
 from cloudet.register.face_gap import FaceGapFit
-from cloudet.register.overlap_cache import read_overlap_points
+from cloudet.register.overlap_cache import OVERLAP_POINTS_CHANGED, overlap_point_files, read_overlap_points
 from cloudet.register.overlap_faces import LABELS, FacesFound, OverlapFaceOptions, named_faces, overlap_faces
 
 @dataclass
@@ -52,19 +49,14 @@ class OverlapGeometry:
         return cls(record.source, record.target, record.result.transform)
 
 
-def _cloud_records(root, scan, voxel_mm):
-    paths = (resolve_cloud_path(root, scan), *registration_points_paths(root, scan.id, voxel_mm))
-    return tuple((path.resolve(), FileVersion.at_path(path)) for path in paths)
-
-
 # Increment when the selection of patches over the two point clouds changes.
 OVERLAP_FACE_CALCULATION_VERSION = 1
 
 
 def _face_inputs(root, scans, geometry, params):
     pair = (geometry.source, geometry.target)
-    files = tuple(_cloud_records(root, scans.get(scan), params.voxel_mm) for scan in pair)
-    inputs = {"clouds": file_states_version(item for group in files for item in group),
+    files = overlap_point_files(root, scans, pair, params.voxel_mm)
+    inputs = {"clouds": files.version,
               "transform": content_digest(np.asarray(geometry.transform, float).tobytes())}
     values = {"voxel_mm": float(params.voxel_mm), "overlap_mm": float(params.overlap_mm)}
     key = operation_result_key("register.overlap.faces", values, inputs, targets=pair,
@@ -85,15 +77,15 @@ def look_at_overlap(root: str | Path, params, scans, rec, cache: dict | None = N
 
 def shared_overlap_faces(root, params, scans, geometry, cache, *, cloud_read=None):
     """Find the ICP faces for Positions or Pre-check, sharing only verified inputs."""
-    key, (source_files, target_files) = _face_inputs(root, scans, geometry, params)
+    key, files = _face_inputs(root, scans, geometry, params)
     result = None if cache is None else cache.get(key)
     if result is not None:
         return result
     cloud_read = cloud_read or (lambda scan, _files: read_overlap_points(root, scan, params.voxel_mm))
     source, target = geometry.source, geometry.target
     transform = np.asarray(geometry.transform, float)
-    first = cloud_read(scans.get(source), source_files)
-    second = cloud_read(scans.get(target), target_files)
+    first = cloud_read(scans.get(source), files.source)
+    second = cloud_read(scans.get(target), files.target)
     missing = [result for result in (first, second) if result.points is None]
     if missing:
         problem = next((result for result in missing if not result.needs_compute), missing[0])
@@ -103,10 +95,9 @@ def shared_overlap_faces(root, params, scans, geometry, cache, *, cloud_read=Non
                           options=OverlapFaceOptions(overlap_mm=float(params.overlap_mm)))
     why = "" if found.faces else "no planar patch among the ICP's points"
     if face_key(root, scans, geometry, params) != key:
-        raise CalculationRefused("The overlap point files changed. Choose the overlap again.")
-    version = file_states_version((*source_files, *target_files))
-    result = OverlapLook(source, target, transform, found, why, source_version=version,
-                         cloud_sources=(source_files[0], target_files[0]))
+        raise CalculationRefused(OVERLAP_POINTS_CHANGED)
+    result = OverlapLook(source, target, transform, found, why, source_version=files.version,
+                         cloud_sources=(files.source[0], files.target[0]))
     if cache is not None:
         cache[key] = result
     return result

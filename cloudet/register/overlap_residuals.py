@@ -8,10 +8,12 @@ from __future__ import annotations
 import numpy as np
 from cloudet.data.files import content_digest
 from cloudet.data.operations.operation_results import operation_result_key
+from cloudet.core.calculation_errors import CalculationRefused
 from cloudet.data.scans import load_scans
 from cloudet.core.se3 import transform_rows
 from cloudet.register.constants import OVERLAP_CELL_MM as CELL_MM
-from cloudet.register.overlap_cache import read_overlap_points
+from cloudet.register.overlap_cache import OVERLAP_POINTS_CHANGED, overlap_point_files, read_overlap_points
+from cloudet.register.overlap_faces import named_faces
 
 
 def _normal_at(f, x):
@@ -101,11 +103,27 @@ def face_residual_key(look, face_index: int, placement, voxel_mm: float) -> str:
                                 calculation_version=RESIDUAL_CALCULATION_VERSION)
 
 
+def residual_source_version(root, scans, look, voxel_mm):
+    """Identify the point evidence available for an already selected overlap."""
+    if scans is None:
+        return None
+    try:
+        return overlap_point_files(root, scans, (look.source, look.target), voxel_mm).version
+    except (KeyError, OSError):
+        return None
+
+
+def _require_residual_sources(root, scans, look, voxel_mm):
+    if look.source_version is None or residual_source_version(root, scans, look, voxel_mm) != look.source_version:
+        raise CalculationRefused(OVERLAP_POINTS_CHANGED)
+
+
 def faces_d(root, look, T_reg: dict, voxel_mm: float, cache: dict, clouds: dict, cancelled=None, only=None):
     """Every face shown's d with both placements ({named index: (d Solution, d ICP only)}), from the ICP's
     thinned clouds (read once into ``clouds``); ``cache`` keeps each (face, placement)'s d (:func:`face_residual_key`)."""
-    from cloudet.register.overlap_faces import named_faces
-
+    scans = load_scans(root)
+    _require_residual_sources(root, scans, look, voxel_mm)
+    current_cache, current_clouds = dict(cache), dict(clouds)
     found = look.found
     shown = named_faces(found)
     joint = None
@@ -120,26 +138,29 @@ def faces_d(root, look, T_reg: dict, voxel_mm: float, cache: dict, clouds: dict,
         ka = found.faces.index(f)
         keys = {"joint": face_residual_key(look, ka, joint, voxel_mm) if joint is not None else None,
                 "alone": face_residual_key(look, ka, look.icp, voxel_mm)}
-        if all(kk is None or kk in cache for kk in keys.values()):
-            out[k] = tuple(cache.get(keys[p]) if keys[p] else None for p in ("joint", "alone"))
+        if all(kk is None or kk in current_cache for kk in keys.values()):
+            out[k] = tuple(current_cache.get(keys[p]) if keys[p] else None for p in ("joint", "alone"))
             continue
         cloud_keys = [(scan, voxel_mm, look.source_version) for scan in (look.source, look.target)]
         for cloud_key in cloud_keys:
-            if cloud_key not in clouds:
+            if cloud_key not in current_clouds:
                 scan_id = cloud_key[0]
-                scan = load_scans(root).get(scan_id)
+                scan = scans.get(scan_id)
                 available = read_overlap_points(root, scan, voxel_mm)
                 if available.points is None:
                     raise ValueError(available.problem)
-                clouds[cloud_key] = available.points
-        source_points, target_points = (clouds[cloud_key] for cloud_key in cloud_keys)
+                current_clouds[cloud_key] = available.points
+        source_points, target_points = (current_clouds[cloud_key] for cloud_key in cloud_keys)
         try:
             fd = FaceD(source_points, target_points, look.icp, found, ka)
         except (ValueError, IndexError):  # this face only: said "—", the others go on
             out[k] = (None, None)
             continue
         for p, M in (("joint", joint), ("alone", look.icp)):
-            if keys[p] is not None and keys[p] not in cache:
-                cache[keys[p]] = fd.d_um(M)
-        out[k] = tuple(cache.get(keys[p]) if keys[p] else None for p in ("joint", "alone"))
+            if keys[p] is not None and keys[p] not in current_cache:
+                current_cache[keys[p]] = fd.d_um(M)
+        out[k] = tuple(current_cache.get(keys[p]) if keys[p] else None for p in ("joint", "alone"))
+    _require_residual_sources(root, load_scans(root), look, voxel_mm)
+    cache.update(current_cache)
+    clouds.update(current_clouds)
     return out
