@@ -11,7 +11,7 @@ from cloudet.data.photogrammetry import load_photogrammetry, photogrammetry_path
 from cloudet.measure.editable_recipe import add_operation, recipe_from_result
 from cloudet.measure.measure_records import load_active_survey
 from cloudet.measure.survey_workflow import save_survey_recipe
-from cloudet.register.photo_inclusion import exclude_points_and_pairs
+from cloudet.register.photo_history import exclude_points_and_pairs
 from tests.data.test_photo_point_exclusions import paired_photo_points, two_photo_points
 from tests.measure.test_find_faces import find, search_project
 from tests.measure.test_measure_assembly import fitted
@@ -32,6 +32,7 @@ def test_undo_import_keeps_the_earlier_find(qtbot, search_project, monkeypatch):
         table.unlink()
         assert window.edit_history.action.text() == "Undo Import photogrammetry"
         window.edit_history.action.trigger()
+        wait_for_result(qtbot, lambda: not window.job_queue.sequence.busy and load_photogrammetry(root) == before)
 
     assert load_photogrammetry(root) == before
     assert load_face_acquisition(root, found.solution).result_key == found.result_key
@@ -77,5 +78,6 @@ def test_photo_exclusion_survives_reopen(qtbot, paired_photo_points):
     with open_window(qtbot, root) as window:
         assert window.edit_history.action.isEnabled()
         window.edit_history.action.trigger()
+        wait_for_result(qtbot, lambda: not window.job_queue.sequence.busy and load_photogrammetry(root).get("A").use)
 
     assert load_photogrammetry(root).get("A").use

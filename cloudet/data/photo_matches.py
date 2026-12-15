@@ -8,7 +8,7 @@ import numpy as np
 
 from cloudet.core.se3 import transform_similarity_rows
 from cloudet.data.constants import PHOTO_SAME_POINT_MM
-from cloudet.data.files import project_writer
+from cloudet.data.files import json_digest, project_writer
 from cloudet.data.formats import MATCHES, load_payload, store_payload
 from cloudet.data.photogrammetry import PhotoPoint, PhotoSet
 
@@ -155,6 +155,15 @@ def match_document(res: MatchResult) -> dict:
         "warnings": list(res.warnings),
         **({"edits": [dict(e) for e in res.edits]} if res.edits else {}),
     }
+
+
+def matching_state_version(matches: MatchResult | None) -> str | None:
+    """Identify the matching values independently of edit timestamps and messages."""
+    if matches is None:
+        return None
+    values = match_document(matches)
+    values.pop("edits", None)
+    return json_digest(values)
 
 
 def load_matches(root: str | Path) -> MatchResult | None:

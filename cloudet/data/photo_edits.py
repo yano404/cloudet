@@ -8,7 +8,7 @@ from pathlib import Path
 
 import numpy as np
 
-from cloudet.data.files import FileVersion, file_digest as digest_file
+from cloudet.data.files import file_digest as digest_file
 from cloudet.data.files import project_writer
 from cloudet.data.records import edit_timestamp
 from cloudet.data.operations.operation_updates import record_operation
@@ -21,7 +21,7 @@ from cloudet.data.photogrammetry import (
 )
 
 __all__ = ["COLUMNS", "PointCheck", "TableChangedMeanwhile", "apply_photo_rows", "validate_photo_rows", "photogrammetry_digest",
-           "load_point_edits", "point_rows", "read_points_text", "save_imported_points", "save_point_table", "set_point_use"]
+           "load_point_edits", "point_rows", "read_points_text", "save_imported_points", "save_point_table"]
 
 COLUMNS = ("name", "x", "y", "z", "sx", "sy", "sz", "use", "note")
 IMPORT_PHOTOGRAMMETRY = "register.photo.import"
@@ -211,23 +211,3 @@ def save_point_table(root: str | Path, points: PhotoSet, edits: list[dict], *, b
 
 def _saved_point_order(points):
     return None if points is None else [point.name for point in points.points]
-
-
-def set_point_use(root, values, *, expected_version=None, expected_points=None):
-    """Save point inclusion and return the selected records before and after the edit."""
-    path = photogrammetry_path(root)
-    with project_writer(root):
-        if not path.is_file() or (expected_version is not None and FileVersion.from_stat(path.stat()) != expected_version):
-            raise TableChangedMeanwhile("The photogrammetry points changed. Select the points again.")
-        base = load_photogrammetry(root)
-        previous = {point.name: point for point in base.points if point.name in values}
-        if previous.keys() != values.keys():
-            raise TableChangedMeanwhile("A selected photogrammetry point was removed.")
-        if expected_points is not None and previous != expected_points:
-            raise TableChangedMeanwhile("The selected points changed after this edit.")
-        updated = {name: replace(point, use=values[name]) for name, point in previous.items()}
-        if updated != previous:
-            points = [updated.get(point.name, point) for point in base.points]
-            changed, edits = apply_photo_rows(base, [], points, why="set use by hand")
-            save_photogrammetry(root, changed, edits=load_point_edits(root) + edits)
-        return previous, updated

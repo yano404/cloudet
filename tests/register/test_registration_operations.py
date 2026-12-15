@@ -9,13 +9,18 @@ from cloudet.data import project_updates
 from cloudet.data.formats import SCANS, SETTINGS, SOLUTION, TRANSFORMS
 from cloudet.data.operations.operation_history import PROJECT_SEED, operation_history_path, read_operation_history
 from cloudet.data.records import read_record
+from cloudet.data.operations.operation_updates import record_operation
+from cloudet.data.operations.project_seed import publish_project_actions
+from cloudet.data.photo_matches import load_matches, match_document, matches_path, save_matches
 from cloudet.data.registration_files import registration_dir, transforms_path
 from cloudet.data.scans import ScanSet, save_scans
 from cloudet.data.operations.settings_edits import save_settings_changes
 from cloudet.data.settings import load_settings, save_settings
 from cloudet.data.solution_catalogue import rename_solution
 from cloudet.data.solutions import solutions_dir
-from cloudet.register.matching import rematch_project
+from cloudet.register.matching import edit_project_match, rematch_project
+from cloudet.register.pair_edits import change_match
+from cloudet.register.photo_history import replay_photo_registration, undo_photo_registration
 from cloudet.register.network_recording import run_recorded_precheck
 from cloudet.register.photo_matching import LLP_POINT_SIGMA_MM, match_project
 from cloudet.register.position_edits import edit_position
@@ -98,6 +103,37 @@ def test_matching_undo_is_recorded(placed_network, added_actions):
     computed, restored = added_actions()
     assert computed.kind == "register.match.compute"
     assert restored.targets == (computed.identity,)
+
+
+def test_replay_recreates_the_recorded_pairs(placed_network):
+    matches = match_project(placed_network, HELD)
+    saved = replay_photo_registration(read_operation_history(placed_network))
+
+    assert match_document(saved.state.matches) == match_document(matches)
+
+
+def test_undo_restores_the_computed_pairs(placed_network):
+    original = match_project(placed_network, HELD)
+    pair = original.used_pairs()[0]
+    _, undo = edit_project_match(placed_network, "exclude", pair.photo, marker=pair.marker, reason="Check the photo")
+    undo(placed_network)
+
+    assert match_document(load_matches(placed_network)) == match_document(original)
+
+
+def test_saved_checkpoint_can_be_undone(project_folder):
+    root = saved_reference_project(project_folder)
+    current = load_matches(root)
+    pair = current.used_pairs()[0]
+    revised = change_match(current, "exclude", pair.photo, marker=pair.marker, reason="Check the photo")
+    entry = record_operation("register.match.exclude", targets=(f"photo:{pair.photo}",), values={
+        "matching": {"before": match_document(current), "after": match_document(revised)},
+    })
+    with publish_project_actions(root, (entry,), (matches_path(root),)):
+        save_matches(root, revised)
+    undo_photo_registration(root, entry.identity)
+
+    assert match_document(load_matches(root)) == match_document(current)
 
 
 @pytest.mark.parametrize("photo_sigma", [0.05, 0.5])

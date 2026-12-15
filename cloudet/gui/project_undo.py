@@ -11,18 +11,16 @@ from cloudet.measure.recipe_operations import build_action_label, is_build_edit
 from cloudet.measure.survey_workflow import refit_after_edit, undo_build_action
 from cloudet.data.operations.find_history import FIND_LABEL, is_find_action
 from cloudet.measure.timeline_changes import undo_measure_action
-from cloudet.register.match_history import MatchingUndo, is_matching_edit
-from cloudet.register.photo_history import is_photo_table_action, photo_table_action_label, undo_photo_table_action
-from cloudet.register.photo_inclusion import PhotoExclusionUndo, is_photo_exclusion
+from cloudet.register.photo_history import (
+    photo_registration_action_label, is_photo_registration_action, photo_registration_records, undo_photo_registration,
+)
 
 
 def project_undo_actions(window):
     """Return the saved action handlers available in every workspace."""
     return ((is_catalogue_edit, window.catalogue_edits.saved_undo),
             (is_build_edit, partial(_build_edit, window)),
-            (is_matching_edit, partial(_matching_edit, window)),
-            (is_photo_table_action, partial(_photo_table_edit, window)),
-            (is_photo_exclusion, partial(_photo_exclusion, window)),
+            (is_photo_registration_action, partial(_photo_registration, window)),
             (is_find_action, partial(_timeline_entry, window, FIND_LABEL)),
             (is_timeline_change, partial(_timeline_entry, window, "Timeline change")))
 
@@ -53,35 +51,18 @@ def _build_edit(window, root, operation):
     return UndoRecord(label, root, undo, adopt_restored_assembly, mode=UndoMode.BACKGROUND)
 
 
-def _matching_edit(window, root, operation):
-    undo = MatchingUndo(operation.identity)
+def _photo_registration(window, root, operation):
+    label = photo_registration_action_label(operation)
+    records = photo_registration_records(operation)
 
-    def adopt_restored_pairs(matches, _workspace):
-        window.register_panes.objects_tab.after_stickers_saved("Sticker matching undone.", adopted={"matches": matches})
-
-    return UndoRecord("Sticker matching", root, undo, adopt_restored_pairs)
-
-
-def _photo_exclusion(window, root, operation):
-    undo = PhotoExclusionUndo(operation.identity)
-
-    def adopt_restored_points(_result, _workspace):
+    def adopt(result, _workspace):
+        matches = {"matches": result.matches} if records == ("matches",) else None
         window.register_panes.objects_tab.after_stickers_saved(
-            "Photogrammetry exclusion undone.", include_precheck=True, records=("photo", "matches"),
+            f"{label} undone.", include_precheck="photo" in records, records=records, adopted=matches,
         )
 
-    return UndoRecord("Photogrammetry exclusion", root, undo, adopt_restored_points)
-
-
-def _photo_table_edit(window, root, operation):
-    label = photo_table_action_label(operation)
-
-    def adopt(_points, _workspace):
-        window.register_panes.objects_tab.after_stickers_saved(
-            f"{label} undone.", include_precheck=True, records=("photo",),
-        )
-
-    return UndoRecord(label, root, lambda project: undo_photo_table_action(project, operation.identity), adopt)
+    return UndoRecord(label, root, partial(undo_photo_registration, identity=operation.identity), adopt,
+                      mode=UndoMode.BACKGROUND)
 
 
 def _timeline_entry(window, label, root, operation):

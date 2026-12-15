@@ -12,7 +12,7 @@ from cloudet.gui.common.object_dialogs import ask_text, choose_face_destination,
 from cloudet.core.text import counted
 from cloudet.surfaces.catalogue_edits import edit_objects
 from cloudet.register.object_tree import require_browser_inputs
-from cloudet.register.photo_inclusion import exclude_points_and_pairs
+from cloudet.register.photo_history import exclude_points_and_pairs
 
 
 class ObjectSceneEdits:

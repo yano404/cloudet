@@ -27,11 +27,11 @@ from cloudet.data.photo_matches import (
     checked_pairs,
     load_matches,
     matches_path,
+    matching_state_version,
     save_matches,
 )
 from cloudet.data.photogrammetry import PhotoPoint, PhotoSet, load_photogrammetry
 from cloudet.data.records import edit_timestamp, record_inputs
-from cloudet.register.match_history import matching_action
 
 __all__ = [
     "checked_pairs",
@@ -356,6 +356,7 @@ def match_from_pairs(
     previous: MatchResult | None = None,
     near_mm: float | None = PhotoMatchOptions.near_mm,
     options: PhotoMatchOptions | None = None,
+    at: str | None = None,
 ) -> MatchResult:
     """Match from ``pairs`` given by hand (``(sticker, point)``, at least 3):
     their similarity, then every other point paired as in :func:`match_auto`.
@@ -388,7 +389,7 @@ def match_from_pairs(
     res = _result(names_a, names_b, A, B, S, options.tolerance_mm, found, fixed_idx, kept, options.fixed_scale,
                   len(found) + len(fixed_idx), 0, _notes(previous), options.near_mm)
     res.edits = list(previous.edits) if previous else []
-    _record_manual_pins(res, previous, pairs)
+    _record_manual_pins(res, previous, pairs, at)
     return res
 
 
@@ -408,12 +409,12 @@ def _merge_fixed_pairs(previous, stickers, photos, given):
     return retained, kept
 
 
-def _record_manual_pins(result, previous, given):
+def _record_manual_pins(result, previous, given, at):
     old = {pair.photo: pair for pair in previous.pairs} if previous is not None else {}
     supplied = set(given)
     changed = [pair for pair in result.pairs if (pair.marker, pair.photo) in supplied and pair != old.get(pair.photo)]
     if changed:
-        result.edits.append({"at": edit_timestamp(), "op": "fix pairs", "target": [row.photo for row in changed],
+        result.edits.append({"at": at or edit_timestamp(), "op": "fix pairs", "target": [row.photo for row in changed],
                              "before": [None if row.photo not in old else _pair_edit_values(old[row.photo]) for row in changed],
                              "after": [_pair_edit_values(row) for row in changed]})
 
@@ -458,12 +459,12 @@ def match_project(root: str | Path, params, *, pairs=None, near_mm=None, save=Tr
         fixed_scale=bool(params.photogrammetry_fixed_scale),
         near_mm=near_mm,
     )
-    if pairs:
-        res = match_from_pairs(llp, photo, pairs, options=options, previous=previous)
-    else:  # The triangles' sides include the noise of both the photos and the stickers.
+    if not pairs:
+        # The triangles' sides include the noise of both scan and photo points.
         noise = float(np.hypot(params.photogrammetry_sigma_mm, LLP_POINT_SIGMA_MM))
         options = replace(options, sigma_mm=noise)
-        res = match_auto(llp, photo, options=options, previous=previous)
+    at = edit_timestamp()
+    res = _calculate_matching(llp, photo, pairs, options, previous, at)
     if save:
         with project_writer(root):
             for record, previous_bytes in records.items():
@@ -474,10 +475,25 @@ def match_project(root: str | Path, params, *, pairs=None, near_mm=None, save=Tr
                 if current != previous_bytes:
                     raise ValueError(f"{record.name} changed during matching. Match again.")
             inputs = record_inputs(root, records)
-            action = record_operation("register.match.compute",
-                                      values={"settings": asdict(options), "inputs": inputs,
-                                              "pairs": [list(pair) for pair in pairs or ()]})
-            action = matching_action(action, previous, res)
+            action = record_operation("register.match.compute", values={
+                "settings": asdict(options), "inputs": inputs, "at": at,
+                "matching_version": matching_state_version(previous),
+                "pairs": [list(pair) for pair in pairs or ()],
+                "stickers": [(name, xyz.tolist()) for name, xyz in llp.items()],
+                "photos": [(name, xyz.tolist()) for name, xyz in photo.items()],
+            })
             with publish_project_actions(root, (action,), (matches_path(root),)) as provenance:
                 save_matches(root, res, inputs=(*inputs, provenance))
     return res
+
+
+def _calculate_matching(stickers, photos, pairs, options, previous, at):
+    if pairs:
+        return match_from_pairs(stickers, photos, pairs, options=options, previous=previous, at=at)
+    return match_auto(stickers, photos, options=options, previous=previous)
+
+
+def replay_matching(values, previous):
+    """Repeat matching with its recorded measurements, choices and numerical settings."""
+    return _calculate_matching(dict(values["stickers"]), dict(values["photos"]), values["pairs"],
+                               PhotoMatchOptions(**values["settings"]), previous, values["at"])

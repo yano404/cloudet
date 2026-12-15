@@ -6,9 +6,11 @@ import pytest
 pytest.importorskip("PySide6")
 
 from cloudet.data.markers import MarkerSet, Observation, save_markers
+from cloudet.core.calculation_errors import CalculationRefused
 from cloudet.data.photo_matches import MatchPair, MatchResult, Similarity, load_matches, save_matches, matches_path
 from cloudet.data.photogrammetry import PhotoPoint, PhotoSet, save_photogrammetry
-from cloudet.register.matching import change_match, rematch_project
+from cloudet.register.matching import rematch_project
+from cloudet.register.pair_edits import change_match
 from cloudet.register.photo_matching import match_auto, match_from_pairs
 from cloudet.register.use_switch import set_use
 from tests.support.reference_testbed import HELD, saved_reference_project
@@ -132,12 +134,23 @@ def test_manual_changes_keep_their_reasons(tmp_path):
 
 def test_undo_first_match_removes_pairs(tmp_path):
     """Undo of first matching removes the matches."""
-    root = saved_reference_project(tmp_path)
-    matches_path(root).unlink()
+    root = saved_reference_project(tmp_path, match_stickers=False)
     _, restore = rematch_project(root, HELD)
     restore(root)
 
     assert load_matches(root) is None
+
+
+def test_undo_requires_the_recorded_prior(tmp_path):
+    root = saved_reference_project(tmp_path)
+    matches_path(root).unlink()
+    _, restore = rematch_project(root, HELD)
+    saved = matches_path(root).read_bytes()
+
+    with pytest.raises(CalculationRefused, match="matching that preceded this edit is unavailable"):
+        restore(root)
+
+    assert matches_path(root).read_bytes() == saved
 
 
 @pytest.fixture

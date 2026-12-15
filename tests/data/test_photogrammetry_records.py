@@ -18,7 +18,7 @@ from cloudet.data.photo_tables import (
     photogrammetry_warnings,
     read_photogrammetry_csv,
 )
-from cloudet.register.photo_history import undo_photo_table_action
+from cloudet.register.photo_history import undo_photo_registration
 from cloudet.data.photogrammetry import (
     PhotoPoint,
     PhotoSet,
@@ -38,7 +38,7 @@ def test_first_import_can_be_reversed(tmp_path):
     save_imported_points(project, points, "survey.csv")
     history = read_operation_history(project)
 
-    undo_photo_table_action(project, history.latest_undo_candidate().identity)
+    undo_photo_registration(project, history.latest_undo_candidate().identity)
 
     assert load_photogrammetry(project) is None
 
@@ -52,7 +52,7 @@ def test_reimport_restores_both_ordered_points(tmp_path):
     save_imported_points(project, PhotoSet([PhotoPoint("P3", (1.0, 2.0, 3.0))]), "revision.csv")
     history = read_operation_history(project)
 
-    undo_photo_table_action(project, history.latest_undo_candidate().identity)
+    undo_photo_registration(project, history.latest_undo_candidate().identity)
 
     assert load_photogrammetry(project) == edited
 
@@ -88,7 +88,7 @@ def imported_after_old_rename(old_renamed_table):
 def test_undo_recovers_the_prior_point_order(imported_after_old_rename):
     project, imported, edited, _ = imported_after_old_rename
 
-    undo_photo_table_action(project, imported.identity)
+    undo_photo_registration(project, imported.identity)
 
     assert load_photogrammetry(project) == edited
 
@@ -98,7 +98,7 @@ def test_undo_refuses_unverifiable_order(imported_after_old_rename):
     previous_record_path(photogrammetry_path(project)).unlink()
 
     with pytest.raises(ValueError, match="point order could not be verified"):
-        undo_photo_table_action(project, imported.identity)
+        undo_photo_registration(project, imported.identity)
 
     assert load_photogrammetry(project) == replacement
 
@@ -111,11 +111,11 @@ def test_undo_rejects_backup_from_later_import(old_renamed_table):
     second = PhotoSet([edited.points[index] for index in second_order])
     first_import = record_older_import(project, first)
     second_import = record_older_import(project, second)
-    undo_photo_table_action(project, second_import.identity)
+    undo_photo_registration(project, second_import.identity)
     expected_history = read_operation_history(project)
 
     with pytest.raises(ValueError, match="point order could not be verified"):
-        undo_photo_table_action(project, first_import.identity)
+        undo_photo_registration(project, first_import.identity)
 
     assert (load_photogrammetry(project), read_operation_history(project)) == (first, expected_history)
 

@@ -39,7 +39,7 @@ def observation_case(seed=0):
 HELD = RegistrationParams(use_edges=False, variance_components=False, photogrammetry_fixed_scale=True)
 
 
-def saved_reference_project(root, photo_covariance=None):
+def saved_reference_project(root, photo_covariance=None, *, match_stickers=True):
     """``photo_covariance``: every point's 3×3 covariance (default: σ 0.1 mm in each axis)."""
     scans, markers, names, xyz, _edges_ = observation_case()
     save_scans(root, scans)
@@ -48,7 +48,8 @@ def saved_reference_project(root, photo_covariance=None):
     save_photogrammetry(root, PhotoSet([PhotoPoint(f"P{k:02d}", tuple(p), covariance=cov) for k, p in enumerate(xyz)],
                                        sigma_mm=0.1))
     adjust_project(root, HELD)  # the stickers' frame, for matching
-    match_project(root, HELD)
+    if match_stickers:
+        match_project(root, HELD)
     return root
 
 

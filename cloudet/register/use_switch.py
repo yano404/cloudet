@@ -1,7 +1,4 @@
-"""Change an observation's use while preserving the other recorded inputs.
-
-Load each input's write operation only when changing its use.
-"""
+"""Change an observation's use while preserving the other recorded inputs."""
 
 from __future__ import annotations
 
@@ -18,6 +15,7 @@ from cloudet.data.overlap_exclusions import (
     remove_edge_exclusion, save_edge_exclusions,
 )
 from cloudet.data.records import previous_record_path
+from cloudet.register.matching import change_project_match
 
 __all__ = ["set_note", "set_overlap_use", "set_use"]
 
@@ -37,8 +35,6 @@ def set_use(root: str | Path, key: tuple, use: bool, note: str = "") -> str:
     if kind == "sticker":
         return _set_sticker(root, key[1], key[2], use=use, note=note if note else None)
     if kind == "photo":
-        from cloudet.register.matching import change_project_match
-
         change_project_match(root, "include" if use else "exclude", key[1], reason=note, reason_required=False)
         return f"photogrammetry {key[1]} " + ("used again" if use else "left out (its pair excluded)")
     raise ValueError(f"unknown observation {key!r}")

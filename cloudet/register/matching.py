@@ -2,10 +2,6 @@
 
 from __future__ import annotations
 
-from contextlib import nullcontext
-from dataclasses import dataclass, replace
-from datetime import date, datetime, timezone
-from functools import partial
 from pathlib import Path
 
 import numpy as np
@@ -15,168 +11,62 @@ from cloudet.data.operations.operation_history import read_operation_history
 from cloudet.data.operations.operation_updates import record_operation
 from cloudet.data.operations.project_seed import publish_project_actions
 from cloudet.data.markers import load_markers
-from cloudet.data.photo_edits import set_point_use
-from cloudet.data.photo_matches import MatchPair, MatchResult, load_matches, matches_path, pair_input_problem, save_matches
-from cloudet.data.photogrammetry import load_photogrammetry, photogrammetry_update_paths
-from cloudet.data.project_updates import project_update
+from cloudet.data.photo_matches import MatchPair, load_matches, matches_path, pair_input_problem, save_matches
+from cloudet.data.photogrammetry import load_photogrammetry
 from cloudet.data.registration_files import load_transforms
-from cloudet.register.match_history import MatchingUndo, matching_action
+from cloudet.register.pair_edits import MatchEditTime
+from cloudet.register.photo_history import apply_match_edit, undo_photo_registration
+from cloudet.register.photo_matching import llp_sticker_points, match_project
 
-__all__ = ["OPS", "change_match", "change_project_match", "edit_project_match", "rematch_project"]
-
-OPS = ("link", "exclude", "include", "unlink")
-
-
-def _note(op: str, reason: str, required: bool = True) -> str:
-    reason = str(reason or "").strip()
-    if not reason and required:
-        raise ValueError("say why (a reason is required for a change made by hand)")
-    return f"{date.today().isoformat()} {op}" + (f": {reason}" if reason else "")
-
-
-def change_match(res: MatchResult, op: str, photo: str, *, reason: str, marker: str | None = None,
-                 photo_xyz=None, distance_mm: float | None = None, reason_required: bool = True) -> MatchResult:
-    """``res`` with one hand change (nothing else changed); refused (ValueError) when it would break one point —
-    one sticker or has nothing to act on."""
-    if op not in OPS:
-        raise ValueError(f"unknown change {op!r}")
-    note = _note(op, reason, reason_required)
-    pairs = list(res.pairs)
-    mine = [p for p in pairs if p.photo == photo and (op == "link" or marker is None or p.marker == marker)]
-    res = _recorded(res, op, photo, marker, mine, reason)
-    if op == "link":
-        if not marker:
-            raise ValueError("link: give the sticker")
-        held = [p for p in pairs if p.marker == marker and p.photo != photo and p.excluded]
-        if held:
-            raise ValueError(f"sticker {marker} is in the excluded pair {held[0].photo}–{marker}; use that pair "
-                             "again and unlink it first")
-        dropped = [p for p in pairs if p.photo == photo or (p.marker == marker and not p.excluded)]
-        pairs = [p for p in pairs if p not in dropped]
-        pairs.append(MatchPair(photo, marker, None if photo_xyz is None else tuple(map(float, photo_xyz)),
-                               None if distance_mm is None else round(float(distance_mm), 6), fixed=True, note=note))
-        freed_m = {p.marker for p in dropped if p.marker != marker}
-        freed_p = {p.photo for p in dropped if p.photo != photo}
-        um_p = sorted((set(res.unmatched_photo) - {photo}) | freed_p)
-        um_m = sorted((set(res.unmatched_markers) - {marker}) | freed_m)
-        return replace(res, pairs=pairs, unmatched_photo=um_p, unmatched_markers=um_m)
-    if not mine:
-        raise ValueError(f"{photo} has no pair to {op}")
-    p = mine[0]
-    if op == "exclude":
-        if p.excluded:
-            raise ValueError(f"{photo}–{p.marker} is excluded already")
-        new = replace(p, excluded=True, note=note)
-    elif op == "include":
-        if not p.excluded:
-            raise ValueError(f"{photo}–{p.marker} is not excluded")
-        taken = [q for q in pairs if q.marker == p.marker and q.photo != photo and not q.excluded]
-        if taken:
-            raise ValueError(f"sticker {p.marker} is paired with {taken[0].photo} now")
-        new = replace(p, excluded=False, note=note)
-    else:  # unlink
-        if not p.fixed:
-            raise ValueError(f"{photo}–{p.marker} was found by the matching, not linked by hand: the next matching "
-                             "would find it again; exclude it instead")
-        if p.excluded:
-            raise ValueError(f"{photo}–{p.marker} is excluded; use it again first")
-        pairs.remove(p)
-        return replace(res, pairs=pairs, unmatched_photo=sorted({*res.unmatched_photo, photo}),
-                       unmatched_markers=sorted({*res.unmatched_markers, p.marker}))
-    pairs[pairs.index(p)] = new
-    return replace(res, pairs=pairs)
-
-
-def _recorded(res: MatchResult, op: str, photo: str, marker, mine, reason: str) -> MatchResult:
-    """``res`` with the change appended to its history: what the point's pair was before (marker, state, note)."""
-    before = None if not mine else {"marker": mine[0].marker, "state": mine[0].state, "note": mine[0].note}
-    entry = {"at": datetime.now(timezone.utc).isoformat(timespec="seconds"), "op": op, "photo": photo,
-             "marker": marker if op == "link" else (mine[0].marker if mine else None), "before": before,
-             "reason": str(reason).strip()}
-    if op == "link":  # a pair of that sticker with another point is dropped too: said
-        others = [p for p in res.pairs if p.marker == marker and p.photo != photo and not p.excluded]
-        if others:
-            entry["dropped"] = [{"photo": p.photo, "marker": p.marker, "state": p.state, "note": p.note} for p in others]
-    return replace(res, edits=[*res.edits, entry])
+__all__ = ["change_project_match", "edit_project_match", "rematch_project"]
 
 
 def rematch_project(root, params, *, near_mm=None):
-    """Run automatic matching and keep the preceding matches for Undo."""
-    # Load the matcher or placed geometry only for the operation that uses it.
-    from cloudet.register.photo_matching import match_project
-
+    """Calculate matching and identify the saved action the operator can undo."""
     with project_writer(root):
-        after = match_project(root, params, near_mm=near_mm)
-        operation = read_operation_history(root).operations[-1]
-    return after, MatchingUndo(operation.identity)
+        matches = match_project(root, params, near_mm=near_mm)
+        identity = read_operation_history(root).operations[-1].identity
+    return matches, _undo_match(identity)
 
 
-@dataclass(frozen=True)
-class PairPublication:
-    """The matching and photo records on each side of one saved edit."""
-
-    previous_matches: MatchResult | None
-    matches: MatchResult | None
-    previous_points: dict
-    points: dict
-
-
-def publish_pair_edit(root, change, *, photo_use=None, expected_photo_version=None, expected_points=None, operation=None):
-    """Read, check and save the requested pair and photo changes under one writer lock."""
-    with project_writer(root):
-        previous_matches = load_matches(root)
-        matches = change(previous_matches)
-        if callable(operation):
-            operation = operation(previous_matches, matches)
-        paths = []
-        if photo_use:
-            paths.extend(photogrammetry_update_paths(root))
-        if matches is not previous_matches:
-            paths.append(matches_path(root))
-        previous_points, points = {}, {}
-        if operation is not None:
-            if operation.kind.startswith("register.match."):
-                operation = matching_action(operation, previous_matches, matches)
-            transaction = publish_project_actions(root, (operation,), paths)
-        else:
-            transaction = project_update(root, paths) if len(paths) > 1 else nullcontext()
-        with transaction:
-            if photo_use:
-                previous_points, points = set_point_use(root, photo_use, expected_version=expected_photo_version,
-                                                       expected_points=expected_points)
-            if matches is not previous_matches:
-                save_matches(root, matches)
-        return PairPublication(previous_matches, matches, previous_points, points)
+def _undo_match(identity):
+    def undo(root):
+        return undo_photo_registration(root, identity).matches
+    return undo
 
 
 def edit_project_match(root, op, photo, *, reason, marker=None, reason_required=True):
     """Write a hand edit, refusing a link to measurements that no longer match."""
-    change = partial(_change_saved_pair, root, op, photo, marker, reason, reason_required)
-    operation = record_operation(f"register.match.{op}", targets=(f"photo:{photo}",),
-                                 values={"marker": marker, "reason": reason})
-    publication = publish_pair_edit(root, change, operation=operation)
-    return publication.matches, MatchingUndo(operation.identity)
+    with project_writer(root):
+        matches = load_matches(root)
+        position, distance = _validated_pair_measurement(root, matches, op, photo, marker)
+        time = MatchEditTime.now()
+        operation = record_operation(f"register.match.{op}", targets=(f"photo:{photo}",), values={
+            "marker": marker, "reason": reason, "reason_required": reason_required,
+            "photo_xyz": position, "distance_mm": distance, "day": time.day, "at": time.at,
+        })
+        updated = apply_match_edit(matches, operation)
+        with publish_project_actions(root, (operation,), (matches_path(root),)) as provenance:
+            save_matches(root, updated, inputs=(provenance,))
+    return updated, _undo_match(operation.identity)
 
 
-def _change_saved_pair(root, operation, photo, marker, reason, required, matches):
+def _validated_pair_measurement(root, matches, operation, photo, marker):
     if matches is None:
         raise ValueError("no matches yet (Match to stickers first)")
-    position, distance = None, None
     if operation == "link" and marker:
-        position, distance = _measure_link(root, matches, MatchPair(photo, marker), require_placement=True)
-    elif operation == "include":
+        return _measure_link(root, matches, MatchPair(photo, marker), require_placement=True)
+    if operation == "include":
         pair = next((row for row in matches.pairs if row.photo == photo and marker in (None, row.marker)), None)
         if pair is not None:
             _measure_link(root, matches, pair)
-    return change_match(matches, operation, photo, reason=reason, marker=marker,
-                        photo_xyz=position, distance_mm=distance, reason_required=required)
+    return None, None
 
 
 def _measure_link(root, matches, pair, *, require_placement=False):
     # Layout uses the matching calculation to place stickers; defer the geometry dependencies.
     from cloudet.register.match_layout import pair_distance, photo_in_alignment
     from cloudet.register.object_report_inputs import photogrammetry_similarity
-    from cloudet.register.photo_matching import llp_sticker_points
 
     points = load_photogrammetry(root)
     point = None if points is None else points.get(pair.photo)
