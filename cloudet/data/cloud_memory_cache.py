@@ -84,7 +84,7 @@ class CloudRamCache:
         return sid in self._slots
 
     def take(self, sid: str, *, key: CloudCacheKey | None) -> dict[str, Any] | None:
-        """Remove the slot and return it only if the requested file state matches."""
+        """Remove and return the slot, provided it matches the file state when one is given."""
         slot = self._slots.pop(sid, None)
         if sid in self._order:
             self._order.remove(sid)
