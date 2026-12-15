@@ -8,6 +8,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout, QWidget,
 )
 
+from cloudet.gui.common.action_row import ActionRow
 from cloudet.gui.mark.marker_observations import ALL_CLASSES, MarkerObservations
 
 
@@ -97,10 +98,8 @@ class StickerControls(QWidget):
         return filters
 
     def _buttons(self, commands):
-        buttons = QHBoxLayout()
         refresh = QPushButton("Refresh")
         refresh.clicked.connect(commands.refresh)
-        buttons.addWidget(refresh)
         self.measure = QPushButton("Measure marker points")
         self.measure.setToolTip(
             "Open scan: measure every sticker's marker point from the scan's points: the local face "
@@ -108,12 +107,13 @@ class StickerControls(QWidget):
             "Circles made before that have none and are not exported. Save the scan to keep it."
         )
         self.measure.clicked.connect(commands.measure)
-        buttons.addWidget(self.measure)
         self.export = QPushButton("Send markers to Register…")
         self.export.setToolTip(
             "Preview the stickers from all saved scans and send them to Register. "
             "The cones already in Register are kept."
         )
         self.export.clicked.connect(commands.export)
-        buttons.addWidget(self.export)
+        buttons = QVBoxLayout()
+        buttons.addLayout(ActionRow((refresh, self.measure)))
+        buttons.addLayout(ActionRow((self.export,)))
         return buttons

@@ -71,9 +71,11 @@ def test_switch_keeps_window_size(qtbot, visible_register):
     """Window size is preserved across workspaces."""
     window = visible_register
     size = (window.width(), window.height())
+    assert window.minimumSizeHint().width() <= size[0], window.workspace
     for workspace in ("measure", "register", "mark", "register"):
         window.set_workspace(workspace)
         qtbot.waitUntil(lambda: window.toolbar.commands[workspace].isChecked())
+        assert window.minimumSizeHint().width() <= size[0], workspace
         assert (window.width(), window.height()) == size, workspace
 
 
