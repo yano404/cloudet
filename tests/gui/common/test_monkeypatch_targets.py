@@ -4,11 +4,12 @@ from __future__ import annotations
 
 import ast
 from functools import lru_cache
-from importlib.util import find_spec
 from pathlib import Path
+
 from tests.support.source_files import python_sources
 
 TESTS = Path(__file__).resolve().parents[2]
+PACKAGE = TESTS.parent / "cloudet"
 
 
 def _module_aliases(tree: ast.AST) -> dict[str, str]:
@@ -44,11 +45,15 @@ def _patch_targets(node: ast.AST):
 
 @lru_cache(maxsize=None)
 def _module_path(name: str) -> Path | None:
-    try:
-        spec = find_spec(name)
-    except (ImportError, ValueError):
+    parts = name.split(".")
+    if parts[0] != PACKAGE.name or any(not part.isidentifier() for part in parts):
         return None
-    return Path(spec.origin) if spec is not None and spec.origin is not None else None
+    path = PACKAGE.joinpath(*parts[1:])
+    package_file = path / "__init__.py"
+    if package_file.is_file():
+        return package_file
+    module_file = path.with_suffix(".py")
+    return module_file if module_file.is_file() else None
 
 
 def _patch_module(reference: str, aliases: dict[str, str]) -> str | None:
