@@ -2,8 +2,10 @@
 
 from dataclasses import dataclass
 
-from PySide6.QtCore import QPointF, QSize, Qt
-from PySide6.QtGui import QColor, QIcon, QPainter, QPalette, QPen, QPixmap, QPolygonF
+from PySide6.QtCore import QSize
+
+from cloudet.gui.common.appearance import geometry_colours
+from cloudet.gui.common.icons import geometry_icon
 
 
 ICON_SIZE = QSize(25, 18)
@@ -33,6 +35,7 @@ _DISTANCE = ((4, 9), (21, 9))
 _EYE_OUTLINE = ((2, 9), (7, 5), (12.5, 4), (18, 5), (23, 9), (18, 13), (12.5, 14), (7, 13), (2, 9))
 _PUPIL = ((12.5, 6), (15, 7), (16, 9), (15, 11), (12.5, 12), (10, 11), (9, 9), (10, 7), (12.5, 6))
 
+# Construction diagrams are keyed by the recipe operation used by the buttons.
 _DIAGRAMS = {
     "offset": _Diagram((_LOWER_PLANE,), (_UPPER_PLANE,)),
     "plane_from_plane_point": _Diagram((_LOWER_PLANE,), (_UPPER_PLANE,), ((14, 5),)),
@@ -56,29 +59,11 @@ _DIAGRAMS = {
 }
 
 
-def _draw_geometry(painter, strokes, points, colour):
-    pen = QPen(colour, 1.4)
-    pen.setCapStyle(Qt.RoundCap)
-    pen.setJoinStyle(Qt.RoundJoin)
-    painter.setPen(pen)
-    for stroke in strokes:
-        painter.drawPolyline(QPolygonF([QPointF(x, y) for x, y in stroke]))
-    painter.setPen(Qt.NoPen)
-    painter.setBrush(colour)
-    for x, y in points:
-        painter.drawEllipse(QPointF(x, y), 2, 2)
-
-
 def construct_icon(command, palette, ratio):
     """Create a palette-aware diagram for a recipe operation or Measure action."""
     diagram = _DIAGRAMS[command]
-    dark = palette.color(QPalette.Base).lightness() < 128
-    background = QPixmap(round(ICON_SIZE.width() * ratio), round(ICON_SIZE.height() * ratio))
-    background.setDevicePixelRatio(ratio)
-    background.fill(Qt.transparent)
-    painter = QPainter(background)
-    painter.setRenderHint(QPainter.Antialiasing)
-    _draw_geometry(painter, diagram.selected, diagram.selected_points, QColor("#b5bac2" if dark else "#747980"))
-    _draw_geometry(painter, diagram.result, diagram.result_points, QColor("#85b5ff" if dark else "#256ad9"))
-    painter.end()
-    return QIcon(background)
+    operand_colour, result_colour = geometry_colours(palette)
+    return geometry_icon(ICON_SIZE, ratio, (
+        (diagram.selected, diagram.selected_points, operand_colour),
+        (diagram.result, diagram.result_points, result_colour),
+    ))

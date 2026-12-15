@@ -9,6 +9,9 @@ SEPARATOR_PX = 7  # Width of the drag target for dock and Review separators.
 PROBLEM_COLOUR = "#b00020"
 CAUTION_COLOUR = "#b45309"
 QUIET_COLOUR = "#555555"
+OPERAND_COLOURS = ("#747980", "#b5bac2")  # Geometry the user picks, on light and dark backgrounds.
+RESULT_COLOURS = ("#256ad9", "#85b5ff")  # Geometry produced by the operation, on light and dark backgrounds.
+_MID_LIGHTNESS = 128  # Midpoint of Qt's integer lightness scale.
 DEFAULT_DIFFERENCE_COLOURS = "CET-D1"
 DIFFERENCE_COLOURS = (DEFAULT_DIFFERENCE_COLOURS, "RdBu")
 
@@ -30,6 +33,12 @@ def muted_text(palette):
     text_weight = 0.64  # Keep captions softer than headings while retaining contrast.
     return QColor.fromRgbF(*(text_weight * text + (1 - text_weight) * base
                              for text, base in zip(foreground.getRgbF(), background.getRgbF())))
+
+
+def geometry_colours(palette):
+    """Return the operand and result colours for diagrams on the base palette role."""
+    dark = palette.color(QPalette.Base).lightness() < _MID_LIGHTNESS
+    return QColor(OPERAND_COLOURS[dark]), QColor(RESULT_COLOURS[dark])
 
 
 def _appearance(palette):

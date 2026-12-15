@@ -6,14 +6,17 @@ for README / documentation branding.
 
 from __future__ import annotations
 
+from functools import partial
 from importlib import resources
 
-from PySide6.QtCore import Qt
-from PySide6.QtGui import QIcon, QPainter, QPainterPath, QPen, QPixmap
+from PySide6.QtCore import QPointF, QSize, Qt
+from PySide6.QtGui import QIcon, QPainter, QPainterPath, QPen, QPixmap, QPolygonF
 
 
 _ICON_GRID = 24  # Logical size of the path coordinate system.
 _ICON_DPR = 2  # Keep small outline icons sharp on Retina displays.
+_DIAGRAM_STROKE = 1.4  # Line width in logical pixels for small geometry diagrams.
+_DIAGRAM_POINT_RADIUS = 2  # Point radius in the same coordinate system.
 
 
 def app_icon() -> QIcon:
@@ -72,11 +75,11 @@ def project_folder_icon(colour, *, create: bool) -> QIcon:
 
 
 def _outline_icon(paths, colour) -> QIcon:
-    pixmap = QPixmap(_ICON_GRID * _ICON_DPR, _ICON_GRID * _ICON_DPR)
-    pixmap.setDevicePixelRatio(_ICON_DPR)
-    pixmap.fill(Qt.transparent)
-    painter = QPainter(pixmap)
-    painter.setRenderHint(QPainter.Antialiasing)
+    return _paint_icon(QSize(_ICON_GRID, _ICON_GRID), _ICON_DPR,
+                       partial(_draw_outline, paths=paths, colour=colour))
+
+
+def _draw_outline(painter, *, paths, colour):
     painter.setPen(QPen(colour, 1.7, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
     for first, *points in paths:
         path = QPainterPath()
@@ -84,5 +87,30 @@ def _outline_icon(paths, colour) -> QIcon:
         for point in points:
             path.lineTo(*point)
         painter.drawPath(path)
+
+
+def geometry_icon(size, ratio, layers) -> QIcon:
+    """Draw geometry layers specified as strokes, points and a colour."""
+    return _paint_icon(size, ratio, partial(_draw_geometry, layers=layers))
+
+
+def _draw_geometry(painter, *, layers):
+    for strokes, points, colour in layers:
+        painter.setPen(QPen(colour, _DIAGRAM_STROKE, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+        for stroke in strokes:
+            painter.drawPolyline(QPolygonF([QPointF(x, y) for x, y in stroke]))
+        painter.setPen(Qt.NoPen)
+        painter.setBrush(colour)
+        for x, y in points:
+            painter.drawEllipse(QPointF(x, y), _DIAGRAM_POINT_RADIUS, _DIAGRAM_POINT_RADIUS)
+
+
+def _paint_icon(size, ratio, draw):
+    pixmap = QPixmap(round(size.width() * ratio), round(size.height() * ratio))
+    pixmap.setDevicePixelRatio(ratio)
+    pixmap.fill(Qt.transparent)
+    painter = QPainter(pixmap)
+    painter.setRenderHint(QPainter.Antialiasing)
+    draw(painter)
     painter.end()
     return QIcon(pixmap)
