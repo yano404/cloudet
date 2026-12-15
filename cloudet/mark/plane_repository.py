@@ -1,4 +1,4 @@
-"""PlaneRegion repository."""
+"""Read and publish the editable planes saved for each scan."""
 
 from __future__ import annotations
 
@@ -19,9 +19,13 @@ from cloudet.mark.plane_state import (PlaneRegion, PlaneSummary, LoadedScan, log
 
 
 class PlaneRepository(Protocol):
-    def load(self, sid: str) -> LoadedScan: ...
+    def load(self, sid: str) -> LoadedScan:
+        """Read editable planes and record failures by plane ID."""
+        ...
 
-    def peek(self, sid: str) -> list[PlaneSummary]: ...
+    def peek(self, sid: str) -> list[PlaneSummary]:
+        """Read only the description of each plane needed for display."""
+        ...
 
     def save(self, sid: str, planes: Sequence[PlaneRegion], *, delete: Iterable[int] = ()) -> None:
         """Write ``planes`` (new or changed) and remove the planes ``delete``; leave every other plane alone."""
@@ -30,8 +34,8 @@ class PlaneRepository(Protocol):
 def _dir_signature(directory: Path) -> tuple:
     try:
         return tuple(
-            (p.name, p.stat().st_mtime_ns, p.stat().st_size)
-            for p in sorted(glob_files(directory, "plane_*"))
+            (path.name, path.stat().st_mtime_ns, path.stat().st_size)
+            for path in sorted(glob_files(directory, "plane_*"))
         )
     except OSError:
         return ()
@@ -61,43 +65,46 @@ class DiskPlaneRepository:
         return scan_dir(self.root, sid)
 
     def reserve_plane_id(self, sid: str, minimum: int) -> int:
+        """Reserve the next plane ID on disk before using it in an edit."""
         folder = self.folder(sid)
         return reserve_number(self.root, folder / ".next-plane-id", minimum)
 
     def load(self, sid: str) -> LoadedScan:
-        d = self.folder(sid)
-        found, bad = scan_plane_files(d, editable=True)
-        out = []
+        """Read one scan’s editable plane records and associated point indices."""
+        folder = self.folder(sid)
+        found, unreadable = scan_plane_files(folder, editable=True)
+        loaded = []
         for files in found:
-            doc, gid = files.doc, files.plane_id
+            record, plane_id = files.doc, files.plane_id
             try:
-                indices = load_plane_indices(d, gid, files=files)
-                coarse, clicked = doc.get("coarse_plane"), doc.get("clicked")
-                out.append(
+                indices = load_plane_indices(folder, plane_id, files=files)
+                coarse, clicked = record.get("coarse_plane"), record.get("clicked")
+                loaded.append(
                     PlaneRegion(
-                        id=gid,
-                        name=str(doc.get("name") or f"p{gid}"),
+                        id=plane_id,
+                        name=str(record.get("name") or f"p{plane_id}"),
                         indices=indices,
                         clicked=None if not clicked else np.asarray(clicked, dtype=np.float64),
                         coarse_plane=None if not coarse else np.asarray(coarse, dtype=np.float64),
-                        fit=load_plane_fit(d, gid, indices, files=files),
+                        fit=load_plane_fit(folder, plane_id, indices, files=files),
                     )
                 )
-            except Exception as e:  # reading one plane: any failure makes it unreadable
-                bad[gid] = f"plane_{gid:03d}: {type(e).__name__}: {e}"
-        warn_unreadable(d, bad)
-        return LoadedScan(tuple(out), bad)
+            except Exception as error:  # reading one plane: any failure makes it unreadable
+                unreadable[plane_id] = f"plane_{plane_id:03d}: {type(error).__name__}: {error}"
+        warn_unreadable(folder, unreadable)
+        return LoadedScan(tuple(loaded), unreadable)
 
     def peek(self, sid: str) -> list[PlaneSummary]:
-        d = self.folder(sid)
-        sig = _dir_signature(d / "planes")
-        hit = self._peek_cache.get(d)
-        if hit is not None and hit[0] == sig:
-            return list(hit[1])
-        found, bad = scan_plane_files(d, editable=True)
-        out = [PlaneSummary.from_doc(g.doc) for g in found]
-        self._peek_cache[d] = (_dir_signature(d / "planes"), tuple(out), dict(bad))
-        return out
+        """Read plane summaries and reuse them while the directory signature agrees."""
+        folder = self.folder(sid)
+        signature = _dir_signature(folder / "planes")
+        cached = self._peek_cache.get(folder)
+        if cached is not None and cached[0] == signature:
+            return list(cached[1])
+        found, unreadable = scan_plane_files(folder, editable=True)
+        summaries = [PlaneSummary.from_doc(plane.doc) for plane in found]
+        self._peek_cache[folder] = (_dir_signature(folder / "planes"), tuple(summaries), dict(unreadable))
+        return summaries
 
     def peek_unreadable(self, sid: str) -> dict[int, str]:
         """The planes of ``sid`` on disk that cannot be read (id -> why), as :meth:`peek` found them."""
@@ -105,8 +112,9 @@ class DiskPlaneRepository:
         return dict(self._peek_cache[self.folder(sid)][2])
 
     def save(self, sid: str, planes: Sequence[PlaneRegion], *, delete: Iterable[int] = ()) -> None:
-        d = self.folder(sid)
-        delete = {int(i) for i in delete} - {g.id for g in planes}
+        """Publish changed plane records, their point files and requested deletions."""
+        folder = self.folder(sid)
+        delete = {int(i) for i in delete} - {plane.id for plane in planes}
         if not planes and not delete:
             return
         points = None
@@ -125,21 +133,21 @@ class DiskPlaneRepository:
         source = self.source_for(sid) if self.source_for is not None else None
 
         def stage(stager) -> None:
-            for g in planes:
+            for plane in planes:
                 stage_plane(
-                    stager.plane(g.id), g.id, g.name,
-                    points=points[g.indices],
-                    indices=g.indices,
-                    coarse_plane=g.coarse_plane,
-                    clicked=g.clicked,
+                    stager.plane(plane.id), plane.id, plane.name,
+                    points=points[plane.indices],
+                    indices=plane.indices,
+                    coarse_plane=plane.coarse_plane,
+                    clicked=plane.clicked,
                     detection=detection,
-                    fit_summary=None if g.fit is None else thaw(g.fit),
+                    fit_summary=None if plane.fit is None else thaw(plane.fit),
                 )
 
-        commit_planes(d, stage, replaced={g.id for g in planes} | delete)
+        commit_planes(folder, stage, replaced={plane.id for plane in planes} | delete)
         if source is not None and detection is not None:
             try:
-                n = len(scan_plane_files(d)[0])
-                save_manifest(d, source, detection, n_planes=n)
-            except Exception as e:  # the planes are saved; the manifest is a summary of them
-                log.warning("%s: planes saved, but manifest.json could not be written (%s)", d, e)
+                plane_count = len(scan_plane_files(folder)[0])
+                save_manifest(folder, source, detection, n_planes=plane_count)
+            except Exception as error:  # the planes are saved; the manifest is a summary of them
+                log.warning("%s: planes saved, but manifest.json could not be written (%s)", folder, error)
