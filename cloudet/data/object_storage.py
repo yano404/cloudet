@@ -22,7 +22,9 @@ from cloudet.data.operations.catalogue_photos import photo_assignment_methods
 from cloudet.data.operations.catalogue_records import (
     object_catalogue_payload, objects_from_payload, objects_path, projected_catalogue_regions, read_catalogue_projection,
 )
-from cloudet.data.operations.operation_history import PROJECT_SEED, Operation, OperationHistory, read_operation_history
+from cloudet.data.operations.operation_history import (
+    PROJECT_SEED, Operation, OperationHistory, OperationHistoryChanged, read_operation_history,
+)
 from cloudet.data.operations.operation_updates import publish_operations, undo_operation
 from cloudet.data.operations.project_seed import starting_operations
 from cloudet.data.osfiles import glob_files
@@ -165,15 +167,18 @@ def _catalogue_payload(root, path, *, assignment_methods=None, regions=None):
     if provenance is None and (history is None or not has_catalogue_actions(history)):
         return projected
     if history is None:
-        raise ValueError("The catalogue's operation history is missing.")
-    recorded = history if provenance is None else history.through(provenance["operation"])
+        raise OperationHistoryChanged("The catalogue's operation history is missing.")
+    try:
+        recorded = history if provenance is None else history.through(provenance["operation"])
+    except ValueError as error:
+        raise OperationHistoryChanged(str(error)) from error
     if provenance is not None and recorded.history_version != provenance["history_version"]:
-        raise ValueError("The catalogue belongs to a different operation history.")
+        raise OperationHistoryChanged("The catalogue belongs to a different operation history.")
     rebuilt = _replay_saved_catalogue(path, recorded, assignment_methods, current=history, regions=regions).state
     if json_digest(rebuilt) != json_digest(projected):
         if provenance is None:
-            raise ValueError("The catalogue has changes outside the saved actions.")
-        raise ValueError("The saved catalogue does not match its operations.")
+            raise OperationHistoryChanged("The catalogue has changes outside the saved actions.")
+        raise OperationHistoryChanged("The saved catalogue does not match its operations.")
     return rebuilt
 
 

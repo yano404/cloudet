@@ -8,6 +8,7 @@ from cloudet.data.face_acquisition import face_acquisition_path, load_face_acqui
 from cloudet.data.files import read_bytes, track_publications
 from cloudet.data.formats import RECIPE, TRANSFORMS, store_payload
 from cloudet.data.input_versions import InputSnapshot
+from cloudet.data.operations.operation_history import operation_history_path
 from cloudet.data.photogrammetry import PhotoPoint, PhotoSet, photogrammetry_path, save_photogrammetry
 from cloudet.data.registration_files import load_registration, transforms_path
 from cloudet.data.object_storage import load_objects, save_objects
@@ -151,6 +152,15 @@ def test_damaged_index_marks_saved_fit_stale(damaged_search_index):
     project, _ = damaged_search_index
 
     assert load_active_survey(project).outdated_inputs == ("face_acquisition.json",)
+
+
+def test_automatic_fit_survives_a_bad_log(searched_project):
+    before = load_active_survey(searched_project)
+    log = operation_history_path(searched_project)
+    assert log.is_file()
+    log.write_bytes(b"{")
+
+    assert load_active_survey(searched_project).body == before.body
 
 
 def test_switch_reacquires_automatic_faces(searched_project):

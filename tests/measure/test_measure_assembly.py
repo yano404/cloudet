@@ -8,7 +8,7 @@ from cloudet.data.formats import RECIPE, store_payload
 from cloudet.surfaces.catalogue_edits import edit_objects
 from cloudet.data.object_storage import undo_catalogue_action
 from cloudet.data.operations.operation_history import (
-    PROJECT_INPUT, PROJECT_SEED, OperationHistory, operation_history_path, read_operation_history,
+    PROJECT_INPUT, PROJECT_SEED, OperationHistory, operation_history_path, read_operation_history, save_operation_history,
 )
 from cloudet.data.records import InvalidRecord
 from cloudet.data.operations.operation_replay import OperationStatus
@@ -358,3 +358,20 @@ def test_bad_log_refuses_recalculation(bad_operation_log):
 
     with pytest.raises(InvalidRecord):
         run_survey(root)
+
+
+def test_reads_result_with_other_history(fitted):
+    root = fitted[0]
+    edit_objects(root, "rename face", "left", "Measured wall", workspace="measure")
+    run_survey(root)
+    record = load_active_survey(root)
+    plane = next(choice for choice in available_geometry(record, {}) if choice.face_id == "left")
+    _save_offset(root, record, plane, "Clearance")
+    before = load_active_survey(root)
+
+    history = read_operation_history(root)
+    revised = tuple(replace(action, values={**action.values, "name": "Different wall"})
+                    if action.kind == "catalogue.rename_face" else action for action in history.operations)
+    save_operation_history(root, OperationHistory(revised), expected_version=history.history_version)
+
+    assert load_active_survey(root).body == before.body
