@@ -8,7 +8,7 @@ from pathlib import Path
 
 import numpy as np
 
-from cloudet.data.files import file_digest, project_writer
+from cloudet.data.files import file_digest_if_present, project_writer
 from cloudet.data.records import edit_timestamp
 from cloudet.data.operations.operation_updates import record_operation
 from cloudet.data.operations.project_seed import publish_project_actions
@@ -40,8 +40,7 @@ class TableChangedMeanwhile(ValueError):
 
 def photogrammetry_digest(root: str | Path) -> str:
     """The SHA-256 of photogrammetry.json as it is now ("" without one)."""
-    path = photogrammetry_path(root)
-    return file_digest(path) if path.is_file() else ""
+    return file_digest_if_present(photogrammetry_path(root)) or ""
 
 
 def load_point_edits(root: str | Path) -> list:

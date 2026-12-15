@@ -73,6 +73,11 @@ def file_digest_if_readable(path: str | Path) -> str | None:
         return None
 
 
+def file_digest_if_present(path: Path) -> str | None:
+    """Hash a regular file if present, letting read errors propagate."""
+    return file_digest(path) if path.is_file() else None
+
+
 def content_digest(data: bytes, *, algorithm: str = "sha256") -> str:
     return hashlib.new(algorithm, data).hexdigest()
 

@@ -7,7 +7,7 @@ from pathlib import Path
 
 from cloudet.core.calculation_errors import CalculationRefused
 from cloudet.data.device_positions import position_record_paths, position_update_paths
-from cloudet.data.files import file_digest, project_writer, remove_file
+from cloudet.data.files import file_digest_if_present, project_writer, remove_file
 from cloudet.data.markers import load_markers
 from cloudet.data.operations.operation_history import read_operation_history
 from cloudet.data.operations.operation_updates import publish_operations, undo_operation
@@ -24,7 +24,7 @@ from cloudet.register.reference_points import apply_polyworks_cones, load_refere
 
 
 def _versions(root: Path) -> tuple[str | None, ...]:
-    return tuple(file_digest(record) if record.is_file() else None for record in position_record_paths(root))
+    return tuple(file_digest_if_present(record) for record in position_record_paths(root))
 
 
 @dataclass(frozen=True)

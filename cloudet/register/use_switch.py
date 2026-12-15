@@ -8,7 +8,7 @@ from datetime import date as calendar_date
 from pathlib import Path
 
 from cloudet.data.device_positions import cone_update_paths
-from cloudet.data.files import file_digest, json_digest, project_writer
+from cloudet.data.files import file_digest, file_digest_if_present, json_digest, project_writer
 from cloudet.data.markers import ChangedMeanwhile, MarkerSet, load_markers, markers_path, save_markers
 from cloudet.data.operations.operation_history import read_operation_history
 from cloudet.data.operations.operation_updates import publish_operations, undo_operation
@@ -158,7 +158,7 @@ def _cone_input(root, key):
 def _sticker_input(root, key):
     _, scan, name = key
     path = markers_path(root)
-    digest = file_digest(path) if path.is_file() else None
+    digest = file_digest_if_present(path)
     markers = load_markers(root)
     observations = () if markers is None else markers.observations
     index = next((index for index, row in enumerate(observations)
