@@ -38,6 +38,8 @@ _SIGMA_NOTE = ("Centre spread from point noise only. Values below 10 µm cannot 
 _NAME_COLUMN = 1
 _DELETE_KEYS = (Qt.Key_Delete, Qt.Key_Backspace)
 _READING_VIEWS = "Calculating marker views …"
+# Keep a bounded number of previously calculated marker views for quick face changes.
+_VIEW_CACHE_ENTRIES = 32
 _VIEW_EXPLANATION = (
     "Inner ring: sticker edge (0.6–1.0 × radius).\n"
     "Outer ring: surrounding face (1.3–2.1 × radius).\n"
@@ -49,6 +51,8 @@ _VIEW_EXPLANATION = (
 
 @dataclass(frozen=True)
 class _Marker:
+    """A fitted circle and the observation displayed for it in the face table."""
+
     index: int
     name: str
     export: str | None
@@ -63,11 +67,14 @@ class _Marker:
 
     @property
     def geometry(self):
+        """Provide the location and scale needed to calculate its coverage."""
         return MarkerLocation(self.index, self.u, self.v, self.radius, self.up)
 
 
 @dataclass(frozen=True)
 class _ViewRequest:
+    """Capture the active face's inputs while the worker calculates coverage."""
+
     key: tuple
     points: np.ndarray = field(compare=False, repr=False)
     indices: np.ndarray = field(compare=False, repr=False)
@@ -137,6 +144,7 @@ class PlaneMarkers(RecordTable):
         self.panel.plots.map.addItem(self.highlight, ignoreBounds=True)
 
     def sizeHint(self):  # noqa: N802 (Qt)
+        """Use the available number of marker rows as the preferred height."""
         return QSize(320, self.maximumHeight())
 
     def _resize_to_rows(self, face_rows=0):
@@ -148,6 +156,7 @@ class PlaneMarkers(RecordTable):
         self._apply_height_budget()
 
     def set_height_budget(self, height):
+        """Fit whole rows in the height allocated by the enclosing pane."""
         if height != self._height_budget:
             self._height_budget = height
             self._apply_height_budget()
@@ -205,6 +214,7 @@ class PlaneMarkers(RecordTable):
         return face, tuple(result)
 
     def refresh(self):
+        """Display the active face's circles and request coverage when needed."""
         face, markers = self._current_markers()
         marker = self.page.edits.selected_marker
         selected = marker[2] if marker is not None and marker[:2] == face else None
@@ -296,18 +306,19 @@ class PlaneMarkers(RecordTable):
     def _views_began(self, request):
         self.page.window().status(_READING_VIEWS, workspace="mark", started=request.started)
 
-    def _views_finished(self, request, worker):
+    def _views_finished(self, view_request, worker):
         if worker.error is not None:
             self.page.window().status(f"error: marker view could not be calculated: {worker.error}",
-                                   workspace="mark", started=request.started)
+                                   workspace="mark", started=view_request.started)
             return
-        self._view_cache[request.key] = worker.result
-        if len(self._view_cache) > 32:
+        self._view_cache[view_request.key] = worker.result
+        if len(self._view_cache) > _VIEW_CACHE_ENTRIES:
             self._view_cache.popitem(last=False)
         self._apply_views(worker.result)
-        self.page.window().status("Marker views ready", workspace="mark", started=request.started)
+        self.page.window().status("Marker views ready", workspace="mark", started=view_request.started)
 
     def stop_views(self):
+        """Cancel coverage work when the face or the workspace is retired."""
         self._view_jobs.cancel()
 
     def _apply_views(self, result):
@@ -328,16 +339,17 @@ class PlaneMarkers(RecordTable):
     def _select_row(self):
         if self.face is None or self.records.presenting:
             return
-        rows = self.selectionModel().selectedRows(_NAME_COLUMN)
-        chosen = tuple(index.data(KEY_ROLE) for index in rows)
+        selected_rows = self.selectionModel().selectedRows(_NAME_COLUMN)
+        chosen = tuple(index.data(KEY_ROLE) for index in selected_rows)
         if {key.index for key in chosen} == self._visible_circle_ids():
             return
         current = self.currentIndex().siblingAtColumn(_NAME_COLUMN)
-        primary = current.data(KEY_ROLE) if current in rows else next(iter(chosen), None)
+        primary = current.data(KEY_ROLE) if current in selected_rows else next(iter(chosen), None)
         project = self.page.window().project_state
         self.page.window().guard(lambda: project.select_mark_circles(chosen, primary=primary), workspace="mark")
 
     def event(self, event):
+        """Reserve Backspace and Delete for the selected marker rows."""
         # Keep the project window's Browser Backspace shortcut out of the table.
         if (event.type() == QEvent.ShortcutOverride and event.key() in _DELETE_KEYS
                 and self.state() != QAbstractItemView.EditingState):
@@ -346,6 +358,7 @@ class PlaneMarkers(RecordTable):
         return super().event(event)
 
     def keyPressEvent(self, event):  # noqa: N802 (Qt)
+        """Request one deletion for a deliberate key press outside an editor."""
         if event.key() in _DELETE_KEYS and self.state() != QAbstractItemView.EditingState:
             event.accept()
             if not event.isAutoRepeat():
@@ -354,6 +367,7 @@ class PlaneMarkers(RecordTable):
         super().keyPressEvent(event)
 
     def contextMenuEvent(self, event):  # noqa: N802 (Qt)
+        """Offer marker actions for a visible row in the table."""
         if event.reason() == QContextMenuEvent.Keyboard:
             target = self.currentIndex()
         else:
@@ -383,11 +397,12 @@ class PlaneMarkers(RecordTable):
             self.page.window().guard(lambda: self.page.edits.select_marker(marker), workspace="mark")
 
     def choose_at(self, u, v):
+        """Select the nearest marker within its ring and screen tolerance."""
         if not self.markers:
             return False
         view = self.panel.plots.map.getViewBox()
         padding = 4 * max(view.viewPixelSize())
-        marker = min(self.markers, key=lambda m: hypot(u - m.u, v - m.v))
+        marker = min(self.markers, key=lambda candidate: hypot(u - candidate.u, v - candidate.v))
         if hypot(u - marker.u, v - marker.v) > marker.radius + padding:
             return False
         self._select_circle(marker.index)

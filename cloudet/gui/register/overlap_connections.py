@@ -118,25 +118,30 @@ class _ConnectionsDiagram(QWidget):
         self._projected = {}
 
     def minimumSizeHint(self):  # noqa: N802 (Qt)
+        """Reserve the diagram's drawing height."""
         return QSize(0, GRAPH_HEIGHT_PX)
 
     def set_edges(self, edges):
+        """Index the tested connections and identify the weakest one."""
         self.edges = {frozenset((edge.source, edge.target)): edge for edge in edges}
         self._nodes = tuple(sorted(set().union(*self.edges), key=scan_order))
         self._weakest = max(self.edges, key=lambda pair: self.edges[pair].weakest[1], default=None)
         self.update()
 
     def set_centres(self, centres, tooltip):
+        """Place nodes using the supplied view of the scan centres."""
         self._projected = centres
         self.setToolTip(tooltip)
         self.update()
 
     def choose(self, selection):
+        """Highlight the connection selected in the shared project state."""
         self._selection = None if selection is None else frozenset(selection.pair)
         self.update()
         return self.edges.get(self._selection)
 
     def is_weakest(self, edge):
+        """Return whether this connection has the largest predicted error."""
         return frozenset((edge.source, edge.target)) == self._weakest
 
     def node_positions(self):
@@ -151,6 +156,7 @@ class _ConnectionsDiagram(QWidget):
                               self.height() / 2 + radius_y * sin(angle)) for name, angle in angles}
 
     def paintEvent(self, _event):  # noqa: N802 (Qt)
+        """Paint connection paths and the labelled scan centres."""
         points = self.node_positions()
         paths = self._paths(points)
         painter = QPainter(self)
@@ -159,9 +165,9 @@ class _ConnectionsDiagram(QWidget):
             if not self.isEnabled():
                 painter.setOpacity(STALE_GRAPH_OPACITY)
             for identity in sorted(paths, key=lambda key: key == self._selection):
-                picked, weak = identity == self._selection, identity == self._weakest
-                colour = WEAKEST_COLOUR if weak else SELECTED_COLOUR if picked else LINK_COLOUR
-                width = 3.4 if picked else 2.1 if weak else 1.1
+                picked, weakest = identity == self._selection, identity == self._weakest
+                colour = WEAKEST_COLOUR if weakest else SELECTED_COLOUR if picked else LINK_COLOUR
+                width = 3.4 if picked else 2.1 if weakest else 1.1
                 painter.setPen(QPen(colour, width))
                 painter.drawPolyline(QPolygonF(paths[identity]))
             for point in points.values():
@@ -182,15 +188,15 @@ class _ConnectionsDiagram(QWidget):
             axes = (("z ↑", bounds.topLeft(), False), ("x →", bounds.bottomRight() - QPointF(0, height), True))
             for label, corner, right in axes:
                 width = self.fontMetrics().horizontalAdvance(label)
-                rect = QRectF(corner.x() - (width if right else 0), corner.y(), width, height)
-                painter.drawText(rect, Qt.AlignCenter, label)
-                occupied.append(rect)
+                label_box = QRectF(corner.x() - (width if right else 0), corner.y(), width, height)
+                painter.drawText(label_box, Qt.AlignCenter, label)
+                occupied.append(label_box)
         for name, point in points.items():
             label = short_scan(name)
             width = self.fontMetrics().horizontalAdvance(label) + 2 * LABEL_CLEARANCE_PX
-            rect = _label_position(point, bounds, width, height, occupied)
-            painter.drawText(rect, Qt.AlignCenter, label)
-            occupied.append(rect)
+            label_box = _label_position(point, bounds, width, height, occupied)
+            painter.drawText(label_box, Qt.AlignCenter, label)
+            occupied.append(label_box)
 
     def _paths(self, points):
         loops, lines = defaultdict(list), defaultdict(list)
@@ -224,10 +230,12 @@ class _ConnectionsDiagram(QWidget):
         return path[len(path) // 2]
 
     def mousePressEvent(self, event):  # noqa: N802 (Qt)
+        """Remember the start of a possible click on a connection."""
         self._pressed = event.position() if event.button() == Qt.LeftButton else None
         super().mousePressEvent(event)
 
     def mouseReleaseEvent(self, event):  # noqa: N802 (Qt)
+        """Select the nearest drawn connection after a stationary release."""
         pressed, self._pressed = self._pressed, None
         position = event.position()
         if (not self.isEnabled() or pressed is None or event.button() != Qt.LeftButton or not self.edges
@@ -242,12 +250,13 @@ class _ConnectionsDiagram(QWidget):
 
 
 def _projected_positions(centres, scans, middle_x, middle_y, radius_x, radius_y):
+    """Fit the distinct projected centres to the diagram's available space."""
     unique = sorted({centres[scan] for scan in scans})
-    coords = np.array(unique)
-    low, high = coords.min(axis=0), coords.max(axis=0)
+    coordinates = np.array(unique)
+    low, high = coordinates.min(axis=0), coordinates.max(axis=0)
     half_span = (high - low) / 2
     scale = np.divide((radius_x, radius_y), half_span, out=np.zeros(2), where=half_span > 0)
-    horizontal, vertical = ((coords - (high + low) / 2) * scale).T
+    horizontal, vertical = ((coordinates - (high + low) / 2) * scale).T
     # Coincident centres share a dot and already have separate paths. Spread only
     # distinct dots that would otherwise overlap, keeping their horizontal order.
     _spread_nearby(horizontal, vertical, radius_x)
@@ -260,16 +269,16 @@ def _spread_nearby(horizontal, vertical, radius):
         return
     spacing = min(NODE_SPACING_PX, 2 * radius / (len(horizontal) - 1))
 
-    def gap(first, second):
+    def horizontal_clearance(first, second):
         height = abs(vertical[first] - vertical[second])
         return sqrt(max(0.0, spacing ** 2 - height ** 2))
 
     for index in range(1, len(horizontal)):
-        left = max(horizontal[other] + gap(other, index) for other in range(index))
+        left = max(horizontal[other] + horizontal_clearance(other, index) for other in range(index))
         horizontal[index] = max(horizontal[index], left)
     horizontal[-1] = min(horizontal[-1], radius)
     for index in range(len(horizontal) - 2, -1, -1):
-        right = min(horizontal[other] - gap(index, other) for other in range(index + 1, len(horizontal)))
+        right = min(horizontal[other] - horizontal_clearance(index, other) for other in range(index + 1, len(horizontal)))
         horizontal[index] = min(horizontal[index], right)
 
 
