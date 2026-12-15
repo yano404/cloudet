@@ -1,25 +1,23 @@
 from __future__ import annotations
 
+import json
+import shutil
+from dataclasses import replace
+
 import pytest
 
 pytest.importorskip("open3d")
 
-import json
-from cloudet.core.plyio import write_ply_xyz
-from cloudet.data.settings import load_settings, save_settings
-from cloudet.data.registration_files import load_registration
+from cloudet.cli import main
+from cloudet.core.plyio import read_ply_xyz, write_ply_xyz
+from cloudet.data.registration_files import load_registration, transforms_path
+from cloudet.data.settings import CloudetSettings, load_settings, save_settings
 from cloudet.register.overlaps import compute_edges
-from cloudet.data.registration_files import transforms_path
+from tests.support.overlap_testbed import OVERLAP_SETTINGS, keep_stickers, project, project_with_stickers, saved_adjustment_ids
 from tests.support.project_records import read_project_json
-from tests.support.overlap_testbed import OVERLAP_SETTINGS, saved_adjustment_ids, keep_stickers, project_with_stickers, project
 
 
 def test_cli_adjusts_with_cached_edges(project, capsys):
-    from dataclasses import replace
-
-    from cloudet.cli import main
-    from cloudet.data.settings import CloudetSettings
-
     root, _ = project
     save_settings(root, CloudetSettings(registration=OVERLAP_SETTINGS))
     assert main(["register", str(root), "--adjust-only"]) == 0
@@ -34,9 +32,6 @@ def test_cli_adjusts_with_cached_edges(project, capsys):
 
 @pytest.fixture
 def cli_adjusted_project(project, tmp_path, capsys):
-    from cloudet.cli import main
-    from cloudet.data.settings import CloudetSettings
-
     root = project_with_stickers(project, tmp_path)
     keep_stickers(root, lambda observation: observation.scan != "c")
     save_settings(root, CloudetSettings(registration=OVERLAP_SETTINGS))
@@ -47,8 +42,6 @@ def cli_adjusted_project(project, tmp_path, capsys):
 
 def test_failed_run_keeps_saved_adjustment(cli_adjusted_project, capsys):
     """Undetermined run keeps saved adjustment."""
-    from cloudet.cli import main
-
     root = cli_adjusted_project
     before = saved_adjustment_ids(root)
     assert main(["register", str(root), "--adjust-only", "--no-edges"]) == 1
@@ -58,8 +51,6 @@ def test_failed_run_keeps_saved_adjustment(cli_adjusted_project, capsys):
 
 @pytest.fixture
 def cli_adjusted_without_edges(cli_adjusted_project, capsys):
-    from cloudet.cli import main
-
     root = cli_adjusted_project
     first, _ = saved_adjustment_ids(root)
     assert main(["register", str(root), "--adjust-only", "--no-edges", "--leave-out-undetermined"]) == 0
@@ -85,8 +76,6 @@ def test_override_keeps_settings(cli_adjusted_without_edges):
 
 def test_restore_refuses_overrides(cli_adjusted_without_edges, capsys):
     """Restore rejects observation overrides."""
-    from cloudet.cli import main
-
     root, first, _ = cli_adjusted_without_edges
     second, _ = saved_adjustment_ids(root)
     assert main(["register", str(root), "--restore-previous", "--no-edges"]) == 1
@@ -95,8 +84,6 @@ def test_restore_refuses_overrides(cli_adjusted_without_edges, capsys):
 
 
 def test_restore_swaps_saved_adjustments(cli_adjusted_without_edges, capsys):
-    from cloudet.cli import main
-
     root, first, _ = cli_adjusted_without_edges
     second, _ = saved_adjustment_ids(root)
     assert main(["register", str(root), "--restore-previous"]) == 0
@@ -106,11 +93,6 @@ def test_restore_swaps_saved_adjustments(cli_adjusted_without_edges, capsys):
 
 @pytest.fixture
 def cli_report_project(project, tmp_path, capsys):
-    import shutil
-
-    from cloudet.cli import main
-    from cloudet.data.settings import CloudetSettings
-
     root = tmp_path / "copy"
     shutil.copytree(project[0], root)
     save_settings(root, CloudetSettings(registration=OVERLAP_SETTINGS))
@@ -121,8 +103,6 @@ def cli_report_project(project, tmp_path, capsys):
 
 def test_report_uses_saved_adjustment(cli_report_project, capsys):
     """Report exports saved adjustment without computing."""
-    from cloudet.cli import main
-
     root, report = cli_report_project
     assert main(["register", str(root), "--report", str(report)]) == 0
     output = capsys.readouterr()
@@ -137,9 +117,6 @@ def test_report_uses_saved_adjustment(cli_report_project, capsys):
 @pytest.mark.parametrize("report_only", [True, False], ids=["report", "adjust"])
 def test_changed_cloud_flags_stale_overlap(cli_report_project, capsys, report_only):
     """Changed cloud produces stale overlap warning."""
-    from cloudet.cli import main
-    from cloudet.core.plyio import read_ply_xyz
-
     root, report = cli_report_project
     cloud = root / "ply" / "b.ply"
     write_ply_xyz(cloud, read_ply_xyz(cloud) + 1e-9)
@@ -154,11 +131,6 @@ def test_changed_cloud_flags_stale_overlap(cli_report_project, capsys, report_on
 
 def test_report_flags_changed_icp_settings(cli_report_project, capsys):
     """Report warns when icp settings changed."""
-    from dataclasses import replace
-
-    from cloudet.cli import main
-    from cloudet.data.settings import CloudetSettings
-
     root, report = cli_report_project
     save_settings(root, CloudetSettings(registration=replace(OVERLAP_SETTINGS, icp_block_mm=61.0)))
     assert main(["register", str(root), "--report", str(report)]) == 0
@@ -167,9 +139,6 @@ def test_report_flags_changed_icp_settings(cli_report_project, capsys):
 
 def test_report_warns_about_preserved_icp(cli_report_project, capsys):
     """Report names the changed input when cancellation leaves the previous overlaps in place."""
-    from cloudet.cli import main
-    from cloudet.core.plyio import read_ply_xyz
-
     root, report = cli_report_project
     cloud = root / "ply" / "b.ply"
     write_ply_xyz(cloud, read_ply_xyz(cloud) + 1e-9)
@@ -183,9 +152,6 @@ def test_report_warns_about_preserved_icp(cli_report_project, capsys):
 
 def test_hold_partial_sticker_noise_for_run(project, tmp_path, capsys):
     """Cli holds a part of the sticker noise for one run."""
-    from cloudet.cli import main
-    from cloudet.data.settings import CloudetSettings
-
     root = project_with_stickers(project, tmp_path)
     save_settings(root, CloudetSettings(registration=OVERLAP_SETTINGS))
     assert main(["register", str(root), "--adjust-only", "--hold-sticker-normal"]) == 0
@@ -199,8 +165,6 @@ def test_hold_partial_sticker_noise_for_run(project, tmp_path, capsys):
     assert doc["params"]["sticker_sigma_tangent_mm"] == 0.4
     assert doc["classes"]["markers:sticker:tangent"]["weight_scale"] == 1.0
     capsys.readouterr()
-    from dataclasses import replace
-
     save_settings(root, CloudetSettings(registration=replace(OVERLAP_SETTINGS, variance_components=False)))
     assert main(["register", str(root), "--adjust-only", "--hold-sticker-normal"]) == 0
     assert "variance components are off" in capsys.readouterr().err
