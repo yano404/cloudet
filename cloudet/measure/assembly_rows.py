@@ -8,7 +8,7 @@ from cloudet.core.constants import (
     MICROMETRES_PER_MILLIMETRE, MICRORADIANS_PER_DEGREE, MICRORADIANS_PER_RADIAN,
 )
 from cloudet.data.object_faces import qualified_face_name
-from cloudet.data.survey.editable_recipe import operation_identity
+from cloudet.data.survey.editable_recipe import GeometryChoice, bind_choice, operation_identity, recipe_from_result
 from cloudet.data.survey.frame_ids import ALIGNED_LABELS
 from cloudet.data.survey.ops import CONSTRUCTION_BY_OP, RECIPE_OPERAND_KEYS
 
@@ -32,6 +32,7 @@ class AssemblyRow:
     geometry: dict | None = None
     warning: str = ""
     nominal: bool = False
+    face_id: str | None = None
 
     @property
     def measurement(self):
@@ -168,7 +169,7 @@ def assembly_rows(record, *, include_helpers=False, solution_label=None):
         return ()
     assembly = record.body["assembly"]
     recipe = assembly["recipe"]
-    frame = "photogrammetry frame" if record.body["frame"] == "photogrammetry" else "survey frame (laser only)"
+    frame = _survey_frame(record)
     estimates = {row["id"]: row for row in assembly["measurements"]}
     rows = []
     hidden = set()
@@ -190,6 +191,45 @@ def assembly_rows(record, *, include_helpers=False, solution_label=None):
     if not include_helpers:
         rows.extend(_missing_steps(record, names, frame, hidden, solution_label or record.solution.identity))
     return tuple(replace(row, sources=tuple(names.get(source, source) for source in row.sources)) for row in rows)
+
+
+def measured_face_rows(record):
+    """Return fitted faces, even when no construction refers to them."""
+    if record is None or not record.is_current:
+        return ()
+    recipe = recipe_from_result(record)
+    relative_to = _survey_frame(record)
+    rows = []
+    for face_id, face in record.body["faces"].items():
+        plane = face.get("plane")
+        if plane is None:
+            continue
+        owner = face.get("object")
+        name = qualified_face_name(owner[1] if owner else None, face["name"])
+        identity = bind_choice(recipe, GeometryChoice(face_id, name, "plane", face_id))
+        sources = tuple(source["label"] for source in face.get("sources", ()))
+        geometry = {"point_xyz_mm": face["anchor_xyz_mm"], "normal": plane[:3]}
+        rows.append(AssemblyRow(identity, name, "plane", sources, (plane[3],), "mm",
+                                _measured_errors(face), ("µm", "µrad"), relative_to,
+                                geometry=geometry, face_id=face_id))
+    return tuple(rows)
+
+
+def _measured_errors(face):
+    """Express uncertainty at the fitted face anchor in the recorded survey frame."""
+    errors = {}
+    covariance = face.get("covariance") or {}
+    for name in ASSEMBLY_COMPONENTS:
+        saved = covariance.get(name)
+        if saved is not None:
+            values = np.asarray(saved, dtype=float)
+            position = float(np.sqrt(max(0, values[0, 0]))) * MICROMETRES_PER_MILLIMETRE
+            errors[name] = (position, _largest_direction_error(values[1:, 1:]))
+    return errors
+
+
+def _survey_frame(record):
+    return "photogrammetry frame" if record.body["frame"] == "photogrammetry" else "survey frame (laser only)"
 
 
 def _missing_steps(record, names, frame, hidden, solution_label):

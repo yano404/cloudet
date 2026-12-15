@@ -37,11 +37,17 @@ from tests.support.survey_testbed import (
 
 
 @pytest.fixture
-def dimensions(tmp_path):
+def fitted_planes(tmp_path):
     project = tmp_path / "project"
     project.mkdir()
     opposing_faces_project(project)
     run_survey(project)
+    return project, tmp_path / "dimensions.json"
+
+
+@pytest.fixture
+def dimensions(fitted_planes):
+    project, destination = fitted_planes
     record = load_active_survey(project)
     planes = {choice.identity: choice for choice in available_geometry(record, {})}
     pairs = (OppositeFaces("x", planes["left"], planes["right"]), OppositeFaces("y", None, None), OppositeFaces("z", None, None))
@@ -50,7 +56,7 @@ def dimensions(tmp_path):
                   values={"distance_mm": 2.0})
     save_survey_recipe(project, record, recipe)
     run = run_survey(project)
-    return project, run.saved, tmp_path / "dimensions.json"
+    return project, run.saved, destination
 
 
 def test_default_writes_only_the_dimensions(dimensions):
@@ -88,6 +94,41 @@ def test_point_export_skips_unmarked_dims(dimensions):
     assert point["kind"] == "point"
     assert point["name"] == "Housing centre x"
     assert len(point["xyz"]) == 3
+
+
+def test_unbound_plane_keeps_fitted_geometry(fitted_planes):
+    project, destination = fitted_planes
+    record = load_active_survey(project)
+    fitted = record.body["faces"]["left"]
+    choice = next(row for row in export_choices(record) if row.face_id == "left")
+
+    export_measure(project, destination, chosen=(choice.identity,))
+
+    plane, = json.loads(destination.read_text())["body"]["planes"].values()
+    assert (plane["face_id"], plane["normal"], plane["d"], plane["uncertainty_origin_xyz_mm"]) == (
+        "left", fitted["plane"][:3], fitted["plane"][3], fitted["anchor_xyz_mm"],
+    )
+
+
+def test_mixed_selection_reaches_both_files(dimensions):
+    project, _, destination = dimensions
+    face = next(row for row in export_choices(load_active_survey(project)) if row.face_id == "left")
+    chosen = (face.identity, "raised", "centre:housing:x:size")
+
+    export_measure(project, destination, chosen=chosen)
+
+    for path in (destination, destination.with_name("dimensions_summary.json")):
+        body = json.loads(path.read_text())["body"]
+        assert set(body["planes"]) == {face.identity, "raised"}
+        assert [measure["name"] for measure in body["measures"]] == ["Housing width x"]
+        assert not body["lines"] and not body["points"]
+
+
+def test_empty_selection_produces_no_files(dimensions):
+    project, _, destination = dimensions
+    with pytest.raises(CalculationRefused, match="Mark at least one"):
+        export_measure(project, destination, chosen=())
+    assert not destination.exists()
 
 
 def test_plane_tilt_uses_microradians(dimensions):
@@ -219,7 +260,8 @@ def test_distance_limit_follows_sources(dimensions, source_scans, scope, limit):
     record = load_active_survey(project)
     body = deepcopy(record.body)
     for face in body["faces"].values():
-        face["sources"] = [{"scan": scan} for scan in source_scans]
+        source = face["sources"][0]
+        face["sources"] = [{**source, "scan": scan} for scan in source_scans]
     record = replace(record, body=body)
 
     requirement, = measure_requirements(record, export_choices(record)).values()

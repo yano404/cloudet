@@ -11,7 +11,8 @@ from cloudet.data.pose_files import active_adjustment_id
 from cloudet.data.registration_files import load_registration
 from cloudet.data.solutions import load_solutions
 from cloudet.data.schema import RECIPE_VERSION
-from cloudet.measure.assembly_rows import assembly_rows
+from cloudet.measure.assembly_rows import assembly_rows, measured_face_rows
+from cloudet.measure.frame import RigidFrame, transform_record
 from cloudet.data.survey.frame_ids import is_aligned_id
 from cloudet.measure.measure_records import load_active_survey, read_recorded_survey
 from cloudet.data.survey.measurement_errors import InvalidMeasurement
@@ -92,15 +93,17 @@ def _requirement(row, scope):
 
 def export_choices(record):
     """List evaluated quantities that may be marked for export."""
-    return assembly_rows(record, include_helpers=True)
+    return measured_face_rows(record) + assembly_rows(record, include_helpers=True)
 
 
 def _selected_rows(record, chosen):
     available = {row.identity: row for row in export_choices(record)}
     if chosen is None:
-        chosen = record.body["assembly"]["recipe"].get("export") or ()
-    if not chosen:
+        chosen = record.body["assembly"]["recipe"].get("export")
+    if chosen is None:
         return tuple(row for row in available.values() if row.measurement)
+    if not chosen:
+        raise InvalidMeasurement("Mark at least one measured quantity to export.")
     missing = sorted(set(chosen) - available.keys())
     if missing:
         raise InvalidMeasurement("No measured export item " + ", ".join(missing))
@@ -135,8 +138,10 @@ def _geometry_body(project, record, rows, *, aligned):
     selected = {row.identity: row for row in rows}
     for category, values in groups.items():
         for identity, saved in assembly[category].items():
-            if identity in selected:
+            if identity in selected and selected[identity].face_id is None:
                 values[identity] = {**saved, **_result_values(selected[identity])}
+    measured = {row.identity: _measured_plane(record, row) for row in rows if row.face_id is not None}
+    groups["planes"].update(measured)
     requirements = measure_requirements(record, rows)
     measures = []
     for saved in assembly["measurements"]:
@@ -164,7 +169,18 @@ def _geometry_body(project, record, rows, *, aligned):
         body["frame"] = assembly["frame"]
         body["aligned"] = {category: {identity: values[identity] for identity in group if identity in values}
                            for category, group in groups.items() for values in [assembly["aligned"][category]]}
+        if measured:
+            frame = RigidFrame(body["frame"]["origin_xyz"], body["frame"]["rotation"])
+            body["aligned"]["planes"].update(
+                (identity, transform_record("plane", plane, frame)) for identity, plane in measured.items()
+            )
     return body
+
+
+def _measured_plane(record, row):
+    face = record.body["faces"][row.face_id]
+    return {**_result_values(row), "normal": face["plane"][:3], "d": face["plane"][3],
+            "face_id": row.face_id, "uncertainty_origin_xyz_mm": face["anchor_xyz_mm"]}
 
 
 def _summary(body):
@@ -177,6 +193,10 @@ def _summary(body):
                        **{key: body[category][identity][key] for key in ("name", "uncertainty", "uncertainty_units")}}
             for identity, row in chosen[category].items()
         }
+    for identity, plane in entities["planes"].items():
+        survey_plane = body["planes"][identity]
+        if "face_id" in survey_plane:
+            plane.update({key: survey_plane[key] for key in ("face_id", "uncertainty_origin_xyz_mm")})
     measures = [{key: row[key] for key in ("name", "value", "unit", "uncertainty", "uncertainty_units", "requirement")}
                 for row in body["measures"]]
     return {"units": "mm", "frame": "aligned" if "aligned" in body else "survey", "uncertainty_frame": "survey",
