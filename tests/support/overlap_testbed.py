@@ -2,16 +2,22 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
+import shutil
+
 import numpy as np
 import pytest
 
 pytest.importorskip("open3d")
 
 from cloudet.core.plyio import write_ply_xyz
-from cloudet.data.settings import RegistrationParams
-from cloudet.data.scans import Scan, ScanSet, save_scans
 from cloudet.core.se3 import apply, make_transform, so3_exp
+from cloudet.data.files import file_digest
+from cloudet.data.formats import COMPLETE, TRANSFORMS, load_payload
+from cloudet.data.markers import MarkerSet, Observation, load_markers, save_markers
 from cloudet.data.registration_files import load_registration
+from cloudet.data.scans import Scan, ScanSet, save_scans
+from cloudet.data.settings import RegistrationParams
 from cloudet.register.overlaps import compute_edges
 
 
@@ -69,10 +75,6 @@ def project(tmp_path_factory):
 def project_with_stickers(project, tmp_path):
     """A copy of ``project`` with 15 stickers seen by every scan: noise 0.05 mm
     along each sticker's normal and 0.4 mm in its face."""
-    import shutil
-
-    from cloudet.data.markers import MarkerSet, Observation, save_markers
-
     root = tmp_path / "proj"
     shutil.copytree(project[0], root)
     rng = np.random.default_rng(7)
@@ -97,18 +99,12 @@ def project_with_stickers(project, tmp_path):
 
 def keep_stickers(root, keep):
     """Keep only the sticker observations ``keep(obs)`` says to."""
-    from dataclasses import replace
-
-    from cloudet.data.markers import load_markers, save_markers
-
-    ms = load_markers(root)
-    save_markers(root, replace(ms, observations=[o for o in ms.observations if keep(o)]))
+    markers = load_markers(root)
+    save_markers(root, replace(markers, observations=[reading for reading in markers.observations if keep(reading)]))
 
 
 def unadjusted_copy(root):
     """``root`` without the adjustment the module's earlier tests saved in the shared project."""
-    import shutil
-
     reg = root / "registration"
     for f in list(reg.glob("transforms*.json")) + list(reg.glob("covariance*.npz")):
         f.unlink()
@@ -117,9 +113,6 @@ def unadjusted_copy(root):
 
 
 def saved_adjustment_ids(root):
-    from cloudet.data.files import file_digest
-    from cloudet.data.formats import COMPLETE, TRANSFORMS, load_payload
-
     current = load_registration(root) or {}
     previous = root / "registration" / "previous"
     if not (previous / "transforms.json").is_file():
@@ -131,10 +124,6 @@ def saved_adjustment_ids(root):
 
 
 def project_with_cones(project, tmp_path):
-    import shutil
-
-    from cloudet.data.markers import MarkerSet, Observation, save_markers
-
     root = tmp_path / "proj"
     shutil.copytree(project[0], root)
     sticker = Observation("c", "S001", (5, 5, 5.3), kind="sticker", normal=(0, 0, 1), offset_mm=0.3,

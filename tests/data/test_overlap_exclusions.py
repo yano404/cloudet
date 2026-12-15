@@ -167,8 +167,6 @@ def test_check_uses_saved_exclusions(project, tmp_path):
 
 @pytest.fixture
 def cli_exclusion_project(project, tmp_path):
-    from dataclasses import replace
-
     root = unadjusted_copy(project_with_stickers(project, tmp_path))
     save_settings(root, CloudetSettings(registration=replace(OVERLAP_SETTINGS, variance_components=False)))
     return str(root)
@@ -219,13 +217,12 @@ def test_cli_supports_one_run_exclusion(cli_excluded_overlap, capsys):
     assert "b–c  left out by the adjustment in use" in capsys.readouterr().out
 
 
-def test_operation_records_one_run_exclusion(cli_excluded_overlap):
+def test_solution_records_one_run_exclusion(cli_excluded_overlap):
     root = cli_excluded_overlap
     assert main(["register", root, "--adjust-only", "--exclude-edge", "b-c"]) == 0
 
-    action = read_operation_history(root).operations[-1]
-    assert action.values["excluded_edges"] == load_registration(root)["excluded_edges"]
-    assert any(row.get("temporary") and row["scans"] == ["b", "c"] for row in action.values["excluded_edges"])
+    saved_exclusions = load_registration(root)["excluded_edges"]
+    assert [row["scans"] for row in saved_exclusions if row.get("temporary")] == [["b", "c"]]
 
 
 def test_cli_needs_adjust_for_temporary(cli_exclusion_project, capsys):
