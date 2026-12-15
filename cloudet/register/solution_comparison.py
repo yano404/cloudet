@@ -160,8 +160,9 @@ def _overlap_use(document, enabled):
 
 def _marker_choice_differences(first, second):
     first_markers, second_markers = _used_markers(first), _used_markers(second)
-    only_first, _ = _different_readings(first_markers, second_markers)
-    only_second, _ = _different_readings(second_markers, first_markers)
+    only_first, unmatched_first = _different_readings(first_markers, second_markers)
+    only_second, unmatched_second = _different_readings(second_markers, first_markers)
+    unmatched_kinds = {kind for _, _, kind in (*unmatched_first, *unmatched_second)}
     for kind in ("cone", "sticker"):
         if not (_uses_marker_kind(first, kind) and _uses_marker_kind(second, kind)):
             continue
@@ -171,6 +172,8 @@ def _marker_choice_differences(first, second):
         second_count = sum(len(readings) for (_, _, group), readings in second_markers.items() if group == kind)
         if added_first or added_second or first_count != second_count:
             yield f"{kind}s used", _marker_use(first_count, added_first), _marker_use(second_count, added_second)
+        if kind in unmatched_kinds:
+            yield f"{kind} readings", "", "could not be compared by ID"
 
 
 def _uses_marker_kind(document, kind):

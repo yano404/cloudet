@@ -69,6 +69,7 @@ def test_marks_unidentifiable_repeats(saved_choices, monkeypatch):
     monkeypatch.setattr(solution_comparison, "solution_doc", without_ids)
     report = solution_comparison.compare_solutions(root, params, both, one)
 
+    assert ("cone readings", "", "could not be compared by ID") in report["differs"]
     assert any("Repeated cone T1 in b could not be matched" in group["note"] for group in report["left_out"])
     assert not any(group["rows"] for group in report["left_out"])
 
