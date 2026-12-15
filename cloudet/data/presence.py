@@ -8,6 +8,7 @@ from pathlib import Path
 from socket import gethostname
 from uuid import uuid4
 
+from cloudet.data.project_updates import recover_project_update
 from cloudet.data.files import FileLock
 from cloudet.data.osfiles import glob_files
 from cloudet.data.formats import PRESENCE, load_payload
@@ -113,8 +114,6 @@ def project_cli_writer(project: str | Path, *, enabled: bool = True):
     if not editor.acquire(wait=False):
         raise ValueError("This project is open for editing in another window or command.")
     try:
-        from cloudet.data.project_updates import recover_project_update
-
         recover_project_update(root)
         yield
     finally:

@@ -14,6 +14,8 @@ from cloudet.data.markers import load_markers
 from cloudet.data.photo_matches import MatchPair, load_matches, matches_path, matching_state_version, pair_input_problem, save_matches
 from cloudet.data.photogrammetry import load_photogrammetry
 from cloudet.data.registration_files import load_transforms
+from cloudet.register.match_layout import pair_distance, photo_in_alignment
+from cloudet.register.object_report_inputs import photogrammetry_similarity
 from cloudet.register.pair_edits import MatchEditTime
 from cloudet.register.photo_history import apply_match_edit, undo_photo_registration
 from cloudet.register.photo_matching import llp_sticker_points, match_project
@@ -65,10 +67,6 @@ def _validated_pair_measurement(root, matches, operation, photo, marker):
 
 
 def _measure_link(root, matches, pair, *, require_placement=False):
-    # Layout uses the matching calculation to place stickers; defer the geometry dependencies.
-    from cloudet.register.match_layout import pair_distance, photo_in_alignment
-    from cloudet.register.object_report_inputs import photogrammetry_similarity
-
     points = load_photogrammetry(root)
     point = None if points is None else points.get(pair.photo)
     if point is not None and not point.use:

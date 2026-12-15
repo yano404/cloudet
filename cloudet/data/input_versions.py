@@ -8,6 +8,7 @@ from dataclasses import asdict, dataclass
 from os.path import abspath
 from pathlib import Path
 
+from cloudet.data.photo_exclusions import photo_objects_from_document
 from cloudet.core.calculation_errors import CalculationRefused
 from cloudet.data.calculation_values import calculation_input_version, fitted_photo_input_version, registration_settings_values
 from cloudet.data.files import content_digest, json_bytes, json_digest, read_bytes
@@ -68,8 +69,6 @@ def record_input_fingerprint(data: bytes, kind: str) -> str:
                                       if any(s.get("position_id") == p["id"] for s in doc["scans"]))
             data = json_bytes(doc, separators=(",", ":"), ensure_ascii=False)
     if kind == "photo_objects":
-        from cloudet.data.photo_exclusions import photo_objects_from_document
-
         objects = photo_objects_from_document(_semantic_payload(json.loads(data)))
         data = json_bytes(sorted((obj.id, sorted(obj.points)) for obj in objects), separators=(",", ":"),
                           ensure_ascii=False)

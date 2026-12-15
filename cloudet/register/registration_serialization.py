@@ -23,6 +23,7 @@ from cloudet.data.registration_files import (
 )
 from cloudet.data.rules import RuleValues
 from cloudet.register.adjustment_inputs import PHOTO_REFERENCE, observation_kinds
+from cloudet.register.photo_share import perfect_photogrammetry_covariance
 from cloudet.data.records import require_current_record
 from cloudet.data.formats import TRANSFORMS, store_payload
 from typing import TYPE_CHECKING
@@ -169,8 +170,6 @@ def save_registration(root: str | Path, res: RegistrationResult, *, name: str = 
     doc = registration_doc(res)
     # The covariance files first, transforms.json last: it commits them (one adjustment id in all;
     # readers across files refuse a mix left by a save cut short).
-    from cloudet.register.photo_share import perfect_photogrammetry_covariance
-
     require_current_record(transforms_path(root, name), TRANSFORMS)
     doc["adjustment_id"] = uuid.uuid4().hex
     cov = covariance_path(root, name)

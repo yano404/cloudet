@@ -34,6 +34,7 @@ from cloudet.data.table_input import named_cells, text_table_rows
 from cloudet.data.marker_checks import check_manual_markers
 from cloudet.data.markers import ChangedMeanwhile, MarkerSet, Observation, load_markers, manual_digest
 from cloudet.data.records import edit_entry
+from cloudet.register.polyworks_cones import merge_polyworks_cones
 from cloudet.data.operations.project_seed import publish_project_actions
 from cloudet.data.project_updates import project_update, recover_project_update
 from cloudet.data.references import (
@@ -398,9 +399,6 @@ def import_world(refs: References, parsed: References, *, at: str | None = None)
 
 def apply_polyworks_cones(base: References, imported, scans) -> References:
     """Update the reference table and its edit history from a position-based import."""
-    # Load the PolyWorks reader and exporter only for an explicit cone import.
-    from cloudet.register.polyworks_cones import merge_polyworks_cones
-
     existing = [Observation(row.scan, point.name, row.xyz, use=row.use, sigma_mm=_sigma_of(row.covariance),
                             note=row.note, kind=row.kind, position=row.position, position_id=row.position_id,
                             source=row.source, reading_id=row.reading_id)

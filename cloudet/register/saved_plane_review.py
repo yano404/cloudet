@@ -32,6 +32,7 @@ from cloudet.data.pose_files import load_pose_covariance
 from cloudet.data.formats import TRANSFORMS, load_payload
 
 from cloudet.register.fitted_face_inputs import FacePlane, load_face_planes
+from cloudet.register.photo_share import load_perfect_photogrammetry_pose
 
 DOMINANT = ("scan connection", "plane fit", "photogrammetry")
 
@@ -111,9 +112,6 @@ def evaluate_faces(
     perfect = None
     reg = load_payload(transforms_path(root), TRANSFORMS)
     if params.use_photogrammetry and (reg.get("photogrammetry") or {}).get("points"):
-        # Load the saved pose uncertainty only when evaluating the planes with an adjustment.
-        from cloudet.register.photo_share import load_perfect_photogrammetry_pose
-
         perfect, why = load_perfect_photogrammetry_pose(root, reg, pose)  # saved with the adjustment
         if why:
             notes.append(f"photogrammetry share not given: {why}")
