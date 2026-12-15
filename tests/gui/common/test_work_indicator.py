@@ -3,7 +3,8 @@
 import pytest
 from PySide6.QtWidgets import QStatusBar
 
-from cloudet.gui.common.work_activity import WorkActivity
+from cloudet.gui.common import work_activity
+from cloudet.gui.common.work_activity import ProgressLabels, WorkActivity
 from cloudet.gui.common.work_indicator import WorkIndicator
 
 
@@ -71,16 +72,12 @@ def test_shows_progress_for_counted_work(indicator):
 
 
 def test_displays_the_stage_before_counting(indicator):
-    from cloudet.gui.common.work_activity import ProgressLabels
-
     activity, display = indicator
     activity.begin("Check", progress_labels=ProgressLabels("fixed weights", "exact"))
     assert display.accessibleName() == "Computing Check… fixed weights"
 
 
 def test_displays_the_unit_of_counted_work(indicator):
-    from cloudet.gui.common.work_activity import ProgressLabels
-
     activity, display = indicator
     job = activity.begin("Check", progress_labels=ProgressLabels("fixed weights", "exact"))
     activity.report(job, 1, 3)
@@ -88,8 +85,6 @@ def test_displays_the_unit_of_counted_work(indicator):
 
 
 def test_tooltip_estimates_remaining_time(indicator, monkeypatch):
-    from cloudet.gui.common import work_activity
-
     clock = iter([0.0, 2.0, 8.0])
     monkeypatch.setattr(work_activity, "monotonic", lambda: next(clock))
     activity, display = indicator

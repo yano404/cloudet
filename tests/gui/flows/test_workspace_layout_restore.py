@@ -6,6 +6,7 @@ from PySide6.QtWidgets import QDockWidget, QMainWindow
 
 from cloudet.gui.common import docks
 from cloudet.gui.measure.panes import MEASURE_LAYOUT
+from cloudet.gui.measure.stages import MeasureStage
 from tests.support.photo_testbed import make_photo_window  # noqa: F401 - fixture
 
 
@@ -96,8 +97,6 @@ def test_floating_compare_stays_in_register(make_photo_window):
 
 def test_added_pane_keeps_saved_arrangement(qtbot, make_photo_window):
     """Build uses its default place without moving the panes in the saved layout."""
-    from cloudet.gui.measure.stages import MeasureStage
-
     names = {pane.name for pane in MEASURE_LAYOUT.panes}
     missing = "measure_build"
     old = QMainWindow()

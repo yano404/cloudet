@@ -3,9 +3,11 @@
 from threading import Event
 
 import pytest
+from PySide6.QtCore import QThread
 from PySide6.QtWidgets import QStatusBar, QWidget
 
 from cloudet.gui.project_state import ProjectState
+from cloudet.gui.common.errors import UserError
 from cloudet.gui.common.job_queue import JobQueue
 from cloudet.gui.common.jobs import JobAccess, JobName, JobOptions, JobPurpose, RequestOptions
 from cloudet.gui.common.messages import WindowStatus
@@ -236,8 +238,6 @@ def test_stale_read_has_no_completion(work, qtbot):
 
 def test_stale_failure_skips_callback(work, qtbot):
     """A stale failure does not reach the request callback."""
-    from cloudet.gui.common.errors import UserError
-
     queue, _, _ = work
     accepted = [True]
     seen = []
@@ -324,8 +324,6 @@ def test_closing_drops_reused_result(work, qtbot):
 
 def test_activity_delivers_worker_progress(work, qtbot):
     """Delivers worker progress through activity."""
-    from PySide6.QtCore import QThread
-
     queue, _, _ = work
     release = Event()
     updates = []

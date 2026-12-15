@@ -1,18 +1,21 @@
 """Keep the shared workspace interactions stable."""
 
+from concurrent.futures import Future
 from threading import Event
 
 import numpy as np
 import pytest
-from PySide6.QtCore import QEvent, QPoint, Qt
+from PySide6.QtCore import QCoreApplication, QEvent, QPoint, Qt
 from PySide6.QtGui import QHelpEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QDockWidget, QTabBar, QToolTip
 
+from cloudet.data import scan_projects
 from cloudet.gui.common import placed_scans
 from cloudet.gui.common.jobs import JobName, Job
 from cloudet.gui.common.scene_content import CloudMark, LabelledPoint, PickTarget, SceneContent
 from cloudet.data.presence import ProjectPresence
+from cloudet.register import results
 from tests.support.register_testbed import open_window, register, root
 from tests.support.window_actions import button, drag, screen_point, tab
 from tests.support.window_actions import wait_for_result
@@ -173,8 +176,6 @@ def test_late_read_cannot_replace_target(qtbot, register, monkeypatch):
 
     Late cloud read cannot replace the current target.
     """
-    from cloudet.data import scan_projects
-
     waiting, release = Event(), Event()
     read_display = scan_projects.scan_display_xyz
 
@@ -226,8 +227,6 @@ def test_precheck_reports_its_progress(qtbot, register):
 
 def test_activity_survives_workspace_exit(register, qtbot, monkeypatch):
     """Adjustment activity stays visible when leaving register."""
-    from cloudet.register import results
-
     started, release = Event(), Event()
     original = results.adjustment_with_inputs
 
@@ -306,8 +305,6 @@ def test_close_waits_for_a_cancelled_job(qtbot, register, monkeypatch):
     assert entered.wait(10)
     assert register.close()
     assert finished.is_set()
-    from PySide6.QtCore import QCoreApplication
-
     # Closing joins the job; deliver its queued completion to check it was dropped.
     QCoreApplication.sendPostedEvents(None, QEvent.MetaCall)
     assert not applied
@@ -416,8 +413,6 @@ def test_view_checks_follow_restored_layout(qtbot, root):
 @pytest.mark.parametrize("workspace", ("register", "mark"))
 def test_view_checks_follow_dock_during_work(qtbot, register, workspace):
     """View checks follow dock actions during work."""
-    from concurrent.futures import Future
-
     register.set_workspace(workspace)
     completion = Future()
     sequence = register.job_queue.sequence

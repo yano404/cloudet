@@ -5,20 +5,20 @@ from functools import partial
 from threading import Event
 
 import pytest
+from PySide6.QtWidgets import QLabel
 
+from cloudet.data import scan_projects
+from cloudet.gui.common import render_surface
 from cloudet.gui.common.scene_content import SceneContent
 from cloudet.gui.common.viewport_sessions import ViewPresentation
+from cloudet.gui.mark.plane_actions import PlaneActions
 from tests.support.photo_testbed import make_photo_window, mark_window, qapp  # noqa: F401 - fixtures
+from tests.support.project_records import load_plane_doc
 from tests.support.register_testbed import register, root
 from tests.support.window_actions import tab, visible_scans
 
 
 def test_mark_saves_when_3d_is_unavailable(qtbot, make_photo_window, monkeypatch):
-    from PySide6.QtWidgets import QLabel
-
-    from tests.support.project_records import load_plane_doc
-    from cloudet.gui.common import render_surface
-
     def unavailable(*args, **kwargs):
         raise OSError("render context unavailable")
 
@@ -95,8 +95,6 @@ def test_return_does_not_upload_old_scene(mark_window, monkeypatch):
 @pytest.mark.rendering
 def test_inactive_read_keeps_active_scene(make_photo_window, qtbot, monkeypatch):
     """Inactive display read cannot replace the active scene."""
-    from cloudet.data import scan_projects
-
     window = make_photo_window()
     window.show()
     started, release = Event(), Event()
@@ -129,8 +127,6 @@ def test_inactive_read_keeps_active_scene(make_photo_window, qtbot, monkeypatch)
 
 @pytest.fixture
 def interrupted_measure_display(register, qtbot, monkeypatch):
-    from cloudet.data import scan_projects
-
     entered, release = Event(), Event()
     attempts = []
     read = scan_projects.scan_display_xyz
@@ -182,8 +178,6 @@ def test_measure_return_reuses_loaded_scan(interrupted_measure_display, qtbot):
 @pytest.mark.rendering
 def test_mark_return_restores_pick_callback(make_photo_window, qtbot, monkeypatch):
     """Returning to mark restores the pick callback."""
-    from cloudet.gui.mark.plane_actions import PlaneActions
-
     hits = []
     monkeypatch.setattr(PlaneActions, "pick_point", lambda self, point, _picker: hits.append(point))
     window = make_photo_window()
