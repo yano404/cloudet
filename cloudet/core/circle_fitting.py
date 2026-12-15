@@ -41,22 +41,25 @@ class FeatureFrame:
 
     @classmethod
     def from_axes(cls, origin, u, v, normal) -> "FeatureFrame":
-        n = np.asarray(normal, dtype=np.float64).reshape(3)
-        n = n / np.linalg.norm(n)
+        """Orthonormalize the supplied axes while keeping the direction of v."""
+        unit_normal = np.asarray(normal, dtype=np.float64).reshape(3)
+        unit_normal = unit_normal / np.linalg.norm(unit_normal)
         u = np.asarray(u, dtype=np.float64).reshape(3)
-        u = u - (u @ n) * n
+        u = u - (u @ unit_normal) * unit_normal
         u = u / np.linalg.norm(u)
-        w = np.cross(n, u)
-        if np.dot(w, np.asarray(v, dtype=np.float64).reshape(3)) < 0:
-            w = -w
-        o = np.asarray(origin, dtype=np.float64).reshape(3)
-        return cls(origin=o, u=u, v=w, normal=n)
+        vertical_axis = np.cross(unit_normal, u)
+        if np.dot(vertical_axis, np.asarray(v, dtype=np.float64).reshape(3)) < 0:
+            vertical_axis = -vertical_axis
+        face_origin = np.asarray(origin, dtype=np.float64).reshape(3)
+        return cls(origin=face_origin, u=u, v=vertical_axis, normal=unit_normal)
 
     def to_local(self, points: np.ndarray) -> np.ndarray:
-        w = np.asarray(points, dtype=np.float64).reshape(-1, 3) - self.origin
-        return np.column_stack([w @ self.u, w @ self.v, w @ self.normal])
+        """Project points onto u, v and the signed normal of the face."""
+        offsets = np.asarray(points, dtype=np.float64).reshape(-1, 3) - self.origin
+        return np.column_stack([offsets @ self.u, offsets @ self.v, offsets @ self.normal])
 
     def to_world(self, u: float, v: float, h: float) -> np.ndarray:
+        """Locate a point from its two in-plane coordinates and normal offset."""
         return self.origin + u * self.u + v * self.v + h * self.normal
 
 
@@ -90,9 +93,11 @@ class CircleFeatureFit:
 
     @property
     def ok(self) -> bool:
+        """Tell whether the fit passed the feature diagnostics."""
         return not self.warnings
 
     def metrics(self) -> dict:
+        """Return the measured scatter, coverage, counts and warnings."""
         return {
             "feature_height_mm": self.feature_height_mm,
             "center_sigma_mm": self.center_sigma_mm,
@@ -115,17 +120,18 @@ class FaceCloud:
     """
 
     def __init__(self, points: np.ndarray, frame: FeatureFrame, slab_mm: float):
-        loc = frame.to_local(points)
-        keep = np.abs(loc[:, 2]) <= slab_mm
-        self.uvh = loc[keep]
+        local_points = frame.to_local(points)
+        keep = np.abs(local_points[:, 2]) <= slab_mm
+        self.uvh = local_points[keep]
         self.frame = frame
         self._tree = None
 
     def near(self, center_uv, radius: float) -> np.ndarray:
+        """Return face-frame points within the specified in-plane radius."""
         if self._tree is None:
             self._tree = cKDTree(self.uvh[:, :2])
-        idx = self._tree.query_ball_point(np.asarray(center_uv, float), radius)
-        return self.uvh[np.asarray(idx, dtype=np.int64)]
+        indices = self._tree.query_ball_point(np.asarray(center_uv, float), radius)
+        return self.uvh[np.asarray(indices, dtype=np.int64)]
 
 
 def occupied_annulus_cells(distance, angle, inner, outer):
@@ -145,61 +151,62 @@ def _occupancy(distance, angle, inner, outer) -> float:
 
 
 def fit_ring_plane(uvh: np.ndarray, center, r_in: float, r_out: float):
-    """Robust LSQ plane ``h = a u + b v + c`` on the datum ring."""
-    d = np.hypot(uvh[:, 0] - center[0], uvh[:, 1] - center[1])
-    ring = uvh[(d >= r_in) & (d <= r_out)]
+    """Fit the surrounding datum plane, discarding points with large vertical residuals."""
+    distance = np.hypot(uvh[:, 0] - center[0], uvh[:, 1] - center[1])
+    ring = uvh[(distance >= r_in) & (distance <= r_out)]
     if len(ring) < 20:
         return None
     keep = np.ones(len(ring), dtype=bool)
-    co = np.zeros(3)
+    coefficients = np.zeros(3)
     for _ in range(4):
-        A = np.c_[ring[keep, 0], ring[keep, 1], np.ones(int(keep.sum()))]
-        co, *_ = np.linalg.lstsq(A, ring[keep, 2], rcond=None)
-        res = ring[:, 2] - (co[0] * ring[:, 0] + co[1] * ring[:, 1] + co[2])
-        mad = GAUSSIAN_MAD_SCALE * float(np.median(np.abs(res[keep] - np.median(res[keep]))))
-        new = np.abs(res) <= max(4.0 * mad, 0.02)
-        if new.sum() < 20 or np.array_equal(new, keep):
+        design = np.c_[ring[keep, 0], ring[keep, 1], np.ones(int(keep.sum()))]
+        coefficients, *_ = np.linalg.lstsq(design, ring[keep, 2], rcond=None)
+        residuals = ring[:, 2] - (coefficients[0] * ring[:, 0] + coefficients[1] * ring[:, 1] + coefficients[2])
+        mad = GAUSSIAN_MAD_SCALE * float(np.median(np.abs(residuals[keep] - np.median(residuals[keep]))))
+        within_threshold = np.abs(residuals) <= max(4.0 * mad, 0.02)
+        if within_threshold.sum() < 20 or np.array_equal(within_threshold, keep):
             break
-        keep = new
-    res = ring[:, 2] - (co[0] * ring[:, 0] + co[1] * ring[:, 1] + co[2])
-    mad = GAUSSIAN_MAD_SCALE * float(np.median(np.abs(res[keep] - np.median(res[keep]))))
-    return co, ring, res, keep, mad
+        keep = within_threshold
+    residuals = ring[:, 2] - (coefficients[0] * ring[:, 0] + coefficients[1] * ring[:, 1] + coefficients[2])
+    mad = GAUSSIAN_MAD_SCALE * float(np.median(np.abs(residuals[keep] - np.median(residuals[keep]))))
+    return coefficients, ring, residuals, keep, mad
 
 
-def _score_grid(u, v, feat, cu, cv, R: float) -> np.ndarray:
-    """Agreement counts for every (cu[i], cv[j]) candidate centre."""
-    out = np.empty((len(cu), len(cv)), dtype=np.int64)
-    R2 = R * R
-    fb = feat[None, :]
-    for i, x in enumerate(cu):
-        du2 = (u - x) ** 2
-        d2 = du2[None, :] + (v[None, :] - cv[:, None]) ** 2
-        out[i] = np.count_nonzero((d2 < R2) == fb, axis=1)
-    return out
+def _score_grid(u, v, feature, candidates_u, candidates_v, radius: float) -> np.ndarray:
+    """Count points whose feature label agrees with each candidate disc."""
+    scores = np.empty((len(candidates_u), len(candidates_v)), dtype=np.int64)
+    radius_squared = radius * radius
+    feature_row = feature[None, :]
+    for i, center_u in enumerate(candidates_u):
+        horizontal_squared = (u - center_u) ** 2
+        distance_squared = horizontal_squared[None, :] + (v[None, :] - candidates_v[:, None]) ** 2
+        scores[i] = np.count_nonzero((distance_squared < radius_squared) == feature_row, axis=1)
+    return scores
 
 
 def _lattice(center: float, half: float, step: float) -> np.ndarray:
-    lo = np.floor((center - half) / step)
-    hi = np.ceil((center + half) / step)
-    return np.arange(lo, hi + 1) * step
+    first = np.floor((center - half) / step)
+    last = np.ceil((center + half) / step)
+    return np.arange(first, last + 1) * step
 
 
-def _plateau_search(u, v, feat, c0, R, half, step):
-    cu = _lattice(c0[0], half, step)
-    cv = _lattice(c0[1], half, step)
+def _plateau_search(u, v, feature, initial_center, radius, half, step):
+    candidates_u = _lattice(initial_center[0], half, step)
+    candidates_v = _lattice(initial_center[1], half, step)
     # Points farther than the search box from the rim classify the same way
     # for every candidate; count them once.
-    d0 = np.hypot(u - c0[0], v - c0[1])
-    near = np.abs(d0 - R) <= 1.5 * half + 2.0 * step
-    const = int(np.count_nonzero((d0[~near] < R) == feat[~near]))
-    S = const + _score_grid(u[near], v[near], feat[near], cu, cv, R)
-    best = int(S.max())
-    ii, jj = np.nonzero(S == best)
-    c = np.array([cu[ii].mean(), cv[jj].mean()])
+    initial_distance = np.hypot(u - initial_center[0], v - initial_center[1])
+    near = np.abs(initial_distance - radius) <= 1.5 * half + 2.0 * step
+    fixed_score = int(np.count_nonzero((initial_distance[~near] < radius) == feature[~near]))
+    scores = fixed_score + _score_grid(u[near], v[near], feature[near], candidates_u, candidates_v, radius)
+    best = int(scores.max())
+    best_u, best_v = np.nonzero(scores == best)
+    center = np.array([candidates_u[best_u].mean(), candidates_v[best_v].mean()])
     on_edge = bool(
-        ii.min() == 0 or jj.min() == 0 or ii.max() == len(cu) - 1 or jj.max() == len(cv) - 1
+        best_u.min() == 0 or best_v.min() == 0
+        or best_u.max() == len(candidates_u) - 1 or best_v.max() == len(candidates_v) - 1
     )
-    return c, best, on_edge
+    return center, best, on_edge
 
 
 def _classify(uvh, center, R, p: CircleFeatureParams):
