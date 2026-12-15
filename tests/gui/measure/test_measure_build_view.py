@@ -384,7 +384,6 @@ def test_selection_highlights_its_step(recorded_steps):
     assert not page.timeline.historical
 
 
-
 @pytest.mark.parametrize("gesture", ["click", "return"])
 def test_picks_an_already_selected_result(recorded_steps, qtbot, gesture):
     window, _ = recorded_steps

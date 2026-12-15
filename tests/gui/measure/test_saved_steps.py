@@ -10,6 +10,8 @@ from cloudet.data.operations.operation_history import read_operation_history
 from cloudet.gui.common.errors import UserError
 from cloudet.gui.measure import timeline_view
 from cloudet.gui.measure.scene import SceneItem, SceneItemKind
+from cloudet.gui.measure.stages import MeasureStage
+from cloudet.gui.project_selection import ConstructionKey
 from cloudet.measure.history import changes
 from cloudet.surfaces.catalogue_edits import edit_objects
 from tests.measure.test_find_retarget import recorded_search, search_project
@@ -64,6 +66,38 @@ def test_edits_a_historical_row(qtbot, dependent_build):
         _trigger_edit(window, qtbot)
 
         qtbot.waitUntil(lambda: timeline.rows[0].operation.targets == ("right",), timeout=30_000)
+
+
+@pytest.fixture
+def live_result(qtbot, dependent_build):
+    root, _, _ = dependent_build
+    with open_window(qtbot, root) as window:
+        window.set_workspace("measure")
+        page = window.measure_page
+        page.choose_stage(MeasureStage.BUILD)
+        result = ConstructionKey("Clearance")
+        qtbot.waitUntil(lambda: page.browser.catalogue_index(result).isValid())
+        page.browser.tree.setCurrentIndex(page.browser.catalogue_index(result))
+        assert page.timeline.table.currentIndex().row() == 0
+        assert not page.timeline.historical
+        yield page
+
+
+@pytest.mark.rendering
+def test_escape_clears_the_result_row(live_result):
+    live_result.viewport.escape()
+
+    assert not live_result.timeline.table.selectionModel().hasSelection()
+
+
+@pytest.mark.rendering
+def test_click_opens_a_highlighted_row(live_result, qtbot):
+    table = live_result.timeline.table
+    point = table.visualRect(table.currentIndex()).center()
+
+    qtbot.mouseClick(table.viewport(), Qt.LeftButton, pos=point)
+
+    qtbot.waitUntil(lambda: live_result.timeline.preview is not None)
 
 
 def _trigger_edit(window, qtbot):

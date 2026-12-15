@@ -58,7 +58,7 @@ class TimelineView(QWidget):
         self.table.setTextElideMode(Qt.ElideNone)
         self.table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeToContents)
         self.table.selectionModel().currentRowChanged.connect(self._choose_row)
-        self.table.clicked.connect(self._revisit_latest)
+        self.table.clicked.connect(self._activate_selected_row)
         self.table.doubleClicked.connect(self._double_click)
         self.table.customContextMenuRequested.connect(self._open_row_menu)
         grid = QVBoxLayout(self)
@@ -137,13 +137,14 @@ class TimelineView(QWidget):
         if index.isValid():
             self.window.guard(partial(self._read_row, index.row()), workspace="measure")
 
-    def _revisit_latest(self, index):
-        if self.rows and index.row() == len(self.rows) - 1 and not self.historical:
-            row = self.rows[-1]
-            if row.adjustment != self.window.project_state.view.adjustment_id:
-                self._choose_row(index, None)
-            elif self.page.stage is MeasureStage.BUILD:
-                self._show_operation_result(row)
+    def _activate_selected_row(self, index):
+        if not index.isValid() or self.historical:
+            return
+        row = self.rows[index.row()]
+        if index.row() == len(self.rows) - 1 and row.adjustment == self.window.project_state.view.adjustment_id:
+            self._show_operation_result(row)
+        else:
+            self._choose_row(index, None)
 
     def _read_row(self, number):
         row = self.rows[number]
@@ -160,13 +161,18 @@ class TimelineView(QWidget):
         self.reads.request(request)
 
     def show_result_selection(self, identity):
-        """Highlight the producing step without asking to view its past state."""
-        row = self._result_step(identity)
-        if row is not None:
+        """Reflect a live result selection without changing the historical view."""
+        if self.historical:
+            return
+        row = self._result_step(identity) if identity is not None else None
+        selection = self.table.selectionModel()
+        with QSignalBlocker(selection):
+            if row is None:
+                selection.clear()
+                return
             position = self.rows.index(row)
-            with QSignalBlocker(self.table.selectionModel()):
-                self.table.selectRow(position)
-            self.table.scrollTo(self.model.index(position, 0))
+            self.table.selectRow(position)
+        self.table.scrollTo(self.model.index(position, 0))
 
     def result_edit(self, identity):
         """Return the existing Edit command for a result in the current catalogue."""
