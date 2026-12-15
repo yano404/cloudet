@@ -15,6 +15,8 @@ from threading import local
 from typing import Any
 from uuid import uuid4
 
+import numpy as np
+
 from cloudet.core.calculation_errors import CalculationRefused
 
 
@@ -191,9 +193,6 @@ def write_atomic(path: str | Path, write, *, sync: bool = False, mkdir: bool = T
 
 def write_npy_atomic(path: str | Path, array) -> Path:
     """Publish a complete NumPy array using the same replacement as other records."""
-    # Filesystem-only callers do not need to load NumPy.
-    import numpy as np
-
     return write_atomic(path, lambda handle: np.save(handle, array))
 
 

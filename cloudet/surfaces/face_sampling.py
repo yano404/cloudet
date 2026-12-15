@@ -1,13 +1,13 @@
-"""Identify the regions of a face visible in registered scans.
-
-Load the local geometry or fitting routine only when sampling the surface.
-"""
+"""Identify the regions of a face visible in registered scans."""
 
 from __future__ import annotations
 
 from dataclasses import dataclass, field
 import numpy as np
 
+from cloudet.core.local_planes import local_planes, voxel_key
+from cloudet.core.picking import pick_plane_region
+from cloudet.core.plane import mad_sigma, robust_fit_plane
 from cloudet.core.plane_geometry import inplane_basis
 from cloudet.core.surface_sections import bin_medians_dense
 from cloudet.core.calculation_errors import DegenerateGeometry, SurfaceExtractionRefused
@@ -28,59 +28,61 @@ from cloudet.data.constants import REVIEW_BAND_MM as BAND_MM
 from cloudet.data.constants import SAME_PLANE_DEG as SAME_FACE_DEG, SAME_PLANE_MM as SAME_FACE_MM
 
 
-def local_normals_exact(pts: np.ndarray, n: np.ndarray, max_angle_deg: float) -> np.ndarray:
-    """Whether each point's local surface (its 10 mm voxel and neighbours, as overlap.py) faces as n."""
-    from cloudet.core.local_planes import local_planes, voxel_key
-
-    if not len(pts):
+def local_normals_exact(points: np.ndarray, face_normal: np.ndarray, max_angle_deg: float) -> np.ndarray:
+    """Check whether each point's voxel neighbourhood faces the target plane."""
+    if not len(points):
         return np.zeros(0, dtype=bool)
-    keys, _c, normal, planar = local_planes(pts, PLANE_NORMAL_CELL_MM, PLANE_NORMAL_MIN_POINTS, PLANE_NORMAL_RMS_MM)
-    k = voxel_key(np.floor(pts / PLANE_NORMAL_CELL_MM).astype(np.int64))
-    pos = np.searchsorted(keys, k)
-    return planar[pos] & (np.abs(normal[pos] @ n) >= np.cos(np.radians(max_angle_deg)))
+    keys, _, normals, planar = local_planes(points, PLANE_NORMAL_CELL_MM, PLANE_NORMAL_MIN_POINTS, PLANE_NORMAL_RMS_MM)
+    point_keys = voxel_key(np.floor(points / PLANE_NORMAL_CELL_MM).astype(np.int64))
+    cells = np.searchsorted(keys, point_keys)
+    return planar[cells] & (np.abs(normals[cells] @ face_normal) >= np.cos(np.radians(max_angle_deg)))
 
 
-def local_normals_ok_dense(pts: np.ndarray, n: np.ndarray, max_angle_deg: float, *,
+def local_normals_ok_dense(points: np.ndarray, face_normal: np.ndarray, max_angle_deg: float, *,
                             local_mm: float = PLANE_NORMAL_CELL_MM, min_points: int = PLANE_NORMAL_MIN_POINTS,
                             max_rms_mm: float = PLANE_NORMAL_RMS_MM) -> np.ndarray:
-    """:func:`local_normals_exact` (overlap's local planes: per 10 mm voxel the plane of it and its
-    26 neighbours, planar when ≥ 20 points and rms ≤ 0.3 mm) with the voxels indexed in their box."""
-    if not len(pts):
+    """Apply the local plane test using a dense grid when the voxel box fits."""
+    if not len(points):
         return np.zeros(0, dtype=bool)
-    ijk = np.floor(pts / local_mm).astype(np.int64)
-    lo = ijk.min(axis=0) - 1
-    ijk -= lo
-    dims = ijk.max(axis=0) + 2
-    size = int(np.prod(dims))
-    if size > DENSE_NORMAL_MAX_CELLS:
-        return local_normals_exact(pts, n, max_angle_deg)
-    flat = (ijk[:, 0] * dims[1] + ijk[:, 1]) * dims[2] + ijk[:, 2]
-    n0 = np.bincount(flat, minlength=size).astype(np.float64)
-    occ = np.flatnonzero(n0)
-    s1 = [np.bincount(flat, pts[:, k], minlength=size) for k in range(3)]
-    s2 = {(a, b): np.bincount(flat, pts[:, a] * pts[:, b], minlength=size) for a in range(3) for b in range(a, 3)}
-    V = len(occ)
-    N0, S1, S2 = np.zeros(V), np.zeros((V, 3)), np.zeros((V, 3, 3))
+    indices = np.floor(points / local_mm).astype(np.int64)
+    grid_start = indices.min(axis=0) - 1
+    indices -= grid_start
+    dimensions = indices.max(axis=0) + 2
+    grid_size = int(np.prod(dimensions))
+    if grid_size > DENSE_NORMAL_MAX_CELLS:
+        return local_normals_exact(points, face_normal, max_angle_deg)
+    point_cells = (indices[:, 0] * dimensions[1] + indices[:, 1]) * dimensions[2] + indices[:, 2]
+    cell_counts = np.bincount(point_cells, minlength=grid_size).astype(np.float64)
+    occupied = np.flatnonzero(cell_counts)
+    cell_sums = [np.bincount(point_cells, points[:, axis], minlength=grid_size) for axis in range(3)]
+    cell_products = {
+        (i, j): np.bincount(point_cells, points[:, i] * points[:, j], minlength=grid_size)
+        for i in range(3) for j in range(i, 3)
+    }
+    occupied_count = len(occupied)
+    counts = np.zeros(occupied_count)
+    sums = np.zeros((occupied_count, 3))
+    products = np.zeros((occupied_count, 3, 3))
     for di in (-1, 0, 1):
         for dj in (-1, 0, 1):
             for dk in (-1, 0, 1):
-                q = occ + (di * dims[1] + dj) * dims[2] + dk  # the padding keeps it inside
-                N0 += n0[q]
-                for k in range(3):
-                    S1[:, k] += s1[k][q]
-                for (a, b), arr in s2.items():
-                    S2[:, a, b] += arr[q]
-    for a in range(3):
-        for b in range(a + 1, 3):
-            S2[:, b, a] = S2[:, a, b]
-    c = S1 / N0[:, None]
-    cov = S2 / N0[:, None, None] - c[:, :, None] * c[:, None, :]
-    w, vec = np.linalg.eigh(cov)
-    planar = (N0 >= min_points) & (np.sqrt(np.clip(w[:, 0], 0, None)) <= max_rms_mm)
-    ok_vox = planar & (np.abs(vec[:, :, 0] @ n) >= np.cos(np.radians(max_angle_deg)))
-    lookup = np.zeros(size, dtype=bool)
-    lookup[occ] = ok_vox
-    return lookup[flat]
+                neighbours = occupied + (di * dimensions[1] + dj) * dimensions[2] + dk  # padding keeps neighbours inside
+                counts += cell_counts[neighbours]
+                for axis in range(3):
+                    sums[:, axis] += cell_sums[axis][neighbours]
+                for (i, j), values in cell_products.items():
+                    products[:, i, j] += values[neighbours]
+    for i in range(3):
+        for j in range(i + 1, 3):
+            products[:, j, i] = products[:, i, j]
+    centres = sums / counts[:, None]
+    covariance = products / counts[:, None, None] - centres[:, :, None] * centres[:, None, :]
+    eigenvalues, eigenvectors = np.linalg.eigh(covariance)
+    planar = (counts >= min_points) & (np.sqrt(np.clip(eigenvalues[:, 0], 0, None)) <= max_rms_mm)
+    local_normals = eigenvectors[:, :, 0]
+    lookup = np.zeros(grid_size, dtype=bool)
+    lookup[occupied] = planar & (np.abs(local_normals @ face_normal) >= np.cos(np.radians(max_angle_deg)))
+    return lookup[point_cells]
 
 
 def _range_grid(face) -> tuple[np.ndarray, int, int]:
@@ -178,9 +180,6 @@ def pick_face(points_reg: np.ndarray, index: np.ndarray, x, view_dir, view_up, d
               min_points: int = MIN_POINTS) -> OverlapFaceSamples:
     """Mark's pick on S's points (registered frame; ``index``: their vertex numbers) at x, then the
     range and h_S (§3). A pick without a usable region raises SurfaceExtractionRefused."""
-    from cloudet.core.picking import pick_plane_region
-    from cloudet.core.plane import mad_sigma
-
     P = np.asarray(points_reg, dtype=np.float64)
     if not len(P):
         raise SurfaceExtractionRefused("no point of this scan here")
@@ -250,9 +249,6 @@ def scan_region(face: OverlapFaceSamples, points_reg: np.ndarray, index: np.ndar
     bins of that range and within ``same_mm`` of its P, the one nearest the pick x. Taken as the face when
     the pick's plane lies within ``same_deg`` of n; otherwise (no such seed, the pick fails)
     :class:`RegionRefused` with the reason. The pick's u, v, h are ``face``'s."""
-    from cloudet.core.plane import mad_sigma
-    from cloudet.core.picking import pick_plane_region
-
     P = np.asarray(points_reg, dtype=np.float64)
     if not len(P):
         raise RegionRefused("no point of it here")
@@ -364,8 +360,6 @@ def scan_plane(uvh: np.ndarray) -> tuple[np.ndarray, float] | None:
     """One scan's points on the face (u, v, h) fitted robustly (Mark's fit: refit on the points within
     3 × 1.4826 MAD until stable): its unit normal (+h side) and its height at u = v = 0, in the face's
     coordinates; None with too few points."""
-    from cloudet.core.plane import robust_fit_plane
-
     if len(uvh) < MEAN_PLANE_MIN_POINTS:
         return None
     pl = robust_fit_plane(np.asarray(uvh, dtype=np.float64)).plane

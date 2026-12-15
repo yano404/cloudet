@@ -7,6 +7,7 @@ from html import escape
 from math import floor
 from typing import NamedTuple
 
+from scipy.stats import chi2
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -85,9 +86,6 @@ def _overall_fit(doc: dict | None, *, scans=None) -> tuple[str, list[tuple[str, 
     """Global test and the three largest centre uncertainties, grouped by position."""
     if not doc:
         return "", []
-    # A window without a solved adjustment does not need the statistics module.
-    from scipy.stats import chi2
-
     cls = doc.get("classes") or {}
     total = sum(float(c.get("chi2", 0.0)) for c in cls.values())
     red = sum(float(c.get("redundancy", 0.0)) for c in cls.values())
