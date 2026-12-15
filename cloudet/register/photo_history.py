@@ -4,7 +4,7 @@ from dataclasses import replace
 
 from cloudet.core.calculation_errors import CalculationRefused
 from cloudet.data.files import remove_file
-from cloudet.data.formats import PHOTOGRAMMETRY
+from cloudet.data.formats import PHOTOGRAMMETRY, load_payload
 from cloudet.data.operations.operation_history import PROJECT_SEED
 from cloudet.data.operations.operation_replay import OperationUnavailable, replay_operations
 from cloudet.data.operations.operation_updates import publish_operations, undo_operation
@@ -13,6 +13,7 @@ from cloudet.data.photogrammetry import (
     PhotoSet, load_photogrammetry, photogrammetry_from_payload, photogrammetry_path, photogrammetry_payload,
     photogrammetry_update_paths, save_photogrammetry,
 )
+from cloudet.data.records import previous_record_path
 
 
 def is_photo_table_action(operation):
@@ -35,10 +36,15 @@ def undo_photo_table_action(root, identity):
         current = replay_photo_table(undo.history)
         undo.require_applied(current.outcomes, "The photogrammetry edit did not apply to these points.")
         expected = _read_points(path, current.state)
-        if load_photogrammetry(root) != expected:
+        saved = load_photogrammetry(root)
+        matches = saved == expected if _table_order_known(undo.history) else _same_points(saved, expected)
+        if not matches:
             raise CalculationRefused("The photogrammetry points changed outside the recorded operations.")
-        restored = replay_photo_table(undo.revised)
+        revised = undo.revised
+        restored = replay_photo_table(revised)
         points = _read_points(path, restored.state)
+        if points is not None and not _table_order_known(revised):
+            points = _restore_point_order(path, points, undo.original.values.get("previous_order"))
         with publish_operations(root, undo.history, (undo.reversal,), photogrammetry_update_paths(root)) as provenance:
             if points is None:
                 remove_file(path)
@@ -55,6 +61,34 @@ def replay_photo_table(history):
 
 def _read_points(path, document):
     return None if document is None else photogrammetry_from_payload(path, document)
+
+
+def _table_order_known(history):
+    action = history.latest_action(is_photo_table_action)
+    return action is None or action.kind == IMPORT_PHOTOGRAMMETRY or "order" in action.values
+
+
+def _same_points(first, second):
+    if first is None or second is None:
+        return first is second
+    return (first.sigma_mm == second.sigma_mm and
+            {point.name: point for point in first.points} == {point.name: point for point in second.points})
+
+
+def _restore_point_order(path, points, order):
+    if order is None:
+        backup = previous_record_path(path)
+        try:
+            prior = _read_points(backup, load_payload(backup, PHOTOGRAMMETRY))
+        except FileNotFoundError:
+            prior = None
+        if _same_points(prior, points):
+            return prior
+    else:
+        by_name = {point.name: point for point in points.points}
+        if len(order) == len(by_name) and set(order) == by_name.keys():
+            return PhotoSet([by_name[name] for name in order], sigma_mm=points.sigma_mm)
+    raise CalculationRefused("The earlier photogrammetry point order could not be verified. The table was kept.")
 
 
 def _photo_baseline(_document, operation):

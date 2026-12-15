@@ -7,6 +7,8 @@ import pytest
 from cloudet.cli import main
 from cloudet.data.formats import PHOTOGRAMMETRY, store_payload
 from cloudet.data.operations.operation_history import read_operation_history
+from cloudet.data.operations.operation_updates import record_operation
+from cloudet.data.operations.project_seed import publish_project_actions
 from cloudet.data.photo_edits import (
     apply_photo_rows, photogrammetry_digest, point_rows, save_imported_points, save_point_table, validate_photo_rows,
 )
@@ -22,8 +24,11 @@ from cloudet.data.photogrammetry import (
     PhotoSet,
     load_photogrammetry,
     photogrammetry_path,
+    photogrammetry_payload,
+    photogrammetry_update_paths,
     save_photogrammetry,
 )
+from cloudet.data.records import previous_record_path
 from tests.support.project_records import read_project_json, write_project_record
 
 
@@ -50,6 +55,42 @@ def test_reimport_restores_both_ordered_points(tmp_path):
     undo_photo_table_action(project, history.latest_undo_candidate().identity)
 
     assert load_photogrammetry(project) == edited
+
+
+@pytest.fixture
+def imported_after_old_rename(tmp_path):
+    project = tmp_path
+    points = PhotoSet([PhotoPoint(f"P{index}", (index, index, index)) for index in range(1, 5)])
+    save_imported_points(project, points, "initial.csv")
+    edited, changes = apply_photo_rows(points, [], [
+        points.points[0], PhotoPoint("Renamed", (2, 2, 2)), *points.points[2:],
+    ])
+    rename = record_operation("register.photo.edit", values={"changes": changes})
+    with publish_project_actions(project, (rename,), photogrammetry_update_paths(project)) as provenance:
+        save_photogrammetry(project, edited, edits=changes, inputs=(provenance,))
+    replacement = PhotoSet([PhotoPoint("P5", (1, 2, 3))])
+    imported = record_operation("register.photo.import", values={"points": photogrammetry_payload(replacement)})
+    with publish_project_actions(project, (imported,), photogrammetry_update_paths(project)) as provenance:
+        save_photogrammetry(project, replacement, inputs=(provenance,))
+    return project, imported, edited, replacement
+
+
+def test_undo_recovers_the_prior_point_order(imported_after_old_rename):
+    project, imported, edited, _ = imported_after_old_rename
+
+    undo_photo_table_action(project, imported.identity)
+
+    assert load_photogrammetry(project) == edited
+
+
+def test_undo_refuses_unverifiable_order(imported_after_old_rename):
+    project, imported, _, replacement = imported_after_old_rename
+    previous_record_path(photogrammetry_path(project)).unlink()
+
+    with pytest.raises(ValueError, match="point order could not be verified"):
+        undo_photo_table_action(project, imported.identity)
+
+    assert load_photogrammetry(project) == replacement
 
 
 def test_points_file_round_trip(tmp_path):

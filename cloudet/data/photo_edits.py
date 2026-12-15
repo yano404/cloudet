@@ -183,6 +183,7 @@ def save_imported_points(root, points, source, *, inputs=(), based_on=None):
         previous = load_photogrammetry(root)
         action = record_operation(IMPORT_PHOTOGRAMMETRY, values={
             "file": Path(source).name, "inputs": inputs, "points": photogrammetry_payload(points),
+            "previous_order": _saved_point_order(previous),
         })
         with publish_project_actions(root, (action,), photogrammetry_update_paths(root)) as provenance:
             path = save_photogrammetry(root, points, inputs=(*inputs, provenance))
@@ -198,13 +199,18 @@ def save_point_table(root: str | Path, points: PhotoSet, edits: list[dict], *, b
             raise TableChangedMeanwhile("registration/photogrammetry.json changed since the table was read (saved from "
                                         "another window or the CLI?): nothing was written; read it again")
         recorded = load_point_edits(root) + list(edits)
-        if not edits and load_photogrammetry(root) == points:
+        previous = load_photogrammetry(root)
+        if not edits and previous == points:
             return photogrammetry_path(root)
         action = record_operation(EDIT_PHOTOGRAMMETRY, targets=tuple(f"photo:{edit['target']}" for edit in edits),
                                   values={"changes": edits, "order": [point.name for point in points.points],
-                                          "sigma_mm": points.sigma_mm})
+                                          "sigma_mm": points.sigma_mm, "previous_order": _saved_point_order(previous)})
         with publish_project_actions(root, (action,), photogrammetry_update_paths(root)) as provenance:
             return save_photogrammetry(root, points, edits=recorded, inputs=(provenance,))
+
+
+def _saved_point_order(points):
+    return None if points is None else [point.name for point in points.points]
 
 
 def set_point_use(root, values, *, expected_version=None, expected_points=None):
