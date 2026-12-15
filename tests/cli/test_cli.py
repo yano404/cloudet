@@ -7,12 +7,19 @@ import numpy as np
 import pytest
 
 import cloudet
+from cloudet.cli import commands as cli
 from cloudet.cli import main
 from cloudet.cli.commands import build_app_parser
-from cloudet.core.plyio import write_ply_xyz
+from cloudet.core.neighbors import VoxelHashGrid
+from cloudet.core.plyio import read_ply_xyz, write_ply_xyz
+from cloudet.data import display_points
+from cloudet.data.cloud_identity import CloudSource
+from cloudet.data.layout import scan_dir
 from cloudet.data.markers import MarkerSet, Observation, save_markers
 from cloudet.data.registration_files import transforms_path
-from cloudet.data.scans import Scan, ScanSet, save_scans
+from cloudet.data.scans import Scan, ScanSet, resolve_cloud_path, save_scans
+from cloudet.data.settings import ViewSettings, load_settings
+from cloudet.data.spatial_cache import load_display_xyz, load_voxel_grid
 
 
 def test_version_matches_package(capsys):
@@ -76,9 +83,7 @@ def test_app_parser_cloud_alias():
     assert args2.project_dir is None
 
 
-def test_default_dispatches_to_app():
-    from cloudet.cli import commands as cli
-
+def test_default_dispatches_to_app(monkeypatch):
     called = {}
 
     def fake_run(args):
@@ -86,44 +91,32 @@ def test_default_dispatches_to_app():
         called["cloud"] = args.cloud
         return 0
 
-    orig = cli._run_app
-    cli._run_app = fake_run
-    try:
-        assert main(["myproj", "--cloud", "c.ply"]) == 0
-    finally:
-        cli._run_app = orig
+    monkeypatch.setattr(cli, "_run_app", fake_run)
+    assert main(["myproj", "--cloud", "c.ply"]) == 0
     assert called == {"project_dir": "myproj", "cloud": "c.ply"}
 
 
 def test_cache_prepares_what_the_app_loads(project_directory, capsys, monkeypatch):
     """cloudet cache writes display points and the pick index where a scan switch looks."""
-    from cloudet.core.neighbors import VoxelHashGrid
-    from cloudet.core.plyio import read_ply_xyz
-    from cloudet.data.cloud_identity import CloudSource
-    from cloudet.data import display_points
-    from cloudet.data.spatial_cache import load_display_xyz, load_voxel_grid
-    from cloudet.data.settings import ViewSettings, load_settings
-    from cloudet.data.scans import resolve_cloud_path
-    from cloudet.data.layout import scan_dir
-
-    rng = np.random.default_rng(0)
+    random = np.random.default_rng(0)
     (project_directory / "ply").mkdir()
-    for sid in ("a", "b"):
-        write_ply_xyz(project_directory / "ply" / f"{sid}.ply", rng.uniform(0, 100, (20_000, 3)))
+    for scan_id in ("a", "b"):
+        write_ply_xyz(project_directory / "ply" / f"{scan_id}.ply", random.uniform(0, 100, (20_000, 3)))
     save_scans(project_directory, ScanSet([Scan("a", "ply/a.ply", fixed=True), Scan("b", "ply/b.ply")]))
     assert main(["cache", str(project_directory)]) == 0
     assert "a: display built, pick index built" in capsys.readouterr().out
     settings = load_settings(project_directory, warn=lambda *_: None)
-    v = ViewSettings()
+    view = ViewSettings()
     cell = VoxelHashGrid.cell_size_for_radius(settings.detection.local_radius_mm)
-    for sid in ("a", "b"):
-        cloud = resolve_cloud_path(project_directory, Scan(sid, f"ply/{sid}.ply"))
-        pts = read_ply_xyz(cloud)
-        d = scan_dir(project_directory, sid)
-        assert load_display_xyz(d, len(pts), cloud, voxel_size=float(v.display_voxel_size_mm),
-                                max_points=int(v.display_max_points),
-                                backend=v.display_downsample_backend) is not None
-        assert load_voxel_grid(d, pts, cloud, cell) is not None
+    for scan_id in ("a", "b"):
+        cloud = resolve_cloud_path(project_directory, Scan(scan_id, f"ply/{scan_id}.ply"))
+        points = read_ply_xyz(cloud)
+        folder = scan_dir(project_directory, scan_id)
+        assert load_display_xyz(folder, len(points), cloud, voxel_size=float(view.display_voxel_size_mm),
+                                max_points=int(view.display_max_points),
+                                backend=view.display_downsample_backend) is not None
+        assert load_voxel_grid(folder, points, cloud, cell) is not None
+
     def unexpected_read(_source):
         pytest.fail("A current cache must not decode the source cloud")
 
@@ -145,8 +138,6 @@ def test_cache_prepares_what_the_app_loads(project_directory, capsys, monkeypatc
 @pytest.mark.parametrize("command", ["pair-diff", "reduce", "faces"])
 def test_removed_command_refuses_project(tmp_path, monkeypatch, capsys, command):
     """Removed command refuses to open project."""
-    from cloudet.cli import commands as cli
-
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(cli, "_run_app", lambda args: pytest.fail("the GUI was started"))
     assert cli.main([command]) == 2

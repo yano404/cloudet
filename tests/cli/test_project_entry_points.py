@@ -9,9 +9,11 @@ from PySide6.QtWidgets import QApplication, QLabel, QLineEdit, QMenuBar, QMessag
 
 from cloudet.cli import main
 from cloudet.data.layout import scan_dir
+from cloudet.data.registration_files import covariance_path, transforms_path
 from cloudet.data.scans import Scan, ScanSet, save_scans
 from cloudet.gui import window as window_module
 from tests.support.project_menu_testbed import choose, windows
+from tests.support.survey_testbed import fixed_adjustment
 
 
 pytestmark = pytest.mark.rendering
@@ -158,9 +160,6 @@ def test_shared_menu_survives_switch(windows, tmp_path, monkeypatch, start_with_
 
 def test_reports_corrupt_covariance_once(windows, tmp_path, qtbot):
     """Opening reports corrupt pose covariance once."""
-    from cloudet.data.registration_files import covariance_path
-    from tests.support.survey_testbed import fixed_adjustment
-
     save_scans(tmp_path, ScanSet())
     fixed_adjustment(tmp_path, "active")
     covariance_path(tmp_path).write_bytes(b"invalid covariance archive")
@@ -177,9 +176,6 @@ def test_reports_corrupt_covariance_once(windows, tmp_path, qtbot):
 
 def test_reports_unreadable_saved_solution(windows, tmp_path, qtbot):
     """Opening reports the unreadable saved solution."""
-    from cloudet.data.registration_files import transforms_path
-    from tests.support.survey_testbed import fixed_adjustment
-
     save_scans(tmp_path, ScanSet())
     fixed_adjustment(tmp_path, "active")
     fixed_adjustment(tmp_path, "kept", name="stored")
