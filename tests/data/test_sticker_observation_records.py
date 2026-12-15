@@ -4,6 +4,7 @@ import json
 import numpy as np
 import pytest
 from cloudet.data.formats import MARKERS, SCANS, store_payload
+from cloudet.data.operations.operation_history import operation_history_path
 from cloudet.data.records import UnsupportedRecord
 from tests.support.project_records import write_project_record
 from cloudet.data.markers import MarkerSet, Observation, load_markers, save_markers
@@ -142,7 +143,9 @@ def test_dry_run_reports_without_writing(older_marker_file):
     from cloudet.migrate.project_formats import migrate_project
 
     root, path, version = older_marker_file
-    assert migrate_project(root, dry_run=True) == [str(path)]
+    history = operation_history_path(root)
+    assert migrate_project(root, dry_run=True) == [str(path), str(history)]
+    assert not history.exists()
     assert read_project_json(path)["version"] == version
 
 
@@ -153,7 +156,7 @@ def migrated_marker_file(older_marker_file):
     root, path, version = older_marker_file
     original = path.read_bytes()
     before = markers_from_payload(path, migrate_markers_doc(load_conversion_payload(path, MARKERS)))
-    assert migrate_project(root) == [str(path)]
+    assert migrate_project(root) == [str(path), str(operation_history_path(root))]
     return root, path, version, original, before
 
 
