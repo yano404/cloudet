@@ -84,6 +84,7 @@ def file_digest_if_present(path: Path) -> str | None:
 
 
 def content_digest(data: bytes, *, algorithm: str = "sha256") -> str:
+    """Hash bytes already read from an input."""
     return hashlib.new(algorithm, data).hexdigest()
 
 
@@ -94,28 +95,31 @@ def json_bytes(value: Any, *, separators=None, ensure_ascii: bool = True, defaul
 
 
 def json_digest(value: Any, *, algorithm: str = "sha256", separators=None, ensure_ascii: bool = True) -> str:
+    """Hash the JSON encoding with sorted keys."""
     return content_digest(json_bytes(value, separators=separators, ensure_ascii=ensure_ascii), algorithm=algorithm)
 
 
 @contextmanager
 def capture_reads(*, include_missing: bool = False, isolated: bool = False):
     """Capture input bytes, optionally keeping selection reads out of the parent inputs."""
-    records = {}
-    parent = None if isolated else _reads.get()
-    if parent is not None:
-        include_missing = include_missing or parent[1]
-    token = _reads.set((records, include_missing))
+    captured_records = {}
+    parent_capture = None if isolated else _reads.get()
+    parent_records, parent_includes_missing = parent_capture or (None, False)
+    if parent_records is not None:
+        include_missing = include_missing or parent_includes_missing
+    token = _reads.set((captured_records, include_missing))
     try:
-        yield records
+        yield captured_records
     finally:
         _reads.reset(token)
-        if parent is not None:
-            for path, data in records.items():
-                if (data is not None or parent[1]) and parent[0].setdefault(path, data) != data:
+        if parent_records is not None:
+            for path, data in captured_records.items():
+                if (data is not None or parent_includes_missing) and parent_records.setdefault(path, data) != data:
                     raise ValueError(f"project input changed while being read: {path.name}")
 
 
 def read_bytes(path: str | Path) -> bytes:
+    """Read input bytes and register the version in any active capture."""
     path = Path(path)
     try:
         data = path.read_bytes()
@@ -128,9 +132,11 @@ def read_bytes(path: str | Path) -> bytes:
 
 def _capture_read(path: Path, data: bytes | None) -> None:
     capture = _reads.get()
-    if capture is not None and (data is not None or capture[1]):
-        records = capture[0]
-        previous = records.setdefault(path.resolve(), data)
+    if capture is None:
+        return
+    captured_records, include_missing = capture
+    if data is not None or include_missing:
+        previous = captured_records.setdefault(path.resolve(), data)
         if previous != data:
             raise ValueError(f"project input changed while being read: {path.name}")
 
@@ -143,11 +149,11 @@ def read_json(path: str | Path, *, encoding: str = "utf-8-sig") -> Any:
 @contextmanager
 def track_publications(before_replace: Callable[[Path | None, Path], None]):
     """Observe each replacement, with no source for a removal."""
-    parent = _before_publish.get()
+    parent_observer = _before_publish.get()
 
     def notify(source, target):
-        if parent is not None:
-            parent(source, target)
+        if parent_observer is not None:
+            parent_observer(source, target)
         before_replace(source, target)
 
     token = _before_publish.set(notify)
@@ -187,16 +193,16 @@ def write_atomic(path: str | Path, write, *, sync: bool = False, mkdir: bool = T
     path = Path(path)
     if mkdir:
         path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(f"{path.name}.{os.getpid()}.{uuid4().hex[:8]}.tmp")
+    staged_file = path.with_name(f"{path.name}.{os.getpid()}.{uuid4().hex[:8]}.tmp")
     try:
-        with tmp.open("wb") as handle:
+        with staged_file.open("wb") as handle:
             write(handle)
             if sync:
                 handle.flush()
                 os.fsync(handle.fileno())
-        publish_generation(((tmp, path),))
+        publish_generation(((staged_file, path),))
     except BaseException:
-        tmp.unlink(missing_ok=True)
+        staged_file.unlink(missing_ok=True)
         raise
     return path
 
@@ -301,21 +307,21 @@ def project_write_lock_path(root: str | Path) -> Path:
 @contextmanager
 def project_writer(root: str | Path, *, wait: bool = True):
     """Serialize project transactions across threads and processes."""
-    path = project_write_lock_path(root)
-    active = getattr(_held, "paths", None)
-    if active is None:
-        active = _held.paths = set()
-    if path in active:
+    lock_path = project_write_lock_path(root)
+    writer_locks = getattr(_held, "paths", None)
+    if writer_locks is None:
+        writer_locks = _held.paths = set()
+    if lock_path in writer_locks:
         yield
         return
-    lock = FileLock(path)
+    lock = FileLock(lock_path)
     if not lock.acquire(wait=wait):
         raise ProjectWriteBusy("another process is writing the project")
-    active.add(path)
+    writer_locks.add(lock_path)
     try:
         yield
     finally:
-        active.remove(path)
+        writer_locks.remove(lock_path)
         lock.release()
 
 
@@ -325,8 +331,11 @@ PROJECT_UPDATE_MANIFEST = "manifest.json"
 
 def active_project_targets(root: Path) -> set[Path] | None:
     """Return the targets tracked by this context for the resolved project."""
-    active = _active_update.get()
-    return active[1] if active is not None and active[0] == root else None
+    update = _active_update.get()
+    if update is None:
+        return None
+    project, targets = update
+    return targets if project == root else None
 
 
 @contextmanager
@@ -363,33 +372,33 @@ def require_committed_update(root: str | Path) -> None:
 @contextmanager
 def project_reader(root: str | Path):
     """Read a set of records without crossing a write publication."""
-    path = project_write_lock_path(root)
-    if path in getattr(_held, "paths", ()):
+    lock_path = project_write_lock_path(root)
+    if lock_path in getattr(_held, "paths", ()):
         yield
         return
-    active = getattr(_held, "read_paths", None)
-    if active is None:
-        active = _held.read_paths = set()
-    if path in active:
+    reader_locks = getattr(_held, "read_paths", None)
+    if reader_locks is None:
+        reader_locks = _held.read_paths = set()
+    if lock_path in reader_locks:
         yield
         return
-    lock = FileLock(path)
+    lock = FileLock(lock_path)
     try:
         acquired = lock.acquire(shared=True)
     except FileNotFoundError:
-        require_committed_update(path.parent)
+        require_committed_update(lock_path.parent)
         yield
-        if path.exists():
+        if lock_path.exists():
             raise CalculationRefused("the project changed while being read; read it again")
         return
     if not acquired:
         raise CalculationRefused("another process is writing the project")
-    active.add(path)
+    reader_locks.add(lock_path)
     try:
-        require_committed_update(path.parent)
+        require_committed_update(lock_path.parent)
         yield
     finally:
-        active.remove(path)
+        reader_locks.remove(lock_path)
         lock.release()
 
 
