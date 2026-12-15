@@ -13,9 +13,16 @@ __all__ = ["cocoa_offscreen_window_type", "create_render_view", "mount_render_vi
 
 try:
     from pyvistaqt import QtInteractor
-except (ImportError, OSError) as error:
-    # The window can still open and report why its canvas is unavailable.
-    _interactor_problem = type(error), error.args
+except Exception as error:
+    # Backend setup also raises configuration errors. Keep the reason without
+    # holding a traceback or relying on the backend exception's constructor.
+    if isinstance(error, ImportError):
+        failure_type = ImportError
+    elif isinstance(error, OSError):
+        failure_type = OSError
+    else:
+        failure_type = RuntimeError
+    _interactor_problem = failure_type, str(error)
 else:
     _interactor_problem = None
 
@@ -32,8 +39,8 @@ def cocoa_offscreen_window_type():
 def create_render_view(parent, **options):
     """Create a canvas whose drawing stops before its VTK surface is released."""
     if _interactor_problem is not None:
-        error_type, arguments = _interactor_problem
-        raise error_type(*arguments)
+        error_type, reason = _interactor_problem
+        raise error_type(reason)
 
     class RenderView(QtInteractor):
         def __init__(self, *args, **kwargs):
