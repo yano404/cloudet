@@ -18,18 +18,20 @@ class _FaceGeometry(Protocol):
     sigma_point_mm: float
     label: str
 
-def psd_pinv(M) -> np.ndarray:
+def psd_pinv(matrix) -> np.ndarray:
     """Invert the supported directions of a positive semidefinite matrix."""
-    symmetric_matrix = 0.5 * (M + M.T)
+    symmetric_matrix = 0.5 * (matrix + matrix.T)
     return np.linalg.pinv(symmetric_matrix, rcond=1e-12, hermitian=True)
 
 
-def correlated_information(p, n, r, H_iid, icp_block_mm, icp_shared_sigma_mm) -> tuple[np.ndarray, int]:
+def correlated_information(
+    points, normals, residuals, independent_information, icp_block_mm, icp_shared_sigma_mm,
+) -> tuple[np.ndarray, int]:
     """Information with spatially correlated surface errors; see :func:`pair_icp`.
 
     Covariance terms (``Jᵢ = [(pᵢ × nᵢ)ᵀ, nᵢᵀ]``, ``A = Σ JᵢᵀJᵢ``):
 
-    * ``inv(H_iid)``: independent per-point noise (thinned), the floor.
+    * ``inv(independent_information)``: independent per-point noise (thinned), the floor.
     * block (``icp_block_mm``): cluster-robust ``A⁻¹ B A⁻¹``,
       ``B = Σ_b g_b g_bᵀ``, ``g_b = Σ_{i∈b} Jᵢ rᵢ`` over ``icp_block_mm`` cubes.
       Seen in the residuals: errors that vary within the overlap.
@@ -40,23 +42,23 @@ def correlated_information(p, n, r, H_iid, icp_block_mm, icp_shared_sigma_mm) ->
 
     Directions the geometry does not constrain keep zero information.
     """
-    jacobian = np.hstack([np.cross(p, n), n])
+    jacobian = np.hstack([np.cross(points, normals), normals])
     normal_matrix = jacobian.T @ jacobian
     normal_inverse = psd_pinv(normal_matrix)
-    covariance = psd_pinv(H_iid)
+    covariance = psd_pinv(independent_information)
     block_count = 0
     if icp_block_mm is not None:
-        block_coordinates = np.floor(p / icp_block_mm).astype(np.int64)
+        block_coordinates = np.floor(points / icp_block_mm).astype(np.int64)
         _, block_indices = np.unique(block_coordinates, axis=0, return_inverse=True)
         block_indices = block_indices.reshape(-1)
         block_count = int(block_indices.max()) + 1
         block_gradients = np.zeros((block_count, 6))
-        np.add.at(block_gradients, block_indices, jacobian * r[:, None])
+        np.add.at(block_gradients, block_indices, jacobian * residuals[:, None])
         block_correction = block_count / (block_count - 1) if block_count > 1 else 1.0
         gradient_moments = block_gradients.T @ block_gradients * block_correction
         covariance = covariance + normal_inverse @ gradient_moments @ normal_inverse
     if icp_shared_sigma_mm is not None:
-        covariance = covariance + float(icp_shared_sigma_mm) ** 2 * len(p) * normal_inverse
+        covariance = covariance + float(icp_shared_sigma_mm) ** 2 * len(points) * normal_inverse
     return psd_pinv(covariance), block_count
 
 

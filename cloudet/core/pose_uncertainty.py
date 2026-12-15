@@ -21,6 +21,7 @@ from enum import Enum
 
 import numpy as np
 
+from cloudet.core.plane_geometry import unit_direction_and_norm
 from cloudet.core.plane_uncertainty import DEFAULT_SURFACE_SIGMA_MM, plane_fit_variance
 from cloudet.core.se3 import apply, rotate_vector, skew
 
@@ -68,10 +69,8 @@ class PlaneObservation:
     def __post_init__(self) -> None:
         normal = np.asarray(self.normal, dtype=np.float64).reshape(3)
         center = np.asarray(self.center, dtype=np.float64).reshape(3)
-        norm = float(np.linalg.norm(normal))
-        if not np.isfinite(norm) or norm == 0.0:
-            raise ValueError("plane normal must be finite and non-zero")
-        object.__setattr__(self, "normal", normal / norm)
+        normal, _ = unit_direction_and_norm(normal, "plane normal")
+        object.__setattr__(self, "normal", normal)
         object.__setattr__(self, "center", center)
         object.__setattr__(self, "n_points", int(self.n_points))
 
