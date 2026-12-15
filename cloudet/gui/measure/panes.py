@@ -6,7 +6,7 @@ from cloudet.gui.common.docks import Pane, PaneLayout
 
 
 MEASURE_LAYOUT = PaneLayout("measure", (
-    Pane("measure_browser", "Browser", Qt.LeftDockWidgetArea, width=270),
+    Pane("measure_browser", "Browser", Qt.LeftDockWidgetArea, width=330),
     Pane("measure_construct", "Construct", Qt.RightDockWidgetArea, width=300, scroll=False),
     Pane("measure_residuals", "Residuals", Qt.BottomDockWidgetArea, height=230, scroll=False),
     Pane("measure_review", "Review", Qt.BottomDockWidgetArea, scroll=False),

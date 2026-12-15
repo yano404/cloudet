@@ -27,7 +27,7 @@ class BuildOperations:
         self.page = page
         self.window = page.window
         self.actions = BuildActions(self.window.preferences)
-        self.results = BuildResultsView(page, self._save, self.choose_quantity, self._present)
+        self.results = BuildResultsView(page, self._save, self._present)
         self.history = BuildHistory(self.window, self.results.panel)
         self.file_operations = BuildFiles(page, self._load_recipe)
         self.owner = None
@@ -230,8 +230,9 @@ class BuildOperations:
             self._automatic_centre(owner)
         elif self.preview is not None:
             command = self.preview.command
-            self.results.focus = self.preview.identity
+            identity = self.preview.identity
             self.cancel()
+            self.page.browser.choose_construction(identity)
             self._save(command)
 
     def choose_face(self, identity):
@@ -243,13 +244,20 @@ class BuildOperations:
             self._choose_operand(choice)
 
     def choose_quantity(self, identity):
-        """Synchronise Built and 3D before supplying the next requested operand."""
-        self.results.focus_quantity(identity)
+        """Choose a result from 3D through the shared catalogue selection."""
+        if identity == self.results.selected_result:
+            self.present_construction(identity)
+            self.page.refresh_face_guides()
+        else:
+            self.page.browser.choose_construction(identity)
+
+    def present_construction(self, identity):
+        """Highlight the producing step and supply a requested construction operand."""
+        self.page.timeline.show_result_selection(identity)
         if self.draft is not None:
             choice = next((choice for choice in self._geometry() if choice.identity == identity and choice.face_id is None), None)
             if choice is not None:
                 self._choose_operand(choice)
-        self.page.refresh_face_guides()
 
     def _choose_operand(self, choice):
         draft = self.draft

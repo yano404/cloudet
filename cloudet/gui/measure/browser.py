@@ -4,7 +4,7 @@ from collections import Counter, defaultdict, deque
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
-    QHBoxLayout, QHeaderView, QLabel, QPushButton, QSizePolicy, QTabWidget, QTreeView,
+    QHBoxLayout, QHeaderView, QLabel, QPushButton, QSizePolicy, QStyle, QTabWidget, QTreeView,
     QVBoxLayout, QWidget,
 )
 
@@ -12,13 +12,14 @@ from cloudet.gui.common.notices import Notice
 from cloudet.gui.common.catalogue_selection import MEASURE_TYPES
 from cloudet.gui.common.item_selection import ItemSelectionBinding
 from cloudet.gui.common.catalogue_rows import CatalogueNote
-from cloudet.gui.common.objects_model import ObjectsProxy
+from cloudet.gui.common.objects_model import CatalogueView, ObjectsProxy
 from cloudet.gui.common.status_marks import test_colour
+from cloudet.gui.common.record_items import WrappedTreeText
 from cloudet.gui.measure.finding_text import source_finding
 from cloudet.gui.measure.inspection_panel import issue_label
 from cloudet.gui.measure.next_pick import FaceNameEditor
 from cloudet.gui.measure.stages import MeasureStage
-from cloudet.gui.project_selection import FaceInputKey, FaceKey, ObjectKey
+from cloudet.gui.project_selection import ConstructionKey, FaceInputKey, FaceKey, ObjectKey
 from cloudet.measure.inspection import IssueKind
 from cloudet.measure.review_sources import review_sources
 from cloudet.data.object_faces import SourceIdentity
@@ -54,8 +55,12 @@ class MeasureBrowser(QTabWidget):
         page = QWidget()
         layout = self.objects_layout = QVBoxLayout(page)
         self.tree = QTreeView()
+        self.catalogue_margins = layout.contentsMargins()
+        self.catalogue_indentation = self.tree.indentation()
         self.proxy = ObjectsProxy(model, self.tree)
         self.tree.setModel(self.proxy)
+        self.wrapped_names = WrappedTreeText(self.tree)
+        self.tree.header().sectionResized.connect(self._layout_wrapped_names)
         self.tree.setSortingEnabled(True)
         self.tree.sortByColumn(-1, Qt.AscendingOrder)
         header = self.tree.header()
@@ -63,7 +68,7 @@ class MeasureBrowser(QTabWidget):
         header.setSectionResizeMode(0, QHeaderView.Stretch)
         header.setSectionResizeMode(1, QHeaderView.Interactive)
         header.resizeSection(1, self.tree.fontMetrics().horizontalAdvance("✓ 99 scans") + self.tree.indentation())
-        self.tree_selection = ItemSelectionBinding(state, self.tree, key_types=MEASURE_TYPES,
+        self.tree_selection = ItemSelectionBinding(state, self.tree, key_types=(*MEASURE_TYPES, ConstructionKey),
                                                    index_for=self._visible_choice)
         self.tree.selectionModel().selectionChanged.connect(self._take_catalogue_choice)
         self.model.rows_reconciled.connect(self.tree_selection.present_rows)
@@ -73,6 +78,13 @@ class MeasureBrowser(QTabWidget):
         self.notice.hide()
         layout.addWidget(self.notice)
         layout.addWidget(self.tree, 1)
+        self.construction_note = QLabel(objectName="muted")
+        self.construction_note.setWordWrap(True)
+        self.construction_note.hide()
+        layout.addWidget(self.construction_note)
+        self.construction_warning = Notice(role="caution")
+        self.construction_warning.hide()
+        layout.addWidget(self.construction_warning)
         self.actions = QWidget()
         actions = QHBoxLayout(self.actions)
         actions.setContentsMargins(0, 0, 0, 0)
@@ -124,7 +136,12 @@ class MeasureBrowser(QTabWidget):
     def show_stage(self, stage):
         """Use the catalog in Faces and Build, and the issue list in Inspect."""
         active = stage is MeasureStage.INSPECT
+        build = stage is MeasureStage.BUILD
+        self.proxy.show_view(CatalogueView.BUILD if build else CatalogueView.MEASURE)
+        self._size_catalogue_columns(build)
         self.tree.setVisible(not active)
+        self.construction_note.setVisible(build and bool(self.construction_note.text()))
+        self.construction_warning.setVisible(build and bool(self.construction_warning.text()))
         self.actions.setVisible(stage is MeasureStage.FACES)
         self.card.setVisible(stage is MeasureStage.FACES and bool(self.card.text()))
         if active:
@@ -132,6 +149,44 @@ class MeasureBrowser(QTabWidget):
         else:
             self.objects_layout.insertWidget(self.objects_layout.indexOf(self.card), self.inspection.face_card)
         self.inspection.setVisible(active)
+
+    def _size_catalogue_columns(self, build):
+        header = self.tree.header()
+        header.setSectionResizeMode(1, QHeaderView.ResizeToContents if build else QHeaderView.Interactive)
+        self.tree.setWordWrap(build)
+        self.tree.setItemDelegateForColumn(0, self.wrapped_names if build else None)
+        margins = self.catalogue_margins
+        if build:
+            self.objects_layout.setContentsMargins(0, margins.top(), 0, margins.bottom())
+            self.tree.setIndentation(self.tree.fontMetrics().horizontalAdvance("M"))
+            header.setSectionResizeMode(2, QHeaderView.ResizeToContents)
+            header.setSectionResizeMode(3, QHeaderView.Fixed)
+            padding = header.style().pixelMetric(QStyle.PM_HeaderMargin, None, header)
+            title = self.proxy.headerData(3, Qt.Horizontal)
+            header.resizeSection(3, header.fontMetrics().horizontalAdvance(title) + padding)
+        else:
+            self.objects_layout.setContentsMargins(margins)
+            self.tree.setIndentation(self.catalogue_indentation)
+            header.resizeSection(1, self.tree.fontMetrics().horizontalAdvance("✓ 99 scans") + self.tree.indentation())
+        self.tree_selection.present_rows()
+
+    def _layout_wrapped_names(self, column, _previous, _width):
+        if column == 0 and self.tree.wordWrap():
+            self.tree.scheduleDelayedItemsLayout()
+
+    def show_constructions(self, rows, caption, warnings):
+        """Set the Build columns and their coordinate frame on the existing tree."""
+        self.model.show_build_rows(rows)
+        self.construction_note.setText(caption)
+        build = self.proxy.columnCount() == 4
+        self.construction_note.setVisible(build and bool(caption))
+        if len(warnings) > 1:
+            warning = f"{len(warnings)} construction warnings (hover for details)"
+        else:
+            warning = next(iter(warnings), "")
+        self.construction_warning.set_notice(warning)
+        self.construction_warning.setToolTip("\n".join(warnings))
+        self.construction_warning.setVisible(build and bool(warning))
 
     def refresh_catalogue(self):
         """Refresh the panels that describe the selected catalogue record."""
@@ -153,6 +208,10 @@ class MeasureBrowser(QTabWidget):
         if self.catalogue_index(FaceKey(face_id)).isValid():
             self._set_catalogue_choice((FaceKey(face_id),))
 
+    def choose_construction(self, identity):
+        """Select a construction by its shared key."""
+        self._set_catalogue_choice((ConstructionKey(identity),))
+
     def clear_catalogue_choice(self):
         """Clear the face or object selected in Measure."""
         self._set_catalogue_choice(())
@@ -166,14 +225,14 @@ class MeasureBrowser(QTabWidget):
 
     def _set_catalogue_choice(self, keys):
         previous = self.tree_selection.displayed_key()
-        self.tree_selection.state.update_selection(MEASURE_TYPES, keys)
+        self.tree_selection.state.update_selection(self.tree_selection.key_types, keys)
         self.tree_selection.present_rows(scroll=True)
         self.selected(previous)
 
     def _take_catalogue_choice(self):
-        if self.model.reconciling:
+        if self.model.reconciling or self.proxy.updating:
             return
-        previous = self.tree_selection.state.selection.first(MEASURE_TYPES)
+        previous = self.tree_selection.state.selection.first(self.tree_selection.key_types)
         if self.tree_selection.take_from_view():
             self.selected(previous)
 

@@ -20,23 +20,28 @@ _REGISTER_SORT = Qt.UserRole + 5
 _RULE_ROW = Qt.UserRole + 6
 _RULE_SORT = Qt.UserRole + 7
 _RULE_ORDER = Qt.UserRole + 8
+_CONSTRUCTION_CELLS = Qt.UserRole + 9
+_BUILD_ROW = Qt.UserRole + 10
 
 
 class CatalogueView(Enum):
     """The evidence or editable rules shown with the saved object tree."""
 
     MEASURE = auto()
+    BUILD = auto()
     REGISTER = auto()
     RULES = auto()
 
 
 _VIEW_ROLES = {
     CatalogueView.MEASURE: (_MEASURE_ROW, SORT_ROLE),
+    CatalogueView.BUILD: (_BUILD_ROW, SORT_ROLE),
     CatalogueView.REGISTER: (_REGISTER_PRESENTATION, _REGISTER_SORT),
     CatalogueView.RULES: (_RULE_ROW, _RULE_SORT),
 }
 _VIEW_HEADERS = {
     CatalogueView.MEASURE: ("object › face", "found"),
+    CatalogueView.BUILD: ("object › face", "value", "1σ", "export"),
     CatalogueView.REGISTER: ("object › face › sticker › observation", "flag"),
     CatalogueView.RULES: ("object › face", "{sym}/{face}", "{num} numbers", "markers"),
 }
@@ -54,6 +59,7 @@ class ObjectsModel(QAbstractItemModel):
     """Publish saved objects, their faces and their existing measurement sources."""
 
     rows_reconciled = Signal()
+    export_changed = Signal(object, bool)
 
     def __init__(self, state, scan_colour, parent=None):
         super().__init__(parent)
@@ -73,6 +79,8 @@ class ObjectsModel(QAbstractItemModel):
         self._rules_by_id = {}
         self._draft_keys = {}
         self._edit_rule = None
+        self._build_rows = ()
+        self._build_by_id = {}
         state.subscribe(self._records_changed)
         self._records_changed({"project"})
 
@@ -82,6 +90,8 @@ class ObjectsModel(QAbstractItemModel):
             self._registered = ()
             self._register_by_id.clear()
             self._register_key.clear()
+            self._build_rows = ()
+            self._build_by_id.clear()
         if fields & {"project", "catalogue_objects", "scans"}:
             self._refresh_rows()
 
@@ -96,11 +106,18 @@ class ObjectsModel(QAbstractItemModel):
         self._scan_order = {scan.id: rank for rank, scan in enumerate(view.scans.scans)}
         entries = catalogue_entries(objects, self._scan_colour, self.source_order)
         entries = extend_catalogue_entries(entries, self._registered, self._register_by_id, "registration")
-        self._publish_rows(extend_catalogue_entries(entries, self._rule_rows, self._rules_by_id, "rule"))
+        entries = extend_catalogue_entries(entries, self._rule_rows, self._rules_by_id, "rule")
+        self._publish_rows(extend_catalogue_entries(entries, self._build_rows, self._build_by_id, "construction"))
 
     def show_catalogue_projection(self, objects):
         """Display a historical catalogue without changing the project's saved records."""
         self._catalogue_projection = objects
+        self._refresh_rows()
+
+    def show_build_rows(self, rows):
+        """Add Build's cells and construction branch to the common catalogue."""
+        self._build_rows = tuple(rows)
+        self._build_by_id = {row.identity: row for row in self._build_rows}
         self._refresh_rows()
 
     def show_registration(self, rows):
@@ -170,8 +187,8 @@ class ObjectsModel(QAbstractItemModel):
                 self.endInsertRows()
             else:
                 self._move_to(row, parent, offset)
-                shown = (entry.name, entry.colour, entry.registration, entry.rule)
-                before = (row.entry.name, row.entry.colour, row.entry.registration, row.entry.rule)
+                shown = (entry.name, entry.colour, entry.registration, entry.rule, entry.construction)
+                before = (row.entry.name, row.entry.colour, row.entry.registration, row.entry.rule, row.entry.construction)
                 row.entry = entry
                 if shown != before:
                     self.dataChanged.emit(self._row_index(row), self._row_index(row, self.columnCount() - 1))
@@ -281,6 +298,10 @@ class ObjectsModel(QAbstractItemModel):
             return entry.rule.order
         if role == _REGISTER_PRESENTATION:
             return entry.registration
+        if role == _CONSTRUCTION_CELLS:
+            return entry.construction
+        if role == _BUILD_ROW:
+            return entry.name is not None or entry.construction is not None
         if role == _MEASURE_ROW:
             return entry.name is not None
         if role == _REGISTER_SORT and entry.registration is not None:
@@ -298,7 +319,13 @@ class ObjectsModel(QAbstractItemModel):
         return row.note.for_role(role)
 
     def setData(self, index, value, role=Qt.EditRole):
-        """Apply edited rule text to the active draft."""
+        """Send a checked result or rule edit to the owner of the displayed record."""
+        if role == Qt.CheckStateRole and index.isValid() and not self.reconciling:
+            row = index.data(_CONSTRUCTION_CELLS)
+            cell = row.cells[index.column()] if row is not None else None
+            if cell is not None and cell.checked is not None and cell.enabled and cell.checkable:
+                self.export_changed.emit(row.identity, value in (Qt.Checked, Qt.Checked.value))
+                return True
         if not index.isValid() or role != Qt.EditRole or self._edit_rule is None:
             return False
         rule = index.internalPointer().entry.rule
@@ -310,10 +337,18 @@ class ObjectsProxy(RowFilter):
 
     def __init__(self, objects, parent, *, view=CatalogueView.MEASURE):
         self._view = view
-        row_role, sort_role = _VIEW_ROLES[view]
-        super().__init__(lambda index: bool(index.data(row_role)), parent)
+        super().__init__(lambda index: bool(index.data(_VIEW_ROLES[self._view][0])), parent)
         self.setSourceModel(objects)
-        self.setSortRole(sort_role)
+        self.setSortRole(_VIEW_ROLES[view][1])
+
+    def show_view(self, view):
+        """Show another projection without replacing catalogue records or the Qt tree."""
+        if view is self._view:
+            return
+        self._view = view
+        self.setSortRole(_VIEW_ROLES[view][1])
+        self.refresh_filter()
+        self.headerDataChanged.emit(Qt.Horizontal, 0, self.columnCount() - 1)
 
     def filterAcceptsColumn(self, column, _parent):
         """Show the columns belonging to this catalogue view."""
@@ -338,6 +373,14 @@ class ObjectsProxy(RowFilter):
         if self._view is CatalogueView.MEASURE or not index.isValid():
             return super().data(index, role)
         source = self.mapToSource(index)
+        if self._view is CatalogueView.BUILD:
+            row = source.data(_CONSTRUCTION_CELLS)
+            cell = row.cells[index.column()] if row is not None else None
+            if role == KEY_ROLE and row is not None:
+                return row.identity
+            if cell is not None:
+                return cell.table_value(role)
+            return source.data(role) if index.column() < 2 else None
         if self._view is CatalogueView.RULES:
             return self._draft_value(source, role)
         row = source.data(_REGISTER_PRESENTATION)
@@ -368,10 +411,18 @@ class ObjectsProxy(RowFilter):
         return row.values[column] if role in (Qt.DisplayRole, Qt.EditRole, SORT_ROLE) else None
 
     def flags(self, index):
-        """Allow the registration headings without a record to stay unselectable."""
+        """Use the editing and selection permissions of the active projection."""
         valid = super().flags(index)
         if self._view is CatalogueView.REGISTER and index.data(KEY_ROLE) is None:
             return valid & ~Qt.ItemIsSelectable
         if self._view is CatalogueView.RULES and index.isValid() and index.column() < 3:
             return valid | Qt.ItemIsEditable
+        if self._view is CatalogueView.BUILD and index.isValid():
+            row = self.mapToSource(index).data(_CONSTRUCTION_CELLS)
+            cell = row.cells[index.column()] if row is not None else None
+            if cell is not None:
+                if not cell.selectable:
+                    return valid & ~Qt.ItemIsSelectable
+                if cell.enabled and cell.checkable and cell.checked is not None:
+                    return valid | Qt.ItemIsUserCheckable
         return valid

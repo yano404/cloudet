@@ -166,7 +166,7 @@ class MeasurePage(QWidget):
         if self.timeline.preview is not None and not self.assembly.editing_history:
             return "measure_browser", *construct, *timeline
         if stage is MeasureStage.BUILD:
-            return "measure_browser", *construct, "measure_build", *timeline
+            return "measure_browser", *construct, *timeline
         if stage is MeasureStage.FACES and self.previous_solution_name and self.assembly.results.panel.comparing:
             return "measure_browser", "measure_build", *timeline
         if self.selected_face is not None and self.faces.record is not None:

@@ -1,6 +1,6 @@
 """Store and compare the results indexed by their solved adjustment."""
 
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from os.path import abspath
 from pathlib import Path
 
@@ -13,7 +13,7 @@ from cloudet.data.operations.find_history import FIND_SELECTION_CHANGED
 from cloudet.data.operations.operation_history import OperationHistoryChanged, read_operation_history
 from cloudet.data.survey.paths import SURVEY_RECIPE, result_path
 from cloudet.data.survey.point_inputs import PROJECT_POINT_FILE_VERSION, point_files_version
-from cloudet.data.files import capture_reads, project_reader, track_publications
+from cloudet.data.files import capture_reads, project_reader, project_writer, track_publications
 from cloudet.data.input_versions import measurement_version_changes
 from cloudet.data.object_storage import load_object_listing
 from cloudet.data.pose_files import lone_scan, read_project_pose_snapshot
@@ -24,6 +24,7 @@ from cloudet.measure.acquisition_scans import AcquisitionScans
 from cloudet.measure.acquisition_inputs import acquisition_find_selection_changed
 from cloudet.data.survey.recipe_operations import recipe_projection_differs, replay_recipe
 from cloudet.core.block_plane_fit import FaceChart, MIN_NORMAL_PROJECTION
+from cloudet.measure.export_selection import eligible_export_rows
 from cloudet.measure.face_selection_frame import FaceSelectionFrame
 from cloudet.data.survey.measurement_errors import InvalidMeasurement
 from cloudet.measure.face_covariance import covariance_parts_of_source, face_standard_errors
@@ -119,13 +120,31 @@ def _face_record(face, owner, shared):
     return record
 
 
-def save_measure_results(project, measured, comparisons, assembly, reads: SurveyReadSet):
+def save_measure_results(project, solution, body, reads: SurveyReadSet):
     """Publish all outputs for one solution in a single record with the input bytes' digests."""
-    body = survey_record_values(measured, comparisons, assembly)
-    path = result_path(project, measured.solution.identity)
-    validate_survey_record(body, measured.solution.identity)
+    path = result_path(project, solution.identity)
+    validate_survey_record(body, solution.identity)
     with track_publications(lambda _staged, _destination: reads.require_current()):
         return write_record(path, MEASURE_RESULTS, body, root=project, inputs=reads.measurement_inputs())
+
+
+def save_survey_export(project, expected, marked):
+    """Update only the active result's export choices and retain its provenance."""
+    with project_writer(project):
+        current = load_active_survey(project)
+        if current is None or not current.is_current or current != expected:
+            raise InvalidMeasurement("The measured inputs changed. Open Build again before marking the result.")
+        marked = tuple(dict.fromkeys(marked))
+        if marked:
+            eligible_export_rows(current, marked)
+        assembly = current.body["assembly"]
+        recipe = {**assembly["recipe"], "export": list(marked)}
+        body = {**current.body, "assembly": {**assembly, "recipe": recipe}}
+        path = result_path(project, current.solution.identity)
+        document = read_record(path, MEASURE_RESULTS)
+        validate_survey_record(body, current.solution.identity)
+        write_record(path, MEASURE_RESULTS, body, root=project, created=document["created"], inputs=current.inputs)
+        return replace(current, body=body)
 
 
 def survey_record_values(measured, comparisons, assembly):
@@ -206,7 +225,7 @@ def _saved_build_recipe_changed(project, record, history):
     if not replayed.outcomes or not replayed.state.get("faces"):
         return False
     previous = record.body["assembly"]["recipe"]
-    return recipe_projection_differs(previous, replayed.state)
+    return recipe_projection_differs(previous, replayed.state, ignore_export=True)
 
 
 def _saved_find_change(project, record, history, changed):
@@ -330,7 +349,9 @@ def same_photogrammetry_frame(before, after):
 def incompatible_assemblies(before, after):
     """Explain when two saved recipes do not define comparable quantities."""
     first, second = (body["assembly"]["recipe"] for body in (before, after))
-    if first != second:
+    if {key: value for key, value in first.items() if key != "export"} != {
+        key: value for key, value in second.items() if key != "export"
+    }:
         return "The saved recipes differ."
     frames_differ = before["frame"] != after["frame"]
     if before["frame"] == after["frame"] == "photogrammetry":

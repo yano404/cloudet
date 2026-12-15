@@ -10,7 +10,7 @@ import pytest
 from cloudet.cli import main
 from cloudet.core.calculation_errors import CalculationRefused
 from cloudet.data import exports
-from cloudet.data.formats import TRANSFORMS
+from cloudet.data.formats import RECIPE, TRANSFORMS, store_payload
 from cloudet.data.object_storage import load_objects, save_objects
 from cloudet.data.references import RefPoint, References, World, save_references
 from cloudet.data.registration_files import transforms_path
@@ -24,8 +24,9 @@ from cloudet.data.survey.paths import SURVEY_RECIPE
 from cloudet.measure import survey_workflow
 from cloudet.data.survey.centre_size_recipe import OppositeFaces, add_centre_sizes
 from cloudet.data.survey.editable_recipe import add_operation, available_geometry, recipe_from_result
-from cloudet.measure.measure_export import export_choices, export_measure, measure_requirements
-from cloudet.measure.measure_records import load_active_survey
+from cloudet.measure.export_selection import displayed_assembly_rows, export_choices
+from cloudet.measure.measure_export import export_measure, measure_requirements
+from cloudet.measure.measure_records import load_active_survey, save_survey_export
 from cloudet.measure.survey_workflow import run_survey, save_survey_recipe
 
 from tests.support.project_records import write_project_record
@@ -54,21 +55,79 @@ def dimensions(fitted_planes):
     recipe = add_centre_sizes(recipe_from_result(record), "housing", "Housing", pairs)
     add_operation(recipe, action="offset", name="raised", choices={"plane": planes["left"]},
                   values={"distance_mm": 2.0})
+    recipe.pop("export", None)
     save_survey_recipe(project, record, recipe)
     run = run_survey(project)
     return project, run.saved, destination
 
 
-def test_default_writes_only_the_dimensions(dimensions):
+def test_missing_marks_cover_visible_rows(dimensions):
+    """Read a result without marks without rewriting it."""
     project, saved, destination = dimensions
+    raw = json.loads(saved.read_text())
+    raw["body"]["assembly"]["recipe"].pop("export")
+    saved.write_text(json.dumps(raw))
     before = saved.read_bytes()
     assert main(["measure", "export", str(project), str(destination)]) == 0
     document = json.loads(destination.read_text())
 
     assert document["format"] == "cloudet.export.measure"
     assert document["inputs"] == []
-    assert not document["body"]["points"]
+    assert document["body"]["points"]
+    assert "raised" in document["body"]["planes"]
+    assert any("face_id" in plane for plane in document["body"]["planes"].values())
     assert saved.read_bytes() == before
+
+
+def test_empty_marks_refuse_output(dimensions):
+    project, _, destination = dimensions
+    save_survey_export(project, load_active_survey(project), ())
+
+    with pytest.raises(CalculationRefused, match="Mark at least one"):
+        export_measure(project, destination)
+
+    assert not destination.exists()
+
+
+def test_recalculation_keeps_marks(dimensions):
+    project, _, _ = dimensions
+    save_survey_export(project, load_active_survey(project), ("raised",))
+
+    run_survey(project)
+
+    assert load_active_survey(project).body["assembly"]["recipe"]["export"] == ["raised"]
+
+
+def test_cli_cannot_include_an_unmarked_row(dimensions, capsys):
+    project, _, destination = dimensions
+    save_survey_export(project, load_active_survey(project), ())
+    command = ["measure", "export", str(project), str(destination), "--item", "raised"]
+
+    assert main(command) == 1
+    assert "Mark these quantities before exporting" in capsys.readouterr().err
+    assert not destination.exists()
+
+
+def test_marked_helper_remains_visible(dimensions):
+    project, _, _ = dimensions
+    helper = "centre:housing:x:far"
+    record = save_survey_export(project, load_active_survey(project), (helper,))
+
+    assert helper in {row.identity for row in displayed_assembly_rows(record)}
+
+
+def test_refitting_an_import_keeps_marks(dimensions):
+    project, _, _ = dimensions
+    recipe = recipe_from_result(load_active_survey(project))
+    recipe["export"] = ["raised"]
+    path = project / "alternate_recipe.json"
+    store_payload(path, RECIPE, recipe)
+    run_survey(project, recipe_path=path)
+    save_survey_export(project, load_active_survey(project), ("face:left",))
+
+    run_survey(project, recipe_path=path)
+
+    assert load_active_survey(project).body["assembly"]["recipe"]["export"] == ["face:left"]
 
 
 def test_saved_combination_matches_sigma(dimensions):

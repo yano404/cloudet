@@ -2,14 +2,80 @@
 
 from collections import Counter
 from dataclasses import dataclass, replace
+from html import escape
+from math import ceil
 
-from PySide6.QtCore import QAbstractTableModel, QModelIndex, QSortFilterProxyModel, Qt, Signal
-from PySide6.QtGui import QBrush, QStandardItem, QStandardItemModel
-from PySide6.QtWidgets import QAbstractItemView, QHeaderView, QTableView
+from PySide6.QtCore import QAbstractTableModel, QModelIndex, QSortFilterProxyModel, QSize, Qt, Signal
+from PySide6.QtGui import QBrush, QPalette, QStandardItem, QStandardItemModel, QTextDocument, QTextOption
+from PySide6.QtWidgets import (
+    QAbstractItemView, QHeaderView, QStyle, QStyledItemDelegate, QStyleOptionViewItem, QTableView,
+)
 
 KEY_ROLE = Qt.UserRole
 SORT_ROLE = Qt.UserRole + 1
 BRANCH_ROLE = Qt.UserRole + 2
+
+
+class WrappedTreeText(QStyledItemDelegate):
+    """Give Qt's wrapped tree text enough height to show each line."""
+
+    def __init__(self, tree, *, prefix=None):
+        super().__init__(tree)
+        self.prefix = prefix
+
+    def _marked_document(self, item, index):
+        text, colour = self.prefix(index)
+        selected = bool(item.state & QStyle.State_Selected)
+        text_colour = item.palette.color(QPalette.HighlightedText if selected else QPalette.Text).name()
+        prefix = f'<span style="color:{colour}">{escape(text)}</span> ' if text else ""
+        document = QTextDocument()
+        document.setDocumentMargin(0)
+        document.setDefaultFont(item.font)
+        wrap = QTextOption()
+        wrap.setWrapMode(QTextOption.WrapAtWordBoundaryOrAnywhere)
+        document.setDefaultTextOption(wrap)
+        document.setHtml(f'<span style="color:{text_colour}">{prefix}{escape(item.text)}</span>')
+        document.setTextWidth(self.parent().columnWidth(index.column()) - 6)
+        return document
+
+    def paint(self, painter, option, index):
+        """Use the native row background and wrap a separately coloured prefix when supplied."""
+        if self.prefix is None:
+            super().paint(painter, option, index)
+            return
+        item = QStyleOptionViewItem(option)
+        self.initStyleOption(item, index)
+        document = self._marked_document(item, index)
+        item.text = ""
+        item.widget.style().drawControl(QStyle.CE_ItemViewItem, item, painter, item.widget)
+        painter.save()
+        painter.setClipRect(item.rect)
+        painter.translate(item.rect.left() + 3, item.rect.top() + (item.rect.height() - document.size().height()) / 2)
+        document.drawContents(painter)
+        painter.restore()
+
+    def sizeHint(self, option, index):
+        """Allow all lines to be drawn within the column's available text width."""
+        item = QStyleOptionViewItem(option)
+        self.initStyleOption(item, index)
+        if self.prefix is not None:
+            document = self._marked_document(item, index)
+            return QSize(self.parent().columnWidth(index.column()), ceil(document.size().height()) + 4)
+        hint = super().sizeHint(option, index)
+        tree = self.parent()
+        if not item.text:
+            return hint
+        depth = int(tree.rootIsDecorated())
+        parent = index.parent()
+        while parent.isValid():
+            depth += 1
+            parent = parent.parent()
+        padding = tree.style().pixelMetric(QStyle.PM_FocusFrameHMargin, None, tree) + 1
+        width = max(1, tree.columnWidth(index.column()) - depth * tree.indentation() - 2 * padding)
+        flags = Qt.TextWordWrap | Qt.TextWrapAnywhere
+        bounds = item.fontMetrics.boundingRect(0, 0, width, 0, flags, item.text)
+        hint.setHeight(max(hint.height(), bounds.height() + hint.height() - item.fontMetrics.height()))
+        return hint
 
 
 class RowFilter(QSortFilterProxyModel):

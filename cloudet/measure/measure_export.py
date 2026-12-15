@@ -11,7 +11,7 @@ from cloudet.data.pose_files import active_adjustment_id
 from cloudet.data.registration_files import load_registration
 from cloudet.data.solutions import load_solutions
 from cloudet.data.schema import RECIPE_VERSION
-from cloudet.measure.assembly_rows import assembly_rows, measured_face_rows
+from cloudet.measure.export_selection import selected_export_rows
 from cloudet.measure.frame import RigidFrame, transform_record
 from cloudet.data.survey.frame_ids import is_aligned_id
 from cloudet.measure.measure_records import load_active_survey, read_recorded_survey
@@ -89,25 +89,6 @@ def _requirement(row, scope):
     sigma = row.uncertainty.get("combined")
     status = "unavailable" if sigma is None else "meets" if sigma[0] < limit else "exceeds"
     return {"scope": scope, "status": status, "limit_um": limit}
-
-
-def export_choices(record):
-    """List evaluated quantities that may be marked for export."""
-    return measured_face_rows(record) + assembly_rows(record, include_helpers=True)
-
-
-def _selected_rows(record, chosen):
-    available = {row.identity: row for row in export_choices(record)}
-    if chosen is None:
-        chosen = record.body["assembly"]["recipe"].get("export")
-    if chosen is None:
-        return tuple(row for row in available.values() if row.measurement)
-    if not chosen:
-        raise InvalidMeasurement("Mark at least one measured quantity to export.")
-    missing = sorted(set(chosen) - available.keys())
-    if missing:
-        raise InvalidMeasurement("No measured export item " + ", ".join(missing))
-    return tuple(available[name] for name in dict.fromkeys(chosen))
 
 
 def _result_values(row):
@@ -230,7 +211,7 @@ def export_measure(project, destination, *, solution=ACTIVE_SOLUTION, chosen=Non
         if not record.is_current or (expected is not None and expected != record):
             raise InvalidMeasurement("The measured inputs changed. Measure the current faces and export again.")
         protected = tuple(root / entry["path"] for entry in record.inputs)
-        rows = _selected_rows(record, chosen)
+        rows = selected_export_rows(record, chosen)
         body = _geometry_body(root, record, rows, aligned=aligned)
     summary = geometry_summary_path(destination)
     write_export_set(((destination, MEASURE_GEOMETRY_EXPORT, body), (summary, "geometry_summary", _summary(body))),

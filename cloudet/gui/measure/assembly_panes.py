@@ -8,28 +8,10 @@ from PySide6.QtWidgets import (
 
 from cloudet.gui.common.record_items import RecordCell, RecordRow, RecordTable, RecordTableModel
 from cloudet.gui.measure.assembly_comparison import AssemblyComparisonPicker, AssemblyComparisonTable, measurement_values
+from cloudet.gui.measure.build_catalogue import requirement_note, standard_error_text
 
 
 COLUMNS = ("export", "name", "value", "1σ")
-
-
-def _standard_error(values, units):
-    return " / ".join(f"{value:.1f} {unit}" for value, unit in zip(values, units)) if values else "—"
-
-
-def _requirement_note(requirement):
-    scope = requirement.get("scope")
-    limit = requirement.get("limit_um")
-    basis = {
-        "one_scan": "within one scan",
-        "across_scans": "across scans",
-        "scan_and_photogrammetry": "scan and photogrammetry",
-    }
-    if limit is not None:
-        return f"Limit: {limit:g} µm ({basis[scope]})."
-    if scope == "photogrammetry_only":
-        return "No scan limit: this dimension uses photogrammetry only."
-    return ""
 
 
 class AssemblyTable(RecordTable):
@@ -67,15 +49,15 @@ class AssemblyTable(RecordTable):
         value = f"{measurement_values(row.values)} {row.unit}" if row.values else row.warning or "Cannot compute"
         if row.nominal:
             value += " · nominal"
-        error = _standard_error(row.uncertainty.get("combined"), row.sigma_units)
+        error = standard_error_text(row.uncertainty.get("combined"), row.sigma_units)
         if requirement.get("status") == "meets":
             value += " ✓"
         export = ("☑" if marked else "☐") if row.values else ""
         values = (export, row.name, value, error)
-        components_tip = (f"{name.replace('_', ' ')}: {_standard_error(part, row.sigma_units)}"
+        components_tip = (f"{name.replace('_', ' ')}: {standard_error_text(part, row.sigma_units)}"
                           for name, part in row.uncertainty.items())
         tip = "\n".join(line for line in (row.warning, *components_tip, row.relative_to,
-                                          _requirement_note(requirement)) if line)
+                                          requirement_note(requirement)) if line)
         source_tip = "From: " + ", ".join(row.sources) if row.sources else ""
         cells = tuple(RecordCell(
             text, source_tip if column == 1 else tip if column >= 2 else "Include in geometry export",

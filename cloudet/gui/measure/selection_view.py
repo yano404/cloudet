@@ -5,7 +5,7 @@ from cloudet.gui.common.catalogue_selection import MEASURE_TYPES
 from cloudet.gui.measure.browser import face_sources_text
 from cloudet.gui.measure.catalogue_selection import CatalogueRow, CatalogueSelection
 from cloudet.gui.measure.stages import MeasureStage
-from cloudet.gui.project_selection import CircleKey, PlaneKey
+from cloudet.gui.project_selection import CircleKey, ConstructionKey, PlaneKey
 
 
 class MeasureSelectionView:
@@ -50,6 +50,9 @@ class MeasureSelectionView:
         self._show_catalogue_choice(choice)
         face = choice.face if choice is not None else None
         title = "" if choice is None else choice.face_title
+        construction = self.window.project_state.selection.first(ConstructionKey)
+        if construction is not None and construction != previous_key and self.page.stage is MeasureStage.BUILD:
+            self.page.assembly.present_construction(construction.identity)
         if face is not None and (previous is None or face.id != previous.face_id):
             self.page.assembly.choose_face(face.id)
             acquisition = self.page.face_search.result(face.id)

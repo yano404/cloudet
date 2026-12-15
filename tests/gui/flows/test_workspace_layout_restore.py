@@ -96,7 +96,7 @@ def test_floating_compare_stays_in_register(make_photo_window):
 
 
 def test_added_pane_keeps_saved_arrangement(qtbot, make_photo_window):
-    """Build uses its default place without moving the panes in the saved layout."""
+    """Build preserves pane locations while using the Browser for results."""
     names = {pane.name for pane in MEASURE_LAYOUT.panes}
     missing = "measure_build"
     old = QMainWindow()
@@ -119,9 +119,8 @@ def test_added_pane_keeps_saved_arrangement(qtbot, make_photo_window):
     built = window.dockset.docks[missing]
     assert window.dockWidgetArea(built) == Qt.BottomDockWidgetArea
     assert window.measure_page.stages.selector.parentWidget() is window.toolbar.workspace_button.parentWidget()
-    assert built.isVisible()
-    assert not built.geometry().intersects(browser.geometry())
-    assert not built.geometry().intersects(window.centralWidget().geometry())
+    assert browser.isVisible()
+    assert built.isHidden()
 
 
 def test_places_construct_from_prior_state(qtbot, make_photo_window):

@@ -7,19 +7,14 @@ from functools import partial
 
 from html import escape
 
-import numpy as np
-
-from PySide6.QtCore import QItemSelectionModel, QModelIndex, QSize, Qt
-from PySide6.QtGui import QColor, QFont, QPalette, QTextDocument, QTextOption
+from PySide6.QtCore import QItemSelectionModel, QModelIndex, Qt
+from PySide6.QtGui import QColor, QFont
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QButtonGroup,
     QHeaderView,
     QLabel,
     QRadioButton,
-    QStyle,
-    QStyledItemDelegate,
-    QStyleOptionViewItem,
     QTreeView,
     QVBoxLayout,
     QWidget,
@@ -32,7 +27,7 @@ from cloudet.data.registration_files import ACTIVE_SOLUTION
 from cloudet.data.solutions import load_solutions
 from cloudet.gui.common.errors import UserError
 from cloudet.gui.common.item_selection import ItemSelectionBinding
-from cloudet.gui.common.record_items import RecordCell, RecordTreeModel, TreeRecord
+from cloudet.gui.common.record_items import RecordCell, RecordTreeModel, TreeRecord, WrappedTreeText
 from cloudet.gui.project_selection import SolutionKey
 from cloudet.gui.register.solution_input_names import solution_input_names
 from cloudet.data import solution_catalogue
@@ -50,42 +45,9 @@ INPUTS_MARK = Qt.UserRole + 3
 _INPUT_TIPS = {"⚠": "Inputs changed since this solution was made.", "?": "Inputs were not recorded for this solution."}
 
 
-class _SolutionName(QStyledItemDelegate):
-    """Wrap the plain editable name and draw its optional input mark with its own colour."""
-
-    def _document(self, option, index):
-        mark = index.data(INPUTS_MARK) or ""
-        selected = bool(option.state & QStyle.State_Selected)
-        text_colour = option.palette.color(QPalette.HighlightedText if selected else QPalette.Text).name()
-        mark_colour = (ORANGE if mark == "⚠" else GREY).name()
-        prefix = f'<span style="color:{mark_colour}">{mark}</span> ' if mark else ""
-        doc = QTextDocument()
-        doc.setDocumentMargin(0)
-        doc.setDefaultFont(option.font)
-        wrap = QTextOption()
-        wrap.setWrapMode(QTextOption.WrapAtWordBoundaryOrAnywhere)
-        doc.setDefaultTextOption(wrap)
-        doc.setHtml(f'<span style="color:{text_colour}">{prefix}{escape(option.text)}</span>')
-        doc.setTextWidth(self.parent().columnWidth(NAME) - 6)
-        return doc
-
-    def paint(self, painter, option, index):
-        item = QStyleOptionViewItem(option)
-        self.initStyleOption(item, index)
-        doc = self._document(item, index)
-        item.text = ""
-        item.widget.style().drawControl(QStyle.CE_ItemViewItem, item, painter, item.widget)
-        painter.save()
-        painter.setClipRect(item.rect)
-        painter.translate(item.rect.left() + 3, item.rect.top() + (item.rect.height() - doc.size().height()) / 2)
-        doc.drawContents(painter)
-        painter.restore()
-
-    def sizeHint(self, option, index):
-        item = QStyleOptionViewItem(option)
-        self.initStyleOption(item, index)
-        doc = self._document(item, index)
-        return QSize(self.parent().columnWidth(NAME), int(np.ceil(doc.size().height())) + 4)
+def _solution_input_prefix(index):
+    mark = index.data(INPUTS_MARK) or ""
+    return mark, (ORANGE if mark == "⚠" else GREY).name()
 
 
 class SolutionsTab:
@@ -113,7 +75,7 @@ class SolutionsTab:
         self.tree.header().setMinimumSectionSize(0)
         self.tree.header().setSectionResizeMode(QHeaderView.Fixed)
         self.tree.setColumnWidth(NAME, NAME_WIDTH)
-        self.tree.setItemDelegateForColumn(NAME, _SolutionName(self.tree))
+        self.tree.setItemDelegateForColumn(NAME, WrappedTreeText(self.tree, prefix=_solution_input_prefix))
         self.tree.setRootIsDecorated(False)
         self.tree.setSelectionMode(QAbstractItemView.ExtendedSelection)
         self.tree.setEditTriggers(QAbstractItemView.NoEditTriggers)  # the name only, by a double-click

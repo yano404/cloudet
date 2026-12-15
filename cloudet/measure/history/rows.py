@@ -92,9 +92,18 @@ def timeline_rows(root, history, objects, adjustment, catalogue, record):
                if is_measure_action(operation) or (is_project_input(operation) and not is_register_input(operation)
                                                     and not is_acquisition_input(operation)
                                                     and not operation.values.get("automatic_recipe"))]
-    return tuple(_timeline_row(operation, number, placements[operation.identity], _row_words(root, operation, objects, recipe.state),
+    measurements = _current_measurements(record, adjustment)
+    return tuple(_timeline_row(operation, number, placements[operation.identity],
+                               _row_words(root, operation, objects, recipe.state,
+                                          measurements if placements[operation.identity] == adjustment else {}),
                                outcomes.get(operation.identity), operation.identity in unavailable)
                  for number, operation in enumerate(actions, 1) if operation.identity not in deleted)
+
+
+def _current_measurements(record, adjustment):
+    if record is None or not record.is_current or record.solution.identity != adjustment:
+        return {}
+    return {row["id"]: f"{row['value']:.3f} {row['unit']}" for row in record.body["assembly"]["measurements"]}
 
 
 def preview_measure_action(root, history_version, operation_id, *, before=False, cancelled=None):
@@ -146,7 +155,7 @@ def _timeline_row(operation, number, adjustment, words, outcome, geometry_unavai
                        None if outcome is None else outcome.reason, geometry_unavailable)
 
 
-def _row_words(root, operation, objects, recipe):
+def _row_words(root, operation, objects, recipe, measurements):
     if is_project_input(operation):
         if is_recipe_input(operation):
             source = operation.values.get("source")
@@ -162,6 +171,8 @@ def _row_words(root, operation, objects, recipe):
             return build_action_label(operation), source or "", ""
         step = build_action_step(operation)
         result = f"{step['distance_mm']:g} mm" if "distance_mm" in step else ""
+        if read_build_command(operation).section == "measures":
+            result = measurements.get(step["id"], result)
         operands = _build_operand_names(operation, objects, recipe)
         targets = " · ".join(filter(None, (step.get("label", step.get("id")), *(operands or names))))
         return build_action_label(operation), targets, result

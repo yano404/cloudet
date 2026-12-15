@@ -5,12 +5,12 @@ from threading import Event
 
 import pytest
 from PySide6.QtCore import Qt
-from PySide6.QtTest import QTest
 
 from cloudet.core.calculation_errors import CalculationRefused
 from cloudet.gui.measure import face_details, inspection_view
 from cloudet.gui.measure.assembly_comparison import AssemblyComparisonTable
 from cloudet.gui.measure.stages import MeasureStage
+from cloudet.gui.project_selection import ConstructionKey
 from cloudet.measure.assembly_history import AssemblyComparison, AssemblyDelta, SavedAssembly
 from cloudet.measure.inspection import InspectionIssue, InspectionResult, IssueKind
 from cloudet.data.survey.centre_size_recipe import OppositeFaces, add_centre_sizes
@@ -21,7 +21,7 @@ from cloudet.data.solution_catalogue import rename_solution
 from cloudet.register.results import use_in_measure
 from tests.support.register_testbed import open_window
 from tests.support.survey_testbed import fixed_adjustment, opposing_scans_project
-from tests.support.window_actions import choose_measure_stage, table_records
+from tests.support.window_actions import choose_measure_stage
 
 
 pytestmark = pytest.mark.rendering
@@ -90,11 +90,10 @@ def test_switch_back_recovers_same_value(measured, qtbot):
     assert "Read saved results" in window.measure_page.solution_notice.text()
 
 
-def test_build_compares_with_the_kept_result(measured, qtbot):
+def test_comparison_keeps_prior_result(measured, qtbot):
     window, _, _ = measured
     _select(window, qtbot, "s0002", "second")
     window.measure_page.choose_stage(MeasureStage.BUILD)
-    window.dockset.raise_("measure_build")
     comparison = window.measure_page.assembly.results.panel.comparison
     qtbot.waitUntil(lambda: comparison.table.model().rowCount() > 1)
 
@@ -201,9 +200,9 @@ def test_old_width_stays_while_fitting(measuring_another_solution):
     page = window.measure_page
 
     assert page.assembly.results.rebuilding
-    table = page.assembly.results.panel.table
-    assert sum(row.measurement for row in table_records(table)) == 1
-    assert not table.isEnabled()
+    index = page.browser.catalogue_index(ConstructionKey("centre:housing:x:size"))
+    assert index.siblingAtColumn(1).data().endswith("mm")
+    assert not index.siblingAtColumn(3).flags() & Qt.ItemIsUserCheckable
 
 
 def test_export_uses_new_measurements(measuring_another_solution, qtbot, monkeypatch):
@@ -222,12 +221,10 @@ def test_export_uses_new_measurements(measuring_another_solution, qtbot, monkeyp
 
     resume()
     qtbot.waitUntil(assembly.actions.load_recipe.isEnabled)
-    window.dockset.raise_("measure_build")
-    qtbot.waitUntil(assembly.results.panel.history.choices.isVisible)
-    assembly.results.panel.history.choices.setCurrentIndex(0)
-    table = assembly.results.panel.table
-    index = next(index for index, row in enumerate(table_records(table)) if row.measurement)
-    QTest.mouseClick(table.viewport(), Qt.LeftButton, pos=table.visualRect(table.model().index(index, 0)).center())
+    browser = window.measure_page.browser
+    index = browser.catalogue_index(ConstructionKey("centre:housing:x:size")).siblingAtColumn(3)
+    assert browser.proxy.setData(index, Qt.Checked, Qt.CheckStateRole)
+    qtbot.waitUntil(lambda: not window.job_queue.sequence.busy)
     assert assembly.actions.export.isEnabled()
     assembly.actions.export.click()
     qtbot.waitUntil(lambda: target.is_file() and not window.job_queue.sequence.busy)

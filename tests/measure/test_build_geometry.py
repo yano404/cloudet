@@ -18,7 +18,8 @@ from cloudet.measure.centre_face_choices import opposite_face_pairs
 from cloudet.data.survey.editable_recipe import (
     GeometryChoice, add_operation, available_geometry, change_operation, operation_dependents, recipe_from_result,
 )
-from cloudet.measure.measure_export import export_choices, export_measure
+from cloudet.measure.export_selection import export_choices
+from cloudet.measure.measure_export import export_measure
 from cloudet.measure.measure_records import load_active_survey
 from cloudet.data.survey.recipe_checks import build_frame_spec
 from cloudet.measure.recipe_files import load_recipe, save_portable_recipe, scoped_face_recipe
@@ -172,6 +173,7 @@ def aligned_build(fitted):
     faces = load_objects(root).object("housing").faces
     recipe = add_centre_sizes(recipe_from_result(record), "housing", "Housing", opposite_face_pairs(record, faces, choices.values()))
     recipe["frame"] = build_frame_spec(axis="centre:housing:x:axis", origin="centre:housing:x:far")
+    recipe.pop("export", None)
     save_survey_recipe(root, record, recipe)
     return root, load_active_survey(root)
 

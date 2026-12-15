@@ -8,7 +8,7 @@ from PySide6.QtGui import QBrush
 
 from cloudet.data.object_faces import SourceIdentity
 from cloudet.data.scan_colours import object_colour
-from cloudet.gui.common.record_items import SORT_ROLE
+from cloudet.gui.common.record_items import SORT_ROLE, RecordCell
 from cloudet.gui.project_selection import FaceInputKey, FaceKey, ObjectKey
 
 
@@ -58,6 +58,15 @@ class RuleRow:
 
 
 @dataclass(frozen=True)
+class CatalogueCells:
+    """Cells supplied by a workspace, with None preserving the catalogue cell."""
+
+    identity: object
+    cells: tuple[RecordCell | None, ...]
+    children: tuple["CatalogueCells", ...] = field(default=(), compare=False)
+
+
+@dataclass(frozen=True)
 class CatalogueEntry:
     """One tree entry with its stable identity and attached display detail."""
 
@@ -68,6 +77,7 @@ class CatalogueEntry:
     registration: RegisteredRow | None = None
     selection: object = None
     rule: RuleRow | None = None
+    construction: CatalogueCells | None = None
 
 
 @dataclass(frozen=True)

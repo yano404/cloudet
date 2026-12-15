@@ -26,9 +26,10 @@ def _entries(recipe, section):
     return {row["id"]: row for row in values} if section in _ROW_SECTIONS else values
 
 
-def recipe_projection_differs(before, after):
+def recipe_projection_differs(before, after, *, ignore_export=False):
     """Check the saved fields and the order of the recipe's operations."""
-    fields = lambda recipe: {key: value for key, value in recipe.items() if key not in _FIELDS_OUTSIDE_EDITS}
+    ignored = _FIELDS_OUTSIDE_EDITS | {"export"} if ignore_export else _FIELDS_OUTSIDE_EDITS
+    fields = lambda recipe: {key: value for key, value in recipe.items() if key not in ignored}
     if fields(before) != fields(after):
         return True
     for section in _SECTIONS:
@@ -105,7 +106,7 @@ def replay_recipe(history, available_faces):
     omitted = deleted_actions(recipe_history)
     missing_steps = tuple(
         (positions[operation.identity], step["id"], _omission_reason(step, operation.identity in omitted))
-        for operation in actions.values() if operation.suppressed for step in _added_geometry(operation)
+        for operation in actions.values() if operation.suppressed for step in build_added_steps(operation)
     )
     skipped = {}
 
@@ -115,7 +116,7 @@ def replay_recipe(history, available_faces):
         updated = deepcopy(operation.values["recipe"]) if is_recipe_load(operation) else _apply_build(recipe, operation)
         index = positions[operation.identity]
         unavailable = {**skipped, **{identity: reason for order, identity, reason in missing_steps if order < index}}
-        added = _added_geometry(operation)
+        added = build_added_steps(operation)
         try:
             _require_usable_recipe(updated, available_faces, unavailable)
             if updated.get("faces"):
@@ -131,7 +132,8 @@ def replay_recipe(history, available_faces):
     return replay_operations({}, recipe_history, dict.fromkeys((*kinds, PROJECT_INPUT), apply_edit))
 
 
-def _added_geometry(operation):
+def build_added_steps(operation):
+    """Identify the construction and dimension rows produced by an operation."""
     if operation.kind == BUILD_ACTION:
         command = read_build_command(operation)
         if command.section in _ROW_SECTIONS:
@@ -225,7 +227,7 @@ def prepare_recipe_edit(previous, action, history, available_faces, *, source_na
     if not prefix or prefix[0].kind != PROJECT_SEED:
         raise InvalidMeasurement("The Build history needs a starting state. Run cloudet migrate.")
     before = replay_recipe(history, available_faces).state
-    if measured_recipe != before and (source_name is not None or _needs_automatic_recipe(history, measured_recipe)):
+    if recipe_projection_differs(measured_recipe, before, ignore_export=True) and (source_name is not None or _needs_automatic_recipe(history, measured_recipe)):
         imported = recipe_load_action(previous, measured_recipe, source_name)
         values = {**imported.values, "automatic_recipe": source_name is None}
         operations = (*operations, record_operation(PROJECT_INPUT, targets=imported.targets, values=values))
@@ -257,7 +259,7 @@ def _action_failed_in_assembly(operation, assembly, missing):
         if command.section == "frame" and assembly.get("frame") is None:
             return "The display frame could not be calculated."
         unresolved = missing["construct"] | missing["measures"]
-        failures = [step["id"] for step in _added_geometry(operation) if step["id"] in unresolved]
+        failures = [step["id"] for step in build_added_steps(operation) if step["id"] in unresolved]
         return f"Geometry could not be calculated: {', '.join(failures)}." if failures else None
     recipe = operation.values["recipe"]
     frame = recipe.get("frame")

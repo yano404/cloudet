@@ -1,6 +1,6 @@
 """Calculate and publish a complete survey result for a project."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from copy import deepcopy
 from pathlib import Path
 
@@ -15,18 +15,22 @@ from cloudet.data.operations.project_seed import starting_operations
 from cloudet.data.pose_files import active_adjustment_id
 from cloudet.data.records import previous_record_path
 from cloudet.data.registration_files import load_registration
-from cloudet.data.survey.editable_recipe import recipe_from_result
+from cloudet.data.survey.editable_recipe import operation_identity, recipe_from_result
 from cloudet.measure.recipe_files import (
     load_recipe, replay_project_recipe, require_recipe_projection, scoped_face_recipe, store_recipe_projection,
 )
-from cloudet.measure.measure_records import has_recorded_survey, load_active_survey, read_recorded_survey, save_measure_results
+from cloudet.measure.export_selection import carry_export_marks
+from cloudet.measure.measure_records import (
+    RecordedSurvey, has_recorded_survey, load_active_survey, read_recorded_survey, save_measure_results,
+    survey_record_values,
+)
 from cloudet.measure.find_faces import find_faces
 from cloudet.measure.find_recording import restore_edited_find
 from cloudet.data.survey.measurement_errors import InvalidMeasurement
 from cloudet.data.survey.recipe_checks import CheckedRecipe, check_recipe
-from cloudet.data.survey.build_commands import record_build_command
+from cloudet.data.survey.build_commands import BUILD_ACTION, read_build_command, record_build_command
 from cloudet.data.survey.recipe_operations import (
-    is_build_edit, prepare_recipe_edit, recipe_load_action, replay_recipe, unavailable_recipe_edits,
+    is_build_edit, is_recipe_load, prepare_recipe_edit, recipe_load_action, replay_recipe, unavailable_recipe_edits,
 )
 from cloudet.measure.survey_calculation import SurveyCalculation, SurveyPlan, calculate_survey
 from cloudet.measure.survey_reads import RecipeLocation, SurveyReadSet
@@ -97,11 +101,24 @@ def run_survey(project, *, solution=ACTIVE_SOLUTION, recipe_path=None, required_
             return _save_calculation(root, calculation, records, location)
 
 
-def _save_calculation(root, calculation, records, location):
-    measured = calculation.measurement
+def _save_calculation(root, calculation, records, location, *, loaded=False, renamed=None):
+    measured, assembly = calculation.measurement, calculation.assembly
     reads = SurveyReadSet(root, records, location, measured.reads.cloud_files)
-    path = save_measure_results(root, measured, calculation.comparisons, calculation.assembly, reads)
-    return SurveyRun(measured, calculation.comparisons, calculation.assembly, path, reads)
+    previous = None
+    if has_recorded_survey(root, measured.solution.identity):
+        with capture_reads(isolated=True):
+            previous = read_recorded_survey(root, measured.solution.identity)
+    source = _stored_recipe(root, previous) if previous is not None else None
+    loaded = loaded or (location.selected != root / SURVEY_RECIPE and source != location.selected)
+    body = survey_record_values(measured, calculation.comparisons, assembly)
+    if "export" not in assembly.recipe or (previous is not None and not loaded):
+        result = RecordedSurvey(measured.solution, body, ())
+        marks = carry_export_marks(previous, result, renamed=renamed)
+        recipe = {**assembly.recipe, "export": marks}
+        assembly = replace(assembly, recipe=recipe)
+        body["assembly"]["recipe"] = recipe
+    path = save_measure_results(root, measured.solution, body, reads)
+    return SurveyRun(measured, calculation.comparisons, assembly, path, reads)
 
 
 def refit_after_edit(project):
@@ -183,7 +200,19 @@ def _save_build_action(project, previous, action):
             previous, action, base, _catalogue_face_ids(root), source_name=None if selected is None else selected.name,
         )
         checked = check_recipe(deepcopy(recipe)) if recipe.get("faces") else None
-        return _publish_recipe(root, _RecipePublication(recipe, checked), history, (*starting, *actions))
+        return _publish_recipe(root, _RecipePublication(recipe, checked), history, (*starting, *actions),
+                               loaded=is_recipe_load(action), renamed=_renamed_result(action, active))
+
+
+def _renamed_result(action, record):
+    if action.kind != BUILD_ACTION:
+        return None
+    command = read_build_command(action)
+    if command.kind != "geometry.rename":
+        return None
+    measures = record.body["assembly"]["recipe"].get("measures") or ()
+    is_measurement = any(step["id"] == command.target for step in measures)
+    return command.target, operation_identity(command.arguments["name"], measurement=is_measurement)
 
 
 def undo_build_action(project, identity):
@@ -201,7 +230,7 @@ def undo_build_action(project, identity):
         return load_active_survey(root)
 
 
-def _publish_recipe(root, publication, history, operations):
+def _publish_recipe(root, publication, history, operations, *, loaded=False, renamed=None):
     location = RecipeLocation.capture(root / SURVEY_RECIPE)
     destination = location.target
     if not destination.is_relative_to(root):
@@ -218,7 +247,8 @@ def _publish_recipe(root, publication, history, operations):
     targets = (destination, previous_record_path(destination), result)
     with publish_operations(root, history, operations, targets) as provenance:
         store_recipe_projection(root, destination, recipe, provenance)
-        _save_calculation(root, calculation, {**records, destination: read_bytes(destination)}, location)
+        _save_calculation(root, calculation, {**records, destination: read_bytes(destination)}, location,
+                          loaded=loaded, renamed=renamed)
     return destination
 
 

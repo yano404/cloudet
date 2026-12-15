@@ -141,7 +141,7 @@ def build_measure_parser() -> argparse.ArgumentParser:
     export.add_argument("project")
     export.add_argument("output", help="destination JSON file")
     export.add_argument("--solution", default="", help="export this saved adjustment instead of the current one")
-    export.add_argument("--item", action="append", help="include this quantity ID; may be repeated")
+    export.add_argument("--item", action="append", help="restrict to this marked quantity ID; may be repeated")
     export.add_argument("--aligned", action="store_true", help="also write aligned-frame coordinates")
     return parser
 

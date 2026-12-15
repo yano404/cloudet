@@ -20,7 +20,9 @@ from cloudet.gui.common.action_menu import action_menu
 from cloudet.gui.common.status_marks import test_colour
 from cloudet.gui.common.work_sequence import CancellableStep
 from cloudet.measure.build_step_edit import read_build_step_edit
-from cloudet.data.survey.recipe_operations import is_build_edit, is_suppressed_source
+from cloudet.data.survey.build_commands import BUILD_ACTION, read_build_command
+from cloudet.data.survey.recipe_operations import build_added_steps, is_build_edit, is_suppressed_source
+from cloudet.data.survey.editable_recipe import operation_identity
 from cloudet.measure.history.rows import measure_timeline, preview_measure_action
 from cloudet.measure.history.changes import change_measure_action, retarget_measure_action
 from cloudet.measure.history.retarget import has_replaceable_targets, timeline_replacements
@@ -137,13 +139,17 @@ class TimelineView(QWidget):
 
     def _revisit_latest(self, index):
         if self.rows and index.row() == len(self.rows) - 1 and not self.historical:
-            if self.rows[-1].adjustment != self.window.project_state.view.adjustment_id:
+            row = self.rows[-1]
+            if row.adjustment != self.window.project_state.view.adjustment_id:
                 self._choose_row(index, None)
+            elif self.page.stage is MeasureStage.BUILD:
+                self._show_operation_result(row)
 
     def _read_row(self, number):
         row = self.rows[number]
         if self.page.assembly.editing_history:
             self.show_current_state()
+        self._show_operation_result(row)
         if number == len(self.rows) - 1 and row.adjustment == self.window.project_state.view.adjustment_id:
             self.show_current_state()
             return
@@ -152,6 +158,48 @@ class TimelineView(QWidget):
         request = _TimelineRequest(root, self.history.history_version, row.operation.identity, row.number)
         self.window.status_now(f"Reading state after operation {row.number} …", workspace="measure")
         self.reads.request(request)
+
+    def show_result_selection(self, identity):
+        """Highlight the producing step without asking to view its past state."""
+        row = self._result_step(identity)
+        if row is not None:
+            position = self.rows.index(row)
+            with QSignalBlocker(self.table.selectionModel()):
+                self.table.selectRow(position)
+            self.table.scrollTo(self.model.index(position, 0))
+
+    def result_edit(self, identity):
+        """Return the existing Edit command for a result in the current catalogue."""
+        row = self._result_step(identity)
+        if row is None or self.window.files.read_only or not has_replaceable_targets(row.operation):
+            return None
+        return partial(self.window.guard, partial(self._offer_edit, row), workspace="measure")
+
+    def _result_step(self, identity):
+        result = next((row for row in self.page.assembly.results.rows if row.identity == identity), None)
+        if result is None:
+            return None
+        for row in reversed(self.rows):
+            operation = row.operation
+            if row.status is not OperationStatus.APPLIED or operation.kind != BUILD_ACTION:
+                continue
+            command = read_build_command(operation)
+            if command.kind == "geometry.rename":
+                renamed = operation_identity(command.arguments["name"], measurement=result.measurement)
+                if renamed == identity:
+                    identity = command.target
+            elif any(step["id"] == identity for step in build_added_steps(operation)):
+                return row
+        return None
+
+    def _show_operation_result(self, row):
+        if self.page.stage is not MeasureStage.BUILD:
+            return
+        produced = {step["id"] for step in build_added_steps(row.operation)}
+        choices = [result.identity for result in self.page.assembly.results.rows if result.identity in produced]
+        if choices:
+            current = self.page.assembly.results.selected_result
+            self.page.browser.choose_construction(current if current in choices else choices[0])
 
     def _accept_preview(self, request):
         return (self.window.workspace == "measure" and self.window.project_state.view.root == request.root

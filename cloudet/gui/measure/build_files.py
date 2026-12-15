@@ -24,12 +24,11 @@ class BuildFiles:
         root = self.window.project_state.view.root
         path = self.window.dialogs.save_file("Export geometry", root / GEOMETRY_EXPORT_NAME, "JSON files (*.json)")
         if path:
-            self.window.run_steps("Export geometry", self._export_steps(root, path, record, tuple(sorted(marked)), aligned),
+            self.window.run_steps("Export geometry", self._export_steps(root, path, record, aligned),
                                   workspace="measure")
 
-    def _export_steps(self, root, path, record, chosen, aligned):
-        output = yield partial(export_measure, root, path, expected=record, chosen=chosen,
-                               aligned=aligned)
+    def _export_steps(self, root, path, record, aligned):
+        output = yield partial(export_measure, root, path, expected=record, aligned=aligned)
         self.window.status(f"Wrote {output.name} and {geometry_summary_path(output).name}.", workspace="measure")
 
     def write_recipe(self, record):

@@ -13,7 +13,7 @@ from cloudet.gui.common.object_dialogs import ask_text, choose_face_destination,
 from cloudet.gui.measure.catalogue_selection import CatalogueRow
 from cloudet.gui.measure.scene import SceneItemKind
 from cloudet.gui.measure.stages import MeasureStage
-from cloudet.gui.project_selection import FaceInputKey, FaceKey
+from cloudet.gui.project_selection import ConstructionKey, FaceInputKey, FaceKey
 from cloudet.surfaces.mark_guides import MarkGuideChange
 from cloudet.measure.inspection_edits import apply_inspection_edit, move_measured_face_points
 from cloudet.measure.survey_workflow import refit_after_edit
@@ -134,6 +134,9 @@ class ObjectOperations:
         tree = self.page.browser.tree
         row = tree.indexAt(point)
         key = row.data(Qt.UserRole) if row.isValid() else None
+        if isinstance(key, ConstructionKey):
+            self.page.assembly.results.menu(key.identity, point)
+            return
         if not isinstance(key, (FaceKey, FaceInputKey)):
             return
         identity = key.identity if isinstance(key, FaceKey) else key.face

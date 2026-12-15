@@ -20,8 +20,7 @@ from cloudet.measure.measure_records import load_active_survey
 from cloudet.data.survey.editable_recipe import add_operation, available_geometry, recipe_from_result
 from cloudet.data.survey.ops import CONSTRUCTION_OPS
 from cloudet.measure.survey_workflow import run_survey
-from cloudet.gui.project_selection import ObjectKey
-from tests.support.window_actions import table_records
+from cloudet.gui.project_selection import ConstructionKey, ObjectKey
 from tests.support.register_testbed import open_window
 from tests.support.survey_testbed import opposing_faces_project
 
@@ -51,20 +50,34 @@ def _build(window, qtbot):
     qtbot.waitUntil(lambda: not window.job_queue.sequence.busy)
 
 
+def _result(page, identity, column=0):
+    return page.browser.catalogue_index(ConstructionKey(identity)).siblingAtColumn(column)
+
+
 def test_shortcut_builds_supported_axes(assembly, qtbot):
     """The shortcut builds the axes that have faces."""
     window, root = assembly
     _build(window, qtbot)
 
-    build = window.measure_page.assembly.results.panel
-    assert build.table.model().index(0, 1).data() == "Housing centre x"
+    assert _result(window.measure_page, "centre:housing:x:centre").data().endswith("Housing centre x")
     assert load_active_survey(root).body["assembly"]["measurements"][0]["value"] == pytest.approx(30., abs=.001)
 
 
 def test_construction_names_its_frame(assembly):
     window, _ = assembly
-    heading = window.measure_page.assembly.results.panel.heading.text()
-    assert heading == "Construction survey frame (laser only) · click a row or the drawing"
+    heading = window.measure_page.browser.construction_note.text()
+    assert heading == "Construction survey frame (laser only)"
+
+
+def test_timeline_selects_construction(assembly, qtbot):
+    window, _ = assembly
+    _build(window, qtbot)
+    page = window.measure_page
+    qtbot.waitUntil(lambda: bool(page.timeline.rows))
+    latest = page.timeline.model.index(len(page.timeline.rows) - 1, 0)
+    page.timeline.table.clicked.emit(latest)
+
+    assert page.assembly.results.selected_result == "centre:housing:x:centre"
 
 
 def test_reports_saved_geometry(assembly, qtbot):
@@ -112,7 +125,9 @@ def test_dimensions_show_object_names(tmp_path, qtbot):
 
         _build(window, qtbot)
 
-        assert "Housing width x" in {row.name for row in table_records(page.assembly.results.panel.table) if row.measurement}
+        parent, model = _result(page, None), page.browser.proxy
+        labels = [model.index(row, 0, parent).data() for row in range(model.rowCount(parent))]
+        assert any(label.endswith("Housing width x") for label in labels)
 
 
 def test_preview_precedes_recipe_change(assembly, qtbot):
@@ -136,7 +151,7 @@ def _align(window, qtbot):
     page = window.measure_page
     page.assembly.actions.commands["align"].click()
     page.viewport.choose_scene_item(SceneItem(SceneItemKind.QUANTITY, "centre:housing:x:axis"))
-    page.viewport.choose_scene_item(SceneItem(SceneItemKind.QUANTITY, "centre:housing:x:centre"))
+    page.browser.tree.setCurrentIndex(_result(page, "centre:housing:x:centre"))
     qtbot.waitUntil(lambda: not window.job_queue.sequence.busy)
 
 def test_display_frame_keeps_distance(assembly, qtbot):
@@ -171,7 +186,6 @@ def test_export_matches_cli(assembly, qtbot, monkeypatch):
     """Dimensions exports the same results as the cli."""
     window, root = assembly
     _build(window, qtbot)
-    window.dockset.raise_("measure_build")
     from_window, from_cli = root / "measure-window.json", root / "measure-cli.json"
 
     def choose_file(_title, default, _filters):
@@ -179,7 +193,10 @@ def test_export_matches_cli(assembly, qtbot, monkeypatch):
         return str(from_window)
 
     monkeypatch.setattr(window.dialogs, "save_file", choose_file)
-    window.measure_page.viewport.choose_scene_item(SceneItem(SceneItemKind.EXPORT_MARK, "centre:housing:x:size"))
+    width = _result(window.measure_page, "centre:housing:x:size", 3)
+    assert width.data(Qt.CheckStateRole) == Qt.Checked
+    assert window.measure_page.browser.proxy.setData(width, Qt.Unchecked, Qt.CheckStateRole)
+    qtbot.waitUntil(lambda: not window.job_queue.sequence.busy)
     window.measure_page.assembly.actions.export.click()
     qtbot.waitUntil(lambda: not window.job_queue.sequence.busy)
     window.close()
@@ -189,14 +206,15 @@ def test_export_matches_cli(assembly, qtbot, monkeypatch):
         document.pop("created")
 
     assert gui == cli
+    assert not gui["body"]["measures"]
 
 
 def test_tables_use_qualified_face_names(assembly, qtbot):
     window, _ = assembly
     _build(window, qtbot)
-    table = window.measure_page.assembly.results.panel.table
-
-    origins = [table.model().index(row, 1).data(Qt.ToolTipRole) for row in range(table.model().rowCount())]
+    model = window.measure_page.browser.proxy
+    parent = _result(window.measure_page, None)
+    origins = [model.index(row, 0, parent).data(Qt.ToolTipRole) for row in range(model.rowCount(parent))]
     assert "From: Housing › Left, Housing › Right" in origins
     assert all("centre:" not in label and "face:" not in label for label in origins)
 
@@ -205,22 +223,18 @@ def test_width_tip_explains_scan_limit(assembly, qtbot):
     """The width tooltip explains the scan limit."""
     window, _ = assembly
     _build(window, qtbot)
-    table = window.measure_page.assembly.results.panel.table
-    index = next(index for index, row in enumerate(table_records(table)) if row.measurement)
-
-    assert "Limit: 100 µm (within one scan)." in table.model().index(index, 3).data(Qt.ToolTipRole)
+    index = _result(window.measure_page, "centre:housing:x:size", 2)
+    assert "Limit: 100 µm (within one scan)." in index.data(Qt.ToolTipRole)
 
 
-def test_built_has_one_results_table(assembly, qtbot):
+def test_constructions_use_the_browser(assembly, qtbot):
     window, _ = assembly
     _build(window, qtbot)
     page = window.measure_page
-    table = page.assembly.results.panel.table
-
-    assert [table.model().headerData(index, Qt.Horizontal) for index in range(table.model().columnCount())] == [
-        "export", "name", "value", "1σ",
+    assert [page.browser.proxy.headerData(index, Qt.Horizontal) for index in range(4)] == [
+        "object › face", "value", "1σ", "export",
     ]
-    assert page.stage_panes() == ("measure_browser", "measure_construct", "measure_build", "measure_timeline")
+    assert page.stage_panes() == ("measure_browser", "measure_construct", "measure_timeline")
     assert window.dockset.docks["measure_construct"].isAncestorOf(page.assembly.actions.export)
 
 
@@ -273,18 +287,20 @@ def test_editor_disables_other_commands(assembly):
     assert all(not button.isEnabled() for button in actions.constructions.values())
 
 
-def _open_clearance(window, qtbot):
+def _open_clearance(window, qtbot, *, browser=False):
     page = window.measure_page
-    table = page.timeline.table
-    index = table.model().index(0, 0)
-    table.doubleClicked.emit(index)
+    if browser:
+        page.browser.tree.doubleClicked.emit(_result(page, "Clearance"))
+    else:
+        table = page.timeline.table
+        table.doubleClicked.emit(table.model().index(0, 0))
     qtbot.waitUntil(lambda: page.assembly.editing_history and not window.job_queue.sequence.busy)
     return page
 
 
 def test_edit_opens_the_original_worksheet(recorded_steps, qtbot):
     window, _ = recorded_steps
-    page = _open_clearance(window, qtbot)
+    page = _open_clearance(window, qtbot, browser=True)
     actions = page.assembly.actions
 
     assert actions.name.text() == "Clearance"
@@ -297,13 +313,24 @@ def test_edit_opens_the_original_worksheet(recorded_steps, qtbot):
     assert page.timeline.table.currentIndex().row() == 0
 
 
+def test_selection_highlights_its_step(recorded_steps):
+    window, _ = recorded_steps
+    page = window.measure_page
+
+    page.browser.tree.setCurrentIndex(_result(page, "Clearance"))
+
+    assert page.timeline.table.currentIndex().row() == 0
+    assert not page.timeline.historical
+
+
 
 def test_edit_keeps_saved_results(recorded_steps, qtbot):
     window, _ = recorded_steps
     page = _open_clearance(window, qtbot)
 
-    assert [row.name for row in table_records(page.assembly.results.panel.table)] == ["Clearance", "Allowance", "Right flange"]
-    assert page.assembly.results.panel.heading.text() == "Saved results · editing an earlier operation"
+    names = ("Clearance", "Allowance", "Right flange")
+    assert all(_result(page, name).data().endswith(name) for name in names)
+    assert page.browser.construction_note.text() == "Saved results · editing an earlier operation"
 
 
 def test_edit_replays_the_following_steps(recorded_steps, qtbot):

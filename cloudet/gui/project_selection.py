@@ -28,6 +28,13 @@ class FaceInputKey:
 
 
 @dataclass(frozen=True)
+class ConstructionKey:
+    """A constructed or measured result shown in the Build catalogue."""
+
+    identity: str | None
+
+
+@dataclass(frozen=True)
 class PhotoPointKey:
     """A photogrammetry point, or its unassigned group."""
 
@@ -136,7 +143,7 @@ class ObservationKey:
 
 SelectionKey = (
     ObjectKey | FaceKey | FaceInputKey | PhotoPointKey | ReferenceConeKey | MarkerKey | OverlapKey | ObservationKey
-    | PlaneKey | CircleKey | ScanKey | PositionKey | ConeFileKey | PositionStickerKey | SolutionKey
+    | PlaneKey | CircleKey | ScanKey | PositionKey | ConeFileKey | PositionStickerKey | SolutionKey | ConstructionKey
 )
 POSITION_TYPES = (ScanKey, PositionKey, ConeFileKey, PositionStickerKey)
 

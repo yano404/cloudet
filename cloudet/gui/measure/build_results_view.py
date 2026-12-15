@@ -4,44 +4,43 @@ from functools import partial
 
 import numpy as np
 
-from PySide6.QtCore import QPoint, Qt
 from PySide6.QtWidgets import QMessageBox
 
 from cloudet.gui.common.action_menu import action_menu
 from cloudet.gui.common.errors import UserError
 from cloudet.gui.common.object_dialogs import ask_text
+from cloudet.gui.common.record_items import KEY_ROLE
 from cloudet.gui.measure.assembly_panes import BuildPane
+from cloudet.gui.measure.build_catalogue import build_catalogue_rows
 from cloudet.gui.measure.build_scene import BuildScene
 from cloudet.gui.measure.stages import MeasureStage
-from cloudet.measure.assembly_rows import assembly_rows
+from cloudet.gui.project_selection import ConstructionKey, FaceKey
 from cloudet.data.survey.build_commands import geometry_command
 from cloudet.measure.build_geometry import built_shapes
 from cloudet.data.survey.editable_recipe import operation_dependents, recipe_from_result
+from cloudet.measure.export_selection import displayed_assembly_rows, export_choices, export_selection
 from cloudet.measure.measure_export import measure_requirements
+from cloudet.measure.measure_records import save_survey_export
 
 
 class BuildResultsView:
-    """Own the Construction table, its scene marks and actions on a result."""
+    """Present constructions and their shared selection in the catalogue and 3D."""
 
-    def __init__(self, page, save_recipe, choose_quantity, present):
+    def __init__(self, page, save_recipe, present):
         self.page = page
         self.window = page.window
         self.save_recipe = save_recipe
-        self.choose_quantity = choose_quantity
         self.present = present
         self.panel = BuildPane()
         self.rows = ()
         self.shapes = {}
-        self.marked, self.hidden = set(), set()
-        self.focus = None
+        self.hidden = set()
         self.requirements = {}
         self.width_labels = {}
         self.pending = ""
-        table = self.panel.table
-        table.quantity_chosen.connect(self._table_quantity)
-        table.export_changed.connect(self.toggle_export)
-        table.setContextMenuPolicy(Qt.CustomContextMenu)
-        table.customContextMenuRequested.connect(self._quantity_menu)
+        self.survey = None
+        self.page.browser.model.export_changed.connect(self._change_export)
+        self.page.browser.tree.doubleClicked.connect(self._edit_from_browser)
 
     def adopt_survey(self, record, retained):
         """Adopt the saved result or retain the table while a solution is being recalculated."""
@@ -50,15 +49,32 @@ class BuildResultsView:
             same_adjustment = retained.solution.identity == self.window.project_state.view.adjustment_id
             self.pending = "Previous results · recalculating" if same_adjustment else "Previous solution · recalculating"
         name = self.window.files.active_solution_name()
-        self.rows = assembly_rows(record or retained, solution_label=name)
+        self.survey = record or retained
+        self.rows = displayed_assembly_rows(self.survey, solution_label=name)
         recipe = recipe_from_result(record)
         self.shapes = built_shapes(record, recipe, [row.identity for row in self.rows])
         self.width_labels = self._width_positions(recipe)
         self.requirements = measure_requirements(record, self.rows)
         if record is not None and record.is_current:
-            identities = set(self.shapes)
-            self.marked.intersection_update(identities)
-            self.hidden.intersection_update(identities)
+            self.hidden.intersection_update(self.shapes)
+
+    @property
+    def marked(self):
+        """Read the export choices in the displayed survey's recipe."""
+        return frozenset(export_selection(self.survey))
+
+    @property
+    def can_mark(self):
+        """Allow changes only on the active saved calculation."""
+        return (self.survey is not None and self.survey.is_current and not self.rebuilding
+                and not self.window.files.read_only and self.page.assembly.draft is None
+                and not self.page.timeline.historical)
+
+    @property
+    def selected_result(self):
+        """Read the result currently chosen in the shared project selection."""
+        selected = self.window.project_state.selection.first(ConstructionKey)
+        return selected.identity if selected is not None else None
 
     @property
     def rebuilding(self):
@@ -73,27 +89,25 @@ class BuildResultsView:
         return sum(bool(row.values) for row in rows)
 
     def present_quantities(self):
-        """Show the saved table alongside the geometry available to the current operation."""
+        """Show the saved results alongside the geometry available to the current operation."""
         draft = self.page.assembly.draft
         if draft is not None and draft.edit is not None:
             edit = draft.edit
-            self.panel.present(edit.saved_survey, edit.saved_rows, marked=self.marked,
-                               requirements=measure_requirements(edit.saved_survey, edit.saved_rows))
-            self.panel.heading.setText("Saved results · editing an earlier operation")
+            survey, rows = edit.saved_survey, edit.saved_rows
+            requirements = measure_requirements(survey, rows)
+            caption = "Saved results · editing an earlier operation"
         else:
-            self.panel.present(self.page.faces.record, self.rows, marked=self.marked,
-                               requirements=self.requirements, pending=self.pending)
-        if self.focus is not None:
-            self.panel.table.choose(self.focus)
-
-    def focus_quantity(self, identity):
-        """Keep the current table row aligned with the geometry selection."""
-        self.focus = identity
-        self.panel.table.choose(identity)
-
-    def _table_quantity(self, row):
-        if row is not None and row.identity != self.focus:
-            self.choose_quantity(row.identity)
+            survey, rows, requirements = self.survey, self.rows, self.requirements
+            caption = self.pending or "Measure the assigned faces to start building."
+            if not self.pending and survey is not None and survey.is_current:
+                frame = "photogrammetry" if survey.body["frame"] == "photogrammetry" else "laser only"
+                caption = f"Construction survey frame ({frame})"
+        warnings = () if survey is None or not survey.is_current or self.pending else tuple(
+            message for message in survey.body["assembly"]["warnings"] if message != "laser only — for diagnosis"
+        )
+        projection = build_catalogue_rows(rows, export_choices(survey), set(export_selection(survey)), requirements,
+                                          retained=self.rebuilding, editable=self.can_mark)
+        self.page.browser.show_constructions(projection, caption, warnings)
 
     def _width_positions(self, recipe):
         positions = {}
@@ -114,19 +128,20 @@ class BuildResultsView:
         operand = draft.selected_operand if draft is not None else None
         kinds = draft.possible_kinds() if draft is not None else set()
         editable_results = {choice.identity for choice in draft.edit.geometry} if "result" in kinds else set()
+        marked = self.marked
         for row in self.rows:
             identity = row.identity
             if identity in self.shapes and identity not in self.hidden:
                 errors = row.uncertainty.get("combined")
                 sigma = (errors[0], row.sigma_units[0]) if errors else None
-                selected = identity == self.focus or (operand is not None and identity == operand.identity)
+                selected = identity == self.selected_result or (operand is not None and identity == operand.identity)
                 scene.shape(identity, row.name, self.shapes[identity], selected=selected,
-                            marked=identity in self.marked, sigma=sigma,
+                            marked=identity in marked, sigma=sigma,
                             approved=self.requirements.get(identity, {}).get("status") == "meets",
                             width_label=self.width_labels.get(identity),
                             selectable=draft is None or identity in editable_results or
                             (draft.command != "centre" and self.shapes[identity].kind in kinds),
-                            exportable=draft is None)
+                            exportable=self.can_mark)
         if draft is not None:
             for index, operand in enumerate(draft.operands, 1):
                 anchor = self._operand_anchor(operand) if operand is not None else None
@@ -145,14 +160,41 @@ class BuildResultsView:
 
     def toggle_export(self, identity):
         """Include only explicitly marked quantities in a GUI export."""
-        if self.page.assembly.draft is not None:
-            return
-        self.marked.symmetric_difference_update((identity,))
-        self.present()
-        self.page.refresh_face_guides()
+        self._change_export(ConstructionKey(identity), identity not in self.marked)
 
-    def _quantity_menu(self, point: QPoint):
-        row = self.panel.table.record_at(self.panel.table.indexAt(point))
+    def _change_export(self, key, checked):
+        if not self.can_mark or self.page.stage is not MeasureStage.BUILD:
+            return
+        record = self.survey
+        choices = export_choices(record)
+        if isinstance(key, FaceKey):
+            identity = next((row.identity for row in choices if row.face_id == key.identity), None)
+        else:
+            identity = next((row.identity for row in choices if row.identity == key.identity), None)
+        if identity is not None:
+            self.window.guard(partial(self._save_mark, record, identity, checked), workspace="measure")
+
+    def _save_mark(self, record, identity, checked):
+        marked = set(export_selection(record))
+        if (identity in marked) == checked:
+            return
+        if checked:
+            marked.add(identity)
+        else:
+            marked.discard(identity)
+        ordered = [row.identity for row in export_choices(record, include_helpers=True) if row.identity in marked]
+        self.page.run_edit("Save export selection", self._save_mark_steps(record, ordered))
+
+    def _save_mark_steps(self, record, ordered):
+        root = self.window.project_state.view.root
+        updated = yield partial(save_survey_export, root, record, ordered)
+        if self.page.faces.record is record:
+            self.page.faces.show_record(updated)
+        self.window.status("Saved export selection.", workspace="measure")
+
+    def menu(self, identity, point):
+        """Offer the actions for the quantity under the Browser pointer."""
+        row = next((row for row in self.rows if row.identity == identity), None)
         if row is None:
             return
         record = self.page.faces.record
@@ -166,11 +208,21 @@ class BuildResultsView:
             return partial(self.window.guard, action, workspace="measure")
 
         choices = (
+            ("Edit…", self.page.timeline.result_edit(identity) if editable else None),
             ("Rename…", edit(self._rename)),
             ("Delete", edit(self._delete)),
             ("Show" if row.identity in self.hidden else "Hide", partial(self._toggle_quantity, row.identity)),
         )
-        action_menu(self.panel.table, self.panel.table.viewport().mapToGlobal(point), choices)
+        tree = self.page.browser.tree
+        action_menu(tree, tree.viewport().mapToGlobal(point), choices)
+
+    def _edit_from_browser(self, index):
+        key = index.data(KEY_ROLE)
+        if not isinstance(key, ConstructionKey) or index.column() != 0 or self.page.assembly.draft is not None:
+            return
+        edit = self.page.timeline.result_edit(key.identity)
+        if edit is not None:
+            edit()
 
     def _edit_quantity(self, record, row, run):
         if self.page.faces.record is not record or not record.is_current:
