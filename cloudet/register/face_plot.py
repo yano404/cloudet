@@ -1,11 +1,9 @@
-"""Write plots for a face comparison.
-
-Load the plotting backend only when writing Review figures.
-"""
+"""Write plots for a face comparison."""
 
 from __future__ import annotations
 
 from pathlib import Path
+import matplotlib
 import numpy as np
 from cloudet.core.surface_review import ReviewLegendEntry
 from cloudet.core.surface_sections import PointSection, SECTION_BAND_MM, SECTION_SMOOTH_MM as SMOOTH_MM, height_range, thin
@@ -13,6 +11,9 @@ from cloudet.data.exports import export_directory, identified_export, json_expor
 from cloudet.register.face_comparison import (spread_per_bin)
 from cloudet.surfaces.face_sampling import (OverlapFaceSamples)
 from cloudet.register.face_sections import face_gap_section
+
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt
 
 
 def legend_rows(face: OverlapFaceSamples, gaps) -> list[tuple[str, str, bool]]:
@@ -103,11 +104,6 @@ def save_pictures(face: OverlapFaceSamples, gaps, out_dir: str | Path, *, projec
     projection with the section's band and the section's points along it (sharing the axis), and json.
     ``gaps``: every scan's :class:`Gap`; ``at_mm``: the line's place
     (default: through the pick)."""
-    import matplotlib
-
-    matplotlib.use("Agg")
-    import matplotlib.pyplot as plt
-
     out = export_directory(out_dir, project)
     stem = stem or f"face_{face.scan}"
     gaps = list(gaps)
@@ -140,10 +136,10 @@ def save_pictures(face: OverlapFaceSamples, gaps, out_dir: str | Path, *, projec
     }, inputs=inputs)
     png_header = b"\x89PNG\r\n\x1a\n"
     zoom = identified_export(zoom_path, lambda path: _save_zoom(
-        plt, path, gaps, order, sec.extent, along, at_mm, limits, colours, k, shown_points, legend,
+        path, gaps, order, sec.extent, along, at_mm, limits, colours, k, shown_points, legend,
     ), prefix=png_header, companion=document)
     projection = identified_export(projection_path, lambda path: _save_projection(
-        plt, path, face, gaps, order, sec, along, at_mm, limits, colours, band_mm, smooth_mm, legend,
+        path, face, gaps, order, sec, along, at_mm, limits, colours, band_mm, smooth_mm, legend,
     ), prefix=png_header, companion=document)
     return list(publish_exports((zoom, projection, document), project=project, inputs=inputs))
 
@@ -155,7 +151,7 @@ def _face_limits(face):
             face.bins_j.min() * size, (face.bins_j.max() + 1) * size)
 
 
-def _save_zoom(plt, destination, gaps, order, line_extent, along, at_mm, limits, colours, k, shown_points, legend):
+def _save_zoom(destination, gaps, order, line_extent, along, at_mm, limits, colours, k, shown_points, legend):
     """Draw the displayed points with exaggerated height."""
     lo_u, hi_u, lo_v, hi_v = limits
     line_u, line_v = (line_extent, (at_mm, at_mm)) if along == "u" else ((at_mm, at_mm), line_extent)
@@ -184,7 +180,7 @@ def _save_zoom(plt, destination, gaps, order, line_extent, along, at_mm, limits,
     plt.close(fig)
 
 
-def _save_projection(plt, destination, face, gaps, order, sec, along, at_mm, limits, colours, band_mm,
+def _save_projection(destination, face, gaps, order, sec, along, at_mm, limits, colours, band_mm,
                      smooth_mm, legend):
     """Draw the face and the position and data of its section."""
     lo_u, hi_u, lo_v, hi_v = limits
