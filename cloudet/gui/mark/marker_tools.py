@@ -69,12 +69,12 @@ class MarkerTools:
         self.face = face
         self.page = page  # the main window: shared state and services
         self._default_step_height = None
-        self._feat_candidates: list[CircleFeatureFit] = []
-        self._feat_highlight: int | None = None
-        self._feat_overlay_items = []
-        self._feat_review: MarkerReview | None = None
-        self._feat_side: int | None = None
-        self._feat_target: _DetectedFace | None = None
+        self._candidates: list[CircleFeatureFit] = []
+        self._highlighted_index: int | None = None
+        self._overlay_items = []
+        self._review_dialog: MarkerReview | None = None
+        self._detection_side: int | None = None
+        self._detected_face: _DetectedFace | None = None
 
     def build_controls(self):
         """Return the Detect button and its step height editor."""
@@ -113,10 +113,11 @@ class MarkerTools:
 
     def detection_inputs_changed(self, *_):
         """Refresh the live review when its detection parameters change."""
-        if self._feat_review is not None:
+        if self._review_dialog is not None:
             self.draw_feature_overlay()
 
     def sync_feature_buttons(self) -> None:
+        """Enable detection when an editable region has a supporting plane."""
         if self.feat_detect_btn is None:
             return
         g = self.page.edits.active_plane()
@@ -133,15 +134,15 @@ class MarkerTools:
         return float(self.face.controls.diameter.value())
 
     def _feature_target(self) -> tuple[dict, dict]:
-        g = self.page.edits.active_plane()
-        if g is None or g.get("fit") is None:
+        region = self.page.edits.active_plane()
+        if region is None or region.get("fit") is None:
             raise UserError("no fitted active plane")
-        p = self.face.active_plane_entry()
-        if p is None:
+        geometry = self.face.active_plane_entry()
+        if geometry is None:
             raise UserError("no supporting plane; Fit a plane first")
-        if self.page.state.full_points.size == 0 or len(g.get("indices", [])) == 0:
+        if self.page.state.full_points.size == 0 or len(region.get("indices", [])) == 0:
             raise UserError("no points loaded for this plane")
-        return g, p
+        return region, geometry
 
     # ------------------------------------------------------------------
     # detection + review
@@ -151,84 +152,88 @@ class MarkerTools:
         self.execute_steps(self._detection_steps())
 
     def _detection_steps(self):
-        g, p = self._feature_target()
-        params = replace(self._feature_params(), height_mm=float(self.feat_height_spin.value()))
-        diam = self._feature_diameter()
+        region, geometry = self._feature_target()
+        parameters = replace(self._feature_params(), height_mm=float(self.feat_height_spin.value()))
+        diameter = self._feature_diameter()
         self._clear_feature_candidates()
-        self.page.window().status(f"detecting circular features (Φ {diam:.2f} mm) on {g['name']} ...", workspace="mark")
-        if self.page.edits.aux(p).get("uv") is None:
-            uv = yield from self.face.residual_map.cache.prepare(g, p)
-            if uv is None:
+        self.page.window().status(
+            f"detecting circular features (Φ {diameter:.2f} mm) on {region['name']} ...", workspace="mark",
+        )
+        if self.page.edits.aux(geometry).get("uv") is None:
+            residual_map = yield from self.face.residual_map.cache.prepare(region, geometry)
+            if residual_map is None:
                 raise UserError("u–v map missing; Fit the plane again first")
-        basis = dict(self.page.edits.aux(p)["uv_basis"])
-        plane = plane_from_json(p)
-        cloud, indices = self.page.state.full_points, g["indices"]
-        centers = tuple(circle["center"] for circle in g["fit"].get("circles") or ())
-        source = _DetectedFace(self.page.state.open_scan, g["id"], entity_signature(p),
-                               cloud, indices, params, diam)
+        basis = dict(self.page.edits.aux(geometry)["uv_basis"])
+        plane = plane_from_json(geometry)
+        cloud, indices = self.page.state.full_points, region["indices"]
+        centers = tuple(circle["center"] for circle in region["fit"].get("circles") or ())
+        source = _DetectedFace(self.page.state.open_scan, region["id"], entity_signature(geometry),
+                               cloud, indices, parameters, diameter)
         try:
-            detected = yield lambda: detect_markers(cloud[indices], plane, basis, centers, diam, params)
+            detected = yield lambda: detect_markers(cloud[indices], plane, basis, centers, diameter, parameters)
         finally:
             self._restore_step_height()
-        found, side = detected.candidates, detected.side
-        if not found:
-            message = f"no circular features found on {g['name']}"
+        candidates, side = detected.candidates, detected.side
+        if not candidates:
+            message = f"no circular features found on {region['name']}"
             if count := detected.already_registered:
                 note = "already registered" if count == 1 else "all already registered"
                 message = f"found {counted(count, 'circle')}, {note}"
             self.page.window().status(message, workspace="mark")
             return
-        self._feat_candidates = list(found)
-        self._feat_side = side
-        self._feat_target = source
+        self._candidates = list(candidates)
+        self._detection_side = side
+        self._detected_face = source
         self.draw_feature_overlay()
-        n_ok = sum(1 for f in found if f.ok)
+        without_warnings = sum(1 for candidate in candidates if candidate.ok)
         self.page.window().status(
-            f"{counted(len(found), 'candidate')} on {g['name']} "
-            f"({n_ok} without warnings, up = {'+' if side > 0 else '-'}normal); review and accept", workspace="mark"
+            f"{counted(len(candidates), 'candidate')} on {region['name']} "
+            f"({without_warnings} without warnings, up = {'+' if side > 0 else '-'}normal); review and accept",
+            workspace="mark",
         )
         self._open_feature_review()
 
     def _open_feature_review(self) -> None:
         """Show a review of the current candidates until they are cleared."""
         self.close_review()
-        dialog = MarkerReview(self.page, self._feat_candidates, self._highlight_candidate,
+        dialog = MarkerReview(self.page, self._candidates, self._highlight_candidate,
                               self._accept_feature_review)
         dialog.finished.connect(lambda: self._on_feature_review_closed(dialog))
-        self._feat_review = dialog
+        self._review_dialog = dialog
         dialog.set_current(self._candidates_target() is not None)
         dialog.show()
 
     def _highlight_candidate(self, index):
-        self._feat_highlight = index
+        self._highlighted_index = index
         self.draw_feature_overlay()
 
-    def _accept_feature_review(self, dlg, keep) -> None:
+    def _accept_feature_review(self, dialog, candidates) -> None:
         """Accept checked candidates; when refused (busy) the dialog stays open with them."""
-        self.page.window().guard(lambda: self.execute_steps(self._accept_review_steps(dlg, keep)), workspace="mark")
+        self.page.window().guard(
+            lambda: self.execute_steps(self._accept_review_steps(dialog, candidates)), workspace="mark",
+        )
 
     def _accept_review_steps(self, dialog, candidates):
         try:
             yield from self._acceptance_steps(candidates)
         finally:
-            if self._feat_review is dialog:
+            if self._review_dialog is dialog:
                 self._clear_feature_candidates()
 
-    def _on_feature_review_closed(self, dlg) -> None:
-        if self._feat_review is dlg:
-            self._feat_review = None
+    def _on_feature_review_closed(self, dialog) -> None:
+        if self._review_dialog is dialog:
+            self._review_dialog = None
             self._clear_feature_candidates()
 
     def close_review(self) -> None:
         """Release the current review before Qt closes its widgets."""
-        dlg, self._feat_review = self._feat_review, None
-        if dlg is not None:
-            dlg.close()
+        dialog, self._review_dialog = self._review_dialog, None
+        if dialog is not None:
+            dialog.close()
 
     def _candidates_target(self) -> tuple[dict, dict] | None:
-        """The plane and plane the candidates were found on (not the active
-        ones: the user may have selected another face meanwhile)."""
-        source = self._feat_target
+        """Look up the region and fitted geometry used for detection if they still match."""
+        source = self._detected_face
         if source is None:
             return None
         region = self.page.edits.get_plane(source.plane_id) if source.scan == self.page.state.open_scan else None
@@ -244,7 +249,7 @@ class MarkerTools:
         if not fits:
             self.page.window().status("no candidates accepted", workspace="mark")
             return
-        if self._feat_side is None or self._feat_target is None:
+        if self._detection_side is None or self._detected_face is None:
             raise UserError("no detection to accept; run Detect on face first")
         target = self._candidates_target()
         if target is None:
@@ -252,32 +257,33 @@ class MarkerTools:
         region, support = target
         cloud, indices = self.page.state.full_points, region["indices"]
         plane = plane_from_json(support)
-        features = self._feat_target.params
-        max_move = float(self.page.state.settings.markers.rim_max_move_mm)
+        features = self._detected_face.params
+        max_move_mm = float(self.page.state.settings.markers.rim_max_move_mm)
         entries, missed = yield lambda: refit_marker_candidates(
-            cloud[indices], indices, plane, fits, features, max_move,
+            cloud[indices], indices, plane, fits, features, max_move_mm,
         )
         stored = self.store_marker_circles(region, entries) if entries else []
         if stored is None:
             return  # cancelled: the candidates stay for another try
         self._clear_feature_candidates()
-        msg = f"{region['name']}: stored {len(stored)} circle(s)" + (
-            f": {', '.join(circle_label(c) for c in stored)}" if stored else "")
+        message = f"{region['name']}: stored {len(stored)} circle(s)" + (
+            f": {', '.join(circle_label(circle) for circle in stored)}" if stored else "")
         if missed:
             reasons = "; ".join(missed)
-            msg += f"; {len(missed)} not stored ({reasons})"
+            message += f"; {len(missed)} not stored ({reasons})"
             self.page.window().job_queue.sequence.report_failure(f"Detect: {len(missed)} not stored", reasons)
-        self.page.window().status(msg, workspace="mark")
+        self.page.window().status(message, workspace="mark")
 
     def reset_cloud_candidates(self):
+        """Discard the review and its candidates when the scan changes."""
         self._clear_feature_candidates()
 
     def _clear_feature_candidates(self) -> None:
         self.close_review()
-        self._feat_candidates = []
-        self._feat_side = None  # the side and the face belong to the candidates
-        self._feat_target = None
-        self._feat_highlight = None
+        self._candidates = []
+        self._detection_side = None  # the side and the face belong to the candidates
+        self._detected_face = None
+        self._highlighted_index = None
         self.draw_feature_overlay()
 
     # ------------------------------------------------------------------
@@ -285,37 +291,37 @@ class MarkerTools:
     # ------------------------------------------------------------------
 
     def _next_feature_name(self) -> str:
-        used = 0
-        for g in self.page.edits.planes:
-            for c in (g.get("fit") or {}).get("circles") or []:
-                m = _FEATURE_NAME.match(str(c.get("name") or ""))
-                if m:
-                    used = max(used, int(m.group(1)))
-        return f"S{used + 1:03d}"
+        largest_number = 0
+        for region in self.page.edits.planes:
+            for circle in (region.get("fit") or {}).get("circles") or []:
+                match = _FEATURE_NAME.match(str(circle.get("name") or ""))
+                if match:
+                    largest_number = max(largest_number, int(match.group(1)))
+        return f"S{largest_number + 1:03d}"
 
     def _same_marker_circles(self, center) -> list[tuple[dict, dict, float]]:
         """``(plane, circle, distance)`` of the open scan's marker circles whose
         centre is within the duplicate distance of ``center``, nearest first."""
-        limit = float(self.page.state.settings.markers.duplicate_mm)
-        xyz = np.asarray(center, dtype=np.float64)
-        out = []
-        for g in self.page.edits.planes:
-            for c in (g.get("fit") or {}).get("circles") or []:
-                if is_marker_circle(c):
-                    d = float(np.linalg.norm(np.asarray(c["center"], dtype=np.float64) - xyz))
-                    if d <= limit:
-                        out.append((g, c, d))
-        return sorted(out, key=lambda t: t[2])
+        limit_mm = float(self.page.state.settings.markers.duplicate_mm)
+        candidate_center = np.asarray(center, dtype=np.float64)
+        matches = []
+        for region in self.page.edits.planes:
+            for circle in (region.get("fit") or {}).get("circles") or []:
+                if is_marker_circle(circle):
+                    distance = float(np.linalg.norm(np.asarray(circle["center"], dtype=np.float64) - candidate_center))
+                    if distance <= limit_mm:
+                        matches.append((region, circle, distance))
+        return sorted(matches, key=lambda match: match[2])
 
     def _ask_replace_marker(self, text: str) -> bool:
         box = QMessageBox(self.page)
         box.setWindowTitle("Sticker already fitted")
         box.setText(text)
-        replace_btn = box.addButton("Replace", QMessageBox.AcceptRole)
+        replace_button = box.addButton("Replace", QMessageBox.AcceptRole)
         box.addButton(QMessageBox.Cancel)
         box.setDefaultButton(QMessageBox.Cancel)
         self.page.window().dialogs.run(box)
-        return box.clickedButton() is replace_btn
+        return box.clickedButton() is replace_button
 
     def store_marker_circles(self, g: dict, entries: list[dict]) -> list[dict] | None:
         """Store marker circle ``entries`` on ``g`` (Fit marker, Detect), the one
@@ -327,34 +333,34 @@ class MarkerTools:
         name) or to add nothing (returns None). Otherwise each gets the next
         automatic name. Returns the stored entries (with ``circle_index``).
         """
-        same = [(e, self._same_marker_circles(e["center"])) for e in entries]
-        hits = [(e, d) for e, d in same if d]
-        if hits:
+        same = [(entry, self._same_marker_circles(entry["center"])) for entry in entries]
+        duplicates = [(entry, nearby) for entry, nearby in same if nearby]
+        if duplicates:
             lines = [
-                f"{circle_label(d[0][1])} ({d[0][0]['name']}) is {d[0][2]:.2f} mm from the new circle"
-                + (f" (and {len(d) - 1} more)" if len(d) > 1 else "")
-                for _e, d in hits
+                f"{circle_label(nearby[0][1])} ({nearby[0][0]['name']}) is {nearby[0][2]:.2f} mm from the new circle"
+                + (f" (and {len(nearby) - 1} more)" if len(nearby) > 1 else "")
+                for _entry, nearby in duplicates
             ]
             text = ("The same sticker already has a circle:\n\n" + "\n".join(lines)
                     + "\n\nReplace it (the new circle keeps its name), or add nothing?")
             if not self._ask_replace_marker(text):
                 self.page.window().status("nothing stored: " + "; ".join(lines), workspace="mark")
                 return None
-        old = {id(e): d for e, d in hits}
+        duplicates_by_entry = {id(entry): nearby for entry, nearby in duplicates}
         stored = []
         with self.page.window().project_state.mark.transaction():
             for original in entries:
-                e = dict(original)
-                gone = old.get(id(original), [])
-                if gone:
-                    e["name"] = gone[0][1].get("name")
-                    e["name_auto"] = bool(gone[0][1].get("name_auto"))
-                    for og, oc, _d in gone:
-                        self.page.edits.remove_entities(og["id"], "circle", [int(oc["circle_index"])])
+                entry = dict(original)
+                prior_circles = duplicates_by_entry.get(id(original), [])
+                if prior_circles:
+                    entry["name"] = prior_circles[0][1].get("name")
+                    entry["name_auto"] = bool(prior_circles[0][1].get("name_auto"))
+                    for prior_region, prior_circle, _distance in prior_circles:
+                        self.page.edits.remove_entities(prior_region["id"], "circle", [int(prior_circle["circle_index"])])
                 else:
-                    e["name"], e["name_auto"] = self._next_feature_name(), True
-                index = self.page.edits.append_entity(g["id"], "circle", e)
-                stored.append({**e, "circle_index": index})
+                    entry["name"], entry["name_auto"] = self._next_feature_name(), True
+                index = self.page.edits.append_entity(g["id"], "circle", entry)
+                stored.append({**entry, "circle_index": index})
             if stored:
                 self.page.window().project_state.mark.select(g["id"], "circle", stored[-1]["circle_index"])
         return stored
@@ -364,61 +370,65 @@ class MarkerTools:
     # ------------------------------------------------------------------
 
     def remove_feature_overlay(self) -> None:
-        for it in self._feat_overlay_items:
+        """Remove the sticker rims and captions from the residual plot."""
+        for item in self._overlay_items:
             try:
-                self.face.plots.map.removeItem(it)
+                self.face.plots.map.removeItem(item)
             except Exception:
                 pass
-        self._feat_overlay_items = []
+        self._overlay_items = []
 
     def draw_feature_overlay(self) -> None:
+        """Draw fitted rims and any candidates for the displayed face."""
         target = self._candidates_target()
-        if self._feat_review is not None:
-            self._feat_review.set_current(target is not None)
+        if self._review_dialog is not None:
+            self._review_dialog.set_current(target is not None)
         if self.face.plots.map is None:
             return
         self.remove_feature_overlay()
         if self.face.displayed_map is None:
             return
-        g = self.page.edits.active_plane()
-        p = self.face.active_plane_entry()
-        if g is None or p is None or self.page.edits.aux(p).get("uv_basis") is None:
+        region = self.page.edits.active_plane()
+        geometry = self.face.active_plane_entry()
+        if region is None or geometry is None or self.page.edits.aux(geometry).get("uv_basis") is None:
             return
-        basis = self.page.edits.aux(p)["uv_basis"]
-        c0 = np.asarray(basis["center"], dtype=np.float64)
-        bu = np.asarray(basis["u"], dtype=np.float64)
-        bv = np.asarray(basis["v"], dtype=np.float64)
-        t = np.linspace(0.0, 2 * np.pi, 73)
+        basis = self.page.edits.aux(geometry)["uv_basis"]
+        basis_origin = np.asarray(basis["center"], dtype=np.float64)
+        first_axis = np.asarray(basis["u"], dtype=np.float64)
+        second_axis = np.asarray(basis["v"], dtype=np.float64)
+        angles = np.linspace(0.0, 2 * np.pi, 73)
 
-        def ring(cu, cv, r, pen, label=None, color="#1f7a1f", *, selected=False):
+        def ring(center_u, center_v, radius, pen, label=None, color="#1f7a1f", *, selected=False):
             # A contrasting underlay keeps the selected rim readable over the residual colours.
             outline = pg.mkPen("white", width=5) if selected else None
-            curve = pg.PlotCurveItem(cu + r * np.cos(t), cv + r * np.sin(t), pen=pen, shadowPen=outline)
+            curve = pg.PlotCurveItem(
+                center_u + radius * np.cos(angles), center_v + radius * np.sin(angles), pen=pen, shadowPen=outline,
+            )
             self.face.plots.map.addItem(curve)
-            self._feat_overlay_items.append(curve)
+            self._overlay_items.append(curve)
             if label:
-                txt = pg.TextItem(label, color=color, anchor=(0.5, 1.2))
-                txt.setPos(cu, cv + r)
-                self.face.plots.map.addItem(txt)
-                self._feat_overlay_items.append(txt)
+                caption = pg.TextItem(label, color=color, anchor=(0.5, 1.2))
+                caption.setPos(center_u, center_v + radius)
+                self.face.plots.map.addItem(caption)
+                self._overlay_items.append(caption)
 
-        for c in (g.get("fit") or {}).get("circles") or []:
-            w = np.asarray(c["center"], dtype=np.float64) - c0
-            warn = c.get("status") not in (None, "ok")
-            color = "#a05a00" if warn else "#1f7a1f"
+        for circle in (region.get("fit") or {}).get("circles") or []:
+            relative_center = np.asarray(circle["center"], dtype=np.float64) - basis_origin
+            has_warning = circle.get("status") not in (None, "ok")
+            color = "#a05a00" if has_warning else "#1f7a1f"
             ring(
-                float(w @ bu),
-                float(w @ bv),
-                0.5 * float(c["diameter_mm"]),
+                float(relative_center @ first_axis),
+                float(relative_center @ second_axis),
+                0.5 * float(circle["diameter_mm"]),
                 pg.mkPen(color, width=1.5),
-                circle_label(c),
+                circle_label(circle),
                 color,
             )
-        if target is None or target[0]["id"] != g["id"]:
+        if target is None or target[0]["id"] != region["id"]:
             return
-        for i, f in enumerate(self._feat_candidates):
-            hi = i == self._feat_highlight
-            color = _CANDIDATE_CIRCLE_COLOUR if hi or f.ok else _CANDIDATE_WARNING_COLOUR
-            pen = pg.mkPen(color, width=3.0 if hi else 1.5, style=Qt.SolidLine if hi else Qt.DashLine)
-            ring(float(f.center_uv[0]), float(f.center_uv[1]), 0.5 * f.circle.diameter_mm,
-                 pen, f"#{i + 1}", color, selected=hi)
+        for i, candidate in enumerate(self._candidates):
+            highlighted = i == self._highlighted_index
+            color = _CANDIDATE_CIRCLE_COLOUR if highlighted or candidate.ok else _CANDIDATE_WARNING_COLOUR
+            pen = pg.mkPen(color, width=3.0 if highlighted else 1.5, style=Qt.SolidLine if highlighted else Qt.DashLine)
+            ring(float(candidate.center_uv[0]), float(candidate.center_uv[1]), 0.5 * candidate.circle.diameter_mm,
+                 pen, f"#{i + 1}", color, selected=highlighted)
