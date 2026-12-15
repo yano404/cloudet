@@ -268,7 +268,7 @@ def test_constructions_use_the_browser(assembly, qtbot):
     _build(window, qtbot)
     page = window.measure_page
     assert [page.browser.proxy.headerData(index, Qt.Horizontal) for index in range(4)] == [
-        "object › face", "value", "1σ", "export",
+        "object › face", "value", "uncertainty", "export",
     ]
     assert page.stage_panes() == ("measure_browser", "measure_construct", "measure_timeline")
     assert window.dockset.docks["measure_browser"].isAncestorOf(page.assembly.file_operations.export_button)
