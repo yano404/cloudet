@@ -222,7 +222,9 @@ def test_marks_reference_scan_in_table(compared_alternatives):
 @pytest.mark.rendering
 def test_weights_identify_their_solutions(compared_alternatives):
     table = compared_alternatives.weights
-    assert [table.model().headerData(column, Qt.Horizontal) for column in range(3)] == ["type", "σ · base", "σ · no a–c"]
+    assert [table.model().headerData(column, Qt.Horizontal) for column in range(3)] == [
+        "type", "uncertainty · base", "uncertainty · no a–c",
+    ]
 
 
 @pytest.mark.rendering

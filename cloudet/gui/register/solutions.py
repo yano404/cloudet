@@ -125,11 +125,13 @@ class SolutionsTab:
     # ---------------------------------------------------------------- reading
 
     def shown(self) -> None:
+        """Refresh the solution records and any visible comparison."""
         self.refresh()
         if self.window.register_panes.compare_view.pair is not None and self.window.register_panes.compare_view.isEnabled():
             self.window.register_panes.compare_view.show_arrows()
 
     def refresh(self, *, select: str | None = None) -> None:
+        """Update solution rows while restoring the project selection."""
         root = self.window.project_state.view.root
         try:
             self.sols = load_solutions(root)
@@ -195,50 +197,50 @@ class SolutionsTab:
     def _solution_rows(self, root, used):
         selectable = set()
         records = []
-        for sid in self.solution_ids:
-            doc = self.window.files.read_solution(sid, solutions=self.sols)
-            if doc is None:
-                name = RecordCell(solution_catalogue.solution_label(sid, self.names),
+        for solution_id in self.solution_ids:
+            registration = self.window.files.read_solution(solution_id, solutions=self.sols)
+            if registration is None:
+                name = RecordCell(solution_catalogue.solution_label(solution_id, self.names),
                                   "See the file warning in the status bar.", other_roles=((INPUTS_MARK, "⚠"),))
                 cells = (RecordCell(), name, *(RecordCell() for _ in HEADERS[2:]))
-                records.append(TreeRecord(sid, cells))
+                records.append(TreeRecord(solution_id, cells))
                 continue
-            if doc.get("converged") is not False:
-                selectable.add(sid)
-            sol = next((r for r in self.sols if r.id == sid), None)
-            stale, changed = solution_catalogue.solution_stale(root, sol) if sol is not None else (False, [])
-            stale, changed = self._position_staleness(doc, stale, changed)
-            unknown = sol is None or sol.extra.get("inputs_unknown")
+            if registration.get("converged") is not False:
+                selectable.add(solution_id)
+            saved_solution = next((entry for entry in self.sols if entry.id == solution_id), None)
+            stale, changed = solution_catalogue.solution_stale(root, saved_solution) if saved_solution is not None else (False, [])
+            stale, changed = self._position_staleness(registration, stale, changed)
+            unknown = saved_solution is None or saved_solution.extra.get("inputs_unknown")
             mark = "⚠" if stale else "?" if unknown else ""
-            params = doc.get("params") or {}
-            used_kinds = doc.get("used_observations")
+            params = registration.get("params") or {}
+            used_kinds = registration.get("used_observations")
             if used_kinds is None:
-                marks = {o.get("kind", "cone") for o in doc.get("observations", ())}
+                marks = {observation.get("kind", "cone") for observation in registration.get("observations", ())}
                 fitted = {"cones": bool(marks - {"sticker"}), "stickers": "sticker" in marks,
-                          "edges": any(e.get("used") for e in doc.get("edges", ())),
-                          "photogrammetry": bool((doc.get("photogrammetry") or {}).get("points"))}
+                          "edges": any(edge.get("used") for edge in registration.get("edges", ())),
+                          "photogrammetry": bool((registration.get("photogrammetry") or {}).get("points"))}
                 used_kinds = {key: params.get(f"use_{key}", present) for key, present in fitted.items()}
-            checks = ["✓" if used_kinds.get(k) else "" for k in ("cones", "stickers", "edges", "photogrammetry")]
+            checks = ["✓" if used_kinds.get(kind) else "" for kind in ("cones", "stickers", "edges", "photogrammetry")]
             checks.append("✓" if params.get("cone_position_shifts") else "")
-            ref = doc.get("reference") or {}
-            frame = ("photo" if ref.get("kind") == PHOTO_REFERENCE else ref.get("scan") or
-                     next((s for s, pose in (doc.get("scans") or {}).items() if pose.get("fixed")), "—"))
+            reference = registration.get("reference") or {}
+            frame = ("photo" if reference.get("kind") == PHOTO_REFERENCE else reference.get("scan") or
+                     next((scan_id for scan_id, pose in (registration.get("scans") or {}).items() if pose.get("fixed")), "—"))
             holds = [label for key, label in (("hold_sticker_normal", "sticker normal"),
                     ("hold_sticker_tangent", "sticker in face"), ("hold_photogrammetry", "photogrammetry"))
                      if params.get("variance_components") and params.get(key)]
-            details = (f"Uses: {uses_text(doc)}\nLeft out: {left_out_text(doc, sol)}"
+            details = (f"Uses: {uses_text(registration)}\nLeft out: {left_out_text(registration, saved_solution)}"
                        f"\nHeld σ: {', '.join(holds) or '—'}")
             mark_tip = _INPUT_TIPS[mark] + "\n" if mark else ""
-            name_tip = (f"{mark_tip}{sid or 'transforms.json'} · made "
-                        f"{str((sol.created if sol else doc.get('created')) or '')[:16]} · double-click to name it"
+            name_tip = (f"{mark_tip}{solution_id or 'transforms.json'} · made "
+                        f"{str((saved_solution.created if saved_solution else registration.get('created')) or '')[:16]} · double-click to name it"
                         f"\n{details}")
             font = QFont()
-            font.setBold(sid == used)
-            name = RecordCell(solution_catalogue.solution_label(sid, self.names), name_tip,
+            font.setBold(solution_id == used)
+            name = RecordCell(solution_catalogue.solution_label(solution_id, self.names), name_tip,
                               editable=not self.window.files.read_only, other_roles=((INPUTS_MARK, mark), (Qt.FontRole, font)))
             cells = (RecordCell(), name, *(RecordCell(check, details, alignment=Qt.AlignCenter) for check in checks),
                      RecordCell(frame, details))
-            records.append(TreeRecord(sid, cells))
+            records.append(TreeRecord(solution_id, cells))
         return records, selectable
 
     def chosen(self) -> list:
@@ -270,21 +272,22 @@ class SolutionsTab:
         self.window.files.select_solution(sid)
 
     def card(self, sid) -> None:
+        """Show the selected solution's name, input warnings and comparison command."""
         window = self.window
         root = window.project_state.view.root
         text = f"<b>{escape(solution_catalogue.solution_label(sid, self.names))}</b>"
-        doc = window.files.read_solution(sid, solutions=self.sols)
-        if doc is None:
+        registration = window.files.read_solution(sid, solutions=self.sols)
+        if registration is None:
             window.register_panes.set_card(text)
             return
-        sol = next((r for r in self.sols if r.id == sid), None)
-        stale, changed = solution_catalogue.solution_stale(root, sol) if sol is not None else (False, [])
-        stale, changed = self._position_staleness(doc, stale, changed)
+        saved_solution = next((entry for entry in self.sols if entry.id == sid), None)
+        stale, changed = solution_catalogue.solution_stale(root, saved_solution) if saved_solution is not None else (False, [])
+        stale, changed = self._position_staleness(registration, stale, changed)
         if stale:
             text += (f"<br><span style='color:{CAUTION_COLOUR}'>Inputs changed since this solution was made: "
                      f"{escape(solution_input_names(changed))}.</span><br>"
                      "To use the current inputs, run Pre-check, then Adjust. This makes a new solution and keeps this one.")
-        elif sol is None or sol.extra.get("inputs_unknown"):
+        elif saved_solution is None or saved_solution.extra.get("inputs_unknown"):
             text += "<br>Inputs not recorded (made before inputs were recorded)."
         self.refresh_compare_command()
         actions = (self.compare_selected,) if self.compare_selected.isEnabled() else ()
@@ -314,13 +317,13 @@ class SolutionsTab:
         try:
             solution_catalogue.check_solution_name(root, name, None if sid == ACTIVE_SOLUTION else sid)
             if sid == ACTIVE_SOLUTION:  # named: kept as a solution now
-                sol = solution_catalogue.keep_in_use(root)
-                if sol is None:
+                kept_solution = solution_catalogue.keep_in_use(root)
+                if kept_solution is None:
                     raise ValueError("the solution in use could not be kept")
-                sid = sol.id
+                sid = kept_solution.id
             solution_catalogue.rename_solution(root, sid, name)
-        except (OSError, ValueError) as e:
-            raise UserError(f"not renamed: {e}") from e
+        except (OSError, ValueError) as error:
+            raise UserError(f"not renamed: {error}") from error
         finally:  # what is on the disk now, shown (a step that did happen before a failure included)
             self.names = solution_catalogue.solution_names(root)
             self.refresh()

@@ -43,15 +43,16 @@ def solution_names_path(root) -> Path:
 
 
 def _load_names(root):
-    p = solution_names_path(root)
-    if p.is_file():
-        return load_payload(p, SOLUTION_NAMES)
+    path = solution_names_path(root)
+    if path.is_file():
+        return load_payload(path, SOLUTION_NAMES)
     if (Path(root) / "objects" / "run_names.json").is_file():
         raise UnsupportedRecord("Solution names need conversion. Run cloudet migrate before opening them.")
     return {"version": 1, "names": {}, "edits": []}
 
 
 def solution_names(root: str | Path) -> dict:
+    """Return the saved display names by solution ID."""
     return dict(_load_names(root).get("names") or {})
 
 
@@ -68,7 +69,7 @@ def check_solution_name(root: str | Path, name: str, sid: str | None = None) -> 
     name = str(name).strip()
     if not name:
         raise ValueError("a solution's name cannot be empty")
-    if name in (v for k, v in solution_names(root).items() if k != sid):
+    if name in (label for identity, label in solution_names(root).items() if identity != sid):
         raise ValueError(f"another solution is called {name!r}")
     return name
 
@@ -79,9 +80,9 @@ def solution_stale(root: str | Path, sol: SavedSolution) -> tuple[bool, list[str
     kept from before solutions were recorded does not know its inputs: never stale (said where it is shown)."""
     if sol.extra.get("inputs_unknown"):
         return False, []
-    own = solution_owned_inputs(sol.extra)
+    solution_inputs = solution_owned_inputs(sol.extra)
     _stale, checks = check_solution(root, sol)
-    changed = [c.input for c in checks if c.status != "same" and c.input not in own]
+    changed = [check.input for check in checks if check.status != "same" and check.input not in solution_inputs]
     return bool(changed), changed
 
 
@@ -116,6 +117,7 @@ def _solution_name_edit(root, sid, name, *, at=None, initial=False):
 
 
 def solution_label(sid: str | None, names: dict) -> str:
+    """Describe a saved solution, an unrecorded active one, or an empty choice."""
     if sid is None:
         return "—"
     if sid == ACTIVE_SOLUTION:
@@ -124,40 +126,40 @@ def solution_label(sid: str | None, names: dict) -> str:
 
 
 def next_solution_id(root: str | Path) -> str:
-
-    n = [int(m.group(1)) for r in load_solutions(root) if (m := _ID.match(r.id))]
-    reg = registration_dir(root)
-    n += [int(m.group(1)) for f in (glob_files(reg, "transforms_s*.json") if reg.is_dir() else [])
-          if (m := _ID.match(f.stem[len("transforms_"):]))]
-    number = reserve_number(root, solutions_dir(root) / ".next-id", max(n, default=0) + 1)
+    """Reserve a solution ID after the highest number in the records or files."""
+    used_numbers = [int(match.group(1)) for solution in load_solutions(root) if (match := _ID.match(solution.id))]
+    directory = registration_dir(root)
+    transform_files = glob_files(directory, "transforms_s*.json") if directory.is_dir() else []
+    used_numbers += [int(match.group(1)) for path in transform_files
+                     if (match := _ID.match(path.stem[len("transforms_"):]))]
+    number = reserve_number(root, solutions_dir(root) / ".next-id", max(used_numbers, default=0) + 1)
     return f"s{number:04d}"
 
 
 def keep_in_use(root: str | Path, *, at: str | None = None, reserved=None) -> SavedSolution | None:
-    """The solution in use without a record (transforms.json made before solutions were recorded) kept as one,
-    before anything replaces it in Measure: its files copied to transforms_<id>.json and its covariance files,
-    its record marked as made before (its inputs' versions are not known). None when the one in use has a record
-    or there is none."""
+    """Keep an unrecorded active adjustment before it is replaced in Measure."""
     with project_writer(root):
-
-
-        doc = load_registration(root)
-        if doc is None or measure_solution(root) != ACTIVE_SOLUTION:
+        registration = load_registration(root)
+        if registration is None or measure_solution(root) != ACTIVE_SOLUTION:
             return None
-        sid = next_solution_id(root) if reserved is None else reserved
+        solution_id = next_solution_id(root) if reserved is None else reserved
         for path_for in (covariance_path, perfect_photogrammetry_path, transforms_path):
-            if path_for(root).is_file():
-                copy_atomic(path_for(root), path_for(root, sid), preserve_metadata=True)
-        sol = record_solution(sid, {}, at=at, adjustment_id=registration_identity(root, doc), transforms=transforms_path(root, sid).name,
-                              settings=doc.get("params") or {}, excluded_edges=doc.get("excluded_edges") or [],
-                              excluded_scans=doc.get("excluded_scans") or [], inputs_unknown=True,
-                              made=str(doc.get("created", "")))
-        save_solution(root, sol)
+            original = path_for(root)
+            if original.is_file():
+                copy_atomic(original, path_for(root, solution_id), preserve_metadata=True)
+        created = str(registration.get("created", ""))
+        solution = record_solution(
+            solution_id, {}, at=at, adjustment_id=registration_identity(root, registration),
+            transforms=transforms_path(root, solution_id).name, settings=registration.get("params") or {},
+            excluded_edges=registration.get("excluded_edges") or [], excluded_scans=registration.get("excluded_scans") or [],
+            inputs_unknown=True, made=created,
+        )
+        save_solution(root, solution)
         try:
-            initialize_solution_name(root, sid, f"in use until {str(doc.get('created', ''))[:10] or 'replaced'}")
+            initialize_solution_name(root, solution_id, f"in use until {created[:10] or 'replaced'}")
         except (OSError, ValueError):
             pass  # kept all the same; a name can be given in the tab
-        return sol
+        return solution
 
 
 def solution_doc(root: str | Path, sid: str, *, solutions=None) -> dict:
@@ -165,22 +167,22 @@ def solution_doc(root: str | Path, sid: str, *, solutions=None) -> dict:
     transforms.json)."""
 
     if sid == ACTIVE_SOLUTION:
-        doc = load_registration(root)
-        if doc is None:
+        registration = load_registration(root)
+        if registration is None:
             raise ValueError("there is no solution in use")
-        return doc
+        return registration
     rows = load_solutions(root) if solutions is None else solutions
-    sol = next((row for row in rows if row.id == sid), None)
-    if sol is None:
+    solution = next((row for row in rows if row.id == sid), None)
+    if solution is None:
         raise ValueError(f"no solution {sid!r}")
-    doc = load_registration(root, sid)
-    if doc is None:
+    registration = load_registration(root, sid)
+    if registration is None:
         raise ValueError(f"solution {sid}: transforms_{sid}.json is not there")
-    expected = sol.extra.get("adjustment_id")
-    actual = registration_identity(root, doc, sid) if expected else doc.get("adjustment_id")
+    expected = solution.extra.get("adjustment_id")
+    actual = registration_identity(root, registration, sid) if expected else registration.get("adjustment_id")
     if actual != expected:
         raise ValueError(f"solution {sid}: transforms_{sid}.json is another adjustment than its record's")
-    return doc
+    return registration
 
 
 def measure_solution(root: str | Path, sols=None) -> str | None:
@@ -188,10 +190,10 @@ def measure_solution(root: str | Path, sols=None) -> str | None:
     without a record; None: there is none)."""
 
     try:
-        doc = load_registration(root)
+        registration = load_registration(root)
     except (OSError, ValueError):
         return None
-    return solution_for_registration(root, doc, sols)
+    return solution_for_registration(root, registration, sols)
 
 
 def solution_for_registration(root, doc, solutions=None) -> str | None:
