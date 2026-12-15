@@ -17,7 +17,7 @@ from cloudet.data.formats import PHOTOGRAMMETRY, load_payload
 from cloudet.data.photo_tables import nearby_photo_points, parse_photogrammetry_text, photo_point_from_cells, photo_use
 from cloudet.data.photogrammetry import (
     PhotoPoint, PhotoSet, load_photogrammetry, photogrammetry_path, photogrammetry_payload,
-    photogrammetry_update_paths, save_photogrammetry,
+    photogrammetry_update_paths, photogrammetry_values_version, save_photogrammetry,
 )
 
 __all__ = ["COLUMNS", "PointCheck", "TableChangedMeanwhile", "apply_photo_rows", "validate_photo_rows", "photogrammetry_digest",
@@ -184,6 +184,7 @@ def save_imported_points(root, points, source, *, inputs=(), based_on=None):
         action = record_operation(IMPORT_PHOTOGRAMMETRY, values={
             "file": Path(source).name, "inputs": inputs, "points": photogrammetry_payload(points),
             "previous_order": _saved_point_order(previous),
+            "previous_photo_version": photogrammetry_values_version(previous),
         })
         with publish_project_actions(root, (action,), photogrammetry_update_paths(root)) as provenance:
             path = save_photogrammetry(root, points, inputs=(*inputs, provenance))
@@ -204,7 +205,8 @@ def save_point_table(root: str | Path, points: PhotoSet, edits: list[dict], *, b
             return photogrammetry_path(root)
         action = record_operation(EDIT_PHOTOGRAMMETRY, targets=tuple(f"photo:{edit['target']}" for edit in edits),
                                   values={"changes": edits, "order": [point.name for point in points.points],
-                                          "sigma_mm": points.sigma_mm, "previous_order": _saved_point_order(previous)})
+                                          "sigma_mm": points.sigma_mm, "previous_order": _saved_point_order(previous),
+                                          "previous_photo_version": photogrammetry_values_version(previous)})
         with publish_project_actions(root, (action,), photogrammetry_update_paths(root)) as provenance:
             return save_photogrammetry(root, points, edits=recorded, inputs=(provenance,))
 

@@ -9,7 +9,8 @@ from typing import Callable
 from cloudet.data.exports import export_record
 from cloudet.data.files import project_reader, project_writer, read_bytes, require_committed_update
 from cloudet.data.formats import (
-    GEOMETRY, GROUP, MARKERS, MARK_PLANE, MATCHES, OBJECTS, RECIPE, SETTINGS, TRANSFORMS, encode_payload, validate_payload,
+    GEOMETRY, GROUP, MARKERS, MARK_PLANE, MATCHES, OBJECTS, PHOTOGRAMMETRY, RECIPE, SETTINGS, TRANSFORMS,
+    encode_payload, validate_payload,
 )
 from cloudet.data.mark_planes.availability import previous_mark_record_number, require_mark_planes
 from cloudet.data.mark_planes.paths import parse_name
@@ -17,6 +18,8 @@ from cloudet.data.mark_planes.reader import read_plane_record
 from cloudet.data.operations.catalogue_records import object_region_attachments, objects_path
 from cloudet.data.operations.operation_history import operation_history_path
 from cloudet.data.osfiles import glob_files
+from cloudet.data.photo_matches import matches_path
+from cloudet.data.photogrammetry import photogrammetry_path
 from cloudet.data.operations.project_seed import initialize_project_history
 from cloudet.data.records import conversion_backup_path
 from cloudet.data.registration_files import pending_previous
@@ -102,7 +105,8 @@ def migrate_project(
 def _verify_history_conversion(root):
     # Check the linked records before replacing any independent project files.
     preview = _ProjectMigration(root, dry_run=True)
-    for path, kind in ((objects_path(root), OBJECTS), (root / SURVEY_RECIPE, RECIPE)):
+    for path, kind in ((objects_path(root), OBJECTS), (root / SURVEY_RECIPE, RECIPE),
+                       (photogrammetry_path(root), PHOTOGRAMMETRY), (matches_path(root), MATCHES)):
         if path.is_file():
             preview.convert_file(path, kind)
     if not preview.errors:

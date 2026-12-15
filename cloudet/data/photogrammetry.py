@@ -7,6 +7,7 @@ from pathlib import Path
 
 import numpy as np
 
+from cloudet.data.files import json_digest
 from cloudet.data.records import previous_record_path
 from cloudet.data.formats import PHOTOGRAMMETRY, load_payload, store_payload
 
@@ -141,6 +142,11 @@ def photogrammetry_update_paths(root: str | Path) -> tuple[Path, Path]:
     """Include the earlier copy replaced when saving the photo points."""
     path = photogrammetry_path(root)
     return path, previous_record_path(path)
+
+
+def photogrammetry_values_version(points: PhotoSet | None) -> str | None:
+    """Identify the measured values and row order before a table edit."""
+    return None if points is None else json_digest(photogrammetry_payload(points))
 
 
 def photogrammetry_payload(points: PhotoSet, *, edits: list | None = None) -> dict:

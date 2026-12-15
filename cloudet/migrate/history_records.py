@@ -5,7 +5,7 @@ from pathlib import Path
 from uuid import NAMESPACE_URL, uuid5
 
 from cloudet.data.files import json_digest, read_bytes
-from cloudet.data.formats import OBJECTS, RECIPE, validate_payload
+from cloudet.data.formats import MATCHES, OBJECTS, PHOTOGRAMMETRY, RECIPE, validate_payload
 from cloudet.data.objects import Objects
 from cloudet.data.operations.catalogue_operations import has_catalogue_actions, replay_catalogue_operations, retained_catalogue_regions
 from cloudet.data.operations.catalogue_records import object_catalogue_payload, objects_path
@@ -14,6 +14,7 @@ from cloudet.data.operations.operation_history import (
     RECIPE_START_RECORD, RECIPE_UPDATE_RECORD, Operation, OperationHistory, history_from_values, history_needs_conversion,
     operation_history_path,
 )
+from cloudet.data.operations.project_seed import register_baseline
 from cloudet.data.project_updates import project_update
 from cloudet.data.records import RecordFormat, read_record, record_input
 from cloudet.data.survey.paths import SURVEY_RECIPE
@@ -58,7 +59,10 @@ def migrate_operation_history(root, *, dry_run, preview=None):
     catalogue_path = objects_path(root)
     catalogue = _source_projection(root, catalogue_path, OBJECTS, preview)
     projected = None if catalogue is None else validate_payload(catalogue_path, OBJECTS, catalogue["body"])
-    revised = _converted_history(previous, projected)
+    known = _known_register_inputs(previous)
+    converted_inputs = {path: record.converted for path, record in (preview or {}).items()}
+    register = register_baseline(root, include=known, converted=converted_inputs)
+    revised = _converted_history(previous, projected, register)
     converted = {**document, "body": revised.record_values()}
     proof = record_input("operations", path.name, preview_conversion(path, OPERATION_HISTORY, converted, None, original).converted)
     attachments = _history_attachments(root, revised)
@@ -77,7 +81,18 @@ def migrate_operation_history(root, *, dry_run, preview=None):
     return targets
 
 
-def _converted_history(history, catalogue):
+def _known_register_inputs(history):
+    """Use the current photo inputs only if no earlier recorded action wrote them."""
+    kinds = {operation.kind for operation in history.operations}
+    known = set()
+    if not any(kind.startswith("register.photo.") for kind in kinds):
+        known.add(PHOTOGRAMMETRY)
+    if "register.photo.exclude" not in kinds and not any(kind.startswith("register.match.") for kind in kinds):
+        known.add(MATCHES)
+    return known
+
+
+def _converted_history(history, catalogue, register):
     original = history.operations
     first = original[0]
     seed_positions = [index for index, operation in enumerate(original) if operation.kind == PROJECT_SEED]
@@ -89,12 +104,14 @@ def _converted_history(history, catalogue):
         no_catalogue_start = all(operation.kind != CATALOGUE_START_RECORD for operation in original)
         published = catalogue if no_catalogue_start else None
         identity = uuid5(NAMESPACE_URL, f"cloudet:project-seed:{first.identity}").hex
-        operations.append(Operation(identity, PROJECT_SEED, first.created, values=_initial_values(published)))
+        operations.append(Operation(identity, PROJECT_SEED, first.created, values=_initial_values(published, register)))
     for index, operation in enumerate(original):
+        if operation.kind == PROJECT_SEED and "register" not in operation.values and register:
+            operation = replace(operation, values={**operation.values, "register": register})
         if operation.kind == CATALOGUE_START_RECORD:
             snapshot = operation.values["document"]
             if index == 0 and fold_first:
-                operation = replace(operation, kind=PROJECT_SEED, values=_initial_values(snapshot))
+                operation = replace(operation, kind=PROJECT_SEED, values=_initial_values(snapshot, register))
             else:
                 operation = replace(operation, kind=PROJECT_INPUT, values={"catalogue": snapshot})
         elif operation.kind == CATALOGUE_UPDATE_RECORD:
@@ -109,11 +126,13 @@ def _converted_history(history, catalogue):
     return OperationHistory(tuple(operations))
 
 
-def _initial_values(catalogue):
+def _initial_values(catalogue, register):
     return {
         "catalogue": object_catalogue_payload(Objects()) if catalogue is None else catalogue,
         "catalogue_saved": catalogue is not None,
         "recipe": {},
+        "register": register,
+        "acquisitions": {},
     }
 
 

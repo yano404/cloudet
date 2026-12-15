@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 from cloudet.cli import main
 from cloudet.data.formats import PHOTOGRAMMETRY, store_payload
-from cloudet.data.operations.operation_history import read_operation_history
+from cloudet.data.operations.operation_history import PROJECT_SEED, OperationHistory, read_operation_history, save_operation_history
 from cloudet.data.operations.operation_updates import record_operation
 from cloudet.data.operations.project_seed import publish_project_actions
 from cloudet.data.photo_edits import (
@@ -118,6 +118,36 @@ def test_undo_rejects_backup_from_later_import(old_renamed_table):
         undo_photo_registration(project, first_import.identity)
 
     assert (load_photogrammetry(project), read_operation_history(project)) == (first, expected_history)
+
+
+def test_undo_refuses_an_incomplete_start(tmp_path):
+    earlier = PhotoSet([PhotoPoint("P1", (1., 2., 3.))])
+    current = PhotoSet([PhotoPoint("P2", (4., 5., 6.))])
+    save_photogrammetry(tmp_path, earlier)
+    seed = record_operation(PROJECT_SEED, values={"catalogue": {"objects": [], "unassigned": []}})
+    save_operation_history(tmp_path, OperationHistory((seed,)), expected_version=None)
+    save_imported_points(tmp_path, current, "points.csv")
+    history = read_operation_history(tmp_path)
+
+    with pytest.raises(ValueError, match="earlier photogrammetry table could not be verified"):
+        undo_photo_registration(tmp_path, history.latest_undo_candidate().identity)
+
+    assert (load_photogrammetry(tmp_path), read_operation_history(tmp_path)) == (current, history)
+
+
+def test_undo_verifies_the_earlier_values(tmp_path):
+    first = PhotoSet([PhotoPoint("P1", (1., 2., 3.))])
+    changed = PhotoSet([PhotoPoint("P1", (4., 5., 6.))])
+    latest = PhotoSet([PhotoPoint("P2", (7., 8., 9.))])
+    save_imported_points(tmp_path, first, "first.csv")
+    save_photogrammetry(tmp_path, changed)
+    save_imported_points(tmp_path, latest, "second.csv")
+    history = read_operation_history(tmp_path)
+
+    with pytest.raises(ValueError, match="earlier photogrammetry values could not be verified"):
+        undo_photo_registration(tmp_path, history.latest_undo_candidate().identity)
+
+    assert load_photogrammetry(tmp_path) == latest
 
 
 def test_points_file_round_trip(tmp_path):

@@ -9,11 +9,17 @@ from cloudet.data.operations.catalogue_changes import catalogue_changes
 from cloudet.data.operations.catalogue_operations import record_catalogue_command, replay_catalogue_operations
 from cloudet.data.operations.catalogue_records import object_catalogue_payload, objects_from_payload, objects_path
 from cloudet.data.operations.operation_history import (
-    CATALOGUE_START_RECORD, CATALOGUE_UPDATE_RECORD, PROJECT_INPUT, PROJECT_SEED,
+    CATALOGUE_START_RECORD, CATALOGUE_UPDATE_RECORD, OPERATION_HISTORY, PROJECT_INPUT, PROJECT_SEED,
     RECIPE_UPDATE_RECORD, OperationHistory, read_operation_history, save_operation_history,
 )
 from cloudet.data.operations.operation_updates import record_operation
-from cloudet.data.records import conversion_backup_path, record_input
+from cloudet.data.photo_edits import save_imported_points
+from cloudet.data.photo_matches import matches_path
+from cloudet.data.photogrammetry import PhotoPoint, PhotoSet, load_photogrammetry, save_photogrammetry
+from cloudet.register.photo_history import undo_photo_registration
+from tests.support.reference_testbed import HELD, saved_reference_project
+from cloudet.register.photo_matching import match_project
+from cloudet.data.records import conversion_backup_path, record_input, write_record
 from cloudet.measure.measurement_errors import InvalidMeasurement
 from cloudet.measure.recipe_operations import recipe_edit_values, replay_recipe
 from cloudet.measure.timeline import measure_timeline
@@ -109,3 +115,38 @@ def test_keeps_recipe_delta_in_place(project_root):
     assert replay_recipe(revised.through(prior.identity), set()).state == {"description": "before"}
     assert replay_recipe(revised.through(imported.identity), set()).state == {"description": "from file"}
     assert replay_recipe(revised, set()).state == {"description": "later"}
+
+
+def test_undo_restores_the_converted_points(recorded_project):
+    root, _, _ = recorded_project
+    earlier = PhotoSet([PhotoPoint("P1", (1., 2., 3.)), PhotoPoint("P2", (4., 5., 6.))])
+    save_photogrammetry(root, earlier)
+    migrate_project(root)
+
+    save_imported_points(root, PhotoSet([PhotoPoint("P3", (10., 11., 12.))]), "points.csv")
+    action = read_operation_history(root).latest_undo_candidate()
+    undo_photo_registration(root, action.identity)
+
+    assert load_photogrammetry(root) == earlier
+
+
+def test_import_undo_keeps_an_older_matching(recorded_project, tmp_path):
+    root, path, initial = recorded_project
+    reference = saved_reference_project(tmp_path / "reference", match_stickers=False)
+    match_project(reference, HELD)
+    original = load_photogrammetry(reference)
+    save_photogrammetry(root, original)
+    saved_match = matches_path(reference).read_bytes()
+    matches_path(root).parent.mkdir(parents=True, exist_ok=True)
+    matches_path(root).write_bytes(saved_match)
+    legacy = record_operation("register.match.compute", values={"settings": {}, "inputs": [], "pairs": []})
+    history = OperationHistory((*initial.operations, legacy))
+    write_record(path, OPERATION_HISTORY, history.record_values(), root=root)
+    migrate_project(root)
+    saved_match = matches_path(root).read_bytes()
+
+    save_imported_points(root, PhotoSet([PhotoPoint("New", (10., 11., 12.))]), "points.csv")
+    identity = read_operation_history(root).latest_undo_candidate().identity
+    undo_photo_registration(root, identity)
+
+    assert (load_photogrammetry(root), matches_path(root).read_bytes()) == (original, saved_match)

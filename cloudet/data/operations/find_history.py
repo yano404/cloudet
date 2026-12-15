@@ -67,7 +67,7 @@ def timeline_find_key(history, adjustment):
 
 def _seed_acquisition_key(history, adjustment):
     seed = next((operation for operation in history.operations if operation.kind == PROJECT_SEED), None)
-    return None if seed is None else seed.values["acquisitions"].get(adjustment)
+    return None if seed is None else seed.values.get("acquisitions", {}).get(adjustment)
 
 
 def find_adjustments(history):

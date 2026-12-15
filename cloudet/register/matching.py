@@ -11,7 +11,7 @@ from cloudet.data.operations.operation_history import read_operation_history
 from cloudet.data.operations.operation_updates import record_operation
 from cloudet.data.operations.project_seed import publish_project_actions
 from cloudet.data.markers import load_markers
-from cloudet.data.photo_matches import MatchPair, load_matches, matches_path, pair_input_problem, save_matches
+from cloudet.data.photo_matches import MatchPair, load_matches, matches_path, matching_state_version, pair_input_problem, save_matches
 from cloudet.data.photogrammetry import load_photogrammetry
 from cloudet.data.registration_files import load_transforms
 from cloudet.register.pair_edits import MatchEditTime
@@ -44,6 +44,7 @@ def edit_project_match(root, op, photo, *, reason, marker=None, reason_required=
         operation = record_operation(f"register.match.{op}", targets=(f"photo:{photo}",), values={
             "marker": marker, "reason": reason, "reason_required": reason_required,
             "photo_xyz": position, "distance_mm": distance, "day": time.day, "at": time.at,
+            "matching_version": matching_state_version(matches),
         })
         updated = apply_match_edit(matches, operation)
         with publish_project_actions(root, (operation,), (matches_path(root),)) as provenance:

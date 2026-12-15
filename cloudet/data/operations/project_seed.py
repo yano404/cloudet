@@ -78,7 +78,7 @@ def _project_seed(root, measured_recipe):
         "catalogue": catalogue, "catalogue_saved": projected is not None, "recipe": recipe,
         "acquisitions": _saved_find_results(root),
         "adjustment": adjustment, "survey_inputs": survey_inputs,
-        "register": _register_baseline(root),
+        "register": register_baseline(root),
         "input_versions": input_versions(root, index_only=True, photo_objects=True),
     }
     if recipe_problems:
@@ -88,11 +88,14 @@ def _project_seed(root, measured_recipe):
     return record_operation(PROJECT_SEED, values=values)
 
 
-def _register_baseline(root):
+def register_baseline(root, *, include=None, converted=None):
+    """Capture the Register inputs known at the start of a history."""
+    converted = {} if converted is None else converted
     records = ((scans_path(root), SCANS), (markers_path(root), MARKERS), (references_path(root), REFERENCES),
                (root / "settings.json", SETTINGS), (photogrammetry_path(root), PHOTOGRAMMETRY),
                (matches_path(root), MATCHES), (exclusions_path(root), EXCLUSIONS))
-    return {kind.name: load_payload(path, kind) for path, kind in records if path.is_file()}
+    return {kind.name: load_payload(path, kind, contents=converted.get(path)) for path, kind in records
+            if (include is None or kind in include) and (path in converted or path.is_file())}
 
 
 def _saved_find_results(root):

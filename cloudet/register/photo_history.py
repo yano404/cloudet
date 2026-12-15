@@ -17,7 +17,7 @@ from cloudet.data.photo_matches import (
 )
 from cloudet.data.photogrammetry import (
     PhotoSet, load_photogrammetry, photogrammetry_from_payload, photogrammetry_path, photogrammetry_payload,
-    photogrammetry_update_paths, save_photogrammetry,
+    photogrammetry_update_paths, photogrammetry_values_version, save_photogrammetry,
 )
 from cloudet.data.records import previous_record_path, read_record
 from cloudet.register.pair_edits import OPS, MatchEditTime, change_match, exclude_pairs
@@ -109,12 +109,26 @@ def _restore_photo_table(root, undo, current, restored):
     matches = saved == expected if _table_order_known(undo.history) else _same_points(saved, expected)
     if not matches:
         raise CalculationRefused("The photogrammetry points changed outside the recorded operations.")
+    values = undo.original.values
     points = _read_points(path, restored.table)
+    order = values.get("previous_order")
+    if points is None and values.get("previous_order", ()) is not None:
+        raise CalculationRefused("The earlier photogrammetry table could not be verified. The table was kept.")
     if points is not None and not _table_order_known(undo.revised):
         predecessor = undo.revised.latest_action(_writes_photo_table)
-        points = _restore_point_order(path, points, undo.original.values.get("previous_order"), predecessor)
+        points = _restore_point_order(path, points, order, predecessor)
         restored = replace(restored, table=photogrammetry_payload(points, edits=restored.table.get("edits")))
+    _require_previous_photo_values(points, values)
     return restored
+
+
+def _require_previous_photo_values(points, values):
+    if "previous_order" in values:
+        order = None if points is None else [point.name for point in points.points]
+        if order != values["previous_order"]:
+            raise CalculationRefused("The earlier photogrammetry point order could not be verified. The table was kept.")
+    if "previous_photo_version" in values and photogrammetry_values_version(points) != values["previous_photo_version"]:
+        raise CalculationRefused("The earlier photogrammetry values could not be verified. The table was kept.")
 
 
 def _store_photo_table(root, table, provenance):
@@ -229,6 +243,7 @@ def _excluded_points(state, operation):
     revised, edits = apply_photo_rows(base, [], points, at=operation.created, why="set use by hand")
     table = photogrammetry_payload(revised, edits=[*document.get("edits", ()), *edits])
     time = _edit_time(operation)
+    _require_prior_matching(state.matches, operation.values)
     matches = exclude_pairs(state.matches, flags, time)
     if matches is not None and "pairs_after" in operation.values:
         notes = {(row["photo"], row["marker"]): row["note"] for row in operation.values["pairs_after"]}
@@ -253,11 +268,15 @@ def apply_match_edit(previous, operation):
                         time=_edit_time(operation))
 
 
+def _require_prior_matching(matches, values):
+    if "matching_version" in values and matching_state_version(matches) != values["matching_version"]:
+        raise OperationUnavailable("The matching that preceded this edit is unavailable.")
+
+
 def _replayed_matching(state, operation):
     values = operation.values
     older = values.get("matching")
-    if "matching_version" in values and matching_state_version(state.matches) != values["matching_version"]:
-        raise OperationUnavailable("The matching that preceded this edit is unavailable.")
+    _require_prior_matching(state.matches, values)
     try:
         if older is not None:
             previous = older["before"]
@@ -266,6 +285,8 @@ def _replayed_matching(state, operation):
                 raise OperationUnavailable("The matching that preceded this edit is unavailable.")
             result = matches_from_document(older["after"])
         elif operation.kind == MATCH_COMPUTE:
+            if not {"settings", "stickers", "photos", "pairs", "at"} <= values.keys():
+                raise OperationUnavailable("The measurements used by this older matching were not recorded.")
             result = replay_matching(values, state.matches)
         elif state.matches is not None:
             result = apply_match_edit(state.matches, operation)
@@ -292,7 +313,8 @@ def exclude_points_and_pairs(root, names, *, expected_version):
         state = RegistrationPhotos(table, load_matches(root))
         action = record_operation(EXCLUDE_PHOTOGRAMMETRY, targets=tuple(f"photo:{name}" for name in names), values={
             "use": dict.fromkeys(names, False), "previous_order": [point.name for point in points.points],
-            "day": date.today().isoformat(),
+            "previous_photo_version": photogrammetry_values_version(points),
+            "matching_version": matching_state_version(state.matches), "day": date.today().isoformat(),
         })
         updated = _excluded_points(state, action)
         paths = list(photogrammetry_update_paths(root))
