@@ -7,6 +7,7 @@ from cloudet.core.plane_geometry import plane_uv_basis
 from cloudet.data.schema import circle_from_json
 from cloudet.gui.common.scene_content import CloudMark, MeshMark, PickTarget, ScreenLabels, sticker_symbol
 from cloudet.gui.mark.entity_labels import circle_label
+from cloudet.gui.mark.sticker_geometry import circle_rim_points
 from cloudet.gui.project_selection import CircleKey
 from cloudet.mark.stickers import is_marker_circle
 
@@ -25,10 +26,7 @@ def _rings(circles: list[tuple[int, dict]], samples: int = 64):
         normal = np.asarray(circle.normal, dtype=np.float64)
         normal = normal / max(float(np.linalg.norm(normal)), 1e-12)
         u, v = plane_uv_basis(normal, normalized=True)
-        angles = np.linspace(0.0, 2.0 * np.pi, samples, endpoint=False)
-        ring = np.asarray(circle.center) + 0.5 * float(circle.diameter_mm) * (
-            np.cos(angles)[:, None] * u + np.sin(angles)[:, None] * v
-        )
+        ring = circle_rim_points(circle, samples, u, v)
         first_vertex = sum(len(rim) for rim in rim_points)
         rim_points.append(ring)
         lines.extend([samples + 1, *range(first_vertex, first_vertex + samples), first_vertex])

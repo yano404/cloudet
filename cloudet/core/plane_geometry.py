@@ -37,7 +37,7 @@ def split_normal_component(displacement: np.ndarray, unit_normal: np.ndarray):
 def inplane_basis(normal: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     """Return the basis of a unit normal, retaining the x reference at the switch."""
     axis = _Y_AXIS if abs(normal @ _X_AXIS) > PLANE_BASIS_SWITCH_COSINE else _X_AXIS
-    return _orthonormal_plane_axes(normal, axis)
+    return plane_axes_from_reference(normal, axis)
 
 
 def plane_uv_basis(normal: np.ndarray, *, normalized: bool = False) -> tuple[np.ndarray, np.ndarray]:
@@ -46,11 +46,12 @@ def plane_uv_basis(normal: np.ndarray, *, normalized: bool = False) -> tuple[np.
     if not normalized:
         normal = normal / np.linalg.norm(normal)
     axis = _X_AXIS if abs(normal[0]) < PLANE_BASIS_SWITCH_COSINE else _Y_AXIS
-    return _orthonormal_plane_axes(normal, axis)
+    return plane_axes_from_reference(normal, axis)
 
 
-def _orthonormal_plane_axes(normal, axis):
-    u = np.cross(normal, axis)
+def plane_axes_from_reference(normal: np.ndarray, reference_axis: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Build two tangent axes from a unit normal and a non-parallel reference."""
+    u = np.cross(normal, reference_axis)
     u /= np.linalg.norm(u)
     return u, np.cross(normal, u)
 
