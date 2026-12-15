@@ -7,6 +7,12 @@ import numpy as np
 from cloudet.surfaces.face_sampling import OverlapFaceSamples, Region, scan_plane, view_axes
 
 
+# Store the shifted U and V bin indices in two halves of one integer.
+_BIN_COORDINATE_OFFSET = 1 << 20
+_BIN_INDEX_BITS = 32
+_LOW_BIN_INDEX_MASK = (1 << _BIN_INDEX_BITS) - 1
+
+
 class CommonFace:
     """Reuse unchanged scan fits while the common face gains supporting scans."""
 
@@ -50,9 +56,9 @@ class _ScanFits:
 
 
 def _bin_keys(uvh: np.ndarray, bin_mm: float) -> np.ndarray:
-    off = 1 << 20  # one int64 key per (i, j) (np.unique(axis=0) sorts rows: seconds)
-    i, j = np.floor(uvh[:, 0] / bin_mm).astype(np.int64), np.floor(uvh[:, 1] / bin_mm).astype(np.int64)
-    return (i + off) << 32 | (j + off)
+    bins_u = np.floor(uvh[:, 0] / bin_mm).astype(np.int64)
+    bins_v = np.floor(uvh[:, 1] / bin_mm).astype(np.int64)
+    return (bins_u + _BIN_COORDINATE_OFFSET) << _BIN_INDEX_BITS | (bins_v + _BIN_COORDINATE_OFFSET)
 
 
 def _combine(base, regions, refused, summaries, view_dir, view_up):
@@ -65,45 +71,51 @@ def _combine(base, regions, refused, summaries, view_dir, view_up):
             planes[scan], bins[scan] = result
     if not planes:
         planes[base.scan], bins[base.scan] = (np.array([0.0, 0.0, 1.0]), 0.0), 1
-    total = float(sum(bins.values()))
-    w = {sid: bins[sid] / total for sid in planes}
-    allp = np.concatenate(list(picks.values()))
-    c_u, c_v = float(allp[:, 0].mean()), float(allp[:, 1].mean())
-    n_l = np.sum([w[sid] * nrm for sid, (nrm, _) in planes.items()], axis=0)
-    n_l /= np.linalg.norm(n_l)
-    h_c = float(sum(w[sid] * (h0 - (nrm[0] * c_u + nrm[1] * c_v) / nrm[2]) for sid, (nrm, h0) in planes.items()))
+    total_bins = float(sum(bins.values()))
+    weights = {scan: bins[scan] / total_bins for scan in planes}
+    all_points = np.concatenate(list(picks.values()))
+    center_u, center_v = float(all_points[:, 0].mean()), float(all_points[:, 1].mean())
+    local_normal = np.sum([weights[scan] * normal for scan, (normal, _) in planes.items()], axis=0)
+    local_normal /= np.linalg.norm(local_normal)
+    center_height = float(sum(
+        weights[scan] * (height - (normal[0] * center_u + normal[1] * center_v) / normal[2])
+        for scan, (normal, height) in planes.items()
+    ))
     axes = np.vstack([base.u, base.v, base.n])  # base's u, v, h → world
-    n_w = n_l @ axes
-    centroid = base.to_world(c_u, c_v, float(allp[:, 2].mean()))
-    on_p = base.to_world(c_u, c_v, h_c)  # a point on P
-    vd, up = (base.camera if base.camera else (None, None)) if view_dir is None else (view_dir, view_up)
-    if vd is None:
-        vd, up = -base.n, base.v
-    n, u, v = view_axes(n_w, vd, up)
-    origin = centroid - float((centroid - on_p) @ n) * n
+    world_normal = local_normal @ axes
+    centroid = base.to_world(center_u, center_v, float(all_points[:, 2].mean()))
+    point_on_plane = base.to_world(center_u, center_v, center_height)
+    direction, up = (base.camera if base.camera else (None, None)) if view_dir is None else (view_dir, view_up)
+    if direction is None:
+        direction, up = -base.n, base.v
+    normal, u, v = view_axes(world_normal, direction, up)
+    origin = centroid - float((centroid - point_on_plane) @ normal) * normal
     tilts = {}
-    for sid, (nrm, _h0) in planes.items():  # each scan's plane against P: a slope dh/dv is a turn about u
-        nw = nrm @ axes
-        nw = nw if nw @ n > 0 else -nw
-        tilts[sid] = (float(-(nw @ v) / (nw @ n)) * 1e3, float(-(nw @ u) / (nw @ n)) * 1e3)
+    for scan, (fit_normal, _height) in planes.items():
+        # A slope along v is a rotation about u.
+        scan_normal = fit_normal @ axes
+        scan_normal = scan_normal if scan_normal @ normal > 0 else -scan_normal
+        tilts[scan] = (float(-(scan_normal @ v) / (scan_normal @ normal)) * 1e3,
+                       float(-(scan_normal @ u) / (scan_normal @ normal)) * 1e3)
 
     def moved(uvh):
-        r = base.to_world(uvh[:, 0], uvh[:, 1], uvh[:, 2]) - origin
-        return np.c_[r @ u, r @ v, r @ n]
+        displacement = base.to_world(uvh[:, 0], uvh[:, 1], uvh[:, 2]) - origin
+        return np.c_[displacement @ u, displacement @ v, displacement @ normal]
 
-    picks = {sid: moved(uvh) for sid, uvh in picks.items()}
-    new_regions = {sid: Region(r.scan, picks[sid], r.index, r.mad_um, r.angle_deg, r.seed_h_mm)
-                   for sid, r in regions.items()}
-    off = 1 << 20
-    own = {sid: _bin_keys(uvh, bin_mm) for sid, uvh in picks.items()}
-    keys = np.unique(np.concatenate(list(own.values())))
+    picks = {scan: moved(uvh) for scan, uvh in picks.items()}
+    projected_regions = {scan: Region(region.scan, picks[scan], region.index, region.mad_um,
+                                      region.angle_deg, region.seed_h_mm) for scan, region in regions.items()}
+    scan_keys = {scan: _bin_keys(uvh, bin_mm) for scan, uvh in picks.items()}
+    keys = np.unique(np.concatenate(list(scan_keys.values())))
     owners = {}
-    for sid, k in own.items():
-        owners[sid] = np.zeros(len(keys), dtype=bool)
-        owners[sid][np.searchsorted(keys, k)] = True
+    for scan, scan_bins in scan_keys.items():
+        owners[scan] = np.zeros(len(keys), dtype=bool)
+        owners[scan][np.searchsorted(keys, scan_bins)] = True
     root = base.base if base.base is not None else base
-    return OverlapFaceSamples(root.scan, root.seed, origin, n, u, v, bin_mm, root.n_points, root.mad_um, root.beyond,
-                (keys >> 32) - off, (keys & 0xFFFFFFFF) - off, np.full(len(keys), np.nan), picks[base.scan], root.index,
-                (np.asarray(vd, float), np.asarray(up, float)), tuple(planes), tuple(w[sid] for sid in planes),
-                regions=new_regions, owners=owners, refused=dict(refused or {}), base=root, plane_tilts=tilts,
+    bins_u = (keys >> _BIN_INDEX_BITS) - _BIN_COORDINATE_OFFSET
+    bins_v = (keys & _LOW_BIN_INDEX_MASK) - _BIN_COORDINATE_OFFSET
+    return OverlapFaceSamples(root.scan, root.seed, origin, normal, u, v, bin_mm, root.n_points, root.mad_um, root.beyond,
+                bins_u, bins_v, np.full(len(keys), np.nan), picks[base.scan], root.index,
+                (np.asarray(direction, float), np.asarray(up, float)), tuple(planes), tuple(weights[scan] for scan in planes),
+                regions=projected_regions, owners=owners, refused=dict(refused or {}), base=root, plane_tilts=tilts,
                 cube_mm=root.cube_mm)
