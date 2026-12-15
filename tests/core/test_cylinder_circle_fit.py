@@ -1,4 +1,4 @@
-"""Synthetic tests for cylinder and circle fitting (diameter-based API)."""
+"""Synthetic tests for cylinder and circle fitting."""
 
 from __future__ import annotations
 
@@ -20,62 +20,63 @@ def _circle_cloud(
     center=None,
     normal=None,
     diameter_mm: float = 50.0,
-    n: int = 400,
+    point_count: int = 400,
     noise: float = 0.05,
     seed: int = 1,
 ) -> np.ndarray:
-    rng = np.random.default_rng(seed)
-    c = np.zeros(3) if center is None else np.asarray(center, dtype=np.float64)
-    nrm = np.array([0.0, 0.0, 1.0]) if normal is None else np.asarray(normal, dtype=np.float64)
-    nrm = nrm / np.linalg.norm(nrm)
-    tmp = np.array([1.0, 0.0, 0.0]) if abs(nrm[0]) < 0.9 else np.array([0.0, 1.0, 0.0])
-    e1 = np.cross(nrm, tmp)
-    e1 /= np.linalg.norm(e1)
-    e2 = np.cross(nrm, e1)
-    r = 0.5 * diameter_mm
-    theta = rng.uniform(0.0, 2.0 * np.pi, size=n)
+    random = np.random.default_rng(seed)
+    centre = np.zeros(3) if center is None else np.asarray(center, dtype=np.float64)
+    unit_normal = np.array([0.0, 0.0, 1.0]) if normal is None else np.asarray(normal, dtype=np.float64)
+    unit_normal = unit_normal / np.linalg.norm(unit_normal)
+    reference_axis = np.array([1.0, 0.0, 0.0]) if abs(unit_normal[0]) < 0.9 else np.array([0.0, 1.0, 0.0])
+    first_axis = np.cross(unit_normal, reference_axis)
+    first_axis /= np.linalg.norm(first_axis)
+    second_axis = np.cross(unit_normal, first_axis)
+    radius = 0.5 * diameter_mm
+    theta = random.uniform(0.0, 2.0 * np.pi, size=point_count)
     # Slight radial jitter around the ring
-    rr = r + rng.normal(0.0, noise, size=n)
-    pts = c + rr[:, None] * np.cos(theta)[:, None] * e1 + rr[:, None] * np.sin(theta)[:, None] * e2
-    pts += rng.normal(0.0, 0.5 * noise, size=pts.shape) * nrm
-    return pts
+    varied_radii = radius + random.normal(0.0, noise, size=point_count)
+    points = (centre + varied_radii[:, None] * np.cos(theta)[:, None] * first_axis
+              + varied_radii[:, None] * np.sin(theta)[:, None] * second_axis)
+    points += random.normal(0.0, 0.5 * noise, size=points.shape) * unit_normal
+    return points
 
 
 def test_distances_to_axis_matches_cross():
-    rng = np.random.default_rng(0)
-    pts = rng.normal(size=(2000, 3))
-    p = np.array([0.1, -0.2, 0.3])
-    u = np.array([0.2, 0.8, -0.3])
-    u = u / np.linalg.norm(u)
-    got = distances_to_axis(pts, p, u)
-    ref = np.linalg.norm(np.cross(pts - p, u), axis=1)
-    assert got == pytest.approx(ref, rel=1e-12, abs=1e-12)
+    random = np.random.default_rng(0)
+    points = random.normal(size=(2000, 3))
+    axis_point = np.array([0.1, -0.2, 0.3])
+    axis_direction = np.array([0.2, 0.8, -0.3])
+    axis_direction = axis_direction / np.linalg.norm(axis_direction)
+    distances = distances_to_axis(points, axis_point, axis_direction)
+    cross_distances = np.linalg.norm(np.cross(points - axis_point, axis_direction), axis=1)
+    assert distances == pytest.approx(cross_distances, rel=1e-12, abs=1e-12)
 
 
 def test_refine_recovers_center_on_short_arc():
-    true_d = 80.0
-    r = 0.5 * true_d
-    rng = np.random.default_rng(21)
+    diameter = 80.0
+    radius = 0.5 * diameter
+    random = np.random.default_rng(21)
     # ~70° arc only (algebraic circle bias is severe here).
-    theta = rng.uniform(-0.6, 0.6, size=300)
-    z = rng.uniform(-30.0, 30.0, size=300)
-    pts = np.column_stack([
-        r * np.cos(theta) + rng.normal(0, 0.15, size=300),
-        r * np.sin(theta) + rng.normal(0, 0.15, size=300),
+    theta = random.uniform(-0.6, 0.6, size=300)
+    z = random.uniform(-30.0, 30.0, size=300)
+    points = np.column_stack([
+        radius * np.cos(theta) + random.normal(0, 0.15, size=300),
+        radius * np.sin(theta) + random.normal(0, 0.15, size=300),
         z,
     ])
     # Biased init: axis OK, center shifted outward (typical algebraic failure).
-    init = Cylinder(
+    initial_cylinder = Cylinder(
         point=np.array([15.0, 0.0, 0.0]),
         direction=np.array([0.0, 0.0, 1.0]),
-        diameter_mm=true_d,
+        diameter_mm=diameter,
         diameter_fixed=True,
     )
-    geo = refine_cylinder_geometric(
-        pts, init, diameter_mm=true_d, diameter_fixed=True, lock_direction=True
+    refined = refine_cylinder_geometric(
+        points, initial_cylinder, diameter_mm=diameter, diameter_fixed=True, lock_direction=True
     )
-    err_geo = float(np.linalg.norm(geo.point[:2]))
-    assert err_geo < 5.0
+    centre_error = float(np.linalg.norm(refined.point[:2]))
+    assert centre_error < 5.0
 
 
 @pytest.fixture(scope="module")
@@ -102,62 +103,59 @@ def test_fixed_fit_keeps_diameter(fifty_mm_circle):
 
 
 def test_robust_fit_keeps_given_plane():
-    """UV / Groups face: center must stay on the given plane (no plane re-fit).
+    """A fit with a given plane keeps its centre and normal on that plane."""
 
-    Robust fit circle locks provided plane.
-    """
-
-    true_d = 50.0
+    diameter = 50.0
     # Tilted support plane; points have small out-of-plane noise so a re-fit
     # would drift the normal if it were allowed.
-    n = np.array([0.2, -0.1, 1.0], dtype=np.float64)
-    n = n / np.linalg.norm(n)
-    plane = Plane(n, -3.0)
+    normal = np.array([0.2, -0.1, 1.0], dtype=np.float64)
+    normal = normal / np.linalg.norm(normal)
+    plane = Plane(normal, -3.0)
     origin = -plane.d * plane.normal
     # Build an orthonormal UV on the locked plane.
-    tmp = np.array([1.0, 0.0, 0.0]) if abs(n[0]) < 0.9 else np.array([0.0, 1.0, 0.0])
-    u = np.cross(n, tmp)
+    reference_axis = np.array([1.0, 0.0, 0.0]) if abs(normal[0]) < 0.9 else np.array([0.0, 1.0, 0.0])
+    u = np.cross(normal, reference_axis)
     u = u / np.linalg.norm(u)
-    v = np.cross(n, u)
-    rng = np.random.default_rng(7)
-    theta = rng.uniform(0, 2 * np.pi, size=180)
-    r = 0.5 * true_d
-    xy = np.column_stack([r * np.cos(theta), r * np.sin(theta)])
-    pts = origin + xy[:, 0:1] * u + xy[:, 1:2] * v
-    pts = pts + rng.normal(0.0, 0.15, size=pts.shape) * n  # out-of-plane only
-    pts = pts + rng.normal(0.0, 0.05, size=pts.shape)  # tiny isotropic
+    v = np.cross(normal, u)
+    random = np.random.default_rng(7)
+    theta = random.uniform(0, 2 * np.pi, size=180)
+    radius = 0.5 * diameter
+    xy = np.column_stack([radius * np.cos(theta), radius * np.sin(theta)])
+    points = origin + xy[:, 0:1] * u + xy[:, 1:2] * v
+    points = points + random.normal(0.0, 0.15, size=points.shape) * normal  # out-of-plane only
+    points = points + random.normal(0.0, 0.05, size=points.shape)  # tiny isotropic
 
-    res = robust_fit_circle(
-        pts,
+    fit = robust_fit_circle(
+        points,
         threshold=0.8,
         seed=0,
         plane=plane,
-        diameter_mm=true_d,
+        diameter_mm=diameter,
         diameter_fixed=True,
         ransac_iterations=400,
     )
-    assert abs(float(res.circle.normal @ plane.normal)) > 0.999
-    assert abs(float(plane.signed_distances(res.circle.center.reshape(1, 3))[0])) < 1e-9
-    assert res.circle.diameter_mm == pytest.approx(true_d)
+    assert abs(float(fit.circle.normal @ plane.normal)) > 0.999
+    assert abs(float(plane.signed_distances(fit.circle.center.reshape(1, 3))[0])) < 1e-9
+    assert fit.circle.diameter_mm == pytest.approx(diameter)
 
 
 def test_circle_json_roundtrip(tmp_path):
-    cir = Circle(
+    circle = Circle(
         center=[1.0, 2.0, 3.0],
         normal=[0.0, 0.0, 1.0],
         diameter_mm=50.0,
         diameter_fixed=False,
     )
-    assert circle_from_json(circle_to_json(cir)).diameter_mm == 50.0
+    assert circle_from_json(circle_to_json(circle)).diameter_mm == 50.0
 
-    pts = _circle_cloud(n=100, seed=0)
+    points = _circle_cloud(point_count=100, seed=0)
     params = PickParams()
     fit = {
         "plane": None,
         "circles": [
             {
                 "circle_index": 0,
-                **circle_to_json(cir),
+                **circle_to_json(circle),
                 "n_points": 50,
                 "status": "ok",
                 "reasons": [],
@@ -170,7 +168,7 @@ def test_circle_json_roundtrip(tmp_path):
         tmp_path,
         0,
         "bore",
-        pts,
+        points,
         None,
         None,
         None,
@@ -189,19 +187,19 @@ def test_circle_json_roundtrip(tmp_path):
 
 def test_saved_circles_keep_their_indices(tmp_path):
 
-    pts = np.zeros((30, 3), dtype=np.float64)
-    pts[:, 0] = np.linspace(-10, 10, 30)
-    cir0 = Circle(center=[0.0, 0.0, 0.0], normal=[0.0, 0.0, 1.0], diameter_mm=40.0)
-    cir1 = Circle(center=[100.0, 0.0, 0.0], normal=[0.0, 0.0, 1.0], diameter_mm=55.0)
+    points = np.zeros((30, 3), dtype=np.float64)
+    points[:, 0] = np.linspace(-10, 10, 30)
+    first_circle = Circle(center=[0.0, 0.0, 0.0], normal=[0.0, 0.0, 1.0], diameter_mm=40.0)
+    second_circle = Circle(center=[100.0, 0.0, 0.0], normal=[0.0, 0.0, 1.0], diameter_mm=55.0)
     fit = {
         "plane": None,
         "circles": [
-            {"circle_index": 0, **circle_to_json(cir0), "n_points": 10, "status": "ok"},
-            {"circle_index": 1, **circle_to_json(cir1), "n_points": 12, "status": "ok"},
+            {"circle_index": 0, **circle_to_json(first_circle), "n_points": 10, "status": "ok"},
+            {"circle_index": 1, **circle_to_json(second_circle), "n_points": 12, "status": "ok"},
         ],
     }
     save_plane(
-        tmp_path, 0, "face", pts, None, None, None,
+        tmp_path, 0, "face", points, None, None, None,
         detection=PickParams(), fit_summary=fit,
     )
     save_manifest(tmp_path, SourceInfo(path="s.ply", n_points=30), PickParams(), n_planes=1)
@@ -210,12 +208,12 @@ def test_saved_circles_keep_their_indices(tmp_path):
 
 
 def test_circle_inlier_indices_roundtrip(tmp_path):
-    """Circle inliers persist like plane ``*_p*_indices.npy``."""
+    """Circle inliers retain their source and plane-local indices on save."""
 
-    pts = _circle_cloud(n=120, seed=9)
-    group_idx = np.arange(500, 620, dtype=np.int64)
-    local_cir = np.array([1, 3, 7], dtype=np.int64)
-    cir = Circle(
+    points = _circle_cloud(point_count=120, seed=9)
+    plane_indices = np.arange(500, 620, dtype=np.int64)
+    local_circle_indices = np.array([1, 3, 7], dtype=np.int64)
+    circle = Circle(
         center=[0, 0, 0],
         normal=[0, 0, 1],
         diameter_mm=50.0,
@@ -226,8 +224,8 @@ def test_circle_inlier_indices_roundtrip(tmp_path):
         tmp_path,
         3,
         "mixed",
-        pts,
-        group_idx,
+        points,
+        plane_indices,
         None,
         None,
         detection=params,
@@ -236,29 +234,29 @@ def test_circle_inlier_indices_roundtrip(tmp_path):
             "circles": [
                 {
                     "circle_index": 0,
-                    **circle_to_json(cir),
+                    **circle_to_json(circle),
                     "n_points": 3,
                     "status": "ok",
-                    "inlier_local": local_cir,
+                    "inlier_local": local_circle_indices,
                 }
             ],
         },
     )
-    src_cir = load_inlier_indices(tmp_path, 3, "circles", 0)
-    assert np.array_equal(src_cir, group_idx[local_cir])
+    source_circle_indices = load_inlier_indices(tmp_path, 3, "circles", 0)
+    assert np.array_equal(source_circle_indices, plane_indices[local_circle_indices])
 
     doc = read_project_json(tmp_path / "planes" / "plane_003.json")
     assert doc["fit"]["circles"][0]["inlier_indices_file"] == "plane_003_s1_cir0_indices.npy"
 
-    restored = load_plane_fit(tmp_path, 3, group_idx)
+    restored = load_plane_fit(tmp_path, 3, plane_indices)
     assert restored is not None
-    assert np.array_equal(restored["circles"][0]["inlier_local"], local_cir)
+    assert np.array_equal(restored["circles"][0]["inlier_local"], local_circle_indices)
     save_plane(
         tmp_path,
         3,
         "mixed",
-        pts,
-        group_idx,
+        points,
+        plane_indices,
         None,
         None,
         detection=params,
@@ -266,7 +264,7 @@ def test_circle_inlier_indices_roundtrip(tmp_path):
             "plane": None,
         },
     )
-    doc2 = read_project_json(tmp_path / "planes" / "plane_003.json")
-    assert "circles" not in doc2["fit"] or not doc2["fit"]["circles"]
-    left = sorted(p.name for p in (tmp_path / "planes").glob("plane_003_*_indices.npy"))
-    assert left == ["plane_003_s2_indices.npy"]
+    updated_document = read_project_json(tmp_path / "planes" / "plane_003.json")
+    assert "circles" not in updated_document["fit"] or not updated_document["fit"]["circles"]
+    remaining_indices_files = sorted(p.name for p in (tmp_path / "planes").glob("plane_003_*_indices.npy"))
+    assert remaining_indices_files == ["plane_003_s2_indices.npy"]
