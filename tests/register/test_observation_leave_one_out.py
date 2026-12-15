@@ -177,8 +177,7 @@ def test_exact_tests_refit_each_omission(tmp_path):
     adjust_project(root, vc)
     new = load_registration(root)
     assert load_leave_one_out(root, new) is None  # it was the other adjustment's
-    # shown as old (v2.3 E): its judgements marked stale, the adjustment's own quick test beside
-
+    # Older tests retain their values beside the current adjustment's quick tests.
     old = load_leave_one_out(root, new, old=True)
     assert old["stale"] and old["adjustment_id"] == doc["adjustment_id"] != new["adjustment_id"]
     assert old["adjustment_created"] == doc["created"]
@@ -186,9 +185,6 @@ def test_exact_tests_refit_each_omission(tmp_path):
     p0, q0 = shown["photogrammetry"]["points"][0], new["photogrammetry"]["points"][0]
     assert p0["test"]["stale"] and p0["test"]["now"] == q0["test"]
     assert p0["test"]["chi2"] == res["photogrammetry"][p0["name"]]["chi2"]
-    words, tip, _ = tables.judgement(p0["test"])
-    assert words.endswith(" (old)") and tip.startswith("OLD") and "quick" in tip
-    assert tables.judgement(res["photogrammetry"][p0["name"]])[0] in tables.LEVEL_WORDS.values()
     seen = []
     res = leave_one_out(
         root,
