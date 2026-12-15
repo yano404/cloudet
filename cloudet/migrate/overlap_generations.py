@@ -88,7 +88,7 @@ def _matches_saved_source(recorded, source):
     if not isinstance(recorded, dict):
         return False
     if "cloud" in recorded and "mtime_ns" in recorded:
-        return (str(recorded["cloud"]) == str(source.path)
+        return (str(recorded["cloud"]) == str(source.resolved_path)
                 and int(recorded.get("size", -1)) == source.version.size_bytes
                 and int(recorded["mtime_ns"]) == source.version.modified_ns)
     return recorded == source.identity

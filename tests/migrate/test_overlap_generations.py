@@ -16,15 +16,20 @@ from cloudet.register.overlaps import compute_edges, edge_freshness, overlap_con
 from cloudet.data.settings import RegistrationParams
 
 
-@pytest.fixture(params=("content", "absolute-path"))
+@pytest.fixture(params=("content", "absolute-path", "linked-cloud"))
 def saved_pair(project_root, request):
     root = project_root
     points = np.array([[0.0, 0.0, 0.0], [2.0, 0.0, 0.0], [0.0, 3.0, 0.0]])
     clouds = {}
     for scan_id in ("left", "right"):
         cloud = root / f"{scan_id}.ply"
-        write_ply_xyz(cloud, points)
-        if request.param == "absolute-path":
+        if request.param == "linked-cloud":
+            source = cloud.with_name(f"{scan_id}-source.ply")
+            write_ply_xyz(source, points)
+            cloud.symlink_to(source.name)
+        else:
+            write_ply_xyz(cloud, points)
+        if request.param != "content":
             stat = cloud.stat()
             clouds[scan_id] = {"cloud": str(cloud.resolve()), "size": stat.st_size, "mtime_ns": stat.st_mtime_ns}
         else:

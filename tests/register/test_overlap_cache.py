@@ -27,6 +27,7 @@ from cloudet.register.overlaps import compute_edges, load_edges
 from cloudet.data.registration_files import load_transforms, transforms_path
 from cloudet.data.formats import EDGES, store_cache, store_payload
 from cloudet.data.records import read_record
+from cloudet.migrate.project_formats import migrate_project
 from tests.support.project_records import read_project_json
 from tests.support.overlap_testbed import OVERLAP_SETTINGS, TRUE_POSES, overlapping_walls, project
 
@@ -167,11 +168,8 @@ def test_project_move_keeps_overlaps(project, tmp_path, monkeypatch):
     assert sorted(moved.records) == sorted(overlaps.records)
 
 
-def test_absolute_edge_paths_match_in_place(project, tmp_path, monkeypatch):
-    """An index written before the identity was by content is reused while its clouds have not moved.
-
-    Edges recorded with absolute paths still match clouds in place.
-    """
+def test_absolute_paths_require_migration(project, tmp_path, monkeypatch):
+    """Only explicit migration makes verified path-based overlaps reusable."""
     root, _ = project
     copy = tmp_path / "legacy"
     shutil.copytree(root, copy)  # mtimes kept: the clouds as they were when it was written
@@ -180,22 +178,22 @@ def test_absolute_edge_paths_match_in_place(project, tmp_path, monkeypatch):
     doc["generation"] = "grid-prior"
     for (source, target), record in load_edges(copy).records.items():
         record.result_file.rename(index.parent / f"{source}__{target}.npz")
-    for sid, fp in doc["scans"].items():
+    for sid in doc["scans"]:
         ply = (copy / "ply" / f"{sid}.ply").resolve()
         doc["scans"][sid] = {"cloud": str(ply), "size": ply.stat().st_size, "mtime_ns": ply.stat().st_mtime_ns}
     write_project_record(index, EDGES, doc)
-    assert not edge_freshness(copy, OVERLAP_SETTINGS).stale
+    assert edge_freshness(copy, OVERLAP_SETTINGS).stale
     moved = tmp_path / "moved"
     shutil.copytree(copy, moved)  # the older records name clouds that are not these: unverifiable, not "changed"
     f = edge_freshness(moved, OVERLAP_SETTINGS)
     assert f.stale and f.cloud_location_unverified and sorted(f.stale_scans) == ["a", "b", "c"]
+    assert str(index) in migrate_project(copy)
+    assert not edge_freshness(copy, OVERLAP_SETTINGS).stale
     calls = []
     real = edges_mod.pair_icp
     monkeypatch.setattr(edges_mod, "pair_icp", lambda *a, **k: (calls.append(1), real(*a, **k))[1])
     compute_edges(copy, OVERLAP_SETTINGS)
     assert calls == []
-    from cloudet.core.plyio import read_ply_xyz
-
     a_ply = copy / "ply" / "a.ply"
     write_ply_xyz(a_ply, read_ply_xyz(a_ply) + 0.001)  # a cloud that did change (same size)
     compute_edges(copy, OVERLAP_SETTINGS)

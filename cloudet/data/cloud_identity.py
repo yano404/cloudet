@@ -113,6 +113,7 @@ def capture_cloud_source(path):
 class _PreparedCloudIdentity:
     identity: dict
     path: Path
+    resolved_path: Path
     version: FileVersion
     memo: Path | None
     entry: dict | None = None
@@ -176,13 +177,13 @@ def prepare_cloud_identity(path: str | Path, *, memo_dir: str | Path | None = No
         identity = _matching_identity(memo, state)
         if identity is not None:
             _cancel_identity_read(should_stop)
-            return _PreparedCloudIdentity(identity, path, version, memo)
+            return _PreparedCloudIdentity(identity, path, resolved, version, memo)
     hashed_ns = time.time_ns()
     sha1 = _file_cloud_sha1(resolved, version, hashed_ns, should_stop)
     _cancel_identity_read(should_stop)
     identity = {"size_bytes": state["size_bytes"], "content_sha1": sha1}
     entry = {**state, "content_sha1": sha1, "hashed_ns": hashed_ns}
-    return _PreparedCloudIdentity(identity, path, version, memo, entry)
+    return _PreparedCloudIdentity(identity, path, resolved, version, memo, entry)
 
 
 def cloud_identity(path: str | Path, *, memo_dir: str | Path | None = None, write_memo: bool = True,
