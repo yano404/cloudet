@@ -231,34 +231,45 @@ def _omitted_observations(keeping, leaving):
     return edges, points, marks, " ".join(notes)
 
 
-def _prediction_inputs(root, params, name, document):
+@dataclass(frozen=True)
+class _ComparedAdjustment:
+    """Bind a selected solution ID to the registration it produced."""
+
+    solution_id: str
+    document: dict
+
+    def saved_weights(self):
+        """Return the weights recorded by this adjustment."""
+        classes = self.document.get("classes") or {}
+        return {kind: float(stats["weight_scale"]) for kind, stats in classes.items()}
+
+
+def _prediction_inputs(root, params, adjustment: _ComparedAdjustment):
     """Reload the inputs that a compared adjustment actually used."""
     with capture_reads(include_missing=True) as reads:
-        used, inputs = inputs_in_use(root, params, name)
-    InputSnapshot(Path(root), reads).require_observations(document.get("observation_versions"))
+        used, inputs = inputs_in_use(root, params, adjustment.solution_id)
+    InputSnapshot(Path(root), reads).require_observations(adjustment.document.get("observation_versions"))
     return used, inputs
 
 
-def _predict_left_out(root, params, keeper: str, leaver: str, keeping: dict, leaving: dict, cancelled=None):
+def _predict_left_out(root, params, keeping: _ComparedAdjustment, leaving: _ComparedAdjustment, cancelled=None):
     """Test the omitted observations against an adjustment reconstructed from the remaining ones."""
-    edges, points, marks, note = _omitted_observations(keeping, leaving)
+    edges, points, marks, note = _omitted_observations(keeping.document, leaving.document)
     if not edges and not points and not marks:
         return [], note
     not_predicted = ([(_overlap_label(pair), None, "not predicted") for pair in edges]
                      + [(f"photogrammetry {name}", None, "not predicted") for name in points]
                      + [(reading.omission_label(), None, "not predicted") for reading in marks])
     try:
-        leaving_params, leaving_inputs = _prediction_inputs(root, params, leaver, leaving)
-        _, keeping_inputs = _prediction_inputs(root, params, keeper, keeping)
+        leaving_params, leaving_inputs = _prediction_inputs(root, params, leaving)
+        _, keeping_inputs = _prediction_inputs(root, params, keeping)
     except (ValueError, OSError) as error:
         return not_predicted, " ".join(part for part in (note, str(error)) if part)
-    leaving_weights = {kind: float(stats["weight_scale"]) for kind, stats in (leaving.get("classes") or {}).items()}
-    options = replace(leaving_inputs.options(leaving_params), initial_weights=leaving_weights)
+    options = replace(leaving_inputs.options(leaving_params), initial_weights=leaving.saved_weights())
     adjustment = leaving_inputs.adjust(leaving_params, options=options)
     if cancelled is not None and cancelled():
         return [], ""
-    keeping_weights = {kind: float(stats["weight_scale"]) for kind, stats in (keeping.get("classes") or {}).items()}
-    prediction = ObservationPrediction(adjustment, keeping_weights)
+    prediction = ObservationPrediction(adjustment, keeping.saved_weights())
     rows = []
     adjusted_markers = [kind for kind in adjustment.kinds if isinstance(kind, MarkerObservation)]
     for reading in marks:
@@ -332,12 +343,16 @@ def compare_solutions(root: str | Path, params, a: str, b: str, *, cancelled=Non
     report["moves"] = aligned_moves(**report["align"])
     first_record, second_record = solutions.get(a), solutions.get(b)
     report["inputs"] = _compared_input_differences(first_record, second_record)
-    for keeper, leaver, keeping, leaving in ((a, b, first, second), (b, a, second, first)):
-        rows, note = _predict_left_out(root, params, keeper, leaver, keeping, leaving, cancelled)
+    first_adjustment = _ComparedAdjustment(a, first)
+    second_adjustment = _ComparedAdjustment(b, second)
+    for keeping, leaving in ((first_adjustment, second_adjustment), (second_adjustment, first_adjustment)):
+        rows, note = _predict_left_out(root, params, keeping, leaving, cancelled)
         if not rows and not note:
             continue
         rows.sort(key=lambda row: (row[1] is None, row[1].p if row[1] is not None else 1.0))
-        report["left_out"].append({"leaver": leaver, "keeper": keeper, "rows": rows, "note": note})
+        report["left_out"].append({
+            "leaver": leaving.solution_id, "keeper": keeping.solution_id, "rows": rows, "note": note,
+        })
     first_sigmas, second_sigmas = _sigmas(first), _sigmas(second)
     report["sigmas"] = {
         kind: (first_sigmas.get(kind, "not used"), second_sigmas.get(kind, "not used"))
