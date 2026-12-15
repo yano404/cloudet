@@ -74,6 +74,8 @@ def _validate_pairing(settings):
 
 
 class RegisterSettings:
+    """Edit both sections of the Register settings from the saved baseline."""
+
     def __init__(self, window):
         self.window = window
         self.editors = {}
@@ -148,6 +150,7 @@ class RegisterSettings:
         grid.addWidget(units, row, 2)
 
     def shown(self):
+        """Bring a clean form up to date without replacing unsubmitted edits."""
         if not self.form.draft.changes(self._values()):
             self.load(self.window.project_state.view.settings)
 
@@ -176,9 +179,11 @@ class RegisterSettings:
             self.effect.clear()
 
     def restore(self):
+        """Put the defaults into the draft for the user to apply."""
         self.form.restore(CloudetSettings())
 
     def apply(self):
+        """Save the changed fields and report their effect on proposed results."""
         window = self.window
         files = window.files
         files.require_editable()
@@ -241,17 +246,18 @@ _LABELS = {
 }
 
 
-def settings_effects(root, scans, doc, before, after, *, catalogue=None):
+def settings_effects(root, scans, adjustment_document, before, after, *, catalogue=None):
     """Count effects in field order, changing one value at a time to attribute related threshold edits."""
-    samples = _effect_readers(root, scans, doc, catalogue)
+    samples = _effect_readers(root, scans, adjustment_document, catalogue)
 
-    def count(read, msg, compare=lambda value: value):
+    def count(read, message, compare=lambda value: value):
+        """Count keys whose comparison value changes, including missing keys."""
         try:
-            left, right = read(old_reg, old_rules), read(new_reg, new_rules)
+            left, right = read(previous_registration, previous_rules), read(next_registration, next_rules)
         except (OSError, ValueError):
-            return "Count unavailable · " + msg.format(n="—")
-        n = sum(compare(left.get(k)) != compare(right.get(k)) for k in left.keys() | right.keys())
-        return msg.format(n=n)
+            return "Count unavailable · " + message.format(n="—")
+        changed_count = sum(compare(left.get(identity)) != compare(right.get(identity)) for identity in left.keys() | right.keys())
+        return message.format(n=changed_count)
 
     # Absence and presence differ for pairing; for other keys the maps represent the same observations.
     descriptions = {
@@ -279,49 +285,50 @@ def settings_effects(root, scans, doc, before, after, *, catalogue=None):
     if before.registration.photogrammetry_exclude != after.registration.photogrammetry_exclude:
         count_selected = len(after.registration.photogrammetry_exclude)
         messages.append(f"Applied · photogrammetry points from {count_selected} objects left out of the next Adjust")
-    old_reg, old_rules = before.registration, before.rules
+    previous_registration, previous_rules = before.registration, before.rules
     for _, lines in GROUPS:
         for _, token, _ in lines:
             section, key = token.split(".")
-            prev, wanted = (old_reg, after.registration) if section == "r" else (old_rules, after.rules)
-            was, value = getattr(prev, key), getattr(wanted, key)
+            previous_section, requested_section = (previous_registration, after.registration) if section == "r" else (previous_rules, after.rules)
+            was, value = getattr(previous_section, key), getattr(requested_section, key)
             if was == value:
                 continue
-            new_reg = replace(old_reg, **{key: value}) if section == "r" else old_reg
-            new_rules = replace(old_rules, **{key: value}) if section == "v" else old_rules
+            next_registration = replace(previous_registration, **{key: value}) if section == "r" else previous_registration
+            next_rules = replace(previous_rules, **{key: value}) if section == "v" else previous_rules
             unit = " mm" if key.endswith("_mm") else "°" if key.endswith("_deg") else " µm" if key.endswith("_um") else ""
             messages.append(f"Applied · {_LABELS[key]} {was:g} → {value:g}{unit}: {descriptions[key]()}")
-            old_reg, old_rules = new_reg, new_rules
+            previous_registration, previous_rules = next_registration, next_rules
     return "\n".join(messages)
 
 
-def _effect_readers(root, scans, doc, catalogue):
-    def pairings(reg, rules):
-        matched = photo_matching.match_project(root, reg, near_mm=rules.photo_near_mm, save=False)
-        return {p.photo: p.marker for p in matched.used_pairs()}
+def _effect_readers(root, scans, adjustment_document, catalogue):
+    """Build readers that evaluate proposals without saving them."""
+    def pairings(registration, rules):
+        matched = photo_matching.match_project(root, registration, near_mm=rules.photo_near_mm, save=False)
+        return {point.photo: point.marker for point in matched.used_pairs()}
 
-    def flags(reg, rules):
+    def flags(registration, rules):
         matches = photo_matches.load_matches(root) if catalogue is None else catalogue.matches
-        return {p.photo: p.distance_mm is not None and p.distance_mm > rules.photo_near_mm
-                for p in matches.used_pairs()} if matches is not None else {}
+        return {point.photo: point.distance_mm is not None and point.distance_mm > rules.photo_near_mm
+                for point in matches.used_pairs()} if matches is not None else {}
 
-    def planes(reg, rules):
+    def planes(registration, rules):
         return {f.key: f.circle_indices for f in mark_surfaces.mark_planes(root, values=rules)}
 
-    def splits(reg, rules):
+    def splits(registration, rules):
         objects = object_storage.load_objects(root) if catalogue is None else catalogue.objects
         points = photogrammetry.load_photogrammetry(root) if catalogue is None else catalogue.photo
-        photo = {p.name: p.xyz for p in points.points} if points is not None else {}
+        photo = {point.name: point.xyz for point in points.points} if points is not None else {}
         return level_proposals.level_proposals(objects, photo, rules) if objects is not None else {}
 
-    def overlaps(reg, rules):
+    def overlaps(registration, rules):
         return {row.pair: row.used_next for row in overlap_rows.overlap_rows(
-            registration_overlaps.load_edges(root, scans), reg, overlap_exclusions.load_edge_exclusions(root), doc,
+            registration_overlaps.load_edges(root, scans), registration, overlap_exclusions.load_edge_exclusions(root), adjustment_document,
             positions=scans.position_representatives())}
 
-    def tests(reg, rules):
+    def tests(registration, rules):
         return {row.key: rules.test_level(row.p)
-                for row in observation_rows.load_observation_rows(root, reg, doc, scans=scans, catalogue=catalogue)
+                for row in observation_rows.load_observation_rows(root, registration, adjustment_document, scans=scans, catalogue=catalogue)
                 if row.p is not None and not row.approximate_check and row.status == "use"}
 
     return dict(pairings=pairings, flags=flags, planes=planes, splits=splits, overlaps=overlaps, tests=tests)

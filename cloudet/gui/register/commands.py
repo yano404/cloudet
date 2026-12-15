@@ -19,7 +19,8 @@ class RegistrationCommands:
         self.window = window
 
     def busy(self) -> bool:
-        return any(k in self.window.job_queue.active for k in (JobName.ADJUST, JobName.CHECK, JobName.COMPARE))
+        """Report whether a registration computation is active."""
+        return any(name in self.window.job_queue.active for name in (JobName.ADJUST, JobName.CHECK, JobName.COMPARE))
 
     def adjust(self) -> None:
         """Compute an adjustment in the background and display the unsaved result."""
@@ -34,15 +35,15 @@ class RegistrationCommands:
             raise UserError("Pre-check first: " + ("the settings or the inputs changed since" if precheck.stale()
                                                    else precheck.result.reason))
         root, params = self.window.project_state.view.root, self.window.project_state.view.settings.registration
-        key = precheck.versions
+        input_versions = precheck.versions
 
         def done(result):
-            res, versions = result
+            calculation, versions = result
 
-            doc = results.registration_doc(res)
-            self.window.project_state.update(pending=PendingAdjustment(res, doc, versions, key[1]))
-            kinds = adjusted_kinds_text(res.adjustment)
-            self.window.status(f"Adjusted (not saved) · {len(res.adjustment.scans)} scans · {kinds}", workspace="register")
+            document = results.registration_doc(calculation)
+            self.window.project_state.update(pending=PendingAdjustment(calculation, document, versions, input_versions[1]))
+            kinds = adjusted_kinds_text(calculation.adjustment)
+            self.window.status(f"Adjusted (not saved) · {len(calculation.adjustment.scans)} scans · {kinds}", workspace="register")
 
         def announce_outdated():
             self.window.status("Adjustment inputs changed. Run Pre-check before Adjusting again.", workspace="register")
@@ -50,7 +51,7 @@ class RegistrationCommands:
         self.window.job_queue.submit(
             JobName.ADJUST, lambda _: results.adjustment_with_inputs(root, params), done,
             options=JobOptions(
-                inputs=self.window.project_state.request(JobName.ADJUST, versions=key),
+                inputs=self.window.project_state.request(JobName.ADJUST, versions=input_versions),
                 reject_if_running=True,
                 versions=self.window.project_state.registration_versions,
                 on_outdated=announce_outdated,
@@ -75,14 +76,14 @@ class RegistrationCommands:
         self.window.files.refresh_from_disk()
         self.window.status_now("Checking the solution …", workspace="register")
         root, params = self.window.project_state.view.root, self.window.project_state.view.settings.registration
-        key = self.window.project_state.registration_versions()
+        input_versions = self.window.project_state.registration_versions()
 
-        def done(res):
-            if res is None:
+        def done(diagnostics):
+            if diagnostics is None:
                 self.window.status("Check cancelled.", workspace="register")
                 return
-            threshold = res["thresholds"]["suspect_p"]
-            tests = [test for section in ("photogrammetry", "observations", "edges") for test in res[section].values()]
+            threshold = diagnostics["thresholds"]["suspect_p"]
+            tests = [test for section in ("photogrammetry", "observations", "edges") for test in diagnostics[section].values()]
             exact = sum(test.get("exact") is True for test in tests)
             screened = sum("p" in test and test.get("exact") is False for test in tests)
             flagged = sum("p" in test and test["p"] < threshold for test in tests)
@@ -104,7 +105,7 @@ class RegistrationCommands:
         self.window.job_queue.submit(
             JobName.CHECK, calculate, done,
             options=JobOptions(
-                inputs=self.window.project_state.request(JobName.CHECK, (name,), key),
+                inputs=self.window.project_state.request(JobName.CHECK, (name,), input_versions),
                 reject_if_running=True,
                 progress_labels=ProgressLabels("fixed weights", "refits"),
             ),
@@ -127,6 +128,7 @@ class RegistrationCommands:
         return used, one
 
     def can_compare(self) -> bool:
+        """Report whether the current selection identifies two saved solutions."""
         return self.compare_pair() is not None
 
     def sync_compare(self) -> None:
@@ -151,16 +153,16 @@ class RegistrationCommands:
         self.window.status_now(f"Comparing {labels[0]} and {labels[1]} …", workspace="register")
         self.window.files.refresh_from_disk(precheck=False)
         root, params = self.window.project_state.view.root, self.window.project_state.view.settings.registration
-        key = self.window.project_state.registration_versions()
+        input_versions = self.window.project_state.registration_versions()
         panes = self.window.register_panes
         queue = self.window.job_queue
         reveal = self.window.dockset.request_reveal("compare")
-        inputs = self.window.project_state.request(JobName.COMPARE, pair, key)
+        inputs = self.window.project_state.request(JobName.COMPARE, pair, input_versions)
 
-        def present(res, foreground):
+        def present(comparison, foreground):
             if foreground:
                 self.window.status_now(f"Drawing the comparison of {labels[0]} and {labels[1]} …", workspace="register")
-            panes.compare_view.show_result(res, *labels, pair=pair)
+            panes.compare_view.show_result(comparison, *labels, pair=pair)
             self.sync_compare()  # current or not: the one judge
             if foreground:
                 panes.show_centre(panes.compare_view)
@@ -173,9 +175,9 @@ class RegistrationCommands:
                     and selected is not None and set(selected) == set(pair)
                     and queue.accepts(inputs, self.window.project_state.registration_versions))
 
-        def done(res):
-            if res is not None:
-                panes.present_result(JobName.COMPARE, lambda foreground: present(res, foreground),
+        def done(comparison):
+            if comparison is not None:
+                panes.present_result(JobName.COMPARE, lambda foreground: present(comparison, foreground),
                                      current=current, reveal=reveal)
 
         def calculate(job):
