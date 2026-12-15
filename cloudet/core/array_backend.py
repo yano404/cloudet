@@ -37,7 +37,7 @@ _cupy_probe_reason: str | None = None
 
 
 def cupy_unavailable_reason() -> str | None:
-    """Human-readable reason when [`cupy_available`][cloudet.core.array_backend.cupy_available] is False."""
+    """Explain why the CuPy backend could not run on this machine."""
     if _cupy_probe_ok is None:
         cupy_available()
     return _cupy_probe_reason
@@ -61,17 +61,18 @@ def _probe_cupy() -> bool:
         probe = cupy.asarray([1.0, 2.0, 3.0], dtype=cupy.float64)
         float(probe.min())
         _ = float((probe @ probe).sum())
-    except RuntimeError as e:
-        _cupy_probe_reason = str(e)
+    except RuntimeError as error:
+        _cupy_probe_reason = str(error)
         return False
-    except Exception as e:
-        _cupy_probe_reason = f"{type(e).__name__}: {e}"
+    except Exception as error:
+        _cupy_probe_reason = f"{type(error).__name__}: {error}"
         return False
     _cupy_probe_reason = None
     return True
 
 
 def cupy_available() -> bool:
+    """Check once whether CuPy and its CUDA runtime can execute a kernel."""
     global _cupy_probe_ok
     if _cupy_probe_ok is None:
         _cupy_probe_ok = _probe_cupy()
@@ -79,10 +80,11 @@ def cupy_available() -> bool:
 
 
 def device_name() -> str | None:
+    """Return the name of CUDA device zero when the backend can run."""
     if not cupy_available():
         return None
-    props = _require_cupy().cuda.runtime.getDeviceProperties(0)
-    name = props["name"]
+    properties = _require_cupy().cuda.runtime.getDeviceProperties(0)
+    name = properties["name"]
     return name.decode() if isinstance(name, bytes) else str(name)
 
 
@@ -95,9 +97,9 @@ def _require_cupy():
 def _resolve_name(name: str, *, n_points: int | None, required: str) -> str:
     name = (name or "auto").lower()
     if name == "auto":
-        env = os.environ.get("CLOUDET_COMPUTE_BACKEND")
-        if env:
-            name = env.lower()
+        override = os.environ.get("CLOUDET_COMPUTE_BACKEND")
+        if override:
+            name = override.lower()
     if name == "numpy":
         return "numpy"
     if name == "cupy":
@@ -133,28 +135,32 @@ class ArrayContext:
 
     @property
     def xp(self):
+        """Return the array module for the selected backend."""
         if self.name == "cupy":
             return _require_cupy()
         return np
 
     def to_device(self, x):
-        xp = self.xp
+        """Convert numeric input to a float64 array on this backend."""
+        backend = self.xp
         if self.name == "cupy":
-            if isinstance(x, xp.ndarray):
-                return x if x.dtype == xp.float64 else x.astype(xp.float64)
-            arr = np.asarray(x, dtype=np.float64)
-            return xp.asarray(arr)
+            if isinstance(x, backend.ndarray):
+                return x if x.dtype == backend.float64 else x.astype(backend.float64)
+            host_array = np.asarray(x, dtype=np.float64)
+            return backend.asarray(host_array)
         return np.asarray(x, dtype=np.float64)
 
     def to_device_bool(self, x):
-        xp = self.xp
+        """Convert mask input to a Boolean array on this backend."""
+        backend = self.xp
         if self.name == "cupy":
-            if isinstance(x, xp.ndarray):
+            if isinstance(x, backend.ndarray):
                 return x if x.dtype == bool else x.astype(bool)
-            return xp.asarray(np.asarray(x, dtype=bool))
+            return backend.asarray(np.asarray(x, dtype=bool))
         return np.asarray(x, dtype=bool)
 
     def asnumpy(self, x) -> np.ndarray:
+        """Transfer a CuPy array to NumPy or coerce host input to float64."""
         if self.name == "numpy":
             return np.asarray(x, dtype=np.float64)
         backend = _require_cupy()
@@ -163,10 +169,12 @@ class ArrayContext:
         return np.asarray(x, dtype=np.float64)
 
     def asbool(self, x) -> np.ndarray:
+        """Read an array as a NumPy Boolean mask."""
         return self.asnumpy(x).astype(bool, copy=False)
 
 
 def get_context(backend: str = "auto", *, n_points: int | None = None) -> ArrayContext:
+    """Resolve the compute backend for the job and return its array context."""
     return ArrayContext(resolve_compute_backend(backend, n_points=n_points))
 
 
@@ -183,7 +191,7 @@ class DevicePoints:
     ) -> "DevicePoints | None":
         """Return a GPU buffer, or ``None`` when compute resolves to numpy."""
         points = np.asarray(points, dtype=np.float64)
-        ctx = get_context(compute_backend, n_points=len(points))
-        if ctx.name == "numpy":
+        context = get_context(compute_backend, n_points=len(points))
+        if context.name == "numpy":
             return None
-        return cls(ctx=ctx, pts=ctx.to_device(points))
+        return cls(ctx=context, pts=context.to_device(points))
