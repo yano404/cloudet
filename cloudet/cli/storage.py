@@ -38,7 +38,7 @@ def build_migrate_parser() -> argparse.ArgumentParser:
     p.add_argument(
         "--dry-run",
         action="store_true",
-        help="report files that would change without writing",
+        help="preview the conversion without writing files",
     )
     return p
 
