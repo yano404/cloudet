@@ -21,6 +21,15 @@ PLANE_BASIS_SWITCH_COSINE = 0.9
 # Minimum inliers for projecting the connectivity grid on the GPU.
 GPU_CONNECTIVITY_MIN_POINTS = 1_000
 
+# Minimum alignment of successive plane normals to consider the fit stable.
+PICK_SETTLED_NORMAL_COSINE = 0.999995
+
+# Stop growing a stable plane when the next radius adds fewer than five percent.
+PICK_MIN_CANDIDATE_GROWTH_RATIO = 1.05
+
+# Tolerance for comparing the current search radius with its limit (mm).
+PICK_RADIUS_COMPARISON_MM = 1e-12
+
 # Use integer draws when a plane fit needs less than one eighth of its candidates.
 SPARSE_SAMPLE_RATIO = 8
 

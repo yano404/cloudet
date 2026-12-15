@@ -14,6 +14,11 @@ import numpy as np
 
 from cloudet.core.array_backend import DevicePoints, get_context
 from cloudet.core.calculation_errors import SurfaceExtractionRefused
+from cloudet.core.constants import (
+    PICK_MIN_CANDIDATE_GROWTH_RATIO,
+    PICK_RADIUS_COMPARISON_MM,
+    PICK_SETTLED_NORMAL_COSINE,
+)
 from cloudet.core.plane import Plane, fit_plane_lsq
 
 __all__ = [
@@ -38,19 +43,19 @@ _SLAB_POOL_MARGIN_MM = 3.0
 
 def _fit_plane_on_indices(
     points: np.ndarray,
-    idx: np.ndarray,
+    candidate_indices: np.ndarray,
     params: PickParams,
     *,
     compute_backend: str = "auto",
 ) -> Plane:
     """LSQ plane fit, subsampling when the candidate set is huge."""
-    n = len(idx)
-    cap = int(params.refine_max_points)
-    if n <= cap:
-        return fit_plane_lsq(points[idx], compute_backend=compute_backend)
-    rng = np.random.default_rng(params.seed)
-    sub = sample_indices(n, cap, rng, sparse_draws=True)
-    return fit_plane_lsq(points[idx[sub]], compute_backend=compute_backend)
+    count = len(candidate_indices)
+    max_refit_points = int(params.refine_max_points)
+    if count <= max_refit_points:
+        return fit_plane_lsq(points[candidate_indices], compute_backend=compute_backend)
+    random = np.random.default_rng(params.seed)
+    sample = sample_indices(count, max_refit_points, random, sparse_draws=True)
+    return fit_plane_lsq(points[candidate_indices[sample]], compute_backend=compute_backend)
 
 
 def _refine_subset(
@@ -59,29 +64,29 @@ def _refine_subset(
     params: PickParams,
 ) -> np.ndarray:
     """Downsample for progressive rounds."""
-    n = len(points)
-    cap = int(params.refine_max_points)
-    if n <= cap:
+    count = len(points)
+    max_refit_points = int(params.refine_max_points)
+    if count <= max_refit_points:
         return points
 
-    rng = np.random.default_rng(params.seed)
-    pool = min(n, max(cap * 4, cap))
-    cand = sample_indices(n, pool, rng, sparse_draws=True)
+    random = np.random.default_rng(params.seed)
+    sample_size = min(count, max(max_refit_points * 4, max_refit_points))
+    sample = sample_indices(count, sample_size, random, sparse_draws=True)
     clicked = np.asarray(clicked, dtype=np.float64)
-    d = np.linalg.norm(points[cand] - clicked, axis=1)
-    order = np.argsort(d)
-    n_near = cap // 2
-    near = cand[order[:n_near]]
-    far = cand[order[n_near:]]
-    n_far = cap - len(near)
-    if len(far) > n_far:
-        far = far[sample_indices(len(far), n_far, rng, sparse_draws=True)]
-    return points[np.concatenate([near, far])]
+    distances = np.linalg.norm(points[sample] - clicked, axis=1)
+    order = np.argsort(distances)
+    keep_near = max_refit_points // 2
+    nearest = sample[order[:keep_near]]
+    remaining = sample[order[keep_near:]]
+    keep_remaining = max_refit_points - len(nearest)
+    if len(remaining) > keep_remaining:
+        remaining = remaining[sample_indices(len(remaining), keep_remaining, random, sparse_draws=True)]
+    return points[np.concatenate([nearest, remaining])]
 
 
 def _expand_params(params: PickParams, radius_mm: float) -> PickParams:
-    cs = max(params.cell_size_mm, (2.0 * radius_mm) / _EXPAND_MAX_CELLS)
-    return replace(params, cell_size_mm=cs, min_points_per_cell=1)
+    cell_size = max(params.cell_size_mm, (2.0 * radius_mm) / _EXPAND_MAX_CELLS)
+    return replace(params, cell_size_mm=cell_size, min_points_per_cell=1)
 
 
 def _progressive_refine_plane(
@@ -93,75 +98,75 @@ def _progressive_refine_plane(
     compute_backend: str = "auto",
 ) -> tuple[Plane, float]:
     """Expand in-plane radius from the click, refitting the plane each round."""
-    R0 = float(params.local_radius_mm)
+    initial_radius = float(params.local_radius_mm)
     if params.expand_step_mm <= 0 or params.max_expand_rounds <= 0:
         cap = params.max_inplane_radius_mm
-        return plane, float(cap) if cap is not None else R0
+        return plane, float(cap) if cap is not None else initial_radius
 
-    work = _refine_subset(points, clicked, params)
-    R = R0
-    max_R = params.max_inplane_radius_mm
-    if max_R is not None and max_R < R:
-        max_R = R
+    working_points = _refine_subset(points, clicked, params)
+    radius = initial_radius
+    radius_limit = params.max_inplane_radius_mm
+    if radius_limit is not None and radius_limit < radius:
+        radius_limit = radius
 
     def candidates(radius):
         return select_plane_pick_candidates(
-            work, plane, clicked, _expand_params(params, radius),
+            working_points, plane, clicked, _expand_params(params, radius),
             inplane_radius_mm=radius, connect=False, compute_backend=compute_backend,
         )
 
-    prev_n = np.asarray(plane.normal, dtype=np.float64)
+    previous_normal = np.asarray(plane.normal, dtype=np.float64)
     for _ in range(int(params.max_expand_rounds)):
-        idx = candidates(R)
-        if len(idx) < 3:
+        candidate_indices = candidates(radius)
+        if len(candidate_indices) < 3:
             break
-        plane = fit_plane_lsq(work[idx], compute_backend=compute_backend)
+        plane = fit_plane_lsq(working_points[candidate_indices], compute_backend=compute_backend)
 
-        nrm = np.asarray(plane.normal, dtype=np.float64)
-        settled = float(np.abs(nrm @ prev_n)) > 0.999995
-        prev_n = nrm
+        fitted_normal = np.asarray(plane.normal, dtype=np.float64)
+        settled = float(np.abs(fitted_normal @ previous_normal)) > PICK_SETTLED_NORMAL_COSINE
+        previous_normal = fitted_normal
 
-        at_cap = max_R is not None and R >= max_R - 1e-12
+        at_cap = radius_limit is not None and radius >= radius_limit - PICK_RADIUS_COMPARISON_MM
         if at_cap:
             break
 
-        R_next = R + float(params.expand_step_mm)
-        if max_R is not None:
-            R_next = min(R_next, float(max_R))
+        next_radius = radius + float(params.expand_step_mm)
+        if radius_limit is not None:
+            next_radius = min(next_radius, float(radius_limit))
 
-        idx_next = candidates(R_next)
-        if len(idx_next) <= len(idx):
+        next_indices = candidates(next_radius)
+        if len(next_indices) <= len(candidate_indices):
             break
-        if settled and len(idx_next) < int(1.05 * len(idx)):
-            if max_R is not None:
-                R = float(max_R)
-                idx_cap = candidates(R)
-                if len(idx_cap) >= 3:
-                    plane = fit_plane_lsq(work[idx_cap], compute_backend=compute_backend)
+        if settled and len(next_indices) < int(PICK_MIN_CANDIDATE_GROWTH_RATIO * len(candidate_indices)):
+            if radius_limit is not None:
+                radius = float(radius_limit)
+                indices_at_limit = candidates(radius)
+                if len(indices_at_limit) >= 3:
+                    plane = fit_plane_lsq(working_points[indices_at_limit], compute_backend=compute_backend)
             break
-        R = R_next
+        radius = next_radius
 
-    return plane, float(R)
+    return plane, float(radius)
 
 
-_BOUNDS: dict = {}  # id(points) -> (weakref to points, lo, hi); clouds are not edited in place
+_BOUNDS: dict = {}  # Array identity to weak reference and bounds, for immutable clouds.
 
 
 def _bounds(points: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-    """Bounding box of ``points``, remembered per array (a column at a time: 7x faster than axis=0)."""
+    """Remember the bounding box of each cloud to avoid scanning it on every pick."""
     hit = _BOUNDS.get(id(points))
     if hit is not None and hit[0]() is points:
         return hit[1], hit[2]
-    lo = np.array([points[:, k].min() for k in range(3)])
-    hi = np.array([points[:, k].max() for k in range(3)])
+    lower = np.array([points[:, k].min() for k in range(3)])
+    upper = np.array([points[:, k].max() for k in range(3)])
     try:
-        ref = weakref.ref(points)
+        point_reference = weakref.ref(points)
     except TypeError:
-        return lo, hi
-    for key in [k for k, v in _BOUNDS.items() if v[0]() is None] + list(_BOUNDS)[:-3]:
+        return lower, upper
+    for key in [k for k, entry in _BOUNDS.items() if entry[0]() is None] + list(_BOUNDS)[:-3]:
         _BOUNDS.pop(key, None)
-    _BOUNDS[id(points)] = (ref, lo, hi)
-    return lo, hi
+    _BOUNDS[id(points)] = (point_reference, lower, upper)
+    return lower, upper
 
 
 class _SlabPool:
@@ -217,37 +222,39 @@ def _accumulate_with_refit(
 ) -> tuple[np.ndarray, Plane]:
     """Accumulate on the full cloud, refitting until the region stabilises."""
     start = time.perf_counter()
-    pool, idx, select = _accumulation_candidates(points, clicked, plane, params, compute_backend, device_points)
-    dist_s = time.perf_counter() - start
-    if len(idx) == 0:
+    pool, candidate_indices, select = _accumulation_candidates(points, clicked, plane, params, compute_backend, device_points)
+    distance_seconds = time.perf_counter() - start
+    if len(candidate_indices) == 0:
         raise SurfaceExtractionRefused("accumulation selected no points")
-    idx, plane, extra_dist_s, lsq_s = _stabilize_candidates(points, idx, plane, params, compute_backend, select)
-    dist_s += extra_dist_s
-    connect_s = 0.0
+    candidate_indices, plane, extra_distance_seconds, fit_seconds = _stabilize_candidates(
+        points, candidate_indices, plane, params, compute_backend, select,
+    )
+    distance_seconds += extra_distance_seconds
+    connectivity_seconds = 0.0
 
-    if params.connect and len(idx):
-        t3 = time.perf_counter()
-        idx = connected_pick_indices(
+    if params.connect and len(candidate_indices):
+        connectivity_start = time.perf_counter()
+        candidate_indices = connected_pick_indices(
             points,
-            idx,
+            candidate_indices,
             plane,
             clicked,
             params,
             compute_backend=compute_backend,
             device_points=device_points,
         )
-        connect_s = time.perf_counter() - t3
+        connectivity_seconds = time.perf_counter() - connectivity_start
 
     if timings is not None:
-        timings["accumulate_dist_s"] = timings.get("accumulate_dist_s", 0.0) + dist_s
-        timings["accumulate_lsq_s"] = timings.get("accumulate_lsq_s", 0.0) + lsq_s
+        timings["accumulate_dist_s"] = timings.get("accumulate_dist_s", 0.0) + distance_seconds
+        timings["accumulate_lsq_s"] = timings.get("accumulate_lsq_s", 0.0) + fit_seconds
         timings["accumulate_connect_s"] = (
-            timings.get("accumulate_connect_s", 0.0) + connect_s
+            timings.get("accumulate_connect_s", 0.0) + connectivity_seconds
         )
-        timings["n_candidates"] = int(len(idx))
+        timings["n_candidates"] = int(len(candidate_indices))
         if pool is not None:
             timings["accumulate_full_scans"] = pool.n_full_scans
-    return idx, plane
+    return candidate_indices, plane
 
 
 def _accumulation_candidates(points, clicked, plane, params, compute_backend, device_points):
@@ -266,28 +273,28 @@ def _accumulation_candidates(points, clicked, plane, params, compute_backend, de
     return None, select(plane), select
 
 
-def _stabilize_candidates(points, idx, plane, params, compute_backend, select):
+def _stabilize_candidates(points, candidate_indices, plane, params, compute_backend, select):
     """Refit until another pass changes too few candidates."""
-    dist_s = lsq_s = 0.0
+    distance_seconds = fit_seconds = 0.0
     for _ in range(max(0, int(params.final_refit_rounds))):
-        if len(idx) < 3:
+        if len(candidate_indices) < 3:
             break
-        t1 = time.perf_counter()
-        new_plane = _fit_plane_on_indices(
-            points, idx, params, compute_backend=compute_backend
+        fit_start = time.perf_counter()
+        next_plane = _fit_plane_on_indices(
+            points, candidate_indices, params, compute_backend=compute_backend
         )
-        lsq_s += time.perf_counter() - t1
-        t2 = time.perf_counter()
-        new_idx = select(new_plane)
-        dist_s += time.perf_counter() - t2
-        if len(new_idx) < 3:
+        fit_seconds += time.perf_counter() - fit_start
+        distance_start = time.perf_counter()
+        next_indices = select(next_plane)
+        distance_seconds += time.perf_counter() - distance_start
+        if len(next_indices) < 3:
             break
-        grew = abs(len(new_idx) - len(idx)) / max(len(idx), 1)
-        plane, idx = new_plane, new_idx
-        if grew < params.final_refit_tolerance:
+        size_change = abs(len(next_indices) - len(candidate_indices)) / max(len(candidate_indices), 1)
+        plane, candidate_indices = next_plane, next_indices
+        if size_change < params.final_refit_tolerance:
             break
 
-    return idx, plane, dist_s, lsq_s
+    return candidate_indices, plane, distance_seconds, fit_seconds
 
 
 def pick_plane_region(
@@ -305,20 +312,20 @@ def pick_plane_region(
     clicked = np.asarray(clicked, dtype=np.float64)
     device_points = DevicePoints.create(points, compute_backend)
 
-    t0 = time.perf_counter()
+    fit_start = time.perf_counter()
     plane = fit_pick_seed_plane(
         points[neighbor_idx], params, compute_backend=compute_backend
     )
-    local_s = time.perf_counter() - t0
+    local_fit_seconds = time.perf_counter() - fit_start
 
-    t1 = time.perf_counter()
-    plane, _final_R = _progressive_refine_plane(
+    expansion_start = time.perf_counter()
+    plane, _final_radius = _progressive_refine_plane(
         points, clicked, plane, params, compute_backend=compute_backend
     )
-    progressive_s = time.perf_counter() - t1
+    expansion_seconds = time.perf_counter() - expansion_start
 
-    t2 = time.perf_counter()
-    idx, plane = _accumulate_with_refit(
+    accumulation_start = time.perf_counter()
+    selected_indices, plane = _accumulate_with_refit(
         points,
         clicked,
         plane,
@@ -327,12 +334,12 @@ def pick_plane_region(
         device_points=device_points,
         timings=timings,
     )
-    accumulate_s = time.perf_counter() - t2
+    accumulation_seconds = time.perf_counter() - accumulation_start
 
     if timings is not None:
         timings.update({
-            "local_fit_s": local_s,
-            "progressive_s": progressive_s,
-            "accumulate_s": accumulate_s,
+            "local_fit_s": local_fit_seconds,
+            "progressive_s": expansion_seconds,
+            "accumulate_s": accumulation_seconds,
         })
-    return idx, plane
+    return selected_indices, plane
