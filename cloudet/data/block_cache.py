@@ -350,15 +350,25 @@ def _build_blocks(root, scan_id, path, n_points, block_mm, chunk, should_stop, s
         prepared = prepare_cloud_identity(path, memo_dir=folder.parent, should_stop=stop)
         previous = load_blocks(root, scan_id, path)
         source_crops = previous is None or previous.uses_source_crops
-        keys, counts = _count_blocks(source(), keys_of, stop)
-        if int(counts.sum()) != n_points:
-            raise ValueError(f"{path}: counted {int(counts.sum())} points, the header says {n_points}")
+        rows = _count_blocks(source(), keys_of, stop)
+        counted_points = int(rows.counts.sum())
+        if counted_points != n_points:
+            raise ValueError(f"{path}: counted {counted_points} points, the header says {n_points}")
         header = {"version": VERSION, "block_mm": float(block_mm), "origin": origin.tolist(), "n_points": n_points,
                   "source": prepared.identity, "source_crops": source_crops}
-        _stage_blocks(root, folder, placement_chunks(), keys_of, keys, counts, stop, header, prepared)
+        _stage_blocks(root, folder, placement_chunks(), keys_of, rows, stop, header, prepared)
     except (InterruptedError, Stopped):
         return None
     return load_blocks(root, scan_id, path)
+
+
+@dataclass(frozen=True)
+class _BlockRows:
+    """Locate each sorted spatial key's contiguous run of point rows."""
+
+    keys: np.ndarray
+    starts: np.ndarray
+    counts: np.ndarray
 
 
 def _count_blocks(chunks, keys_of, stop):
@@ -369,15 +379,16 @@ def _count_blocks(chunks, keys_of, stop):
         summaries.append(np.unique(keys_of(xyz), return_counts=True))
     if not summaries:
         empty = np.zeros(0, dtype=np.int64)
-        return empty, empty
+        return _BlockRows(empty, empty, empty)
     block_keys, block_counts = zip(*summaries)
     keys, positions = np.unique(np.concatenate(block_keys), return_inverse=True)
-    counts = np.bincount(positions, weights=np.concatenate(block_counts), minlength=len(keys))
-    return keys, counts.astype(np.int64)
+    counts = np.bincount(positions, weights=np.concatenate(block_counts), minlength=len(keys)).astype(np.int64)
+    starts = np.cumsum(np.r_[0, counts])[:-1]
+    return _BlockRows(keys, starts, counts)
 
 
-def _write_block_points(chunks, keys_of, keys, starts, counts, xyz_out, index_out, stop):
-    cursor = starts.copy()
+def _write_block_points(chunks, keys_of, layout, xyz_out, index_out, stop):
+    cursor = layout.starts.copy()
     for start, xyz in chunks:
         if stop():
             raise Stopped
@@ -386,14 +397,14 @@ def _write_block_points(chunks, keys_of, keys, starts, counts, xyz_out, index_ou
         sorted_keys = chunk_keys[order]
         cuts = np.flatnonzero(np.r_[True, sorted_keys[1:] != sorted_keys[:-1]])
         ends = np.r_[cuts[1:], len(sorted_keys)]
-        positions = np.searchsorted(keys, sorted_keys[cuts])
+        positions = np.searchsorted(layout.keys, sorted_keys[cuts])
         for begin, end, position in zip(cuts, ends, positions):
             rows = order[begin:end]
-            at = int(cursor[position])
-            xyz_out.write(at, xyz[rows])
-            index_out.write(at, start + rows)
+            output_start = int(cursor[position])
+            xyz_out.write(output_start, xyz[rows])
+            index_out.write(output_start, start + rows)
             cursor[position] += len(rows)
-    if not np.array_equal(cursor, starts + counts):
+    if not np.array_equal(cursor, layout.starts + layout.counts):
         raise ValueError("the second pass did not place every point (the point file changed?)")
 
 
@@ -413,8 +424,7 @@ class _ArrayOutput:
         np.asarray(rows, dtype=self.dtype).tofile(self.handle)
 
 
-def _stage_blocks(root, folder, chunks, keys_of, keys, counts, stop, header, prepared):
-    starts = np.cumsum(np.r_[0, counts])[:-1]
+def _stage_blocks(root, folder, chunks, keys_of, rows, stop, header, prepared):
     n_points = header["n_points"]
     token = secrets.token_hex(6)
     names = {"xyz": f"xyz.{token}.npy", "index": f"index.{token}.npy"}
@@ -423,11 +433,12 @@ def _stage_blocks(root, folder, chunks, keys_of, keys, counts, stop, header, pre
         with temporary["xyz"].open("w+b") as xyz_file, temporary["index"].open("w+b") as index_file:
             xyz_out = _ArrayOutput(xyz_file, (n_points, 3), np.float64)
             index_out = _ArrayOutput(index_file, (n_points,), _index_dtype(n_points))
-            _write_block_points(chunks, keys_of, keys, starts, counts, xyz_out, index_out, stop)
+            _write_block_points(chunks, keys_of, rows, xyz_out, index_out, stop)
             for handle in (xyz_file, index_file):
                 handle.flush()
                 os.fsync(handle.fileno())
-        document = {**header, "files": names, "keys": keys.tolist(), "starts": starts.tolist(), "counts": counts.tolist()}
+        document = {**header, "files": names, "keys": rows.keys.tolist(), "starts": rows.starts.tolist(),
+                    "counts": rows.counts.tolist()}
         header_path = folder / f"{HEADER}.{os.getpid()}.{threading.get_ident()}.writing"
         header_path.write_text(json.dumps(cache_document("scan_blocks", VERSION, document)), encoding="utf-8")
         with project_writer(root, wait=False):
