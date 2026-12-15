@@ -7,14 +7,16 @@ from cloudet.data.device_positions import position_update_paths
 from cloudet.data.files import project_writer
 from cloudet.data.observation_ownership import observation_owner
 from cloudet.data.operations.operation_history import read_operation_history
+from cloudet.data.operations.operation_updates import publish_operations, undo_operation
 from cloudet.data.operations.project_seed import publish_project_actions
-from cloudet.register.reference_points import load_reference_points, save_reference_points
 from cloudet.data.cone_sources import source_file
 from cloudet.data.scans import DevicePosition, load_scans, position_event, save_scans
-from cloudet.register.cone_history import cone_move_values
 from cloudet.register.position_history import (
-    CREATE_POSITION, MOVE_CONE_FILE, MOVE_SCANS, RENAME_POSITION, prepare_position_edit, save_position_edit,
+    CREATE_POSITION, MOVE_CONE_FILE, MOVE_SCANS, RENAME_POSITION, is_cone_file_move, prepare_position_edit,
+    restore_position_assignments, save_position_edit,
 )
+from cloudet.register.reference_history import probe_action_values, restore_probe_readings
+from cloudet.register.reference_points import ProbeEdit, load_reference_points, save_reference_points
 
 
 def _file_name(observation):
@@ -95,14 +97,17 @@ def move_cone_file(root, old, filename, pid):
         if not changes:
             return
         history = read_operation_history(root)
-        readings = [(point.name, reading, changes[point.name, index])
-                    for point in refs.points for index, reading in enumerate(point.observations)
-                    if (point.name, index) in changes]
+        readings = []
+        for point_index, point in enumerate(refs.points):
+            for index, reading in enumerate(point.observations):
+                if (after := changes.get((point.name, index))) is not None:
+                    before = replace(reading, reading_id=after.reading_id)
+                    readings.append(ProbeEdit(point.name, before, point_index, index, point.name, after))
         event = position_event(f"cone file moved ({filename})")
         values = {"filename": filename, "memberships": {},
                   "events": {position.id: event for position in scans.positions if position.id in (old, pid)},
-                  **cone_move_values(history, readings)}
-        targets = tuple(f"cone:{after.reading_id}" for _, _, after in readings)
+                  **probe_action_values(history, readings)}
+        targets = tuple(f"cone:{edit.reading.reading_id}" for edit in readings)
         operation, updated = prepare_position_edit(history, scans, MOVE_CONE_FILE, targets=targets, values=values)
         for point in refs.points:
             point.observations = [changes.get((point.name, index), reading)
@@ -111,6 +116,18 @@ def move_cone_file(root, old, filename, pid):
         with publish_project_actions(root, (operation,), position_update_paths(root)):
             save_reference_points(root, refs, based_on=state.based_on)
             save_scans(root, updated)
+
+
+def undo_cone_file_move(root, identity):
+    """Restore the recorded probe readings and affected position events together."""
+    with undo_operation(root, identity, is_cone_file_move) as undo:
+        scans = load_scans(root)
+        restored_scans = restore_position_assignments(undo, scans).with_scans(scans)
+        state = load_reference_points(root)
+        restored = restore_probe_readings(undo, state.references)
+        with publish_operations(root, undo.history, (undo.reversal,), position_update_paths(root)):
+            save_reference_points(root, restored, based_on=state.based_on)
+            save_scans(root, restored_scans)
 
 
 def _cone_moves(scans, refs, old, filename, pid):

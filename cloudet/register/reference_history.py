@@ -1,36 +1,47 @@
 """Replay confirmed probe measurements without reopening their source files."""
 
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from uuid import uuid4
 
 from cloudet.core.calculation_errors import CalculationRefused
 from cloudet.data.formats import MARKERS, REFERENCES
 from cloudet.data.markers import markers_from_payload
-from cloudet.data.operations.operation_history import PROJECT_SEED, OperationHistory
+from cloudet.data.operations.operation_history import PROJECT_SEED, Operation, OperationHistory
 from cloudet.data.operations.operation_replay import replay_operations
 from cloudet.data.records import edit_entry
 from cloudet.data.references import (
     RefPoint, reference_reading_from_payload, reference_reading_payload, references_from_payload, world_from_payload,
     world_payload,
 )
+from cloudet.register.observation_history import decision_key, is_observation_decision
+from cloudet.register.position_history import is_cone_file_move
 from cloudet.register.reference_points import reference_state_from_records
+
+
+@dataclass(frozen=True)
+class _ProbeStep:
+    action: Operation
+    value: dict | None
+    input_value: dict | None = None
+    input_known: bool = False
+    partial: bool = False
 
 
 def probe_action_values(history, edits):
     """Encode the choices made for each reading and any unrecorded starting values."""
-    seed = _reading_values(_seed_references(history)) if edits else {}
     changes, inputs, order = {}, {}, {}
-    for edit in edits:
+    identities = [(edit.reading or edit.previous).reading_id or uuid4().hex for edit in edits]
+    known = replay_probe_values(history, identities) if history is not None and identities else {}
+    for identity, edit in zip(identities, edits):
         before = _reading_value(edit.previous_marker, edit.previous)
         after = _reading_value(edit.marker, edit.reading)
-        identity = (edit.reading or edit.previous).reading_id or uuid4().hex
         if identity in changes:
             raise CalculationRefused("More than one probe edit has the same reading identity.")
         if history is None:
-            known = before if edit.previous is None or edit.previous.reading_id else None
+            previous = before if edit.previous is None or edit.previous.reading_id else None
         else:
-            known = _replay_reference_value(history, "probe_readings", identity, seed.get(identity))
-        if before != known:
+            previous = known.get(identity)
+        if before != previous:
             inputs[identity] = before
         changes[identity] = after
         if before is not None:
@@ -55,6 +66,76 @@ def _seed_references(history):
 def _reading_values(references):
     return {reading.reading_id: _reading_value(point.name, reading)
             for point in references.points for reading in point.observations if reading.reading_id}
+
+
+def _probe_step(action, identity):
+    if identity in action.values.get("probe_readings", ()):
+        inputs = action.values["input_probe_readings"]
+        return _ProbeStep(action, action.values["probe_readings"][identity], inputs.get(identity), identity in inputs)
+    if identity in action.values.get("cone_placements", ()):
+        inputs = action.values["input_cone_placements"]
+        before = _placement_patch(inputs[identity]) if identity in inputs else None
+        return _ProbeStep(action, _placement_patch(action.values["cone_placements"][identity]), before,
+                          identity in inputs, partial=True)
+    if is_observation_decision(action):
+        key = decision_key(action)
+        if key[0] == "cone" and key[-1] == identity:
+            values = action.values
+            before = _choice_patch(key[2], values["input_choice"]) if "input_choice" in values else None
+            return _ProbeStep(action, _choice_patch(key[2], values), before, before is not None, partial=True)
+    return None
+
+
+def _placement_patch(placement):
+    return {"marker": placement["marker"], "reading": {"scan": placement["scan"],
+            "position": placement.get("position") or None, "position_id": placement["position_id"] or None}}
+
+
+def _choice_patch(name, choice):
+    return {"marker": name, "reading": {"use": None if choice["use"] else False, "note": choice["note"] or None}}
+
+
+def _apply_probe_value(current, value, partial):
+    if not partial:
+        return value
+    reading = {**(current["reading"] if current is not None else {}), **value["reading"]}
+    return {"marker": value["marker"], "reading": {key: item for key, item in reading.items() if item is not None}}
+
+
+def _replay_probe(history, identity, baseline):
+    steps = [step for action in history.operations if (step := _probe_step(action, identity)) is not None]
+    sections = []
+    start = 0
+    for index, step in enumerate(steps):
+        if not step.input_known:
+            continue
+        if not step.partial:
+            sections.clear()
+            baseline = step.input_value
+        else:
+            sections.append((steps[start:index], step.input_value))
+        start = index
+    for section, patch in sections:
+        baseline = _replay_probe_section(history, section, baseline)
+        baseline = _apply_probe_value(baseline, patch, partial=True)
+    return _replay_probe_section(history, steps[start:], baseline)
+
+
+def _replay_probe_section(history, steps, baseline):
+    commands = {step.action.identity: step for step in steps}
+    relevant = history.for_replay(lambda action: action.identity in commands)
+
+    def apply_probe(current, action):
+        step = commands[action.identity]
+        return _apply_probe_value(current, step.value, step.partial)
+
+    return replay_operations(baseline, relevant, dict.fromkeys((step.action.kind for step in steps), apply_probe)).state
+
+
+def replay_probe_values(history, identities):
+    """Read the verified fields of each probe after imports, moves and observation decisions."""
+    seed = _reading_values(_seed_references(history))
+    return {identity: _replay_probe(history, identity, seed.get(identity)) for identity in identities}
 
 
 def _replay_reference_value(history, field, identity, baseline):
@@ -87,11 +168,12 @@ def _changes_after_undo(undo, field, seed):
 
 def restore_probe_readings(undo, references):
     """Restore the readings changed by the action, keeping independently edited fields."""
-    if not undo.original.values["probe_readings"]:
+    affected = undo.original.values.get("probe_readings", undo.original.values.get("cone_placements", ()))
+    if not affected:
         return references
-    changes = _changes_after_undo(undo, "probe_readings", _reading_values(_seed_references(undo.history)))
+    changes = _probe_changes_after_undo(undo, affected)
     points = [replace(point, observations=list(point.observations)) for point in references.points]
-    positions = undo.original.values["prior_probe_order"]
+    positions = undo.original.values.get("prior_probe_order", {})
     edits = list(references.edits)
     pending = []
     for identity, (expected, previous) in changes.items():
@@ -106,6 +188,23 @@ def restore_probe_readings(undo, references):
         edits.append(edit_entry("undo probe edit", value["marker"], expected, previous, undo.reversal.created))
     _insert_readings(points, pending)
     return replace(references, edits=edits, points=[point for point in points if point.observations or point.world])
+
+
+def _probe_changes_after_undo(undo, affected):
+    before = undo.history.through(undo.original.identity)
+    after = OperationHistory((*before.operations, undo.reversal))
+    current_values = replay_probe_values(before, affected)
+    previous_values = replay_probe_values(after, affected)
+    changes = {}
+    for identity in affected:
+        current = current_values[identity]
+        earlier = previous_values[identity]
+        if is_cone_file_move(undo.original) and any(value is None or "scan" not in value["reading"]
+                                                  for value in (current, earlier)):
+            raise CalculationRefused("The earlier cone-file placement could not be verified.")
+        if current != earlier:
+            changes[identity] = current, earlier
+    return changes
 
 
 def _restore_reading(matches, expected, previous, order):

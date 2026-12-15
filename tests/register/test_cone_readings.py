@@ -6,18 +6,18 @@ import pytest
 
 from cloudet.data.files import track_publications
 from cloudet.data.markers import MarkerSet, Observation, load_markers, markers_path, save_markers
-from cloudet.data.operations.operation_history import operation_history_path, read_operation_history
+from cloudet.data.operations.operation_history import OperationHistory, operation_history_path, read_operation_history
 from cloudet.data.records import previous_record_path
 from cloudet.data.references import references_path
 from cloudet.data.scans import load_scans, scans_path
-from cloudet.register.cone_history import undo_cone_file_move
 from cloudet.register.reference_points import (
     apply_cone_rows, load_reference_points, parse_rows, reference_observation_rows, save_reference_points, validate_cone_rows,
 )
-from cloudet.register.position_edits import edit_position, move_cone_file, move_scans
+from cloudet.register.position_edits import edit_position, move_cone_file, move_scans, undo_cone_file_move
 from cloudet.register.polyworks_cones import apply_mappings, read_polyworks_cones
 from cloudet.register.polyworks_import import preview_polyworks, save_polyworks_import, undo_polyworks_import
-from cloudet.register.use_switch import set_note
+from cloudet.register.reference_history import replay_probe_values
+from cloudet.register.use_switch import set_note, undo_observation
 from tests.support.probe_testbed import reference_and_marker_exports
 
 
@@ -252,3 +252,58 @@ def test_reimport_undo_keeps_note(confirmed_file):
 
     kept = next(row for row in load_markers(root) if row.reading_id == reading.reading_id)
     assert kept.note == "reviewed after import"
+
+
+@pytest.fixture
+def imported_then_moved(confirmed_file):
+    root, path, _, _ = confirmed_file
+    imported = next(row for row in load_markers(root) if row.marker == "T6")
+    destination = edit_position(root, None, "Other station")
+    move_scans(root, destination, ["scan_5"])
+    move_cone_file(root, imported.position_id, path.name, destination)
+    return root, imported, destination
+
+
+def test_replay_tracks_import_then_move(imported_then_moved):
+    root, imported, destination = imported_then_moved
+
+    history = read_operation_history(root)
+    probe = replay_probe_values(history, (imported.reading_id,))[imported.reading_id]["reading"]
+
+    assert (probe["scan"], probe["position_id"]) == ("scan_5", destination)
+
+
+def test_replay_reads_placement_only_moves(imported_then_moved):
+    root, imported, destination = imported_then_moved
+    history = read_operation_history(root)
+    action = replace(history.operations[-1], values={
+        "cone_placements": {imported.reading_id: {"marker": "T6", "scan": "scan_5", "position_id": destination}},
+        "input_cone_placements": {},
+    })
+    previous_shape = OperationHistory((*history.operations[:-1], action))
+
+    probe = replay_probe_values(previous_shape, (imported.reading_id,))[imported.reading_id]["reading"]
+
+    assert (probe["scan"], probe["position_id"]) == ("scan_5", destination)
+
+
+def test_replay_tracks_note_after_move(imported_then_moved):
+    root, imported, _ = imported_then_moved
+    set_note(root, ("cone", "scan_5", "T6", imported.reading_id), "after moving")
+
+    history = read_operation_history(root)
+    probe = replay_probe_values(history, (imported.reading_id,))[imported.reading_id]["reading"]
+
+    assert probe["note"] == "after moving"
+
+
+def test_replay_tracks_undone_note(imported_then_moved):
+    root, imported, _ = imported_then_moved
+    set_note(root, ("cone", "scan_5", "T6", imported.reading_id), "after moving")
+    action = read_operation_history(root).latest_undo_candidate()
+    undo_observation(root, action.identity)
+
+    history = read_operation_history(root)
+    probe = replay_probe_values(history, (imported.reading_id,))[imported.reading_id]["reading"]
+
+    assert probe.get("note", "") == imported.note
