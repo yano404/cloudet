@@ -17,6 +17,7 @@ from cloudet.measure.face_point_rows import select_point_rows
 from cloudet.data.survey.face_partition import partition_face
 from cloudet.data.survey.face_scope import face_point_digest, face_vertex_regions, restricted_face
 from cloudet.measure.measure_records import load_active_survey
+from cloudet.measure.measure_survey import measure_survey
 from cloudet.data.survey.measurement_errors import InvalidMeasurement
 
 
@@ -113,11 +114,26 @@ def fit_in_region(root, identity, record, contains, *, expected_version):
         selected, support = _select_inspection_region(root, objects, identity, record, contains)
         if not selected.sources:
             raise InvalidMeasurement("No scan points in the region. Draw a region over the scan points.")
+        face = objects.face(identity)
+        revised = replace(face.decisions, scope=selected.sources, scope_photo=selected.photogrammetry, approved=None)
+        face.decisions = revised
+        _require_region_measurement(root, objects, record, identity)
         return _save_inspection_choice(
-            root, identity,
-            lambda old: replace(old, scope=selected.sources, scope_photo=selected.photogrammetry, approved=None),
+            root, identity, lambda _previous: revised,
             expected_version=expected_version, kind=InspectionChange.FIT_SCOPE, mark_support=support,
         )
+
+
+def _require_region_measurement(root, objects, record, identity):
+    """Check the proposed scope with Measure before saving the inspection choice."""
+    measurement = measure_survey(root, solution=record.solution, catalogue=objects, only=identity)
+    face, = measurement.faces
+    if face.value is None:
+        details = ". ".join(warning.rstrip(".") for warning in face.warnings)
+        message = "The existing fit was kept. Measure could not fit this region."
+        raise InvalidMeasurement(f"{message} {details}" if details else message)
+    measurement.reads.require_current()
+    _require_current_survey(root, record)
 
 
 def exclude_part(root, identity, record, contains, reason, *, expected_version):

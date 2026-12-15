@@ -78,7 +78,7 @@ class InspectionEdits:
         """Replace the fit using the shared residual rectangle."""
         target = self.view.require_target(target)
         self._run(fit_in_region, (target.record, rectangle_contains(bounds)), "Fit replaced using the region.",
-                  target=target)
+                  target=target, progress="Fitting the selected region …")
 
     def accept(self, target):
         """Approve this face only for the currently measured inputs."""
@@ -108,20 +108,20 @@ class InspectionEdits:
             reason = FaceExclusion(target.issue.kind.value, patch.height_mm)
             self._run(exclude_part, (target.record, patch.contains, reason), "Part excluded.", target=target)
 
-    def _run(self, action, args, message, *, target=None):
+    def _run(self, action, args, message, *, target=None, progress=None):
         target = self.view.require_target(self.view.target if target is None else target)
 
         def prepare(root, objects_version):
             save = partial(action, root, target.face, *args, expected_version=objects_version)
             return partial(_save_inspection, root, target.record, save)
 
-        self._run_edit(message, prepare)
+        self._run_edit(message, prepare, progress=progress)
 
-    def _run_edit(self, status, prepare, *, approval=None):
+    def _run_edit(self, status, prepare, *, approval=None, progress=None):
         objects_version = self.page.catalogue.require_version()
         root = self.window.project_state.view.root
         edit = _InspectionSave(root, status, prepare(root, objects_version), approval)
-        self.page.run_edit(status, self._edit_steps(edit))
+        self.page.run_edit(progress or status, self._edit_steps(edit))
 
     def _edit_steps(self, edit: _InspectionSave):
         try:

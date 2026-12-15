@@ -422,12 +422,15 @@ def inspected_region(fitted, qtbot):
     return root, page, result, saved
 
 
-def test_region_fit_keeps_face_id(inspected_region):
+def test_region_fit_keeps_face_id(inspected_region, qtbot):
     """Fitting a marked region keeps the face id."""
-    root, _, _, _ = inspected_region
+    root, page, _, _ = inspected_region
     face = load_objects(root).face("front")
     region, = face.decisions.scope
     assert 0 < len(region.region) < len(face.sources[0].region)
+    qtbot.waitUntil(lambda: page.faces.map_target is not None)
+    assert page.selected_face == page.faces.map_target.face == "front"
+    assert page.faces.map_target.record.is_current
 
 
 def test_undo_restores_the_fit_scope(inspected_region, qtbot):

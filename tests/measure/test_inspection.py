@@ -19,7 +19,9 @@ from cloudet.data.object_storage import (
     save_objects,
 )
 from cloudet.data.operations.catalogue_picks import record_measured_pick
+from cloudet.data.operations.operation_history import read_operation_history
 from cloudet.data.rules import RuleValues
+from cloudet.data.survey.measurement_errors import InvalidMeasurement
 from cloudet.measure import measure_survey as measurement
 from cloudet.measure.face_inputs import measured_faces
 from cloudet.measure.face_point_rows import rectangle_contains, select_point_rows
@@ -127,12 +129,22 @@ def test_partial_overlap_ignores_link_order(fitted_project):
     assert len(forward.sources) == 1 and "Mark plane p1" in forward.sources[0].label and "Mark plane p2" in forward.sources[0].label
 
 
-def test_rectangle_scope_keeps_vertex_ids(fitted_project):
-    """Fitting the rectangle saves a scope in original vertices."""
+@pytest.mark.parametrize("usable", (True, False), ids=("measurable", "no-residual-blocks"))
+def test_rectangle_scope_requires_a_fit(fitted_project, usable):
+    """Replace the original point numbers only if the chosen region can be measured."""
     root = fitted_project
     record = load_active_survey(root)
-    fit_in_region(root, "front", record, rectangle_contains((-200., 0., -200., 200.)),
-                  expected_version=objects_version(root))
+    version = objects_version(root)
+    history = read_operation_history(root)
+    bounds = (-200., 0., -200., 200.) if usable else (-15., 15., -15., 15.)
+    if not usable:
+        with pytest.raises(InvalidMeasurement, match="Measure could not fit this region"):
+            fit_in_region(root, "front", record, rectangle_contains(bounds), expected_version=version)
+        assert objects_version(root) == version
+        assert read_operation_history(root) == history
+        assert load_active_survey(root) == record
+        return
+    fit_in_region(root, "front", record, rectangle_contains(bounds), expected_version=version)
 
     objects = load_objects(root)
     source = objects.face("front").picks()[0]
