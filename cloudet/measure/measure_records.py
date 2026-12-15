@@ -9,7 +9,7 @@ import numpy as np
 from cloudet.core.plane import Plane
 from cloudet.data.face_acquisition import face_acquisition_path, read_acquisition_index
 from cloudet.data.operations.find_history import FIND_SELECTION_CHANGED
-from cloudet.data.survey.paths import result_path
+from cloudet.data.survey.paths import SURVEY_RECIPE, result_path
 from cloudet.data.survey.point_inputs import PROJECT_POINT_FILE_VERSION, point_files_version
 from cloudet.data.files import capture_reads, project_reader, track_publications
 from cloudet.data.input_versions import measurement_version_changes
@@ -19,6 +19,8 @@ from cloudet.data.registration_files import load_registration
 from cloudet.data.scans import load_scans
 from cloudet.measure.acquisition_scans import AcquisitionScans
 from cloudet.measure.acquisition_inputs import acquisition_find_selection_changed
+from cloudet.measure.recipe_files import replay_project_recipe
+from cloudet.measure.recipe_operations import recipe_edit_values
 from cloudet.core.block_plane_fit import FaceChart, MIN_NORMAL_PROJECTION
 from cloudet.measure.face_selection_frame import FaceSelectionFrame
 from cloudet.measure.measurement_errors import InvalidMeasurement
@@ -177,7 +179,21 @@ def _check_survey(project, record):
     changed = _changed_inputs(project, record.inputs)
     if _saved_find_selection_changed(project, record):
         changed = (*changed, FIND_SELECTION_CHANGED)
+    if not changed and _saved_build_recipe_changed(project, record):
+        changed = ("Build steps changed",)
     return RecordedSurvey(record.solution, record.body, record.inputs, changed)
+
+
+def _saved_build_recipe_changed(project, record):
+    selected = next((version["recipe_selection"] for version in record.inputs if "recipe_selection" in version), None)
+    if selected != SURVEY_RECIPE.as_posix():
+        return False
+    _, replayed = replay_project_recipe(project)
+    if replayed is None or not replayed.outcomes or not replayed.state.get("faces"):
+        return False
+    previous = record.body["assembly"]["recipe"]
+    changes = recipe_edit_values(previous, replayed.state)
+    return bool(changes["sections"]) or any(changes["fields"].values())
 
 
 def _saved_find_selection_changed(project, record):

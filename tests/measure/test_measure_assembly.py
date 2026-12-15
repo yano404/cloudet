@@ -314,3 +314,22 @@ def test_discloses_conflicting_step(left_face_deleted):
 
     result = run_survey(root)
     assert any(warning.startswith("Left limit: not applied") for warning in result.assembly.warnings)
+
+
+def test_saved_recipe_before_replay_is_stale(fitted):
+    root, record, choices = fitted
+    _save_offset(root, record, choices["left"], "Clearance")
+    current = load_active_survey(root)
+    _save_offset(root, current, choices["right"], "Right flange")
+    with_both = load_active_survey(root)
+    history = read_operation_history(root)
+    operation_count = len(history.operations)
+
+    store_payload(root / SURVEY_RECIPE, RECIPE, current.body["assembly"]["recipe"], root=root)
+    run_survey(root, recipe_path=root / SURVEY_RECIPE)
+
+    saved = load_active_survey(root)
+    assert saved.outdated_inputs == ("Build steps changed",)
+    assert "Right flange" not in saved.body["assembly"]["planes"]
+    assert "Right flange" in with_both.body["assembly"]["planes"]
+    assert len(read_operation_history(root).operations) == operation_count

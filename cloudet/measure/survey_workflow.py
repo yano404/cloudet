@@ -16,7 +16,9 @@ from cloudet.data.pose_files import active_adjustment_id
 from cloudet.data.records import previous_record_path
 from cloudet.data.registration_files import load_registration
 from cloudet.measure.editable_recipe import recipe_from_result
-from cloudet.measure.recipe_files import load_recipe, require_recipe_projection, scoped_face_recipe, store_recipe_projection
+from cloudet.measure.recipe_files import (
+    load_recipe, replay_project_recipe, require_recipe_projection, scoped_face_recipe, store_recipe_projection,
+)
 from cloudet.measure.measure_records import has_recorded_survey, load_active_survey, read_recorded_survey, save_measure_results
 from cloudet.measure.find_faces import find_faces
 from cloudet.measure.find_recording import restore_edited_find
@@ -53,13 +55,10 @@ def _assembly_recipe(root, location, *, project_recipe):
         else:
             raise
     if project_recipe:
-        with capture_reads(isolated=True):
-            history = read_operation_history(root)
-        if history is not None:
-            replayed = replay_recipe(history, _catalogue_face_ids(root))
-            if replayed.outcomes:
-                recipe = replayed.state if replayed.state.get("faces") else None
-                return recipe, tuple(unavailable_recipe_edits(history, replayed))
+        history, replayed = replay_project_recipe(root)
+        if replayed is not None and replayed.outcomes:
+            recipe = replayed.state if replayed.state.get("faces") else None
+            return recipe, tuple(unavailable_recipe_edits(history, replayed))
     return projected, ()
 
 
