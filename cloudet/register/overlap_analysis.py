@@ -46,6 +46,8 @@ __all__ = ["OverlapCell", "OverlapCheckOptions", "OverlapResult", "check_overlap
 
 @dataclass(frozen=True)
 class OverlapCell:
+    """Signed differences and predicted uncertainties in one registered block."""
+
     center: tuple  # registered frame (mm), on A's local plane
     normal: tuple
     n_a: int
@@ -57,15 +59,19 @@ class OverlapCell:
 
     @property
     def ratio(self) -> float:
+        """Express the median gap in units of the pose uncertainty."""
         return self.median_um / self.sigma_um if self.sigma_um > 0 else float("nan")
 
     @property
     def ratio_delta(self) -> float:
+        """Express the median gap in units of pose and surface uncertainty."""
         return self.median_um / self.sigma_delta_um if self.sigma_delta_um > 0 else float("nan")
 
 
 @dataclass
 class OverlapResult:
+    """The block measurements and summary of a registered scan pair."""
+
     a: str
     b: str
     cells: list[OverlapCell]
@@ -113,9 +119,10 @@ def check_overlap_points(
     Require planar patches with agreeing normals in both scans. Reject blocks
     supported by too few local planes of the reference scan.
     """
-    pts_a = np.asarray(pts_a, dtype=np.float64)
-    pts_b = np.asarray(pts_b, dtype=np.float64)
-    reference_rows, distances, normals, projected = _planar_overlap_samples(pts_a, pts_b, options)
+    reference_id, compared_id = a, b
+    reference_points = np.asarray(pts_a, dtype=np.float64)
+    compared_points = np.asarray(pts_b, dtype=np.float64)
+    reference_rows, distances, normals, projected = _planar_overlap_samples(reference_points, compared_points, options)
     cells = []
     if len(projected):
         cell_keys = voxel_key(np.floor(projected / options.block_mm).astype(np.int64))
@@ -137,7 +144,7 @@ def check_overlap_points(
             signed = distances[rows][keep] * np.sign(dots[keep])
             median, spread = median_and_mad_sigma(signed)
             centre = projected[rows][keep].mean(axis=0)
-            variance = gap_pose_variance(centre, centre, cell_normal, pose, b, a)
+            variance = gap_pose_variance(centre, centre, cell_normal, pose, compared_id, reference_id)
             reference_planes = int(np.unique(reference_rows[rows][keep]).size)
             if reference_planes < options.min_local_planes:
                 continue
@@ -149,7 +156,8 @@ def check_overlap_points(
     params = {"block_mm": options.block_mm, "overlap_mm": options.overlap_mm, "local_mm": options.local_mm, "min_points": options.min_points,
               "max_rms_mm": options.max_rms_mm, "max_angle_deg": options.max_angle_deg, "min_local_planes": options.min_local_planes,
               "face_gap_surface_sigma_mm": options.face_gap_surface_sigma_mm}
-    return OverlapResult(a, b, cells, _summary(cells, pose, a, b, options.face_gap_surface_sigma_mm), params)
+    summary = _summary(cells, pose, reference_id, compared_id, options.face_gap_surface_sigma_mm)
+    return OverlapResult(reference_id, compared_id, cells, summary, params)
 
 
 def _planar_overlap_samples(reference, moving, options):
@@ -175,76 +183,92 @@ def _planar_overlap_samples(reference, moving, options):
     return reference_rows, distances[inside], normals[reference_rows], closest
 
 
-def _summary(cells: list[OverlapCell], pose: PoseCovariance, a: str, b: str, face_gap_surface_sigma_mm: float = 0.0) -> dict:
+def _summary(cells: list[OverlapCell], pose: PoseCovariance, reference_id: str, compared_id: str,
+             face_gap_surface_sigma_mm: float = 0.0) -> dict:
     if not cells:
         return {"n_cells": 0}
-    d = np.array([c.median_um for c in cells])
-    r = np.array([c.ratio for c in cells])
-    rd = np.array([c.ratio_delta for c in cells])
-    s = np.array([c.sigma_um for c in cells])
-    out = {"n_cells": len(cells), "median_um": float(np.median(d)), "rms_um": float(np.sqrt(np.mean(d ** 2))),
-           "mean_sigma_um": float(np.mean(s)), "ratio_abs_median": float(np.median(np.abs(r))),
-           "ratio_abs_p90": float(np.percentile(np.abs(r), 90)), "ratio_abs_max": float(np.max(np.abs(r))),
-           "frac_ratio_over_2": float(np.mean(np.abs(r) > 2)), "frac_ratio_over_3": float(np.mean(np.abs(r) > 3)),
-           "ratio_delta_abs_median": float(np.median(np.abs(rd))), "ratio_delta_abs_p90": float(np.percentile(np.abs(rd), 90)),
-           "frac_ratio_delta_over_3": float(np.mean(np.abs(rd) > 3)),
-           "n_points_b": int(sum(c.n_b for c in cells))}
-    out.update(_tilt(cells, pose, a, b, face_gap_surface_sigma_mm))
-    return out
+    medians = np.array([cell.median_um for cell in cells])
+    pose_ratios = np.abs(np.array([cell.ratio for cell in cells]))
+    surface_ratios = np.abs(np.array([cell.ratio_delta for cell in cells]))
+    sigmas = np.array([cell.sigma_um for cell in cells])
+    summary = {
+        "n_cells": len(cells),
+        "median_um": float(np.median(medians)),
+        "rms_um": float(np.sqrt(np.mean(medians ** 2))),
+        "mean_sigma_um": float(np.mean(sigmas)),
+        "ratio_abs_median": float(np.median(pose_ratios)),
+        "ratio_abs_p90": float(np.percentile(pose_ratios, 90)),
+        "ratio_abs_max": float(np.max(pose_ratios)),
+        "frac_ratio_over_2": float(np.mean(pose_ratios > 2)),
+        "frac_ratio_over_3": float(np.mean(pose_ratios > 3)),
+        "ratio_delta_abs_median": float(np.median(surface_ratios)),
+        "ratio_delta_abs_p90": float(np.percentile(surface_ratios, 90)),
+        "frac_ratio_delta_over_3": float(np.mean(surface_ratios > 3)),
+        "n_points_b": int(sum(cell.n_b for cell in cells)),
+    }
+    summary.update(_tilt(cells, pose, reference_id, compared_id, face_gap_surface_sigma_mm))
+    return summary
 
 
-def _tilt(cells: list[OverlapCell], pose: PoseCovariance, a: str, b: str, face_gap_surface_sigma_mm: float = 0.0) -> dict:
+def _tilt(cells: list[OverlapCell], pose: PoseCovariance, reference_id: str, compared_id: str,
+          face_gap_surface_sigma_mm: float = 0.0) -> dict:
     """The cubes of the dominant orientation (normals within 10° of the most common one): their
     differences as offset + gu·u + gv·v over their in-plane positions; the tilt |(gu, gv)| (µrad)
     and its predicted 1σ (the same fit of the differences a relative twist of the scans gives)."""
-    N = np.array([c.normal for c in cells])
-    votes = np.abs(N @ N.T) > np.cos(np.radians(10.0))
-    k = int(np.argmax(votes.sum(axis=1)))
-    sel = [i for i in range(len(cells)) if votes[k, i]]
-    if len(sel) < 3:
-        return {"tilt_cells": len(sel)}
-    n0 = _canonical(np.mean([N[i] * np.sign(N[i] @ N[k]) for i in sel], axis=0))
-    n0 /= np.linalg.norm(n0)
-    u, v = plane_uv_basis(n0, normalized=True)
-    C = np.array([cells[i].center for i in sel])
-    c0 = C.mean(axis=0)
-    X = np.c_[np.ones(len(sel)), (C - c0) @ u, (C - c0) @ v]
-    if np.linalg.matrix_rank(X) < 3:
-        return {"tilt_cells": len(sel)}
-    d = np.array([cells[i].median_um * float(np.sign(np.asarray(cells[i].normal) @ n0)) for i in sel]) * 1e-3
-    use = np.ones(len(sel), dtype=bool)
+    normals = np.array([cell.normal for cell in cells])
+    votes = np.abs(normals @ normals.T) > np.cos(np.radians(10.0))
+    dominant = int(np.argmax(votes.sum(axis=1)))
+    selected = [index for index in range(len(cells)) if votes[dominant, index]]
+    if len(selected) < 3:
+        return {"tilt_cells": len(selected)}
+    normal = _canonical(np.mean([normals[i] * np.sign(normals[i] @ normals[dominant]) for i in selected], axis=0))
+    normal /= np.linalg.norm(normal)
+    u, v = plane_uv_basis(normal, normalized=True)
+    centers = np.array([cells[index].center for index in selected])
+    center = centers.mean(axis=0)
+    design = np.c_[np.ones(len(selected)), (centers - center) @ u, (centers - center) @ v]
+    if np.linalg.matrix_rank(design) < 3:
+        return {"tilt_cells": len(selected)}
+    differences = np.array([cells[i].median_um * float(np.sign(np.asarray(cells[i].normal) @ normal))
+                            for i in selected]) * 1e-3
+    use = np.ones(len(selected), dtype=bool)
     for _ in range(3):  # robust: cubes off the fitted plane by > 3 × 1.4826 MAD are left out, then refit
-        coef = np.linalg.lstsq(X[use], d[use], rcond=None)[0]
-        r = d - X @ coef
-        mad = mad_sigma(r[use])
-        new = np.abs(r) <= max(3.0 * mad, 1e-6)
-        if new.sum() < 3 or np.linalg.matrix_rank(X[new]) < 3 or (new == use).all():
+        coefficients = np.linalg.lstsq(design[use], differences[use], rcond=None)[0]
+        residuals = differences - design @ coefficients
+        mad = mad_sigma(residuals[use])
+        remaining = np.abs(residuals) <= max(3.0 * mad, 1e-6)
+        if remaining.sum() < 3 or np.linalg.matrix_rank(design[remaining]) < 3 or (remaining == use).all():
             break
-        use = new
-    X, C, d = X[use], C[use], d[use]
-    L = np.linalg.pinv(X)
-    coef = L @ d
-    # pose-induced differences of the cubes: j_k (ξ_B − ξ_A), j_k = [(c_k − o) × n0, n0]
-    o = pose.origin
-    J = np.array([np.r_[np.cross(c - o, n0), n0] for c in C])
-
-    Q = scan_block(pose, a, a) + scan_block(pose, b, b) - scan_block(pose, a, b) - scan_block(pose, b, a)
-    Cd = J @ Q @ J.T
-    Cg = (L @ Cd @ L.T)[1:, 1:]
-    Cgd = (L @ (Cd + 2 * face_gap_surface_sigma_mm ** 2 * np.eye(len(Cd))) @ L.T)[1:, 1:]  # each cube's surface error too
-    return {"tilt_cells": int(use.sum()), "tilt_cells_left_out": int((~use).sum()), "tilt_normal": n0.tolist(), "tilt_urad": float(np.hypot(coef[1], coef[2])) * 1e6,
-            "tilt_u_urad": float(coef[1]) * 1e6, "tilt_v_urad": float(coef[2]) * 1e6,
-            "tilt_sigma_urad": float(np.sqrt(max(np.linalg.eigvalsh(Cg).max(), 0.0))) * 1e6,
-            "tilt_sigma_delta_urad": float(np.sqrt(max(np.linalg.eigvalsh(Cgd).max(), 0.0))) * 1e6,
-            "offset_um": float(coef[0]) * 1e6 * 1e-3}
+        use = remaining
+    fit_weights = np.linalg.pinv(design[use])
+    coefficients = fit_weights @ differences[use]
+    # Each cube gap is the projection of the relative pose error along the normal.
+    jacobians = np.array([np.r_[np.cross(center - pose.origin, normal), normal] for center in centers[use]])
+    relative_pose_covariance = (
+        scan_block(pose, reference_id, reference_id) + scan_block(pose, compared_id, compared_id)
+        - scan_block(pose, reference_id, compared_id) - scan_block(pose, compared_id, reference_id)
+    )
+    gap_covariance = jacobians @ relative_pose_covariance @ jacobians.T
+    tilt_covariance = (fit_weights @ gap_covariance @ fit_weights.T)[1:, 1:]
+    surface_covariance = gap_covariance + 2 * face_gap_surface_sigma_mm ** 2 * np.eye(len(gap_covariance))
+    tilt_with_surface = (fit_weights @ surface_covariance @ fit_weights.T)[1:, 1:]
+    return {
+        "tilt_cells": int(use.sum()),
+        "tilt_cells_left_out": int((~use).sum()),
+        "tilt_normal": normal.tolist(),
+        "tilt_urad": float(np.hypot(coefficients[1], coefficients[2])) * 1e6,
+        "tilt_u_urad": float(coefficients[1]) * 1e6,
+        "tilt_v_urad": float(coefficients[2]) * 1e6,
+        "tilt_sigma_urad": float(np.sqrt(max(np.linalg.eigvalsh(tilt_covariance).max(), 0.0))) * 1e6,
+        "tilt_sigma_delta_urad": float(np.sqrt(max(np.linalg.eigvalsh(tilt_with_surface).max(), 0.0))) * 1e6,
+        "offset_um": float(coefficients[0]) * 1e6 * 1e-3,
+    }
 
 
 def _registered_cloud(root: Path, scan_id: str, pose: PoseCovariance) -> np.ndarray:
-
-    scan = next(s for s in load_scans(root).scans if s.id == scan_id)
-    pts = read_ply_xyz(resolve_cloud_path(root, scan))
-    T = pose.transforms[scan_id]
-    return transform_rows(T, pts)
+    scan = next(entry for entry in load_scans(root).scans if entry.id == scan_id)
+    points = read_ply_xyz(resolve_cloud_path(root, scan))
+    return transform_rows(pose.transforms[scan_id], points)
 
 
 def check_overlap(root: str | Path, a: str, b: str, *, params=None, clouds: dict | None = None, **kw) -> OverlapResult:
@@ -253,18 +277,20 @@ def check_overlap(root: str | Path, a: str, b: str, *, params=None, clouds: dict
     clouds already read, by scan id (filled with those read here)."""
 
     root = Path(root)
+    reference_id, compared_id = a, b
     params = params or load_settings(root).registration
     pose = load_pose_covariance(root)
     clouds = {} if clouds is None else clouds
-    for s in (a, b):
-        if s not in pose.transforms:
-            raise KeyError(f"{s} has no registration (transforms.json)")
-        if s not in clouds:
-            clouds[s] = _registered_cloud(root, s, pose)
+    for scan_id in (reference_id, compared_id):
+        if scan_id not in pose.transforms:
+            raise KeyError(f"{scan_id} has no registration (transforms.json)")
+        if scan_id not in clouds:
+            clouds[scan_id] = _registered_cloud(root, scan_id, pose)
     kw.setdefault("block_mm", float(params.face_gap_block_mm))
     kw.setdefault("overlap_mm", float(params.overlap_mm))
     kw.setdefault("face_gap_surface_sigma_mm", float(params.face_gap_surface_sigma_mm))
-    return check_overlap_points(a, b, clouds[a], clouds[b], pose, options=OverlapCheckOptions(**kw))
+    return check_overlap_points(reference_id, compared_id, clouds[reference_id], clouds[compared_id], pose,
+                                options=OverlapCheckOptions(**kw))
 
 
 _OVERLAP_COLUMNS = ("x_mm", "y_mm", "z_mm", "nx", "ny", "nz", "n_a", "n_b", "median_um", "spread_um",
@@ -300,17 +326,20 @@ def _overlap_summary(results):
     lines = ["| pair | edge χ²/dof | cells | median µm | RMS µm | mean σ µm | |ratio| median (p90) | >3σ | "
              "|ratio| with surface error median (p90) | >3σ with surface error | tilt µrad | tilt σ µrad (with surface error) |",
              "|---|---|---|---|---|---|---|---|---|---|---|---|"]
-    for r in results:
-        s = r.summary
-        e = s.get("edge") or {}
-        chi = (f"{e['chi2'] / max(e['dof'], 1):.2f}" if "chi2" in e else ("not used" if e else "—"))
-        if not s.get("n_cells"):
-            lines.append(f"| {r.a}–{r.b} | {chi} | 0 | — | — | — | — | — | — | — | — | — |")
+    for result in results:
+        summary = result.summary
+        edge = summary.get("edge") or {}
+        chi = (f"{edge['chi2'] / max(edge['dof'], 1):.2f}" if "chi2" in edge else ("not used" if edge else "—"))
+        if not summary.get("n_cells"):
+            lines.append(f"| {result.a}–{result.b} | {chi} | 0 | — | — | — | — | — | — | — | — | — |")
             continue
-        tilt = f"{s['tilt_urad']:.0f}" if "tilt_urad" in s else "—"
-        tsig = (f"{s['tilt_sigma_urad']:.0f} ({s['tilt_sigma_delta_urad']:.0f})" if "tilt_sigma_urad" in s else "—")
-        lines.append(f"| {r.a}–{r.b} | {chi} | {s['n_cells']} | {s['median_um']:.0f} | {s['rms_um']:.0f} | "
-                     f"{s['mean_sigma_um']:.0f} | {s['ratio_abs_median']:.2f} ({s['ratio_abs_p90']:.1f}) | "
-                     f"{s['frac_ratio_over_3'] * 100:.0f}% | {s['ratio_delta_abs_median']:.2f} ({s['ratio_delta_abs_p90']:.1f}) | "
-                     f"{s['frac_ratio_delta_over_3'] * 100:.0f}% | {tilt} | {tsig} |")
+        tilt = f"{summary['tilt_urad']:.0f}" if "tilt_urad" in summary else "—"
+        tilt_sigma = (f"{summary['tilt_sigma_urad']:.0f} ({summary['tilt_sigma_delta_urad']:.0f})"
+                      if "tilt_sigma_urad" in summary else "—")
+        lines.append(
+            f"| {result.a}–{result.b} | {chi} | {summary['n_cells']} | {summary['median_um']:.0f} | {summary['rms_um']:.0f} | "
+            f"{summary['mean_sigma_um']:.0f} | {summary['ratio_abs_median']:.2f} ({summary['ratio_abs_p90']:.1f}) | "
+            f"{summary['frac_ratio_over_3'] * 100:.0f}% | {summary['ratio_delta_abs_median']:.2f} ({summary['ratio_delta_abs_p90']:.1f}) | "
+            f"{summary['frac_ratio_delta_over_3'] * 100:.0f}% | {tilt} | {tilt_sigma} |"
+        )
     return "\n".join(lines) + "\n"
