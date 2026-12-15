@@ -17,45 +17,43 @@ def fit_circle_2d_lsq(
     diameter_fixed: bool = False,
 ) -> tuple[np.ndarray, float]:
     """Algebraic 2D circle fit. Returns ``(center_xy, radius)``."""
-    pts = np.asarray(xy, dtype=np.float64)
-    if pts.ndim != 2 or pts.shape[1] != 2:
+    samples = np.asarray(xy, dtype=np.float64)
+    if samples.ndim != 2 or samples.shape[1] != 2:
         raise ValueError("xy must have shape (N, 2)")
-    if len(pts) < 3:
+    if len(samples) < 3:
         raise ValueError("need at least 3 points")
 
     if diameter_fixed:
         if diameter_mm is None or float(diameter_mm) <= 0:
             raise ValueError("diameter_fixed requires diameter_mm > 0")
-        r = 0.5 * float(diameter_mm)
-        # Minimize sum (||x-c||^2 - r^2)^2 ≈ geometric; use centroid of
-        # points scaled toward circle: geometric center ≈ mean for uniform arc.
-        # Better: solve for center with fixed r via iterative update.
-        c = pts.mean(axis=0)
+        radius = 0.5 * float(diameter_mm)
+        # The centroid gives a starting point for the fixed-radius updates.
+        center = samples.mean(axis=0)
         for _ in range(20):
-            d = pts - c
-            dist = np.linalg.norm(d, axis=1)
-            # Avoid zero
-            dist = np.maximum(dist, 1e-12)
+            offsets = samples - center
+            distances = np.linalg.norm(offsets, axis=1)
+            # A point at the centre must not divide by zero.
+            distances = np.maximum(distances, 1e-12)
             # Move center so mean radial error is zero.
-            c = c + np.mean(((dist - r) / dist)[:, None] * d, axis=0)
-        return c, r
+            center = center + np.mean(((distances - radius) / distances)[:, None] * offsets, axis=0)
+        return center, radius
 
     # Kåsa / algebraic fit: x^2+y^2 + D x + E y + F = 0
-    x = pts[:, 0]
-    y = pts[:, 1]
-    A = np.column_stack([x, y, np.ones(len(pts))])
-    b = -(x * x + y * y)
+    x = samples[:, 0]
+    y = samples[:, 1]
+    design = np.column_stack([x, y, np.ones(len(samples))])
+    negative_squared_distance = -(x * x + y * y)
     try:
-        sol, *_ = np.linalg.lstsq(A, b, rcond=None)
-    except np.linalg.LinAlgError as e:
-        raise ValueError("degenerate circle fit") from e
-    d, e, f = sol
-    cx = -0.5 * d
-    cy = -0.5 * e
-    r2 = cx * cx + cy * cy - f
-    if not np.isfinite(r2) or r2 <= 0:
+        coefficients, *_ = np.linalg.lstsq(design, negative_squared_distance, rcond=None)
+    except np.linalg.LinAlgError as error:
+        raise ValueError("degenerate circle fit") from error
+    first_coefficient, second_coefficient, constant = coefficients
+    center_x = -0.5 * first_coefficient
+    center_y = -0.5 * second_coefficient
+    radius_squared = center_x * center_x + center_y * center_y - constant
+    if not np.isfinite(radius_squared) or radius_squared <= 0:
         raise ValueError("degenerate circle fit")
-    return np.array([cx, cy], dtype=np.float64), float(np.sqrt(r2))
+    return np.array([center_x, center_y], dtype=np.float64), float(np.sqrt(radius_squared))
 
 
 @dataclass(frozen=True)
@@ -68,44 +66,49 @@ class Circle:
     diameter_fixed: bool = False
 
     def __post_init__(self):
-        c = np.asarray(self.center, dtype=np.float64).reshape(3)
-        n = np.asarray(self.normal, dtype=np.float64).reshape(3)
-        nn = np.linalg.norm(n)
-        if not np.isfinite(nn) or nn == 0.0:
+        center = np.asarray(self.center, dtype=np.float64).reshape(3)
+        normal = np.asarray(self.normal, dtype=np.float64).reshape(3)
+        normal_length = np.linalg.norm(normal)
+        if not np.isfinite(normal_length) or normal_length == 0.0:
             raise ValueError("circle normal must be finite and non-zero")
-        n = n / nn
-        k = int(np.argmax(np.abs(n)))
-        if n[k] < 0:
-            n = -n
-        diam = float(self.diameter_mm)
-        if not np.isfinite(diam) or diam <= 0.0:
+        normal = normal / normal_length
+        dominant_axis = int(np.argmax(np.abs(normal)))
+        if normal[dominant_axis] < 0:
+            normal = -normal
+        diameter = float(self.diameter_mm)
+        if not np.isfinite(diameter) or diameter <= 0.0:
             raise ValueError("diameter_mm must be finite and > 0")
-        object.__setattr__(self, "center", c)
-        object.__setattr__(self, "normal", n)
-        object.__setattr__(self, "diameter_mm", diam)
+        object.__setattr__(self, "center", center)
+        object.__setattr__(self, "normal", normal)
+        object.__setattr__(self, "diameter_mm", diameter)
         object.__setattr__(self, "diameter_fixed", bool(self.diameter_fixed))
 
     @property
     def radius_mm(self) -> float:
+        """Return the circle's radius in millimetres."""
         return 0.5 * self.diameter_mm
 
     @property
     def plane(self) -> Plane:
+        """Return the supporting plane through the circle centre."""
         return Plane(self.normal, float(-self.normal @ self.center))
 
     def residuals(self, points: np.ndarray) -> np.ndarray:
         """In-plane radial residual (ignores out-of-plane for the signed value)."""
-        pts = np.asarray(points, dtype=np.float64)
+        samples = np.asarray(points, dtype=np.float64)
         u, v = plane_uv_basis(self.normal)
-        xy = project_plane_coordinates(pts, self.center, u, v)
+        xy = project_plane_coordinates(samples, self.center, u, v)
         return np.linalg.norm(xy, axis=1) - self.radius_mm
 
     def distances(self, points: np.ndarray) -> np.ndarray:
+        """Return the absolute errors from the rim after projection onto its plane."""
         return np.abs(self.residuals(points))
 
 
 @dataclass
 class CircleFitResult:
+    """A fitted circle and the inliers and distances that describe its quality."""
+
     circle: Circle
     inlier_mask: np.ndarray
     n_iterations: int
@@ -122,6 +125,7 @@ class CircleFitResult:
 
     @property
     def n_inliers(self) -> int:
+        """Count the points that meet the fit's inlier limit."""
         return int(np.count_nonzero(self.inlier_mask))
 
 
@@ -158,30 +162,32 @@ def marker_circle_stats(
       on either side. Mostly the black print, which reads high: a quality
       value; the marker point uses the silver dot (:func:`marker_dot`).
     """
-    pts = np.asarray(points, dtype=np.float64)
+    samples = np.asarray(points, dtype=np.float64)
     mask = np.asarray(inlier_mask, dtype=bool)
     u, v = plane_uv_basis(circle.normal)
-    xy = project_plane_coordinates(pts, circle.center, u, v)
+    xy = project_plane_coordinates(samples, circle.center, u, v)
     rim = xy[mask]
     centers = []
     if len(rim) >= 3:
-        rng = np.random.default_rng(int(seed))
+        random = np.random.default_rng(int(seed))
         for _ in range(int(n_bootstrap)):
-            s = rim[rng.integers(0, len(rim), len(rim))]
+            resampled_rim = rim[random.integers(0, len(rim), len(rim))]
             try:
-                c, _ = fit_circle_2d_lsq(
-                    s, diameter_mm=circle.diameter_mm, diameter_fixed=circle.diameter_fixed
+                center, _ = fit_circle_2d_lsq(
+                    resampled_rim, diameter_mm=circle.diameter_mm, diameter_fixed=circle.diameter_fixed
                 )
             except ValueError:
                 continue
-            centers.append(c)
+            centers.append(center)
     sigma = None
     if len(centers) >= 3:
-        cov = np.cov(np.asarray(centers).T)
-        sigma = float(np.sqrt(max(float(np.linalg.eigvalsh(cov)[-1]), 0.0)))
+        covariance = np.cov(np.asarray(centers).T)
+        sigma = float(np.sqrt(max(float(np.linalg.eigvalsh(covariance)[-1]), 0.0)))
 
-    hp = pts if height_points is None else height_points
-    height = sticker_height(hp, circle, inside_frac=inside_frac, ring=ring, min_points=min_points, slab_mm=slab_mm)
+    height_samples = samples if height_points is None else height_points
+    height = sticker_height(
+        height_samples, circle, inside_frac=inside_frac, ring=ring, min_points=min_points, slab_mm=slab_mm,
+    )
     return {"center_sigma_mm": sigma, "n_bootstrap": len(centers), **height}
 
 
@@ -200,15 +206,15 @@ def sticker_height(
     :func:`marker_circle_stats` (which calls this with its ``height_points``).
     A quality value: the marker point uses the silver dot (:func:`marker_dot`).
     """
-    hp = np.asarray(points, dtype=np.float64).reshape(-1, 3)
+    samples = np.asarray(points, dtype=np.float64).reshape(-1, 3)
     u, v = plane_uv_basis(circle.normal)
-    R = circle.radius_mm
-    h = (hp - circle.center) @ circle.normal
-    near = np.abs(h) <= slab_mm
-    hp, h = hp[near], h[near]
-    r = np.linalg.norm(project_plane_coordinates(hp, circle.center, u, v), axis=1)
-    inside = h[r < inside_frac * R]
-    outside = h[(r > ring[0] * R) & (r < ring[1] * R)]
+    marker_radius = circle.radius_mm
+    heights = (samples - circle.center) @ circle.normal
+    near = np.abs(heights) <= slab_mm
+    samples, heights = samples[near], heights[near]
+    radial_distance = np.linalg.norm(project_plane_coordinates(samples, circle.center, u, v), axis=1)
+    inside = heights[radial_distance < inside_frac * marker_radius]
+    outside = heights[(radial_distance > ring[0] * marker_radius) & (radial_distance < ring[1] * marker_radius)]
     offset = None
     if len(outside) >= min_points and len(inside) >= min_points:
         offset = float(np.median(inside)) - float(np.median(outside))
@@ -227,51 +233,51 @@ def ransac_circle(
     diameter_tol_mm: float | None = None,
 ) -> tuple[Circle, np.ndarray]:
     """RANSAC circle in a supporting plane (fitted if ``plane`` is None)."""
-    pts, fixed = _circle_input(points, diameter_mm, diameter_fixed)
+    samples, fixed = _circle_input(points, diameter_mm, diameter_fixed)
 
     if plane is None:
-        plane = fit_plane_lsq(pts)
+        plane = fit_plane_lsq(samples)
     u, v = plane_uv_basis(plane.normal)
     origin = -plane.d * plane.normal
-    xy = project_plane_coordinates(pts, origin, u, v)
+    xy = project_plane_coordinates(samples, origin, u, v)
 
-    thresh = float(threshold)
-    diam_tol = float(2.0 * thresh if diameter_tol_mm is None else diameter_tol_mm)
-    fixed_diam = None if diameter_mm is None else float(diameter_mm)
-    rng = np.random.default_rng(int(seed))
+    inlier_limit = float(threshold)
+    diameter_tolerance = float(2.0 * inlier_limit if diameter_tol_mm is None else diameter_tol_mm)
+    fixed_diameter = None if diameter_mm is None else float(diameter_mm)
+    random = np.random.default_rng(int(seed))
     best_count = -1
     best: Circle | None = None
-    best_mask = np.zeros(len(pts), dtype=bool)
+    best_mask = np.zeros(len(samples), dtype=bool)
 
     for _ in range(max(1, int(n_iterations))):
-        idx = sample_indices(len(pts), 3, rng)
-        cir = _circle_hypothesis(pts[idx], plane, fixed, fixed_diam, diam_tol)
-        if cir is None:
+        sample_rows = sample_indices(len(samples), 3, random)
+        candidate = _circle_hypothesis(samples[sample_rows], plane, fixed, fixed_diameter, diameter_tolerance)
+        if candidate is None:
             continue
         # Combined residual: radial + out-of-plane
-        radial = cir.distances(pts)
-        plane_d = plane.distances(pts)
-        mask = (radial <= thresh) & (plane_d <= thresh)
+        radial = candidate.distances(samples)
+        plane_distances = plane.distances(samples)
+        mask = (radial <= inlier_limit) & (plane_distances <= inlier_limit)
         count = int(np.count_nonzero(mask))
         if count > best_count:
             best_count = count
-            best = cir
+            best = candidate
             best_mask = mask
 
     if best is None:
-        c_xy, r = fit_circle_2d_lsq(
+        center_xy, radius = fit_circle_2d_lsq(
             xy, diameter_mm=diameter_mm, diameter_fixed=fixed
         )
-        center = origin + c_xy[0] * u + c_xy[1] * v
+        center = origin + center_xy[0] * u + center_xy[1] * v
         best = Circle(
             center=center,
             normal=plane.normal,
-            diameter_mm=2.0 * r if not fixed else float(fixed_diam),
+            diameter_mm=2.0 * radius if not fixed else float(fixed_diameter),
             diameter_fixed=fixed,
         )
-        radial = best.distances(pts)
-        plane_d = plane.distances(pts)
-        best_mask = (radial <= thresh) & (plane_d <= thresh)
+        radial = best.distances(samples)
+        plane_distances = plane.distances(samples)
+        best_mask = (radial <= inlier_limit) & (plane_distances <= inlier_limit)
 
     return best, best_mask
 
@@ -296,35 +302,38 @@ def robust_fit_circle(
     the whole refine; the center is always ``origin + u·c_u + v·c_v`` on that
     plane.
     """
-    pts, fixed = _circle_input(points, diameter_mm, diameter_fixed)
+    samples, fixed = _circle_input(points, diameter_mm, diameter_fixed)
 
     if plane is None:
         if init is not None:
             plane = init.plane
         else:
-            pr = robust_fit_plane(pts, options=PlaneFitOptions(threshold=threshold, seed=seed))
-            plane = pr.plane
+            plane_fit = robust_fit_plane(samples, options=PlaneFitOptions(threshold=threshold, seed=seed))
+            plane = plane_fit.plane
 
-    cir0, mask0 = _initial_circle(pts, plane, diameter_mm, fixed, init, threshold, ransac_iterations, seed)
-    n_ransac = ransac_iterations if init is None else 0
-    cir, mask, thresh, converged, status, reasons = _refine_circle_on_plane(
-        pts, plane, diameter_mm, fixed, cir0, mask0, threshold, sigma_factor, max_iterations, seed,
+    starting_circle, starting_inliers = _initial_circle(
+        samples, plane, diameter_mm, fixed, init, threshold, ransac_iterations, seed,
     )
-    frac = float(np.count_nonzero(mask)) / float(len(pts))
-    if frac < float(min_inlier_fraction):
+    starting_iterations = ransac_iterations if init is None else 0
+    circle, mask, fit_limit, converged, status, reasons = _refine_circle_on_plane(
+        samples, plane, diameter_mm, fixed, starting_circle, starting_inliers,
+        threshold, sigma_factor, max_iterations, seed,
+    )
+    inlier_fraction = float(np.count_nonzero(mask)) / float(len(samples))
+    if inlier_fraction < float(min_inlier_fraction):
         reasons.append("low_inlier_fraction")
         status = "suspect" if status == "ok" else status
 
-    resid_all = cir.residuals(pts)
-    resid_in = resid_all[mask] if np.any(mask) else resid_all[:0]
+    residuals = circle.residuals(samples)
+    inlier_residuals = residuals[mask] if np.any(mask) else residuals[:0]
     return CircleFitResult(
-        circle=cir,
+        circle=circle,
         inlier_mask=mask,
-        n_iterations=n_ransac + int(max_iterations),
+        n_iterations=starting_iterations + int(max_iterations),
         converged=converged,
-        threshold=float(thresh),
-        stats_inliers=residual_stats(resid_in),
-        stats_all=residual_stats(resid_all),
+        threshold=float(fit_limit),
+        stats_inliers=residual_stats(inlier_residuals),
+        stats_all=residual_stats(residuals),
         status=status,
         reasons=reasons,
     )
@@ -351,18 +360,18 @@ def _initial_circle(points, plane, diameter_mm, fixed, initial, threshold, itera
 
 def _circle_input(points, diameter_mm, diameter_fixed):
     """Validate the points and the optional fixed diameter before fitting."""
-    pts = np.asarray(points, dtype=np.float64)
-    if pts.ndim != 2 or pts.shape[1] != 3:
+    samples = np.asarray(points, dtype=np.float64)
+    if samples.ndim != 2 or samples.shape[1] != 3:
         raise ValueError("points must have shape (N, 3)")
-    if len(pts) < 3:
+    if len(samples) < 3:
         raise ValueError("need at least 3 points")
     fixed = bool(diameter_fixed)
     if fixed and (diameter_mm is None or float(diameter_mm) <= 0):
         raise ValueError("diameter_fixed requires diameter_mm > 0")
-    return pts, fixed
+    return samples, fixed
 
 
-def _circle_hypothesis(sample, plane, fixed, fixed_diam, diam_tol):
+def _circle_hypothesis(sample, plane, fixed, fixed_diameter, diameter_tolerance):
     """Project a three-point hypothesis onto the supporting plane if it fits."""
     circle = circle_from_three_points(*sample)
     if circle is None:
@@ -372,69 +381,71 @@ def _circle_hypothesis(sample, plane, fixed, fixed_diam, diam_tol):
         return None
     diameter = 2.0 * radius
     if fixed:
-        assert fixed_diam is not None
-        if abs(diameter - fixed_diam) > diam_tol:
+        assert fixed_diameter is not None
+        if abs(diameter - fixed_diameter) > diameter_tolerance:
             return None
-        diameter = fixed_diam
+        diameter = fixed_diameter
     center = center - plane.signed_distances(center.reshape(1, 3))[0] * plane.normal
     return Circle(center=center, normal=plane.normal, diameter_mm=diameter, diameter_fixed=fixed)
 
 
-def _refine_circle_on_plane(pts, plane, diameter_mm, fixed, cir, mask, threshold, sigma_factor, max_iterations, seed):
+def _refine_circle_on_plane(
+    samples, plane, diameter_mm, fixed, circle, mask, threshold, sigma_factor, max_iterations, seed,
+):
     """Improve the circle and tighten the seed's inlier set."""
     reasons = []
     status = "ok"
-    thresh = float(threshold) if threshold is not None else None
+    fit_limit = float(threshold) if threshold is not None else None
     converged = False
     u, v = plane_uv_basis(plane.normal)
     origin = -plane.d * plane.normal
 
-    for it in range(int(max_iterations)):
+    for iteration in range(int(max_iterations)):
         if int(np.count_nonzero(mask)) < 3:
             reasons.append("too_few_inliers")
             status = "fail"
             break
-        inliers = pts[mask]
+        inliers = samples[mask]
         xy = project_plane_coordinates(inliers, origin, u, v)
         try:
-            c_xy, r = fit_circle_2d_lsq(
+            center_xy, radius = fit_circle_2d_lsq(
                 xy, diameter_mm=diameter_mm, diameter_fixed=fixed
             )
         except ValueError:
             reasons.append("circle_fit_failed")
             status = "fail"
             break
-        center = origin + c_xy[0] * u + c_xy[1] * v
-        cir = Circle(
+        center = origin + center_xy[0] * u + center_xy[1] * v
+        circle = Circle(
             center=center,
             normal=plane.normal,
-            diameter_mm=2.0 * r,
+            diameter_mm=2.0 * radius,
             diameter_fixed=fixed,
         )
-        radial = cir.residuals(pts)
-        plane_d = plane.signed_distances(pts)
+        radial = circle.residuals(samples)
+        plane_distances = plane.signed_distances(samples)
         # Use radial residual for adaptive threshold; gate with plane distance.
-        if thresh is None:
-            mad = mad_sigma(radial[mask] if np.any(mask) else radial, seed=seed + it)
+        if fit_limit is None:
+            mad = mad_sigma(radial[mask] if np.any(mask) else radial, seed=seed + iteration)
             if not np.isfinite(mad) or mad <= 0:
                 mad = float(np.median(np.abs(radial))) + 1e-9
-            cur_thresh = float(sigma_factor * mad)
+            inlier_limit = float(sigma_factor * mad)
         else:
-            cur_thresh = float(thresh)
-        new_mask = (np.abs(radial) <= cur_thresh) & (np.abs(plane_d) <= cur_thresh)
+            inlier_limit = float(fit_limit)
+        new_mask = (np.abs(radial) <= inlier_limit) & (np.abs(plane_distances) <= inlier_limit)
         if np.array_equal(new_mask, mask):
             converged = True
             mask = new_mask
-            thresh = cur_thresh
+            fit_limit = inlier_limit
             break
         mask = new_mask
-        thresh = cur_thresh
+        fit_limit = inlier_limit
     else:
-        thresh = float(thresh if thresh is not None else 1.0)
+        fit_limit = float(fit_limit if fit_limit is not None else 1.0)
 
-    if thresh is None:
-        thresh = 1.0
-    return cir, mask, thresh, converged, status, reasons
+    if fit_limit is None:
+        fit_limit = 1.0
+    return circle, mask, fit_limit, converged, status, reasons
 
 
 RIM_SEED_BANDS_MM = (6.0, 3.0, 1.5)

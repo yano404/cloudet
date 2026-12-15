@@ -63,24 +63,26 @@ class Plane:
     d: float
 
     def __post_init__(self):
-        n = np.asarray(self.normal, dtype=np.float64)
-        norm = np.linalg.norm(n)
+        normal = np.asarray(self.normal, dtype=np.float64)
+        norm = np.linalg.norm(normal)
         if not np.isfinite(norm) or norm == 0.0:
             raise ValueError("plane normal must be finite and non-zero")
-        n = n / norm
+        normal = normal / norm
         # Sign convention: largest-magnitude component of the normal is
         # positive, so that the same physical plane always gets the same
         # representation.
-        k = int(np.argmax(np.abs(n)))
-        sign = 1.0 if n[k] >= 0 else -1.0
-        object.__setattr__(self, "normal", sign * n)
+        dominant_axis = int(np.argmax(np.abs(normal)))
+        sign = 1.0 if normal[dominant_axis] >= 0 else -1.0
+        object.__setattr__(self, "normal", sign * normal)
         object.__setattr__(self, "d", float(sign * self.d / norm))
 
     def signed_distances(self, points: np.ndarray) -> np.ndarray:
+        """Measure each point's offset along the plane's unit normal."""
         points = np.asarray(points, dtype=np.float64)
         return points @ self.normal + self.d
 
     def distances(self, points: np.ndarray) -> np.ndarray:
+        """Return each point's perpendicular distance to the plane."""
         return np.abs(self.signed_distances(points))
 
     def as_array(self) -> np.ndarray:
@@ -89,6 +91,7 @@ class Plane:
 
     @staticmethod
     def from_array(abcd) -> "Plane":
+        """Build a plane from its three normal components and offset."""
         abcd = np.asarray(abcd, dtype=np.float64)
         if abcd.shape != (4,):
             raise ValueError("expected [a, b, c, d]")
@@ -96,8 +99,8 @@ class Plane:
 
     def angle_to(self, other: "Plane") -> float:
         """Angle between plane normals in radians, in [0, pi/2]."""
-        c = np.clip(np.abs(self.normal @ other.normal), -1.0, 1.0)
-        return float(np.arccos(c))
+        cosine = np.clip(np.abs(self.normal @ other.normal), -1.0, 1.0)
+        return float(np.arccos(cosine))
 
 
 def mad_sigma(
