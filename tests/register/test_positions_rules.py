@@ -136,13 +136,19 @@ def test_unrecognized_parts_are_reported(name, issue):
 
 
 @pytest.fixture
-def marker_project(tmp_path):
+def named_photogrammetry(tmp_path):
     project = tmp_path
     rules = NameRules((ObjectRule("Block One", ("BL1",), (
         FaceRule("downstream", "D"), FaceRule("flange", "D", "21–24"), FaceRule("bracket", "D", "22, 29"),
     )),), PATTERN)
     names = ("ZBL1D21", "ZBL1D22", "ZBL1D25", "ZBL1D26")
     save_photogrammetry(project, PhotoSet([PhotoPoint(name, (i, 0, 0)) for i, name in enumerate(names)]))
+    return project, rules, names
+
+
+@pytest.fixture
+def marker_project(named_photogrammetry):
+    project, rules, names = named_photogrammetry
     edit_objects(project, "new object", "BL1", "Block One")
     edit_objects(project, "new face", "BL1", "downstream")
     catalogue = edit_objects(project, "new face", "BL1", "hand-picked")
@@ -189,10 +195,10 @@ def test_apply_fills_only_clear_empty_rows(tmp_path, marker_preview):
     assert apply_saved_rows(tmp_path, rows) == 0
 
 
-def test_recorded_move_keeps_hand_origin(marker_project):
-    project, rules, names, _ = marker_project
+def test_recorded_move_keeps_hand_origin(named_photogrammetry):
+    project, rules, names = named_photogrammetry
     name = names[-1]
-    catalogue = load_objects(project)
+    catalogue = Objects()
     face = Face("target", "Target", made={"by": "photo-names"})
     catalogue.add_face(face)
     save_objects(project, catalogue)
