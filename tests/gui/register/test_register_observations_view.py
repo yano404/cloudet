@@ -199,17 +199,17 @@ def test_overlaps_are_left_out_with_a_reason(window, qapp, monkeypatch):
     item = st.items[("scan_1", ("scan_1", "scan_2"))]
     assert item.siblingAtColumn(1).data() == "✓ · p 0.3"
     st.tree.setCurrentIndex(item)
-    assert "OVERLAP 1 ↔ 2" in w.register_panes.card.text() and "20 blocks" in w.register_panes.card.toolTip()  # the ICP's settings: on hovering
-    assert len(w.register_panes.card.text().split("<br>")) == 3  # OVERLAP · ICP · test
-    assert "χ²/dof" in w.register_panes.card.text() and ", p " in w.register_panes.card.text()
-    assert w.register_panes.card_check is not None and w.register_panes.card_check.isChecked()  # the card's use: the table's check box
+    assert "OVERLAP 1 ↔ 2" in st.overlap_card.details.summary.text() and "20 blocks" in st.overlap_card.details.summary.toolTip()  # the ICP's settings: on hovering
+    assert len(st.overlap_card.details.summary.text().split("<br>")) == 3  # OVERLAP · ICP · test
+    assert "χ²/dof" in st.overlap_card.details.summary.text() and ", p " in st.overlap_card.details.summary.text()
+    assert w.register_panes.scans_tab.overlap_card.details.use is not None and w.register_panes.scans_tab.overlap_card.details.use.isChecked()  # the card's use: the table's check box
     st.exclude(("scan_1", "scan_2"), "mirror faces only")
     assert [e.reason for e in load_edge_exclusions(w.project_state.view.root)] == ["mirror faces only"]
     item = st.items[("scan_1", ("scan_1", "scan_2"))]
     assert item.siblingAtColumn(1).data() == "✗ left out"  # the use and the p only: no "*"
     st.tree.setCurrentIndex(item)
-    assert "left out · the solution used it" in w.register_panes.card.text()  # in words
-    assert "Adjust now: left out (use unticked" in w.register_panes.card.toolTip()
+    assert "left out · the solution used it" in st.overlap_card.details.summary.text()  # in words
+    assert "Adjust now: left out (use unticked" in st.overlap_card.details.summary.toolTip()
     assert "left out" not in w.register_panes.summary.solution.toolTip()
     st.include(("scan_1", "scan_2"))
     assert load_edge_exclusions(w.project_state.view.root) == []

@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+from html import escape
+
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QPushButton, QSizePolicy, QVBoxLayout, QWidget
 
 from cloudet.register.review_presentation import overlap_presentation
-from cloudet.register.overlap_faces import LABELS, face_hint, named_faces
+from cloudet.register.overlap_faces import LABELS, face_description, named_faces
 
 from cloudet.gui.common.review_view import ReviewView
 
@@ -26,7 +28,7 @@ class FaceReviewView(QWidget):
         self._heading_tip = ""
         self._calculation = None
         self.head = QLabel(self._heading)
-        self.head.setTextFormat(Qt.PlainText)
+        self.head.setTextFormat(Qt.RichText)
         self.head.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
         row.addWidget(self.head, 1)
         self.place = {}
@@ -69,19 +71,22 @@ class FaceReviewView(QWidget):
         button_width = sum(button.sizeHint().width() for button in self.place.values())
         width = max(0, self.width() - button_width - len(self.place) * self._heading_row.spacing())
         face = self._displayed_face if self.review is not None and self.review.face is not None else None
-        warning = ""
-        if face is not None and face.mad_um > self.window.project_state.view.settings.rules.review_suspect_mad_um:
-            warning = f" · spread {face.mad_um:.0f} µm (suspect)"
+        limit = self.window.project_state.view.settings.rules.review_suspect_mad_um
+        warning, warning_text = "", ""
+        if face is not None and face.mad_um > limit:
+            spread = f"spread {face.mad_um:.0f} µm"
+            suspect = f"suspect: over {limit:g} µm"
+            warning_text = f" · {spread} · {suspect}"
+            warning = f" · {spread} · <b>{suspect}</b>"
         metrics = self.head.fontMetrics()
-        space = max(0, width - metrics.horizontalAdvance(warning))
+        space = max(0, width - metrics.horizontalAdvance(warning_text))
         heading, tip = self._heading, self._heading_tip
         if self._calculation is not None:
             _, placement = self._calculation
             heading = f"Computing {self.place[placement].text()} …"
             tip = "\n".join(filter(None, (heading, tip)))
-        self.head.setText(metrics.elidedText(heading, Qt.ElideRight, space) + warning)
-        warning_tip = f"\nFace spread {face.mad_um:.0f} µm (suspect)" if warning else ""
-        self.head.setToolTip(tip + warning_tip)
+        self.head.setText(escape(metrics.elidedText(heading, Qt.ElideRight, space)) + warning)
+        self.head.setToolTip(tip + ('\n' + warning_text.removeprefix(' · ') if warning_text else ''))
 
     def _choose_placement(self, placement):
         self._select_displayed_placement()
@@ -136,15 +141,15 @@ class FaceReviewView(QWidget):
         Tt = transforms.get(look.target)
         what = "radial difference from the cylinder (u: along its circumference, v: along its axis)" \
             if f.kind == "cylinder" else "heights from the common plane"
-        pair = f"{look.source.replace('scan_', '')}–{look.target.replace('scan_', '')}"
+        pair = f"{look.source.replace('scan_', '')} ↔ {look.target.replace('scan_', '')}"
         placed = (f"Solution {solution}" if placement == "joint" else "ICP only = this overlap's ICP (all its points)")
-        title = f"face {LABELS[face_index]} of {pair} · {placed} · d over the whole face"
+        title = f"face {LABELS[face_index]} of {pair} · {placed}"
         self._heading = title
-        self._heading_tip = (f"{title}\nface {LABELS[face_index]}: {face_hint(f, Tt)}\n{what}\n"
+        self._heading_tip = (f"{title}\nface {LABELS[face_index]}: {face_description(f, Tt)}\n{what}\n"
                              + ("both scans placed by the solution" if placement == "joint" else
                                 f"the source placed by this overlap's ICP (one transform from all the points the ICP "
                                 f"used, not fitted to this face), the target as solution {solution}")
-                             + "\nd: over the whole face (the faces' table: over the ICP's points)")
+                             + "\nReview compares the whole face. The table compares the ICP's points.")
         if self.review.face is not None and self._displayed_face is face:
             self._update_heading()
             return

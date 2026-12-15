@@ -222,9 +222,9 @@ def test_card_explains_disabled_icp(qtbot, with_overlaps_disabled):
     tab = panes.scans_tab
     tab.tree.setCurrentIndex(next(item for key, item in tab.items.items() if key[1]))
     wait_for_result(qtbot, lambda: not window.job_queue.active, timeout=60_000)
-    assert "not used (setting)" in panes.card.text()
-    assert "Adjust now: not used (setting: ICP overlaps off)" in panes.card.toolTip()
-    assert "*" not in panes.card.text() and "press Adjust" not in panes.card.text()
+    assert "not used (setting)" in panes.scans_tab.overlap_card.details.summary.text()
+    assert "Adjust now: not used (setting: ICP overlaps off)" in panes.scans_tab.overlap_card.details.summary.toolTip()
+    assert "*" not in panes.scans_tab.overlap_card.details.summary.text() and "press Adjust" not in panes.scans_tab.overlap_card.details.summary.text()
 
 
 def test_leaving_out_cannot_lower_sigma(project):
@@ -254,5 +254,5 @@ def test_card_reports_actual_test_chi2(adjusted, qapp):
     st.tree.clearSelection()
     st.tree.setCurrentIndex(item)
     st.selected(item)
-    assert "test:" in w.register_panes.card.text() and "χ²/dof 5.00, p" in w.register_panes.card.text()
-    assert "residuals in the solution's fit: χ²/dof 0.90" in w.register_panes.card.toolTip()
+    assert "test:" in w.register_panes.scans_tab.overlap_card.details.summary.text() and "χ²/dof 5.00, p" in w.register_panes.scans_tab.overlap_card.details.summary.text()
+    assert "residuals in the solution's fit: χ²/dof 0.90" in w.register_panes.scans_tab.overlap_card.details.summary.toolTip()

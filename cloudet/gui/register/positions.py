@@ -241,8 +241,10 @@ class Positions:
         kind = data[0] if data else None
         self.move_position.setEnabled(not self.window.files.read_only and kind in ("scan", "cone file"))
         if kind not in ("position", "cone file", "cone", "stickers", "sticker"):
-            self.window.register_panes.register_right.setCurrentWidget(self.window.register_panes.summary.widget)
-            self.window.register_panes.table.set_position(None)
+            panes = self.window.register_panes
+            if kind != "overlap":
+                panes.register_right.setCurrentWidget(panes.summary.widget)
+            panes.table.set_position(None)
         if data is None:
             return
         if data == ALL_POSITIONS:

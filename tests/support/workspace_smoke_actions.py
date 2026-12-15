@@ -53,23 +53,22 @@ def visit_measure(qtbot, window):
 def _press_card(qtbot, w, reselect, pressed):
     """Every button of the card, each after selecting the row again (a button may change the card); its use
     check box off and on."""
-    for _twice in range(2):
+    details = w.register_panes.scans_tab.overlap_card.details
+    for _ in range(2):
         reselect()
         settle_window(qtbot, w)
-        cb = getattr(w.register_panes, "card_check", None)
-        if cb is not None and cb.isEnabled():
-            qtbot.waitUntil(lambda: w.register_panes.card_check is not None and w.register_panes.card_check.isVisibleTo(w))
-            cb = w.register_panes.card_check
+        check = details.use
+        if check.isVisibleTo(w) and check.isEnabled():
             pressed.append("card use")
-            cb.setChecked(not cb.isChecked())
+            check.setChecked(not check.isChecked())
             settle_window(qtbot, w)
-    t = w.register_panes.card_table  # a table on the card (an overlap's faces): every row chosen
-    for i in range(t.model().rowCount() if t.isVisibleTo(w) else 0):
+    table = details.table
+    for row in range(table.model().rowCount() if table.isVisibleTo(w) else 0):
         reselect()
         settle_window(qtbot, w)
-        if i < w.register_panes.card_table.model().rowCount():
+        if row < table.model().rowCount():
             pressed.append("face row")
-            _touch_review_face(qtbot, w, i)
+            _touch_review_face(qtbot, w, row)
     labels = list(getattr(w.register_panes, "card_button", {}))
     for label in labels:
         reselect()
@@ -91,7 +90,7 @@ def _touch_review_face(qtbot, window, row):
     look = window.register_panes.scans_tab.look_result
     face = named_faces(look.found)[row]
     previous = len(window.actions.errors)
-    window.register_panes.card_table.selectRow(row)
+    window.register_panes.scans_tab.overlap_card.details.table.selectRow(row)
     settle_window(qtbot, window)
     if face.kind == "cylinder" and len(window.actions.errors) > previous:
         # The synthetic walls can yield a cylinder candidate with no shared radial bins.

@@ -12,10 +12,11 @@ from cloudet.core.se3 import transform_point, transform_rows
 from cloudet.core.text import counted
 from cloudet.gui.common.scene_content import CameraFit, CloudMark, LabelledPoint, PickTarget, SceneContent
 from cloudet.register.overlap_cache import OVERLAP_POINTS_CHANGED
-from cloudet.register.overlap_faces import LABELS, face_hint, named_faces
+from cloudet.register.overlap_faces import LABELS, face_description, face_direction, named_faces
 from cloudet.register import overlap_residuals, overlap_review
 
 from .overlap_colours import UNFACED, face_colour
+from .overlap_details import OverlapDetails
 from cloudet.gui.common.status_marks import test_colour
 
 GHOST_SCAN_OPACITY = 0.15  # Keep the registered scans behind the ICP points.
@@ -38,6 +39,7 @@ class OverlapCard:
     def __init__(self, window, positions):
         self.window = window
         self.positions = positions
+        self.details = OverlapDetails(window, lambda index: positions.review_face(index, "joint"))
         self.look_result = None
         self.look_spec = None
         self.look_labels = np.zeros(0, dtype=int)
@@ -56,7 +58,11 @@ class OverlapCard:
         self._summary, self._tip = self._diagnostics(row)
         self._included = None if row.by_rule else (
             not row.excluded, lambda on: self.positions.include(row.pair) if on else self.positions.exclude(row.pair))
-        self.window.register_panes.set_card("<br>".join(self._summary), [], check=self._included, tip=self._tip)
+        panes = self.window.register_panes
+        panes.set_card("")
+        self.details.show_summary("<br>".join(self._summary), self._tip, self._included)
+        self.details.show_faces(())
+        panes.register_right.setCurrentWidget(self.details)
         self.window.placed_view.show_focus(SceneContent(scans=(row.source, row.target), scan_opacity=GHOST_SCAN_OPACITY,
                                                 label=f"overlap {row.label()}"))
         if row.status == "ok":
@@ -165,8 +171,8 @@ class OverlapCard:
             self.look_spec = None
             self.look_labels = np.zeros(0, dtype=int)
             message = "Compute overlaps to show the points used by ICP." if look.needs_compute else look.why
-            self.window.register_panes.set_card("<br>".join([*self._summary, message]), [], check=self._included,
-                                            tip=f"{self._tip}\n{look.why}")
+            self.details.show_summary("<br>".join([*self._summary, message]), f"{self._tip}\n{look.why}", self._included)
+            self.details.show_faces(())
             self.window.status(message, workspace="register")
             return
         faces = named_faces(found)
@@ -184,7 +190,7 @@ class OverlapCard:
             else:
                 # A new analysis can assign the same row number to a different face.
                 state.select_overlap_face(selection.pair, None, selection.placement)
-                self.window.register_panes.card_table.clearSelection()
+                self.details.select_review_row(None)
         self.window.status(f"Overlap {look.source} ↔ {look.target}: {counted(len(faces), 'face')} shown.",
                            workspace="register")
         self._next_difference(look, 0)
@@ -292,29 +298,24 @@ class OverlapCard:
         look = self.look_result
         found = look.found
         transform = self.window.project_state.view.transforms.get(look.target)
-        rows = [(f"face {LABELS[index]}", face_hint(face, transform), f"{face.n_points / max(found.n_overlap, 1):.0%}",
-                 self._difference_text(index, 0), self._difference_text(index, 1))
+        rows = [(LABELS[index], face_direction(face, transform), f"{face.n_points / max(found.n_overlap, 1):.0%}",
+                 self._difference_text(index, 0), self._difference_text(index, 1), face_colour(index),
+                 face_description(face, transform))
                 for index, face in enumerate(named_faces(found))]
-        head = (f"<span style='color:#666'>faces · {self._face_share:.0%} of the ICP's points · "
-                "d over the ICP's points (2 mm)</span>")
-        tip = (self._tip + "\nfaces: ≥ 2 % of the ICP's points (the rest grey: edges, steps, small "
-               "cells); d: the source's side, over the cells where the ICP has points (the Review: over the whole face)"
+        head = f"<span style='color:#666'>faces: {self._face_share:.0%} of the ICP's points</span>"
+        tip = (self._tip + "\nFaces are shown when they hold at least 2% of the ICP's points. "
+               "The table compares scan heights over the ICP points. Review compares the whole face."
                + (f"\n{look.why}" if look.why else ""))
-        self.window.register_panes.set_card("<br>".join([*self._details, head]), [], tip=tip, check=self._included,
-                          table=(("face", "kind and direction", "of the ICP's points", "d · Solution", "d · ICP only"),
-                                 rows, lambda index: self.positions.review_face(index, "joint"),
-                                 [face_colour(index) for index in range(len(rows))]))
+        self.details.show_summary("<br>".join([*self._details, head]), tip, self._included)
         selection = self.window.project_state.selection.first(OverlapKey)
-        if selection is not None and selection.matches((look.source, look.target)) and selection.face is not None:
-            table = self.window.register_panes.card_table
-            table.selectRow(selection.face)
+        chosen = selection.face if selection is not None and selection.matches((look.source, look.target)) else None
+        self.details.show_faces(rows, chosen)
 
     def highlight(self, index):
         """Emphasize the chosen face and keep the camera."""
         scene = self.look_spec
         if scene is not None and 0 <= index < len(scene.targets):
-            table = self.window.register_panes.card_table
-            table.selectRow(index)
+            self.details.select_review_row(index)
             clouds = tuple(replace(cloud, size=HIGHLIGHT_POINT_SIZE) if cloud.key == index
                            else replace(cloud, colour=_dimmed(cloud.colour), size=FAINT_POINT_SIZE)
                            for cloud in scene.clouds)

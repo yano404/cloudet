@@ -1,15 +1,14 @@
 """Install and switch the Register workspace's panes."""
 
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QAction, QColor
+from PySide6.QtGui import QAction
 from PySide6.QtWidgets import (
-    QCheckBox, QHBoxLayout, QLabel, QPushButton,
+    QHBoxLayout, QLabel, QPushButton,
     QStackedWidget, QTabWidget, QVBoxLayout, QWidget,
 )
 
 from cloudet.gui.project_selection import OverlapKey, ScanKey
 from cloudet.gui.common.commands import CommandButton
-from cloudet.gui.common.record_items import KEY_ROLE, RecordCell, RecordRow, report_table
 from cloudet.gui.common.docks import Pane, PaneLayout
 from cloudet.gui.common.notices import ADD_SCANS_PROMPT, PrerequisiteNotice
 from cloudet.gui.register.overlap_connections import PRECHECK_STALE
@@ -29,7 +28,7 @@ from .precheck_control import PrecheckControl
 
 REGISTER_LAYOUT = PaneLayout("register", (
     Pane("browser", "Browser", Qt.LeftDockWidgetArea, width=300),
-    Pane("observations", "Observations", Qt.BottomDockWidgetArea, height=300),
+    Pane("observations", "Observations", Qt.BottomDockWidgetArea, height=0.45),
     Pane("review", "Review", Qt.BottomDockWidgetArea, scroll=False,
          help="Choose a face of an overlap in the Positions tab."),
     Pane("precheck", "Pre-check", Qt.BottomDockWidgetArea, help="Run Pre-check to see how the scans are linked."),
@@ -95,7 +94,16 @@ class RegisterPanes:
         self.register_right = QStackedWidget()
         self.register_right.addWidget(self.summary.widget)
         self.register_right.addWidget(self.scans_tab.position_card)
-        ds.add("registration", self.register_right)
+        self.register_right.addWidget(self.scans_tab.overlap_card.details)
+        registration = QWidget()
+        right = QVBoxLayout(registration)
+        right.setContentsMargins(0, 0, 0, 0)
+        right.addWidget(self.summary.actions)
+        right.addWidget(self.register_right, 1)
+        self.register_right.currentChanged.connect(
+            lambda index: self.summary.actions.setVisible(
+                self.register_right.widget(index) is not self.scans_tab.position_card))
+        ds.add("registration", registration)
         self.precheck_dock = ds.docks["precheck"]
         self.compare_dock = ds.docks["compare"]
         self.window.project_state.subscribe(self._project_changed)
@@ -278,12 +286,6 @@ class RegisterPanes:
         cb = QVBoxLayout(self.card_box)
         cb.setContentsMargins(0, 0, 0, 0)
         cb.addWidget(self.card)
-        self.card_table = report_table(("",) * 5, stretch_last=True)
-        self.card_table.setMaximumHeight(150)
-        self.card_table.setVisible(False)
-        self.card_table.selectionModel().selectionChanged.connect(lambda: self.window.guard(self._card_row_chosen))
-        self._card_table_fn = None
-        cb.addWidget(self.card_table)
         self.card_buttons = QHBoxLayout()
         cb.addLayout(self.card_buttons)
         layout.addWidget(self.card_box)
@@ -321,30 +323,17 @@ class RegisterPanes:
             fr.mark_current(False)
             self.window.placed_view.set_overlay_lines([])
 
-    def set_card(self, text: str, buttons=(), *, check=None, table=None, tip: str = "") -> None:
-        """The card below the tabs: ``text`` (rich text allowed), its buttons [(label, fn, tip)], for an
-        observation its use check box ``check`` = (checked, fn(on)) — the same switch as the table's — and a table
-        ``table`` = (headers, rows of texts, fn(row index) when a row is chosen, colours per row or None)."""
+    def set_card(self, text: str, buttons=(), *, tip: str = "") -> None:
+        """Show the Browser details and the actions for the selected item."""
         self.card.setText(text)
-        self.card.setToolTip(tip)  # settings and reasons: on hovering (the card says the conclusions)
-        self._present_card_rows(table)
+        self.card.setToolTip(tip)
         while self.card_buttons.count():
-            w = self.card_buttons.takeAt(0).widget()
-            if w is not None:
-                w.hide()
-                w.setParent(None)
-                w.deleteLater()
+            widget = self.card_buttons.takeAt(0).widget()
+            if widget is not None:
+                widget.hide()
+                widget.setParent(None)
+                widget.deleteLater()
         self.card_button = {}
-        self.card_check = None
-        if check is not None:
-            cb = QCheckBox("use")
-            cb.setChecked(bool(check[0]))
-            cb.setEnabled(not self.window.files.read_only)
-            cb.setToolTip("The use check of the OBSERVATIONS table: applies at the next Adjust (a note, the optional "
-                          "reason, is written in the table's note column)")
-            cb.toggled.connect(lambda on, f=check[1]: self.window.guard(lambda: f(on)))
-            self.card_buttons.addWidget(cb)
-            self.card_check = cb
         for entry in buttons:
             if isinstance(entry, QAction):
                 button = CommandButton(entry)
@@ -355,34 +344,4 @@ class RegisterPanes:
                 button.clicked.connect(lambda _=False, invoke=run: self.window.guard(invoke))
             self.card_buttons.addWidget(button)
             self.card_button[button.text()] = button
-        self.card_box.setVisible(bool(text or table is not None or self.card_buttons.count()))
-
-    def _present_card_rows(self, content):
-        table = self.card_table
-        table.clearSelection()
-        if content is None:
-            table.hide()
-            table.records.present_records(())
-            self._card_table_fn = None
-            return
-        headers, rows, command, colours = (list(content) + [None])[:4]
-        for column, heading in enumerate(headers):
-            table.records.describe_column(column, heading)
-        records = []
-        for index, row in enumerate(rows):
-            colour = QColor(colours[index]) if colours is not None and colours[index] else None
-            cells = tuple(RecordCell(str(value), str(value), colour=colour if column == 0 else None)
-                          for column, value in enumerate(row))
-            records.append(RecordRow(index, cells))
-        table.records.present_records(records)
-        table.resizeColumnsToContents()
-        table.show()
-        self._card_table_fn = command
-
-    def _card_row_chosen(self) -> None:
-        rows = self.card_table.selectionModel().selectedRows()
-        if rows and self._card_table_fn is not None and not self.card_table.records.presenting:
-            index = rows[0].data(KEY_ROLE)
-            overlap = self.window.project_state.selection.first(OverlapKey)
-            if overlap is None or overlap.face != index:
-                self._card_table_fn(index)
+        self.card_box.setVisible(bool(text or self.card_buttons.count()))

@@ -136,7 +136,7 @@ def test_review_selects_same_overlap_face(qtbot, network):
     """Review chooses a face of the same overlap."""
     window, panes, connection, pair = network
     choose_line(connection, pair)
-    wait_for_result(qtbot, lambda: panes.card_table.model().rowCount() > 0)
+    wait_for_result(qtbot, lambda: panes.scans_tab.overlap_card.details.table.model().rowCount() > 0)
     target = next(mark for mark in window.placed_view.content.targets if mark.key == 0)
     middle = target.points.mean(axis=0)
     point = min(target.points, key=lambda xyz: np.linalg.norm(xyz - middle))
@@ -146,7 +146,7 @@ def test_review_selects_same_overlap_face(qtbot, network):
     wait_for_result(qtbot, lambda: panes.face_review.matches_selection)
 
     assert panes.face_review.what() == f"face A of {pair[0]}–{pair[1]}"
-    assert panes.card_table.currentIndex().row() == 0 or panes.card_table.selectionModel().isRowSelected(0)
+    assert panes.scans_tab.overlap_card.details.table.currentIndex().row() == 0 or panes.scans_tab.overlap_card.details.table.selectionModel().isRowSelected(0)
     assert "face A chosen" in window.view3d.caption.text()
 
 
@@ -201,16 +201,16 @@ def test_new_overlap_wins_over_late_review(qtbot, overlap_root, monkeypatch):
         panes.summary.widget.ensureWidgetVisible(connections)
         try:
             choose_line(connections, ("a", "b"))
-            wait_for_result(qtbot, lambda: panes.card_table.model().rowCount() > 0)
-            panes.card_table.selectRow(0)
+            wait_for_result(qtbot, lambda: panes.scans_tab.overlap_card.details.table.model().rowCount() > 0)
+            panes.scans_tab.overlap_card.details.table.selectRow(0)
             wait_for_result(qtbot, started.is_set)
             choose_line(connections, second)
             assert "a ↔ c" in connections.note.text()
         finally:
             release.set()
-        wait_for_result(qtbot, lambda: panes.card_table.model().rowCount() > 0 and "a → c" in panes.card.toolTip())
+        wait_for_result(qtbot, lambda: panes.scans_tab.overlap_card.details.table.model().rowCount() > 0 and "a → c" in panes.scans_tab.overlap_card.details.summary.toolTip())
 
-        panes.card_table.selectRow(0)
+        panes.scans_tab.overlap_card.details.table.selectRow(0)
         wait_for_result(qtbot, lambda: panes.face_review.matches_selection)
         assert panes.face_review.what() == "face A of a–c"
         assert panes.table.selected_keys() == [("overlap", *second)]

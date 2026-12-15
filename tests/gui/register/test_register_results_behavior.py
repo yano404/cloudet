@@ -32,15 +32,15 @@ def select_overlap(window):
     """Select the pair in the Positions tree."""
     tab(window.register_panes.tabs, "Positions")
     window.register_panes.select_overlap(("a", "b"))
-    assert "OVERLAP" in window.register_panes.card.text()
+    assert "OVERLAP" in window.register_panes.scans_tab.overlap_card.details.summary.text()
 
 
 def show_review(qtbot, window):
     """Select the first available face and open its Review."""
     select_overlap(window)
     wait_for_result(qtbot, lambda: not window.job_queue.active)
-    assert window.register_panes.card_table.model().rowCount() > 0, window.register_panes.card.toolTip()
-    window.register_panes.card_table.selectRow(0)
+    assert window.register_panes.scans_tab.overlap_card.details.table.model().rowCount() > 0, window.register_panes.scans_tab.overlap_card.details.summary.toolTip()
+    window.register_panes.scans_tab.overlap_card.details.table.selectRow(0)
     wait_for_result(qtbot, lambda: not window.job_queue.active and window.register_panes.face_review.review.face is not None)
     return window.register_panes.face_review.review
 
@@ -48,10 +48,10 @@ def show_review(qtbot, window):
 def test_overlap_card_reports_its_own_test(overlap_window):
     """RG-028: The overlap card presents the ICP fit and its observation test."""
     select_overlap(overlap_window)
-    text = overlap_window.register_panes.card.text()
+    text = overlap_window.register_panes.scans_tab.overlap_card.details.summary.text()
     assert "ICP:" in text
     assert "test:" in text and "χ²/dof" in text and ", p " in text
-    assert "weakest direction" in overlap_window.register_panes.card.toolTip()
+    assert "weakest direction" in overlap_window.register_panes.scans_tab.overlap_card.details.summary.toolTip()
 
 
 def test_move_button_stays_for_overlap(overlap_window):
@@ -106,8 +106,8 @@ def test_reopen_reuses_face_result(qtbot, overlap_window, monkeypatch):
 
     monkeypatch.setattr(overlap_review, "face_review", unexpected_calculation)
     window.register_panes.review_dock.close()
-    window.register_panes.card_table.clearSelection()
-    window.register_panes.card_table.selectRow(0)
+    window.register_panes.scans_tab.overlap_card.details.table.clearSelection()
+    window.register_panes.scans_tab.overlap_card.details.table.selectRow(0)
     wait_for_result(qtbot, lambda: not window.job_queue.active)
 
     assert review.face is original
@@ -125,8 +125,8 @@ def test_reanalysis_recalculates_faces(qtbot, overlap_window):
     updated = replace(look, found=replace(look.found, faces=shifted))
 
     positions.overlap_card.show_look(updated)
-    panes.card_table.clearSelection()
-    panes.card_table.selectRow(0)
+    panes.scans_tab.overlap_card.details.table.clearSelection()
+    panes.scans_tab.overlap_card.details.table.selectRow(0)
     wait_for_result(qtbot, lambda: review.face is not original)
 
 
@@ -275,7 +275,7 @@ def test_old_solution_review_is_discarded(qtbot, saved_solutions, monkeypatch):
 
     monkeypatch.setattr(overlap_review, "face_review", delayed_review)
     try:
-        window.register_panes.card_table.selectRow(0)
+        window.register_panes.scans_tab.overlap_card.details.table.selectRow(0)
         qtbot.waitUntil(started.is_set)
         tab(window.register_panes.tabs, "Solutions")
         window.register_panes.solutions_tab.radios[cones].click()

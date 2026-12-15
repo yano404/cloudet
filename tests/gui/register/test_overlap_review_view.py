@@ -38,28 +38,28 @@ def test_both_placements_show_faces(qtbot, adjusted, qapp, monkeypatch):
     assert sum(len(cloud.points) for cloud in scene.clouds) == lk.found.n_overlap  # every ICP point drawn
     shown = named_faces(lk.found)
     assert len({cloud.colour for cloud in scene.clouds}) == len(shown) + (1 if (st.overlap_card.look_labels < 0).any() else 0)  # distinct
-    text = w.register_panes.card.text()
-    assert "ICP: " in text and " pairs (" in text and "d over the ICP's points (2 mm)" in text
-    t = w.register_panes.card_table
-    assert t.isVisibleTo(w) and t.model().rowCount() == len(shown) and t.model().headerData(3, Qt.Horizontal) == "d · Solution"
-    assert "d over the ICP's points (2 mm)" in w.register_panes.card.text()
+    details = st.overlap_card.details
+    text = details.summary.text()
+    assert "ICP: " in text and " pairs (" in text and "faces:" in text
+    table = details.table
+    assert table.isVisibleTo(w) and table.model().rowCount() == len(shown) and table.model().headerData(3, Qt.Horizontal) == "diff ·\nsolution"
     # every row's d filled before any Review (from the ICP's 2 mm points), both placements
-    assert all(t.model().index(i, j).data().endswith("µm") or t.model().index(i, j).data() == "—" for i in range(t.model().rowCount())
+    assert all(table.model().index(i, j).data().endswith("µm") or table.model().index(i, j).data() == "—" for i in range(table.model().rowCount())
                for j in (3, 4))
     n_cached = len(w.register_panes.scans_tab.overlap_card.face_residuals)
     st.overlap_card.show_look(lk)  # the same overlap again: nothing computed again
     wait_for_result(qtbot, lambda: not w.job_queue.active, timeout=60_000)
-    assert len(w.register_panes.scans_tab.overlap_card.face_residuals) == n_cached and t.model().index(0, 3).data().endswith("µm")
+    assert len(w.register_panes.scans_tab.overlap_card.face_residuals) == n_cached and table.model().index(0, 3).data().endswith("µm")
     assert not any(k.startswith("Review face") for k in w.register_panes.card_button)  # a table, not a button per face
-    t.selectRow(0)  # a face chosen: its Review
+    table.selectRow(0)  # a face chosen: its Review
     wait_for_result(qtbot, lambda: not w.job_queue.active, timeout=60_000)
     fr = w.register_panes.face_review
     assert fr.matches_selection and fr.placement == "joint" and fr.rows  # the legend: each scan's d and 1σ
     assert "face A of" in w.register_panes.review_dock.toolTip() and "From the previous selection." not in w.register_panes.review_dock.toolTip()
-    assert "Solution" in fr.head.toolTip() and "d over the whole face" in fr.head.toolTip()
+    assert "Solution" in fr.head.toolTip() and "Review compares the whole face" in fr.head.toolTip()
     assert fr.review.face is not None and fr.review.zoom is not None
     assert len(w.placed_view.overlay_lines) == 2  # the two section lines in 3D
-    assert w.register_panes.card_table.model().index(0, 3).data().endswith("µm")  # its d in the table (from the start)
+    assert w.register_panes.scans_tab.overlap_card.details.table.model().index(0, 3).data().endswith("µm")  # its d in the table (from the start)
     assert w.placed_view.content.fit is CameraFit.KEEP and "face A chosen" in w.placed_view.content.label  # the face strong
     big = [cloud for cloud in w.placed_view.content.clouds if cloud.size == 7]
     assert len(big) == 1 and len(big[0].points) == int((st.overlap_card.look_labels == 0).sum())
@@ -67,7 +67,7 @@ def test_both_placements_show_faces(qtbot, adjusted, qapp, monkeypatch):
     assert "Computing ICP only" in w.work_indicator.toolTip()
     wait_for_result(qtbot, lambda: not w.job_queue.active, timeout=60_000)
     assert fr.placement == "alone" and "ICP only = this overlap's ICP (all its points" in fr.head.toolTip() and fr.rows
-    assert w.register_panes.card_table.model().index(0, 4).data().endswith("µm")
+    assert w.register_panes.scans_tab.overlap_card.details.table.model().index(0, 4).data().endswith("µm")
     st.overlap_card.picked_in_3d(0)  # a coloured face clicked in 3D: its Review
     wait_for_result(qtbot, lambda: not w.job_queue.active, timeout=60_000)
     assert fr.face_index == 0 and fr.placement == "joint"
@@ -269,10 +269,25 @@ def reviewed_overlap(qtbot, adjusted, qapp):
              if (data := item.data(Qt.UserRole)) and data[0] == "overlap"]
     scans.tree.setCurrentIndex(items[0])
     wait_for_result(qtbot, lambda: not window.job_queue.active, timeout=60_000)
-    panes.card_table.selectRow(0)
+    panes.scans_tab.overlap_card.details.table.selectRow(0)
     wait_for_result(qtbot, lambda: not window.job_queue.active, timeout=60_000)
     assert panes.face_review.matches_selection and len(window.placed_view.overlay_lines) == 2
     return window, items[1]
+
+
+@pytest.mark.rendering
+def test_details_appear_in_registration(reviewed_overlap):
+    window, _ = reviewed_overlap
+    panes = window.register_panes
+
+    assert panes.register_right.currentWidget() is panes.scans_tab.overlap_card.details
+
+
+@pytest.mark.rendering
+def test_browser_has_no_details(reviewed_overlap):
+    window, _ = reviewed_overlap
+
+    assert window.register_panes.card_box.isHidden()
 
 
 @pytest.mark.rendering
@@ -336,8 +351,9 @@ def test_review_request_survives_use_switch(qtbot, adjusted, qapp):
     key = next(k for k in st.items if k[1] and set(k[1]) == {"a", "b"})
     st.tree.setCurrentIndex(st.items[key])
     wait_for_result(qtbot, lambda: not w.job_queue.active, timeout=60_000)
-    w.register_panes.card_table.selectRow(0)  # the Review asked for …
-    w.register_panes.card_check.setChecked(not w.register_panes.card_check.isChecked())  # … and the use switched before it comes
+    w.register_panes.scans_tab.overlap_card.details.table.selectRow(0)  # the Review asked for …
+    check = w.register_panes.scans_tab.overlap_card.details.use
+    check.setChecked(not check.isChecked())  # … and the use switched before it comes
     wait_for_result(qtbot, lambda: not w.job_queue.active, timeout=60_000)
     assert w.register_panes.face_review.matches_selection and w.register_panes.face_review.rows
 
@@ -374,7 +390,7 @@ def test_late_result_keeps_current_selection(qtbot, adjusted, qapp, monkeypatch)
     finally:
         release_faces.set()
     wait_for_result(qtbot, lambda: not w.job_queue.active, timeout=60_000)
-    assert "SCAN " in w.register_panes.card.text() and not w.register_panes.card_table.isVisible()
+    assert "SCAN " in w.register_panes.card.text() and not w.register_panes.scans_tab.overlap_card.details.isVisible()
     # a Review finishing after another overlap is chosen (its look slower than the Review)
     st.tree.setCurrentIndex(st.items[keys[0]])
     wait_for_result(qtbot, lambda: not w.job_queue.active, timeout=60_000)
@@ -430,7 +446,7 @@ def test_return_shows_completed_faces(qtbot, adjusted, qapp, monkeypatch):
     window.set_workspace("register")
 
     qtbot.waitUntil(lambda: positions.look_result is not None, timeout=120_000)
-    assert panes.card_table.model().rowCount() > 0
+    assert panes.scans_tab.overlap_card.details.table.model().rowCount() > 0
 
 
 @pytest.mark.rendering

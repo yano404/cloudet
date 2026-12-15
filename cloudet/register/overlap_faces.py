@@ -28,7 +28,7 @@ from cloudet.core.local_planes import voxel_key
 from cloudet.core.open3d_backend import load_open3d
 from cloudet.core.plane_geometry import plane_uv_basis
 __all__ = ["FacesFound", "LABELS", "OverlapFace", "OverlapFaceOptions", "cell_planes",
-           "directions", "face_hint",
+           "directions", "face_description", "face_direction", "face_hint",
            "icp_points", "named_faces", "overlap_faces"]
 
 NULL_REL = 1e-12  # information below this share of the largest: a direction not held at all (1σ ∞)
@@ -338,10 +338,11 @@ def _set_name(st, labels) -> str:
     return f"face {labels[st[0]]}" if len(st) == 1 else "faces " + "·".join(labels[k] for k in st)
 
 
-def _axis_hint(n) -> str:
-    n = np.asarray(n, float)
-    i = int(np.argmax(np.abs(n)))
-    return f"n ≈ {'+' if n[i] >= 0 else '-'}{'xyz'[i]}" + ("" if abs(n[i]) > 0.9 else f" ({abs(n[i]):.2f})")
+def _axis_hint(vector) -> str:
+    direction = np.asarray(vector, float)
+    axis = int(np.argmax(np.abs(direction)))
+    component = direction[axis]
+    return f"{'+' if component >= 0 else '-'}{'xyz'[axis]}" + ("" if abs(component) > 0.9 else f" ({abs(component):.2f})")
 
 
 def _deg(c: float) -> float:
@@ -356,10 +357,29 @@ def face_hint(f: OverlapFace, R=None) -> str:
     R = np.eye(3) if R is None else np.asarray(R, float)[:3, :3]
     v = R @ np.asarray(f.normal, float)
     if f.kind == "plane":
-        return f"plane {_axis_hint(v)}"
+        return f"plane n ≈ {_axis_hint(v)}"
     if f.kind == "cylinder":
-        return f"cylinder axis ≈ {_axis_hint(v).replace('n ≈ ', '')}, r {f.radius_mm:.0f} mm"
+        return f"cylinder axis ≈ {_axis_hint(v)}, r {f.radius_mm:.0f} mm"
     return "curved (shape not told)"
+
+
+def face_direction(face: OverlapFace, transform=None) -> str:
+    """Describe the normal or cylinder axis for the selected overlap's table."""
+    if face.kind not in ("plane", "cylinder"):
+        return "—"
+    rotation = np.eye(3) if transform is None else np.asarray(transform, float)[:3, :3]
+    axis = _axis_hint(rotation @ np.asarray(face.normal, float)).replace("-", "−")
+    return axis if face.kind == "plane" else f"axis {axis}"
+
+
+def face_description(face: OverlapFace, transform=None) -> str:
+    """Describe the shape and direction without using fitting notation."""
+    direction = face_direction(face, transform)
+    if face.kind == "plane":
+        return f"plane with normal near {direction}"
+    if face.kind == "cylinder":
+        return f"cylinder, {direction}, radius {face.radius_mm:.0f} mm"
+    return "curved surface"
 
 
 def named_faces(found) -> list:
@@ -430,7 +450,7 @@ def _weakest_hint(shown, sets, weak, rotation):
         if abs(float(weak @ a)) > 0.9:
             return f"along the axis of {nm}"
     if not planes and not cyls:
-        return f"along ≈ {_axis_hint(rotation @ weak).replace('n ≈ ', '')} of the registered frame"
+        return f"along ≈ {_axis_hint(rotation @ weak)} of the registered frame"
     if not planes:
         a, nm = cyls[0]
         return f"{_deg(abs(float(weak @ a))):.0f}° from the axis of {nm}"
