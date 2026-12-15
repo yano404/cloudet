@@ -10,7 +10,7 @@ from PySide6.QtWidgets import QMessageBox
 from cloudet.data import block_cache
 from cloudet.data.settings import load_settings, save_settings
 from cloudet.gui.common.jobs import Job
-from cloudet.register import overlaps
+from cloudet.register import overlap_cache, overlaps
 from tests.support.register_testbed import open_window, root
 from tests.support.window_actions import tab
 
@@ -64,13 +64,11 @@ def test_close_cancels_pending_block_build(root, qtbot, monkeypatch):
         stopped.append(should_stop())
         return build_blocks(project, scan, path, should_stop=should_stop)
 
-    block_first.__wrapped__ = block_cache.build_blocks
-
     def stop_and_release(worker):
         original_stop(worker)
         release.set()
 
-    monkeypatch.setattr(block_cache, "build_blocks", block_first)
+    monkeypatch.setattr(overlap_cache, "build_blocks", block_first)
     monkeypatch.setattr(Job, "stop", stop_and_release)
     with open_window(qtbot, root) as window:
         tab(window.register_panes.tabs, "Positions")

@@ -62,6 +62,7 @@ def _unkey(key: np.ndarray) -> np.ndarray:
 
 
 def blocks_dir(root: str | Path, scan_id: str) -> Path:
+    """Locate the regenerable spatial index for a scan."""
     return scan_cache_dir(root, scan_id) / "blocks"
 
 
@@ -102,6 +103,7 @@ class Blocks:
 
     @property
     def n_points(self) -> int:
+        """Count the original vertices represented in the cache."""
         return int(len(self.index))
 
     def corner(self, pos) -> np.ndarray:
@@ -109,36 +111,38 @@ class Blocks:
         return self.origin + _unkey(self.keys[pos]) * self.block_mm
 
     def positions(self, lo, hi) -> np.ndarray:
-        """The positions (in ``keys``) of the blocks meeting the box [lo, hi] (the cloud's frame), sorted."""
-        lo, hi = np.asarray(lo, dtype=np.float64), np.asarray(hi, dtype=np.float64)
-        b = self.block_mm
-        i0 = np.floor((lo - self.origin) / b).astype(np.int64)
-        i1 = np.floor((hi - self.origin) / b).astype(np.int64)
-        if not len(self.keys) or np.any(i1 < i0):
+        """Find the sorted block positions that meet a box in exported coordinates."""
+        lower, upper = np.asarray(lo, dtype=np.float64), np.asarray(hi, dtype=np.float64)
+        first = np.floor((lower - self.origin) / self.block_mm).astype(np.int64)
+        last = np.floor((upper - self.origin) / self.block_mm).astype(np.int64)
+        if not len(self.keys) or np.any(last < first):
             return np.zeros(0, dtype=np.int64)
-        grid = np.stack(np.meshgrid(*[np.arange(a, c + 1) for a, c in zip(i0, i1)], indexing="ij"), axis=-1)
-        want = _key(grid.reshape(-1, 3))
-        pos = np.clip(np.searchsorted(self.keys, want), 0, len(self.keys) - 1)
-        return np.sort(pos[self.keys[pos] == want])
+        ranges = [np.arange(start, end + 1) for start, end in zip(first, last)]
+        grid = np.stack(np.meshgrid(*ranges, indexing="ij"), axis=-1)
+        requested = _key(grid.reshape(-1, 3))
+        positions = np.clip(np.searchsorted(self.keys, requested), 0, len(self.keys) - 1)
+        return np.sort(positions[self.keys[positions] == requested])
 
     def read_positions(self, pos, offset) -> tuple[np.ndarray, np.ndarray]:
-        """Every point of the blocks at ``pos``: (xyz float32 relative to ``offset``, vertex numbers)."""
+        """Read block points as float32 offsets with their original vertex numbers."""
         offset = np.asarray(offset, dtype=np.float64)
-        pos = np.asarray(pos, dtype=np.int64)
-        n = int(self.counts[pos].sum())
-        out = np.empty((n, 3), dtype=np.float32)
-        idx = np.empty(n, dtype=self.index.dtype)
-        at = 0
-        for p in pos:
-            a, c = int(self.starts[p]), int(self.counts[p])
-            corner = self.corner(p)
-            local = self.xyz[a:a + c]
+        positions = np.asarray(pos, dtype=np.int64)
+        point_count = int(self.counts[positions].sum())
+        points = np.empty((point_count, 3), dtype=np.float32)
+        vertex_numbers = np.empty(point_count, dtype=self.index.dtype)
+        written = 0
+        for position in positions:
+            start, count = int(self.starts[position]), int(self.counts[position])
+            corner = self.corner(position)
+            source = slice(start, start + count)
+            destination = slice(written, written + count)
+            local = self.xyz[source]
             if self.has_source_coordinates:
                 local = (local - corner).astype(np.float32)
-            np.add(local, corner - offset, out=out[at:at + c], dtype=np.float64)
-            idx[at:at + c] = self.index[a:a + c]
-            at += c
-        return out, idx
+            np.add(local, corner - offset, out=points[destination], dtype=np.float64)
+            vertex_numbers[destination] = self.index[source]
+            written += count
+        return points, vertex_numbers
 
     def source_points(self, positions, keep, offset, *, chunk, interior=()):
         """Filter nearby original vertices and return the selected rows in acquisition order."""
@@ -252,8 +256,8 @@ def _sweep(cache_folder: Path) -> None:
     earlier, stopped or crashed builds (there is one build at a time; the OS's ._ files are not ours)."""
     keep = {HEADER}
     try:
-        doc = _load_header(cache_folder / HEADER)
-        keep |= set(doc.get("files", {}).values())
+        header = _load_header(cache_folder / HEADER)
+        keep |= set(header.get("files", {}).values())
     except (OSError, ValueError, AttributeError):
         pass
     for f in list_dir(cache_folder):
