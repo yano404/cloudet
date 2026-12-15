@@ -9,6 +9,7 @@ import numpy as np
 import pytest
 
 from cloudet.core.array_backend import (
+    DevicePoints,
     GPU_MIN_POINTS,
     cupy_available,
     cupy_unavailable_reason,
@@ -228,10 +229,12 @@ def test_coarse_plane_bypasses_ransac():
 
 @pytest.mark.skipif(not HAS_CUPY, reason="cupy not available")
 def test_ransac_cpu_gpu_parity():
-    points, true = _synthetic_plane(n_pts=60_000)
-    kw = dict(threshold=0.2, n_iterations=200, seed=5, compute_backend="numpy")
-    cpu_plane, cpu_inliers = run_ransac(points, **kw)
-    gpu_plane, gpu_inliers = run_ransac(points, **kw, compute_backend="cupy")
+    points, _ = _synthetic_plane(n_pts=60_000)
+    options = dict(threshold=0.2, n_iterations=200, seed=5)
+    device_points = DevicePoints.create(points, compute_backend="cupy")
+    assert device_points is not None
+    cpu_plane, cpu_inliers = run_ransac(points, **options, backend="seeded_cpu")
+    gpu_plane, gpu_inliers = run_ransac(points, **options, backend="seeded", device_points=device_points)
     assert cpu_plane.angle_to(gpu_plane) < 1e-3
     assert cpu_inliers.sum() == gpu_inliers.sum()
 
