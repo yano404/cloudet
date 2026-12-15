@@ -110,7 +110,7 @@ def test_load_uses_the_saved_undo(assembly, qtbot, monkeypatch):
     before = load_active_survey(root).body["assembly"]["measurements"]
     monkeypatch.setattr(window.dialogs, "open_file", lambda *_: str(path))
 
-    window.measure_page.assembly.actions.load_recipe.click()
+    window.measure_page.assembly.file_operations.open_button.click()
     qtbot.waitUntil(lambda: not window.job_queue.sequence.busy)
     assert window.edit_history.action.text() == "Undo Load recipe"
     window.edit_history.action.trigger()
@@ -230,7 +230,7 @@ def test_export_matches_cli(assembly, qtbot, monkeypatch):
     assert width.data(Qt.CheckStateRole) == Qt.Checked
     assert window.measure_page.browser.proxy.setData(width, Qt.Unchecked, Qt.CheckStateRole)
     qtbot.waitUntil(lambda: not window.job_queue.sequence.busy)
-    window.measure_page.assembly.actions.export.click()
+    window.measure_page.assembly.file_operations.export_button.click()
     qtbot.waitUntil(lambda: not window.job_queue.sequence.busy)
     window.close()
     assert main(["measure", "export", str(root), str(from_cli)]) == 0
@@ -248,7 +248,7 @@ def test_tables_use_qualified_face_names(assembly, qtbot):
     model = window.measure_page.browser.proxy
     parent = _result(window.measure_page, None)
     origins = [model.index(row, 0, parent).data(Qt.ToolTipRole) for row in range(model.rowCount(parent))]
-    assert "From: Housing › Left, Housing › Right" in origins
+    assert any("From: Housing › Left, Housing › Right" in label.splitlines() for label in origins)
     assert all("centre:" not in label and "face:" not in label for label in origins)
 
 
@@ -268,7 +268,19 @@ def test_constructions_use_the_browser(assembly, qtbot):
         "object › face", "value", "1σ", "export",
     ]
     assert page.stage_panes() == ("measure_browser", "measure_construct", "measure_timeline")
-    assert window.dockset.docks["measure_construct"].isAncestorOf(page.assembly.actions.export)
+    assert window.dockset.docks["measure_browser"].isAncestorOf(page.assembly.file_operations.export_button)
+
+
+def test_recipe_controls_live_in_timeline(assembly):
+    window, _ = assembly
+    page = window.measure_page
+    assert page.timeline.isAncestorOf(page.assembly.file_operations.recipe_controls)
+
+
+def test_scene_picks_only_quantities(recorded_steps):
+    window, _ = recorded_steps
+    scene = window.measure_page.assembly.results.scene(lambda points: points)
+    assert {target.key.kind for target in scene.targets} == {SceneItemKind.QUANTITY}
 
 
 @pytest.fixture

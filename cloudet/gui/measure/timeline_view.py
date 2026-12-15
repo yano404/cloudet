@@ -73,6 +73,7 @@ class TimelineView(QWidget):
         heading.addWidget(self.current)
         grid.addLayout(heading)
         grid.addWidget(self.table)
+        grid.addWidget(self.page.assembly.file_operations.recipe_controls, alignment=Qt.AlignLeft)
         self.reads = self.window.job_queue.latest(
             "Measure history", _preview_work, self._present_preview,
             options=RequestOptions(access=JobAccess.PROJECT_RECORDS, current=self._accept_preview,
@@ -102,7 +103,7 @@ class TimelineView(QWidget):
         self.history, self.rows = history, rows
         with QSignalBlocker(self.table.selectionModel()):
             self.model.clear()
-            self.model.setHorizontalHeaderLabels(("#", "operation", "target", "result"))
+            self.model.setHorizontalHeaderLabels(("#", "operation", "target", "value"))
             self.table.horizontalHeader().setSectionResizeMode(2, QHeaderView.Stretch)
             for row in rows:
                 self.model.appendRow(_row_items(row))
@@ -392,7 +393,7 @@ def _preview_work(request):
 
 def _row_items(row):
     skipped = row.status is OperationStatus.UNAVAILABLE
-    result = row.result
+    operation = row.label
     if skipped:
         if is_suppressed_source(row.reason):
             explanation = row.reason.removesuffix(".")
@@ -400,10 +401,10 @@ def _row_items(row):
             explanation = "geometry unavailable"
         else:
             explanation = "target no longer exists"
-        result = f"⚠ {explanation} · not applied"
+        operation += f" · ⚠ {explanation} · not applied"
     if row.status is OperationStatus.SUPPRESSED:
-        result = "Suppressed"
-    items = [QStandardItem(text) for text in (str(row.number), row.label, row.target, result)]
+        operation += " · Suppressed"
+    items = [QStandardItem(text) for text in (str(row.number), operation, row.target, row.value)]
     for item in items:
         if row.reason:
             item.setToolTip(row.reason)

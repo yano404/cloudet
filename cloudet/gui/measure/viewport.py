@@ -122,8 +122,6 @@ class MeasureViewport:
             self.refresh_scene()
         elif item.kind is SceneItemKind.QUANTITY:
             self.page.assembly.choose_quantity(identity)
-        elif item.kind is SceneItemKind.EXPORT_MARK:
-            self.page.assembly.results.toggle_export(identity)
         elif item.kind is SceneItemKind.INSPECTION_PART:
             self.page.inspection.choose_part(identity)
         elif item.kind is SceneItemKind.MARK_PLANE:

@@ -55,20 +55,12 @@ class Foreground:
             path = radius * np.array([[-1., -1., 0.], [1., 1., 0.], [-1., 1., 0.], [1., -1., 0.]])
             shape = PolyData(path, lines=[2, 0, 1, 2, 2, 3])
             self._glyph(shape, point, f"{name}-outline", white, width + 3)
-        elif symbol in ("box", "checked_box", "filled_box"):
+        elif symbol == "filled_box":
             square = radius * np.array([[-1., -1., 0.], [1., -1., 0.], [1., 1., 0.], [-1., 1., 0.]])
             face = [4, 0, 1, 2, 3]
-            border = (1 + width / (2 * radius)) * square if symbol == "filled_box" else square
+            border = (1 + width / (2 * radius)) * square
             self._glyph(PolyData(border, faces=face), point, f"{name}-outline", white, 1)
-            if symbol == "filled_box":
-                shape = PolyData(square, faces=face)
-            else:
-                path, lines = square, [5, 0, 1, 2, 3, 0]
-                if symbol == "checked_box":
-                    tick = radius * np.array([[-.65, .05, 0.], [-.22, -.42, 0.], [.71, .61, 0.]])
-                    path = np.vstack((path, tick))
-                    lines.extend((3, 4, 5, 6))
-                shape = PolyData(path, lines=lines)
+            shape = PolyData(square, faces=face)
         else:
             angle = np.linspace(0, 2 * np.pi, GLYPH_SEGMENTS, endpoint=False)
             ring = np.column_stack((np.cos(angle), np.sin(angle), np.zeros_like(angle)))

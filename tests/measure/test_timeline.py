@@ -51,6 +51,20 @@ def _build_chain(fitted, first_face):
     return root, history, rows
 
 
+def test_lists_the_entered_offset(dependent_build):
+    _, _, rows = dependent_build
+    assert rows[0].value == "4.5 mm"
+
+
+def test_leaves_a_measurement_value_blank(fitted):
+    root, record, choices = fitted
+    operands = {"plane_a": choices["left"], "plane_b": choices["right"]}
+    command = result_command("angle_planes", "Included angle", operands, {}, measurement=True)
+    save_survey_build(root, record, command)
+    _, (row,) = measure_timeline(root)
+    assert row.value == ""
+
+
 def test_prefix_shows_the_selected_edit(fitted):
     root, _, _ = fitted
     edit_objects(root, "rename face", "left", "Boundary", workspace="measure")

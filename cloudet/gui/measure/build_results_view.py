@@ -129,7 +129,7 @@ class BuildResultsView:
         return positions
 
     def scene(self, display):
-        """Add built geometry, its export marks and the current preview to 3D."""
+        """Add built geometry and the current preview to 3D."""
         scene = BuildScene(display)
         if self.page.stage is not MeasureStage.BUILD:
             return scene
@@ -137,7 +137,6 @@ class BuildResultsView:
         operand = draft.selected_operand if draft is not None else None
         kinds = draft.possible_kinds() if draft is not None else set()
         editable_results = {choice.identity for choice in draft.edit.geometry} if "result" in kinds else set()
-        marked = self.marked
         for row in self.rows:
             identity = row.identity
             if identity in self.shapes and identity not in self.hidden:
@@ -145,12 +144,11 @@ class BuildResultsView:
                 sigma = (errors[0], row.sigma_units[0]) if errors else None
                 selected = identity == self.selected_result or (operand is not None and identity == operand.identity)
                 scene.shape(identity, row.name, self.shapes[identity], selected=selected,
-                            marked=identity in marked, sigma=sigma,
+                            sigma=sigma,
                             approved=self.requirements.get(identity, {}).get("status") == "meets",
                             width_label=self.width_labels.get(identity),
                             selectable=draft is None or identity in editable_results or
-                            (draft.command != "centre" and self.shapes[identity].kind in kinds),
-                            exportable=self.can_mark)
+                            (draft.command != "centre" and self.shapes[identity].kind in kinds))
         if draft is not None:
             for index, operand in enumerate(draft.operands, 1):
                 anchor = self._operand_anchor(operand) if operand is not None else None
@@ -166,10 +164,6 @@ class BuildResultsView:
             return self.page.faces.record.body["faces"][operand.face_id].get("anchor_xyz_mm")
         shape = self.shapes.get(operand.identity)
         return None if shape is None else shape.anchor
-
-    def toggle_export(self, identity):
-        """Include only explicitly marked quantities in a GUI export."""
-        self._change_export(ConstructionKey(identity), identity not in self.marked)
 
     def _change_export(self, key, checked):
         if not self.can_mark or self.page.stage is not MeasureStage.BUILD:

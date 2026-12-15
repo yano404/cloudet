@@ -39,9 +39,6 @@ class BuildOperations:
         self.actions.changed.connect(self._preview)
         self.actions.slot_chosen.connect(self._select_draft_slot)
         self.actions.fit.clicked.connect(lambda: self._guard(self.measure_faces))
-        self.actions.load_recipe.clicked.connect(lambda: self._guard(self.file_operations.open_recipe))
-        self.actions.save_recipe.clicked.connect(lambda: self._guard(partial(self.file_operations.write_recipe, self.page.faces.record)))
-        self.actions.export.clicked.connect(lambda: self._guard(self._export))
 
     def _guard(self, function):
         self.window.guard(function, workspace="measure")
@@ -79,8 +76,11 @@ class BuildOperations:
         self.actions.set_available(choices, editable=editable, can_align={"point", "line"} <= {item.kind for item in choices})
 
         self.results.present_quantities()
-        self.actions.present_files(self.page.faces.record, editable=editable,
-                                   marked=self.results.marked, retained=self.results.rebuilding)
+        record = self.page.faces.record
+        retained = self.results.rebuilding
+        self.actions.offer_measure(needed=not retained and (record is None or not record.is_current), editable=editable)
+        self.file_operations.present_file_choices(record, editable=editable, marked=self.results.marked,
+                                                  retained=retained, drafting=self.draft is not None)
 
     def _object_choices(self, geometry):
         if self.owner is None:
@@ -289,9 +289,6 @@ class BuildOperations:
         dialog = CentreSizeDialog(self.window, owner, choices, previous)
         if self.window.dialogs.run(dialog) == QDialog.Accepted:
             self._save(centre_command(owner.id, owner.name, dialog.pairs()))
-
-    def _export(self):
-        self.file_operations.export(self.page.faces.record, self.results.marked, self.actions.aligned.isChecked())
 
     def _save(self, command, *, show_frame=None):
         root = self.window.project_state.view.root

@@ -4,7 +4,7 @@ from dataclasses import replace
 
 import pytest
 
-from cloudet.data.face_acquisition import AcquiredFace, FaceAcquisition, prepare_acquisition_write
+from cloudet.data.face_acquisition import AcquiredFace, FaceAcquisition, prepare_acquisition_write, saved_acquired_face_count
 from cloudet.data.object_faces import Source
 from cloudet.data.objects import Objects
 from cloudet.data.operations.catalogue_records import object_catalogue_payload
@@ -64,7 +64,7 @@ def test_keeps_search_keys(recorded_search):
         seed.identity, recorded.identity, edit.identity,
     ]
     search, = rows
-    assert search.result == "1 found"
+    assert saved_acquired_face_count(project, ADJUSTMENT, find_result_key(search.operation)) == 1
     assert find_result_key(effective_actions(history)[recorded.identity]) == find_result_key(edited)
     assert all("outcome" not in action.values for action in history.operations)
     assert migrate_project(project) == []

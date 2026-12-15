@@ -180,20 +180,20 @@ def test_export_uses_new_measurements(measuring_another_solution, qtbot, monkeyp
     target = root / "current-geometry.json"
     monkeypatch.setattr(window.dialogs, "save_file", lambda *_: str(target))
 
-    assert not assembly.actions.load_recipe.isEnabled()
-    assert not assembly.actions.export.isEnabled()
-    assembly.actions.load_recipe.click()
-    assembly.actions.export.click()
+    assert not assembly.file_operations.open_button.isEnabled()
+    assert not assembly.file_operations.export_button.isEnabled()
+    assembly.file_operations.open_button.click()
+    assembly.file_operations.export_button.click()
     assert not target.exists()
 
     resume()
-    qtbot.waitUntil(assembly.actions.load_recipe.isEnabled)
+    qtbot.waitUntil(assembly.file_operations.open_button.isEnabled)
     browser = window.measure_page.browser
     index = browser.catalogue_index(ConstructionKey("centre:housing:x:size")).siblingAtColumn(3)
     assert browser.proxy.setData(index, Qt.Checked, Qt.CheckStateRole)
     qtbot.waitUntil(lambda: not window.job_queue.sequence.busy)
-    assert assembly.actions.export.isEnabled()
-    assembly.actions.export.click()
+    assert assembly.file_operations.export_button.isEnabled()
+    assembly.file_operations.export_button.click()
     qtbot.waitUntil(lambda: target.is_file() and not window.job_queue.sequence.busy)
 
     exported, = json.loads(target.read_text())["body"]["measures"]

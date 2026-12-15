@@ -19,7 +19,6 @@ class SceneItemKind(Enum):
     MARK_PLANE = auto()
     INSPECTION_PART = auto()
     QUANTITY = auto()
-    EXPORT_MARK = auto()
 
 
 @dataclass(frozen=True)

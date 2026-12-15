@@ -157,8 +157,8 @@ class MeasurePage(QWidget):
 
     def stage_panes(self):
         """Return the panes available in the current stage."""
-        timeline = ("measure_timeline",) if self.timeline.rows else ()
         stage = self.stage
+        timeline = ("measure_timeline",) if self.timeline.rows or stage is MeasureStage.BUILD else ()
         construct = ("measure_construct",) if stage is MeasureStage.BUILD else ()
         if self.timeline.preview is not None and not self.assembly.editing_history:
             return "measure_browser", *construct, *timeline

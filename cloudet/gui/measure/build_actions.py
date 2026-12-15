@@ -2,7 +2,7 @@
 
 from PySide6.QtCore import QEvent, QSignalBlocker, Qt, Signal
 from PySide6.QtWidgets import (
-    QCheckBox, QFormLayout, QFrame, QLayout, QLineEdit, QLabel, QPushButton, QDoubleSpinBox,
+    QFormLayout, QFrame, QLayout, QLineEdit, QLabel, QPushButton, QDoubleSpinBox,
     QScrollArea, QSizePolicy, QToolButton, QVBoxLayout, QWidget,
 )
 
@@ -54,8 +54,8 @@ class BuildActions(QWidget):
         self._add_editor(self.content)
         self._add_constructions()
         self._add_measurements()
-        self.file_controls, self.file_count = self._section("recipe", "RECIPE AND EXPORT", False, 4)
-        self._add_files(self.file_controls.body_layout)
+        self.fit = QPushButton("Measure faces")
+        self.content.addWidget(self.fit)
         self.help_label = QLabel("Click a button, then pick faces in 3D or in Browser.", objectName="muted")
         self.help_label.setWordWrap(True)
         self.content.addWidget(self.help_label)
@@ -95,18 +95,6 @@ class BuildActions(QWidget):
         survey.clicked.connect(self.survey.emit)
         section.body_layout.addWidget(survey)
         survey.hide()
-
-    def _add_files(self, files):
-        self.fit = QPushButton("Measure faces")
-        self.load_recipe = QPushButton("Load recipe…")
-        self.save_recipe = QPushButton("Save recipe…")
-        self.aligned = QCheckBox("Also write aligned coordinates")
-        self.export = QPushButton("Export geometry…")
-        self.export_hint = QLabel()
-        self.export_hint.setWordWrap(True)
-        self.export_hint.setObjectName("muted")
-        for widget in (self.fit, self.load_recipe, self.save_recipe, self.aligned, self.export, self.export_hint):
-            files.addWidget(widget)
 
     def add_context_action(self, button):
         """Keep a context-specific action above the pane's usage hint."""
@@ -150,27 +138,10 @@ class BuildActions(QWidget):
         label.setTextFormat(Qt.PlainText)
         return label
 
-    def present_files(self, record, *, editable, marked, retained):
-        """Offer recipe and export actions for the currently displayed measurement."""
-        current = record is not None and record.is_current
-        self.fit.setVisible(not current and not retained)
-        self.file_count.setText(str(4 + int(not current and not retained)))
+    def offer_measure(self, *, needed, editable):
+        """Offer a fit when the Build view needs a measured face."""
+        self.fit.setVisible(needed)
         self.fit.setEnabled(editable)
-        self.load_recipe.setEnabled(current and editable)
-        self.save_recipe.setEnabled(current and bool(record.body["assembly"]["recipe"].get("faces")))
-        self.export.setEnabled(current and bool(marked))
-        aligned = current and bool(record.body["assembly"].get("aligned"))
-        self.aligned.setEnabled(aligned)
-        if not aligned:
-            self.aligned.setChecked(False)
-        if retained:
-            hint = "Wait for the measurements to finish."
-        elif not current:
-            hint = "Measure the geometry to export it."
-        else:
-            hint = "" if marked else "Nothing marked. Mark rows or geometry to export them."
-        self.export_hint.setText(hint)
-        self.export.setToolTip(hint or "Write the marked geometry.")
 
     def show_aligned(self, aligned):
         """Offer a return to the survey view while aligned axes are displayed."""
@@ -244,14 +215,12 @@ class BuildActions(QWidget):
         with QSignalBlocker(self.name):
             self.name.setText(name)
         self.apply_button.setEnabled(False)
-        self.file_controls.hide()
         self.editor.show()
         self.scroll.verticalScrollBar().setValue(0)
 
     def close_editor(self):
         """Restore the controls that cannot be used during a construction."""
         self.editor.hide()
-        self.file_controls.show()
 
     def parameters_values(self):
         """Return the current scalar settings in recipe fields and units."""

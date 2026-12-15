@@ -67,8 +67,8 @@ def _construction_cells(row, export, requirement, retained):
     nominal = "Nominal dimension" if row.nominal else ""
     detail = "\n".join(filter(None, (row.warning, *components, nominal, row.relative_to, requirement_note(requirement))))
     return CatalogueCells(ConstructionKey(row.identity), (
-        RecordCell(name, "\n".join(filter(None, (sources, row.warning))) or name, colour=colour),
-        RecordCell(value, tooltip=detail, alignment=_NUMERIC, colour=colour),
+        RecordCell(name, "\n".join(filter(None, (row.name, sources, row.warning))), colour=colour),
+        RecordCell(value, tooltip="\n".join(filter(None, (value, detail))), alignment=_NUMERIC, colour=colour),
         RecordCell(_compact_sigma(row), tooltip=detail, alignment=_NUMERIC, colour=colour),
         export,
     ))

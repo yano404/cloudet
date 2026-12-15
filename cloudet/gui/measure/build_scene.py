@@ -16,7 +16,6 @@ MARK_SCALE_MM = 120.  # Extent of a local plane or line used only for display.
 ANGLE_RADIUS_MM = 50.  # Radius of the illustrated angle in the survey frame.
 ANGLE_SAMPLES = 28  # Keep the illustrated curve smooth during rotation.
 WIDTH_LABEL_OFFSET = 0.35  # Move a width dimension away from the centre, relative to its observation.
-EXPORT_MARK_OFFSET = np.array([.10, .10, .0]) * MARK_SCALE_MM  # Separate export marks from their geometry anchors.
 WIDTH_LABEL_ROWS = (-40, -21, 20)  # Separate width labels around their common anchor.
 WIDTH_LABEL_RIGHT = 35  # Move the width labels past the centre marker in screen pixels.
 MARK_WIDTH = 2  # Outline width in screen pixels.
@@ -43,8 +42,8 @@ class BuildScene:
             return vertices
         return None
 
-    def shape(self, identity, name, shape, *, selected=False, preview=False, marked=False, sigma=None, approved=False,
-              width_label=None, selectable=True, exportable=True):
+    def shape(self, identity, name, shape, *, selected=False, preview=False, sigma=None, approved=False,
+              width_label=None, selectable=True):
         """Add one construction and the click targets of its visible geometry."""
         colour = PREVIEW_COLOUR if preview else SELECTED_COLOUR if selected else GEOMETRY_COLOUR
         width = ACTIVE_WIDTH if selected or preview else MARK_WIDTH
@@ -80,14 +79,6 @@ class BuildScene:
             selection = SceneItem(SceneItemKind.QUANTITY, identity)
             self.targets.append(PickTarget(selection, target, connected=kind != "point", filled=kind == "plane",
                                            priority={"point": 0, "plane": 2}.get(kind, 1), tooltip=name))
-        if key is not None and exportable:
-            mark = self.display(centre + EXPORT_MARK_OFFSET)
-            export_key = ("export", identity)
-            self.points.append(LabelledPoint(export_key, mark, colour, "", size=5,
-                                             symbol="checked_box" if marked else "box", front=True))
-            selection = SceneItem(SceneItemKind.EXPORT_MARK, identity)
-            self.targets.append(PickTarget(selection, mark[None], tooltip=f"Include {name} in the export"))
-
     def _dimension(self, key, shape, colour, width, width_axis):
         if shape.kind == "distance":
             ends = np.vstack(shape.value)
