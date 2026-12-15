@@ -293,6 +293,15 @@ def test_precheck_uses_main_pane(qtbot, window, qapp):
 
 
 @pytest.mark.rendering
+def test_automatic_check_keeps_save_notice(window, qtbot):
+    window.status("Cone use saved", workspace="register")
+    window.register_panes.precheck.after_reload()
+    wait_for_result(qtbot, lambda: not window.job_queue.active)
+
+    assert window.status_message(workspace="register") == "Cone use saved"
+
+
+@pytest.mark.rendering
 def test_closing_during_adjust_waits_for_it(qtbot, qapp, project, monkeypatch):
     from threading import Event
 

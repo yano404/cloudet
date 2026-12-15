@@ -62,3 +62,37 @@ def test_finished_work_keeps_later_message(qtbot):
     status.clear_owned(first)
 
     assert bar.currentMessage() == "Finding faces"
+
+
+def test_quiet_start_keeps_saved_message(qtbot):
+    bar = QStatusBar()
+    qtbot.addWidget(bar)
+    status = WindowStatus(bar)
+    status.show("Probe use saved")
+
+    status.start_background("Checking the network", active=lambda: True)
+
+    assert bar.currentMessage() == "Probe use saved"
+
+
+def test_quiet_finish_keeps_undo_message(qtbot):
+    bar = QStatusBar()
+    qtbot.addWidget(bar)
+    status = WindowStatus(bar)
+    finish = status.start_background("Checking the network", active=lambda: True)
+    status.show("Probe use undone")
+
+    finish("The network is ready")
+
+    assert bar.currentMessage() == "Probe use undone"
+
+
+def test_quiet_finish_replaces_its_message(qtbot):
+    bar = QStatusBar()
+    qtbot.addWidget(bar)
+    status = WindowStatus(bar)
+    finish = status.start_background("Checking the network", active=lambda: True)
+
+    finish("The network is ready")
+
+    assert bar.currentMessage() == "The network is ready"

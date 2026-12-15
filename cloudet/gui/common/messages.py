@@ -21,6 +21,10 @@ def show_status(bar, message, timeout=0, *, details=""):
     bar.showMessage(message.replace("\n", " · "), timeout)
 
 
+class _BackgroundMessage:
+    """An owner whose status can be replaced by the next background check."""
+
+
 class WindowStatus:
     """Display one-time messages on the active workspace and a brief busy notice."""
 
@@ -69,6 +73,20 @@ class WindowStatus:
             self._owner = None
             self._before_busy = "", ""
             self._publication += 1
+
+    def start_background(self, message, *, active):
+        """Announce quiet work if the active page has no foreground message."""
+        if not active() or (self.snapshot()[1] and not isinstance(self._owner, _BackgroundMessage)):
+            return None
+        owner = _BackgroundMessage()
+        self.show_owned(owner, message, immediate=True)
+
+        def finish(result, timeout=0):
+            if active() and self._owner is owner:
+                self.show(result, timeout)
+                self._owner = owner
+
+        return finish
 
     def show_busy(self, title):
         """Temporarily report a refused input while retaining the work's status."""

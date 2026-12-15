@@ -1,6 +1,7 @@
 """Read adjustment inputs and publish the corresponding network check."""
 
 from dataclasses import replace
+from functools import partial
 
 from cloudet.data.sticker_export_status import pending_export_message
 from cloudet.gui.common.jobs import JobName, JobOptions
@@ -42,7 +43,8 @@ class PrecheckControl:
         """Read the current settings and inputs before a manual Pre-check."""
         if self.state.view.root is None or not self.state.view.scans:
             return
-        self.window.status_now("Pre-check: running …", workspace="register")
+        if explicit:
+            self.window.status_now("Pre-check: running …", workspace="register")
         self.window.files.refresh_from_disk(precheck=False)
         self.after_reload(explicit=explicit)
 
@@ -55,7 +57,7 @@ class PrecheckControl:
             self._submitted_versions = None
             self.state.request(JobName.PRECHECK, versions=(message,))
             self._block(message)
-            self.window.status(message, workspace="register")
+            self._announce(message, announce=announce, explicit=explicit)
             return
         if not view.scans:
             self._submitted_versions = None
@@ -66,14 +68,13 @@ class PrecheckControl:
         if not explicit and JobName.PRECHECK in self.window.job_queue.active and self._submitted_versions == versions:
             return
         self._submitted_versions = versions
-        if announce:
-            self.window.status_now("Pre-check: running …", workspace="register")
+        finish = self._announce("Pre-check: running …", announce=announce, explicit=explicit)
         self.state.update(network_check=replace(view.network_check, checking=True, problem=""))
         calculate = run_recorded_precheck if explicit and not self.window.files.read_only else precheck
         self.window.job_queue.submit(
             JobName.PRECHECK,
             lambda job: calculate(view.root, params, face_cache=self.face_cache, cancelled=job.cancelled),
-            lambda result: self._publish(result, versions, announce=announce),
+            lambda result: self._publish(result, versions, finish=finish),
             options=JobOptions(
                 inputs=self.state.request(JobName.PRECHECK, versions=versions),
                 on_error=lambda error: self._failed(error, versions),
@@ -90,8 +91,18 @@ class PrecheckControl:
         self.state.update(network_check=replace(self.state.view.network_check, versions=None,
                                                 checking=False, problem=message))
 
-    def _publish(self, result, versions, *, announce):
+    def _announce(self, message, *, announce, explicit):
+        if explicit:
+            self.window.status_now(message, workspace="register")
+            return partial(self.window.status, workspace="register")
+        if not announce:
+            return None
+        return self.window.status_line.start_background(
+            message, active=lambda: not self.window.closed and self.window.workspace == "register",
+        )
+
+    def _publish(self, result, versions, *, finish):
         previous = self.result if self.result is not None and versions != self.versions else self.previous
-        if announce:
-            self.window.status(result.summary(), 10_000, workspace="register")
+        if finish is not None:
+            finish(result.summary(), 10_000)
         self.state.update(network_check=NetworkCheck(result, previous, versions))
