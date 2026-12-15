@@ -96,22 +96,27 @@ class ReviewView:
 
     @property
     def face(self):
+        """Return the surface shown in the local plots."""
         return self.data.face
 
     @property
     def map_mode(self):
+        """Return the quantity currently shown on the map."""
         return self.data.map_mode
 
     @property
     def band_mm(self):
+        """Return the half-width of the cross-section band in millimetres."""
         return self.data.band_mm
 
     @property
     def smooth_mm(self):
+        """Return the moving median length in millimetres."""
         return self.data.smooth_mm
 
     @property
     def k(self):
+        """Return the vertical scale factor for Zoom 3D."""
         return self.data.k
 
     def arrange(self, side):

@@ -9,6 +9,9 @@ from cloudet.core.surface_sections import REVIEW_SHOWN_POINTS, plane_step_um, th
 
 ZOOM_ELEVATION = (0.0, 30.0)  # Camera tilt limits above the local face (degrees).
 ZOOM_START_ELEVATION = 12.0  # Initial camera tilt above the local face (degrees).
+DEFAULT_HEIGHT_STEP_UM = 100.0  # Reference plane spacing before any scan heights are available.
+HEIGHT_QUANTILES = (0.002, 0.998)  # Bounds used for camera fitting without distant height outliers.
+GRID_LEVEL_LIMIT = 50  # Maximum number of reference planes on either side of zero.
 
 
 class ReviewZoom:
@@ -52,19 +55,21 @@ class ReviewZoom:
 
     def _clamp_zoom_camera(self) -> None:
         """Keep the normal (z) up on the screen and the look down within ZOOM_ELEVATION."""
-        cam = self.zoom.camera
-        f = np.asarray(cam.focal_point, dtype=np.float64)
-        d = np.asarray(cam.position, dtype=np.float64) - f
-        r = float(np.linalg.norm(d))
-        if r == 0:
+        camera = self.zoom.camera
+        focus = np.asarray(camera.focal_point, dtype=np.float64)
+        offset = np.asarray(camera.position, dtype=np.float64) - focus
+        distance = float(np.linalg.norm(offset))
+        if distance == 0:
             return
-        flat = np.hypot(d[0], d[1])
-        az = np.arctan2(d[1], d[0]) if flat > 1e-12 * r else np.arctan2(*cam.up[1::-1]) + np.pi
-        el = np.degrees(np.arctan2(d[2], flat))
-        lo, hi = ZOOM_ELEVATION
-        el = float(np.radians(np.clip(el, lo, hi)))
-        cam.position = tuple(f + r * np.array([np.cos(el) * np.cos(az), np.cos(el) * np.sin(az), np.sin(el)]))
-        cam.up = (0.0, 0.0, 1.0)
+        horizontal_distance = np.hypot(offset[0], offset[1])
+        azimuth = (np.arctan2(offset[1], offset[0]) if horizontal_distance > 1e-12 * distance
+                   else np.arctan2(*camera.up[1::-1]) + np.pi)
+        elevation = np.degrees(np.arctan2(offset[2], horizontal_distance))
+        elevation = float(np.radians(np.clip(elevation, *ZOOM_ELEVATION)))
+        direction = np.array([np.cos(elevation) * np.cos(azimuth),
+                              np.cos(elevation) * np.sin(azimuth), np.sin(elevation)])
+        camera.position = tuple(focus + distance * direction)
+        camera.up = (0.0, 0.0, 1.0)
 
     def plane_step(self) -> float:
         """Choose a round spacing that keeps reference planes apart on screen."""
@@ -73,14 +78,14 @@ class ReviewZoom:
         face = self.data.face
         heights = self._drawn_heights(self.data.zoom_sources())
         if face is None or heights is None:
-            return 100.0
+            return DEFAULT_HEIGHT_STEP_UM
         low, high = heights * 1e3
         return plane_step_um(float(low), float(high), self.data.k, self._span(face))
 
     @staticmethod
     def _drawn_heights(sources):
         heights = [source.uvh_mm[:, 2] for source in sources]
-        return np.quantile(np.concatenate(heights), [0.002, 0.998]) if heights else None
+        return np.quantile(np.concatenate(heights), HEIGHT_QUANTILES) if heights else None
 
     @staticmethod
     def _span(face):
@@ -113,25 +118,26 @@ class ReviewZoom:
             self.zoom.add_text("\n".join(counts) + grid, position="lower_left", font_size=8,
                                color="#444444", name="counts", render=False)
         size = face.bin_mm
-        lo_u, hi_u = face.bins_i.min() * size, (face.bins_i.max() + 1) * size
-        lo_v, hi_v = face.bins_j.min() * size, (face.bins_j.max() + 1) * size
+        lower_u, upper_u = face.bins_i.min() * size, (face.bins_i.max() + 1) * size
+        lower_v, upper_v = face.bins_j.min() * size, (face.bins_j.max() + 1) * size
         heights = self._drawn_heights(sources)
-        lo_h, hi_h = (0.0, 0.0) if heights is None else heights
+        lower_height, upper_height = (0.0, 0.0) if heights is None else heights
         if self.data.show_planes:
-            self._draw_planes(face, step, float(lo_h) * 1e3, float(hi_h) * 1e3)
+            self._draw_planes(face, step, float(lower_height) * 1e3, float(upper_height) * 1e3)
         self._place_sections()
         if not self._zoom_camera_set:
-            centre = np.array([(lo_u + hi_u) / 2, (lo_v + hi_v) / 2, 0.0])
+            centre = np.array([(lower_u + upper_u) / 2, (lower_v + upper_v) / 2, 0.0])
             elevation = np.radians(ZOOM_START_ELEVATION)
             direction = np.array([0.0, -np.cos(elevation), np.sin(elevation)])
             self.zoom.camera.focal_point = tuple(centre)
-            self.zoom.camera.position = tuple(centre + max(hi_u - lo_u, hi_v - lo_v) * 2.0 * direction)
+            self.zoom.camera.position = tuple(centre + max(upper_u - lower_u, upper_v - lower_v) * 2.0 * direction)
             self.zoom.camera.up = (0.0, 0.0, 1.0)
             self._zoom_camera_set = True
             self._zoom_refit = True
         if self._zoom_refit:
             scale = self.data.k
-            self._fit_zoom((lo_u, hi_u, lo_v, hi_v, min(lo_h * scale, 0.0), max(hi_h * scale, 0.0)))
+            self._fit_zoom((lower_u, upper_u, lower_v, upper_v,
+                            min(lower_height * scale, 0.0), max(upper_height * scale, 0.0)))
             self._zoom_refit = False
 
     def _draw_source(self, face, source):
@@ -192,58 +198,62 @@ class ReviewZoom:
         return True
 
     def _fit_zoom(self, bounds) -> None:
-        """Fill the zoomed view with the box (parallel projection), the direction kept: its corners
-        projected on the screen's axes give the scale."""
-        z = self.zoom
-        cam = z.camera
-        b = np.asarray(bounds, dtype=np.float64).reshape(3, 2)
-        c = b.mean(axis=1)
-        d = np.asarray(cam.position, dtype=np.float64) - np.asarray(cam.focal_point, dtype=np.float64)
-        dist = float(np.linalg.norm(d)) or 1.0
-        d /= dist
-        right = np.cross(-d, (0.0, 0.0, 1.0))
+        """Fit the projected bounding box while preserving the camera direction."""
+        plotter = self.zoom
+        camera = plotter.camera
+        bounds_by_axis = np.asarray(bounds, dtype=np.float64).reshape(3, 2)
+        centre = bounds_by_axis.mean(axis=1)
+        direction = np.asarray(camera.position, dtype=np.float64) - np.asarray(camera.focal_point, dtype=np.float64)
+        distance = float(np.linalg.norm(direction)) or 1.0
+        direction /= distance
+        right = np.cross(-direction, (0.0, 0.0, 1.0))
         right = right / (np.linalg.norm(right) or 1.0)
-        up = np.cross(right, -d)
-        corners = np.array([[x, y, w] for x in b[0] for y in b[1] for w in b[2]]) - c
-        hw = float(np.abs(corners @ right).max())
-        hh = float(np.abs(corners @ up).max())
-        aspect = max(z.width(), 1) / max(z.height(), 1)
-        span = float(np.ptp(b[:2], axis=1).max())
-        cam.focal_point = tuple(c)
-        cam.position = tuple(c + d * max(dist, 3.0 * span))
-        cam.up = (0.0, 0.0, 1.0)
-        cam.parallel_scale = max(hh * 1.06, hw * 1.2 / aspect)  # room for the planes' labels at the right
-        z.renderer.ResetCameraClippingRange()
+        up = np.cross(right, -direction)
+        corners = np.array([[u, v, height] for u in bounds_by_axis[0]
+                            for v in bounds_by_axis[1] for height in bounds_by_axis[2]]) - centre
+        half_width = float(np.abs(corners @ right).max())
+        half_height = float(np.abs(corners @ up).max())
+        aspect = max(plotter.width(), 1) / max(plotter.height(), 1)
+        face_span = float(np.ptp(bounds_by_axis[:2], axis=1).max())
+        camera.focal_point = tuple(centre)
+        camera.position = tuple(centre + direction * max(distance, 3.0 * face_span))
+        camera.up = (0.0, 0.0, 1.0)
+        # Reserve room for the height labels at the right edge.
+        camera.parallel_scale = max(half_height * 1.06, half_width * 1.2 / aspect)
+        plotter.renderer.ResetCameraClippingRange()
 
-    def _draw_planes(self, f, step_um: float, lo_um: float, hi_um: float) -> None:
-        """Planes parallel to P every ``step_um`` over the heights drawn (and 0), the shape of the face's
-        range, translucent (0 darker), each labelled at its right front corner."""
-
-        z, k, b = self.zoom, self.data.k, f.bin_mm
-        levels = np.arange(np.floor(min(lo_um, 0.0) / step_um), np.ceil(max(hi_um, 0.0) / step_um) + 1) * step_um
-        levels = levels[np.abs(levels) <= 50 * step_um]  # no more than a hundred
-        base = _squares((f.bins_i + 0.5) * b, (f.bins_j + 0.5) * b, np.zeros(len(f.bins_i)), b)
-        u0, u1 = f.bins_i.min() * b, (f.bins_i.max() + 1) * b  # each plane's edge: a crisp line at its height
-        v0, v1 = f.bins_j.min() * b, (f.bins_j.max() + 1) * b
-        rim = pv.PolyData(np.array([[u0, v0, 0], [u1, v0, 0], [u1, v1, 0], [u0, v1, 0]], dtype=np.float64))
+    def _draw_planes(self, face, step_um: float, lower_um: float, upper_um: float) -> None:
+        """Draw and label parallel reference planes at regular heights."""
+        plotter, scale, bin_mm = self.zoom, self.data.k, face.bin_mm
+        levels = np.arange(np.floor(min(lower_um, 0.0) / step_um),
+                           np.ceil(max(upper_um, 0.0) / step_um) + 1) * step_um
+        levels = levels[np.abs(levels) <= GRID_LEVEL_LIMIT * step_um]
+        base = _squares((face.bins_i + 0.5) * bin_mm, (face.bins_j + 0.5) * bin_mm,
+                        np.zeros(len(face.bins_i)), bin_mm)
+        lower_u, upper_u = face.bins_i.min() * bin_mm, (face.bins_i.max() + 1) * bin_mm
+        lower_v, upper_v = face.bins_j.min() * bin_mm, (face.bins_j.max() + 1) * bin_mm
+        rim_points = [[lower_u, lower_v, 0], [upper_u, lower_v, 0], [upper_u, upper_v, 0], [lower_u, upper_v, 0]]
+        rim = pv.PolyData(np.array(rim_points, dtype=np.float64))
         rim.lines = np.array([5, 0, 1, 2, 3, 0])
-        corner = (float((f.bins_i.max() + 1) * b), float(f.bins_j.min() * b))
-        pts, labels = [], []
-        for lev in levels:
-            m = base.copy()
-            m.points[:, 2] = lev * 1e-3 * k
-            zero = abs(lev) < 1e-9
-            z.add_mesh(m, color="#4a6fa5" if not zero else "#222222", opacity=0.12 if zero else 0.04,
-                       show_edges=False, lighting=False, name=f"plane_{lev:g}", pickable=False, render=False)
-            r = rim.copy()
-            r.points[:, 2] = lev * 1e-3 * k
-            z.add_mesh(r, color="#222222" if zero else "#4a6fa5", opacity=0.9 if zero else 0.55,
-                       line_width=2 if zero else 1, lighting=False, name=f"rim_{lev:g}", pickable=False, render=False)
-            pts.append((corner[0], corner[1], lev * 1e-3 * k))
-            labels.append(f"{lev:+g} µm" if not zero else "0 (P)")
-        if pts:
-            z.add_point_labels(pts, labels, font_size=10, shape=None, show_points=False, name="plane_labels",
-                               always_visible=True, text_color="#334466", render=False)
+        corner = (float(upper_u), float(lower_v))
+        label_positions, labels = [], []
+        for level in levels:
+            display_height = level * 1e-3 * scale
+            plane = base.copy()
+            plane.points[:, 2] = display_height
+            zero = abs(level) < 1e-9
+            plotter.add_mesh(plane, color="#4a6fa5" if not zero else "#222222", opacity=0.12 if zero else 0.04,
+                             show_edges=False, lighting=False, name=f"plane_{level:g}", pickable=False, render=False)
+            outline = rim.copy()
+            outline.points[:, 2] = display_height
+            plotter.add_mesh(outline, color="#222222" if zero else "#4a6fa5", opacity=0.9 if zero else 0.55,
+                             line_width=2 if zero else 1, lighting=False, name=f"rim_{level:g}", pickable=False,
+                             render=False)
+            label_positions.append((*corner, display_height))
+            labels.append(f"{level:+g} µm" if not zero else "0 (P)")
+        if label_positions:
+            plotter.add_point_labels(label_positions, labels, font_size=10, shape=None, show_points=False,
+                                     name="plane_labels", always_visible=True, text_color="#334466", render=False)
 
 def _squares(u, v, h, size):
     s = size / 2.0
