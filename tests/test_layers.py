@@ -32,10 +32,7 @@ def _imports(path: Path):
             module = node.module or ""
             if node.level:
                 module = resolve_name("." * node.level + module, package)
-            if node.module is None or module == "cloudet":
-                yield from (f"{module}.{alias.name}" for alias in node.names)
-            else:
-                yield module
+            yield from (f"{module}.{alias.name}" for alias in node.names)
 
 
 def test_imports_point_downward():
