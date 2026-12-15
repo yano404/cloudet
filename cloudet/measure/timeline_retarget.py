@@ -4,6 +4,7 @@ from dataclasses import dataclass
 
 from cloudet.data.files import project_reader
 from cloudet.data.object_storage import load_objects, object_catalogue_payload, objects_from_payload, objects_path
+from cloudet.data.object_faces import qualified_face_name
 from cloudet.data.objects import Objects
 from cloudet.data.operations.catalogue_operations import (
     catalogue_seed_document, is_catalogue_command, is_catalogue_edit, replay_catalogue_operations,
@@ -90,7 +91,7 @@ def timeline_replacements(root, version, identity):
         if is_catalogue_edit(action):
             return catalogue_operands(action, context.objects_at_operation())
         if is_find_action(action):
-            choices = tuple(TargetChoice(face.id, f"{owner.name} › {face.name}" if owner else face.name)
+            choices = tuple(TargetChoice(face.id, qualified_face_name(None if owner is None else owner.name, face.name))
                             for owner, face in context.objects_at_operation().faces())
             return (TimelineOperand(("find",), "Faces to find", choices, selected=action.targets),) if choices else ()
         return ()

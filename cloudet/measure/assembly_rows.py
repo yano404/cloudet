@@ -7,6 +7,7 @@ import numpy as np
 from cloudet.core.constants import (
     MICROMETRES_PER_MILLIMETRE, MICRORADIANS_PER_DEGREE, MICRORADIANS_PER_RADIAN,
 )
+from cloudet.data.object_faces import qualified_face_name
 from cloudet.data.survey.editable_recipe import operation_identity
 from cloudet.data.survey.frame_ids import ALIGNED_LABELS
 from cloudet.data.survey.ops import CONSTRUCTION_BY_OP, RECIPE_OPERAND_KEYS
@@ -150,7 +151,7 @@ def assembly_geometry_labels(body, recipe):
     names = dict(ALIGNED_LABELS)
     for identity, face in body["faces"].items():
         owner = face.get("object")
-        names[identity] = f"{owner[1]} › {face['name']}" if owner else face["name"]
+        names[identity] = qualified_face_name(owner[1] if owner else None, face["name"])
     names.update((alias, names[spec["face_id"]]) for alias, spec in recipe.get("faces", {}).items()
                  if spec.get("face_id") in names)
     for step in (*recipe.get("construct", ()), *recipe.get("measures", ())):

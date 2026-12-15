@@ -1,6 +1,6 @@
 """Coordinate the catalogue choice displayed in Measure's panes."""
 
-from cloudet.gui.common.mark_assignment import face_title
+from cloudet.data.objects import catalogue_face_title
 from cloudet.gui.common.catalogue_selection import MEASURE_TYPES
 from cloudet.gui.measure.browser import face_sources_text
 from cloudet.gui.measure.catalogue_selection import CatalogueRow, CatalogueSelection
@@ -17,7 +17,7 @@ class MeasureSelectionView:
 
     def face_name(self, identity):
         """Describe the face in its object's scope."""
-        return face_title(self.page.objects, identity)
+        return catalogue_face_title(self.page.objects, identity)
 
     @property
     def choice(self):

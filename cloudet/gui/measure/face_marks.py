@@ -4,6 +4,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from cloudet.data.object_faces import qualified_face_name
 from cloudet.data.scan_colours import object_colour
 from cloudet.gui.common.face_regions import FACE_OUTLINE_WIDTH, MARK_GUIDE_COLOUR, UNASSIGNED_COLOUR, face_regions
 from cloudet.gui.common.scene_content import LabelledPoint, PickTarget, SELECTED_PHOTO_MARK_COLOUR, Stroke
@@ -38,7 +39,7 @@ def face_marks(objects, record, search, shown_scans, selected, to_display, *, on
             continue
         value = saved.get(identity, {})
         active = identity == selected
-        title = f"{owner.name} › {face.name}" if owner is not None else face.name
+        title = qualified_face_name(None if owner is None else owner.name, face.name)
         colour = object_colour(owner.id, object_ids) if owner is not None else UNASSIGNED_COLOUR
         sources = [source for source in value.get("sources", ())
                    if source.get("scan") is None or source["scan"] in shown]
@@ -55,7 +56,7 @@ def face_marks(objects, record, search, shown_scans, selected, to_display, *, on
         outlines.extend(stroke)
         meshes.extend(fill)
         targets.extend(clicks)
-        points.extend(_face_points(face, owner, active, chart, value, polygons, photo, colour, to_display))
+        points.extend(_face_points(face, title, active, chart, value, polygons, photo, colour, to_display))
         if selected_photos is not None and (active or chart is None):
             _selectable_photos(photo, face.id, selected_photos, to_display, points, targets)
         if not polygons and chart is not None:
@@ -86,7 +87,7 @@ def _selectable_photos(photo, face, selected, to_display, points, targets):
                                         size=PHOTO_POINT_SIZE + 2, symbol="circle", front=True))
 
 
-def _face_points(face, owner, active, chart, value, polygons, photo, colour, to_display):
+def _face_points(face, title, active, chart, value, polygons, photo, colour, to_display):
     points = []
     if photo and (active or chart is None):
         for name, point in photo.items():
@@ -99,7 +100,6 @@ def _face_points(face, owner, active, chart, value, polygons, photo, colour, to_
     else:
         return points
     if active or not polygons:
-        title = f"{owner.name} › {face.name}" if owner is not None else face.name
         points.append(LabelledPoint(("face", face.id), to_display(centre), colour, title if active else "",
                                     size=FACE_ANCHOR_SIZE, symbol="circle", front=True))
     return points

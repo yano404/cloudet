@@ -3,7 +3,7 @@
 from dataclasses import dataclass
 from enum import Enum
 
-from cloudet.data.object_faces import Face, Obj
+from cloudet.data.object_faces import Face, Obj, qualified_face_name
 from cloudet.gui.project_selection import FaceInputKey, FaceKey, ObjectKey
 from cloudet.data.object_faces import SourceIdentity
 
@@ -56,4 +56,4 @@ class CatalogueSelection:
         """Describe the face in its object, if one owns it."""
         if self.face is None:
             return ""
-        return f"{self.owner.name} › {self.face.name}" if self.owner is not None else self.face.name
+        return qualified_face_name(None if self.owner is None else self.owner.name, self.face.name)

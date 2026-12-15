@@ -9,7 +9,7 @@ import numpy as np
 
 from cloudet.core.plane_geometry import plane_uv_basis
 from cloudet.data.object_faces import Face, Source
-from cloudet.data.objects import Objects
+from cloudet.data.objects import Objects, catalogue_face_title
 from cloudet.data.records import edit_timestamp
 
 from cloudet.data.constants import PICK_ANGLE_MRAD, SAME_PLANE_MM as OVERLAP_MM, SAME_PLANE_DEG as OVERLAP_DEG
@@ -124,7 +124,7 @@ def route_pick(objs: Objects, pick: PickInfo, geoms: Mapping[str, FaceGeom] | It
     if two:
         return Routing(None, "refused", f"the stickers in the range point to two faces: {stickers}; not added")
     if shared_faces and len(shared_faces) > 1:
-        names = ", ".join(sorted(f"{_face_label(objs, identity)} ({', '.join(scans)})"
+        names = ", ".join(sorted(f"{catalogue_face_title(objs, identity)} ({', '.join(scans)})"
                                  for identity, scans in shared_faces.items()))
         return Routing(None, "refused", f"These scan points already belong to {names}. "
                        "Choose the destination face in Next Pick.")
@@ -146,12 +146,6 @@ def route_pick(objs: Objects, pick: PickInfo, geoms: Mapping[str, FaceGeom] | It
         return r
     return Routing(None, 4, "no sticker in the range and no face it overlaps: a new face (Unassigned)")
 
-
-
-def _face_label(objects, identity):
-    face = objects.face(identity)
-    owner = objects.owner(identity)
-    return face.name if owner is None else f"{owner.name} › {face.name}"
 
 
 def add_pick(objs: Objects, routing: Routing, pick: PickInfo, *, name: str | None = None,

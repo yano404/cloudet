@@ -4,6 +4,7 @@ from dataclasses import dataclass
 
 from cloudet.data.files import project_reader
 from cloudet.data.object_storage import load_objects, objects_from_payload, objects_path
+from cloudet.data.object_faces import qualified_face_name
 from cloudet.data.objects import Objects
 from cloudet.data.operations.catalogue_operations import (
     catalogue_action_label, catalogue_seed_document, is_measure_catalogue_action, replay_catalogue_operations,
@@ -166,10 +167,17 @@ def _row_words(operation, objects, recipe):
     return catalogue_action_label(operation), " · ".join(names), ""
 
 
+def _current_face_titles(objects):
+    return {
+        face.id: qualified_face_name(None if owner is None else owner.name, face.name)
+        for owner, face in objects.faces()
+    }
+
+
 def _build_operand_names(operation, objects, recipe):
     command = read_build_command(operation)
     operands = [operand for _, _, _, operand in command.worksheet(recipe).operands]
-    face_labels = {face.id: f"{owner.name} › {face.name}" if owner else face.name for owner, face in objects.faces()}
+    face_labels = _current_face_titles(objects)
     quantity_labels = {row["id"]: row.get("label", row["id"])
                        for section in ("construct", "measures") for row in recipe.get(section) or ()}
     labels = []
@@ -183,7 +191,7 @@ def _build_operand_names(operation, objects, recipe):
 
 
 def _face_names(operation, objects):
-    faces = {face.id: f"{owner.name} › {face.name}" if owner is not None else face.name for owner, face in objects.faces()}
+    faces = _current_face_titles(objects)
     names = []
     for target in (*operation.targets, *operation.creates):
         identity = target.removeprefix("face:")

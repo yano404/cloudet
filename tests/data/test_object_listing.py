@@ -4,9 +4,9 @@ import numpy as np
 import pytest
 
 from cloudet.data.object_face_records import source_to_record
-from cloudet.data.object_faces import Face, Source
+from cloudet.data.object_faces import Face, Obj, Source
 from cloudet.data.object_storage import load_object_listing, load_objects, objects_version, save_objects
-from cloudet.data.objects import Objects
+from cloudet.data.objects import Objects, catalogue_face_title
 from cloudet.data.operations.catalogue_records import object_catalogue_payload, objects_from_payload, objects_path
 from cloudet.surfaces.catalogue_edits import edit_objects
 from cloudet.data.object_source_edits import move_scan_sources
@@ -18,6 +18,16 @@ def object_project(tmp_path):
     second = Face("second", "Second")
     save_objects(tmp_path, Objects(unassigned=[first, second]))
     return tmp_path
+
+
+@pytest.mark.parametrize(("face_id", "expected"), (("left", "Fixture › Left"), ("other", "Left")))
+def test_face_title_reflects_owner(face_id, expected):
+    catalogue = Objects(
+        objects=[Obj("fixture", "Fixture", faces=[Face("left", "Left")])],
+        unassigned=[Face("other", "Left")],
+    )
+
+    assert catalogue_face_title(catalogue, face_id) == expected
 
 
 def test_count_does_not_load_pick(object_project, monkeypatch):

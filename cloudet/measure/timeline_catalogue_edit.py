@@ -13,7 +13,7 @@ from cloudet.data.operations.catalogue_records import objects_path, projected_ca
 from cloudet.data.operations.catalogue_scan_moves import MOVE_MEASURED_POINTS, SCAN_MOVE_COMMANDS
 from cloudet.data.operations.catalogue_splits import REGION_SPLIT
 from cloudet.data.operations.catalogue_retarget import CatalogueTarget, rebase_catalogue_target
-from cloudet.data.object_faces import Source
+from cloudet.data.object_faces import Source, qualified_face_name
 from cloudet.data.object_face_records import face_from_record, face_to_record, source_from_record, source_to_record
 from cloudet.data.object_storage import object_catalogue_payload, objects_from_payload
 from cloudet.data.survey.measurement_errors import InvalidMeasurement
@@ -24,7 +24,7 @@ _PHOTO_USE = "catalogue.use_photo_point_in_face"
 
 
 def _face_choices(objects):
-    return tuple(TargetChoice(face.id, f"{owner.name} › {face.name}" if owner else face.name)
+    return tuple(TargetChoice(face.id, qualified_face_name(None if owner is None else owner.name, face.name))
                  for owner, face in objects.faces())
 
 

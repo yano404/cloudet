@@ -13,7 +13,7 @@ from cloudet.data.constants import MAX_ASSUMED_FACE_ERROR_MM
 from cloudet.data.face_decisions import FaceDecisions
 from cloudet.data.files import FileVersion
 from cloudet.data.object_face_records import face_from_record, face_to_record, source_to_record
-from cloudet.data.object_faces import Face, Obj, unique_photo_names
+from cloudet.data.object_faces import Face, Obj, qualified_face_name, unique_photo_names
 
 
 def _object_name(value):
@@ -46,6 +46,12 @@ def assumed_face_error(sigma_mm):
             or not 0 <= sigma_mm <= MAX_ASSUMED_FACE_ERROR_MM):
         raise ValueError(f"Enter a position uncertainty from 0 to {MAX_ASSUMED_FACE_ERROR_MM:g} mm.")
     return sigma_mm or None
+
+
+def catalogue_face_title(objects: Objects, face_id: str) -> str:
+    """Look up a face and describe it with its owner."""
+    face, owner = objects.face(face_id), objects.owner(face_id)
+    return qualified_face_name(None if owner is None else owner.name, face.name)
 
 
 @dataclass(frozen=True)

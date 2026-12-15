@@ -9,6 +9,11 @@ import numpy as np
 from cloudet.data.face_decisions import FaceDecisions
 
 
+def qualified_face_name(owner_name: str | None, face_name: str) -> str:
+    """Describe a face with its owner when it has one."""
+    return face_name if owner_name is None else f"{owner_name} › {face_name}"
+
+
 def unique_photo_names(names):
     """Keep one assignment per photo point in the operator's original order."""
     return tuple(dict.fromkeys(names))

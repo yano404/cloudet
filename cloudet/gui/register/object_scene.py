@@ -9,7 +9,7 @@ import numpy as np
 from cloudet.core.plane_outline import outline
 from cloudet.data.scan_colours import object_colour
 from cloudet.gui.common.face_regions import MARK_GUIDE_COLOUR, UNASSIGNED_COLOUR, face_regions
-from cloudet.gui.common.mark_assignment import face_title
+from cloudet.data.object_faces import qualified_face_name
 from cloudet.gui.common.scene_content import LabelledPoint, PickTarget, SceneContent
 
 
@@ -61,7 +61,7 @@ def catalogue_scene(browser, scans, selection, photos, *, on_pick, on_context, o
     for owner, face in objects.faces():
         colour = object_colour(owner.id, colours) if owner is not None else UNASSIGNED_COLOUR
         guides = polygons[face.id]
-        title = face_title(objects, face.id)
+        title = qualified_face_name(None if owner is None else owner.name, face.name)
         active = face.id == selection
         if guides:
             for guide in guides:

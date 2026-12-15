@@ -7,7 +7,8 @@ import numpy as np
 from cloudet.data.files import project_writer
 from cloudet.data.object_storage import objects_path
 from cloudet.data.photogrammetry import photogrammetry_path
-from cloudet.gui.common.mark_assignment import face_title, mark_assignment_commands
+from cloudet.data.objects import catalogue_face_title
+from cloudet.gui.common.mark_assignment import mark_assignment_commands
 from cloudet.gui.common.object_dialogs import ask_text, choose_face_destination, choose_object_destination, confirm_delete_face
 from cloudet.core.text import counted
 from cloudet.surfaces.catalogue_edits import edit_objects
@@ -48,7 +49,7 @@ class ObjectSceneEdits:
 
     def delete_face(self, browser, identity):
         """Confirm and delete a face through the catalogue's shared edit."""
-        if confirm_delete_face(self.window, face_title(browser.objects, identity)):
+        if confirm_delete_face(self.window, catalogue_face_title(browser.objects, identity)):
             self.save_catalogue(browser, "Face deletion", "delete face", identity, None)
 
     def move_photos(self, browser, names):
@@ -78,7 +79,7 @@ class ObjectSceneEdits:
     def new_face(self, browser, names, owner):
         sources = {browser.objects.face_of_photo(name).id for name in names
                    if browser.objects.face_of_photo(name) is not None}
-        counts = [f"{face_title(browser.objects, face)}: {len(set(browser.objects.face(face).photo) - set(names))} points remain"
+        counts = [f"{catalogue_face_title(browser.objects, face)}: {len(set(browser.objects.face(face).photo) - set(names))} points remain"
                   for face in sorted(sources)]
         details = "\n".join([f"Move {len(names)} selected photogrammetry points.", *counts, "Face name"])
         name = ask_text(self.window, f"New face under {owner}", details, write_button="Create")
@@ -111,7 +112,7 @@ class ObjectSceneEdits:
             points = [browser.placed_photo[name] for name in photos if name in browser.placed_photo]
             if points:
                 distance = float(np.median(guide.plane.distances(points)))
-                title = face_title(browser.objects, face)
+                title = catalogue_face_title(browser.objects, face)
                 self.window.status(f"{guide.scan} · {distance:.3g} mm from {title} photogrammetry.", workspace="register")
         return mark_assignment_commands(self.window, guide, face, linked, browser.objects, partial(self._edit_mark, browser))
 
