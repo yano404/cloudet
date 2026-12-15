@@ -282,6 +282,19 @@ def ransac_circle(
     return best, best_mask
 
 
+@dataclass(frozen=True)
+class _CircleFitOptions:
+    """Hold the plane, diameter constraint and limits for a single refinement."""
+
+    plane: Plane
+    diameter_mm: float | None
+    diameter_fixed: bool
+    threshold: float | None
+    sigma_factor: float
+    max_iterations: int
+    seed: int
+
+
 def robust_fit_circle(
     points: np.ndarray,
     threshold: float | None = None,
@@ -311,20 +324,20 @@ def robust_fit_circle(
             plane_fit = robust_fit_plane(samples, options=PlaneFitOptions(threshold=threshold, seed=seed))
             plane = plane_fit.plane
 
+    options = _CircleFitOptions(plane, diameter_mm, fixed, threshold, sigma_factor, max_iterations, seed)
     if init is None:
         starting_circle, starting_inliers = ransac_circle(
-            samples, 1.0 if threshold is None else float(threshold),
-            n_iterations=ransac_iterations, seed=seed, plane=plane,
-            diameter_mm=diameter_mm, diameter_fixed=fixed,
+            samples, 1.0 if options.threshold is None else float(options.threshold),
+            n_iterations=ransac_iterations, seed=options.seed, plane=options.plane,
+            diameter_mm=options.diameter_mm, diameter_fixed=options.diameter_fixed,
         )
         starting_iterations = ransac_iterations
     else:
-        starting_circle = _project_circle_seed(init, plane, diameter_mm, fixed)
+        starting_circle = _project_circle_seed(init, options)
         starting_inliers = np.ones(len(samples), dtype=bool)
         starting_iterations = 0
     circle, mask, fit_limit, converged, status, reasons = _refine_circle_on_plane(
-        samples, plane, diameter_mm, fixed, starting_circle, starting_inliers,
-        threshold, sigma_factor, max_iterations, seed,
+        samples, starting_circle, starting_inliers, options,
     )
     inlier_fraction = float(np.count_nonzero(mask)) / float(len(samples))
     if inlier_fraction < float(min_inlier_fraction):
@@ -346,12 +359,13 @@ def robust_fit_circle(
     )
 
 
-def _project_circle_seed(initial: Circle, plane: Plane, diameter_mm: float | None, fixed: bool) -> Circle:
+def _project_circle_seed(initial: Circle, options: _CircleFitOptions) -> Circle:
     """Place the supplied centre and diameter on the supporting plane."""
+    plane = options.plane
     center = np.asarray(initial.center, dtype=np.float64).reshape(3)
     center = center - plane.signed_distances(center.reshape(1, 3))[0] * plane.normal
-    diameter = float(diameter_mm) if fixed and diameter_mm is not None else float(initial.diameter_mm)
-    return Circle(center=center, normal=plane.normal, diameter_mm=diameter, diameter_fixed=fixed)
+    diameter = options.diameter_mm if options.diameter_fixed and options.diameter_mm is not None else initial.diameter_mm
+    return Circle(center=center, normal=plane.normal, diameter_mm=float(diameter), diameter_fixed=options.diameter_fixed)
 
 
 def _circle_input(points, diameter_mm, diameter_fixed):
@@ -385,18 +399,17 @@ def _circle_hypothesis(sample, plane, fixed, fixed_diameter, diameter_tolerance)
     return Circle(center=center, normal=plane.normal, diameter_mm=diameter, diameter_fixed=fixed)
 
 
-def _refine_circle_on_plane(
-    samples, plane, diameter_mm, fixed, circle, mask, threshold, sigma_factor, max_iterations, seed,
-):
+def _refine_circle_on_plane(samples, circle, mask, options: _CircleFitOptions):
     """Improve the circle and tighten the seed's inlier set."""
     reasons = []
     status = "ok"
-    fit_limit = float(threshold) if threshold is not None else None
+    fit_limit = float(options.threshold) if options.threshold is not None else None
     converged = False
+    plane = options.plane
     u, v = plane_uv_basis(plane.normal)
     origin = -plane.d * plane.normal
 
-    for iteration in range(int(max_iterations)):
+    for iteration in range(int(options.max_iterations)):
         if int(np.count_nonzero(mask)) < 3:
             reasons.append("too_few_inliers")
             status = "fail"
@@ -405,7 +418,7 @@ def _refine_circle_on_plane(
         xy = project_plane_coordinates(inliers, origin, u, v)
         try:
             center_xy, radius = fit_circle_2d_lsq(
-                xy, diameter_mm=diameter_mm, diameter_fixed=fixed
+                xy, diameter_mm=options.diameter_mm, diameter_fixed=options.diameter_fixed
             )
         except ValueError:
             reasons.append("circle_fit_failed")
@@ -416,16 +429,16 @@ def _refine_circle_on_plane(
             center=center,
             normal=plane.normal,
             diameter_mm=2.0 * radius,
-            diameter_fixed=fixed,
+            diameter_fixed=options.diameter_fixed,
         )
         radial = circle.residuals(samples)
         plane_distances = plane.signed_distances(samples)
         # Use radial residual for adaptive threshold; gate with plane distance.
         if fit_limit is None:
-            mad = mad_sigma(radial[mask] if np.any(mask) else radial, seed=seed + iteration)
+            mad = mad_sigma(radial[mask] if np.any(mask) else radial, seed=options.seed + iteration)
             if not np.isfinite(mad) or mad <= 0:
                 mad = float(np.median(np.abs(radial))) + 1e-9
-            inlier_limit = float(sigma_factor * mad)
+            inlier_limit = float(options.sigma_factor * mad)
         else:
             inlier_limit = float(fit_limit)
         new_mask = (np.abs(radial) <= inlier_limit) & (np.abs(plane_distances) <= inlier_limit)
