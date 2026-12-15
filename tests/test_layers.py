@@ -63,7 +63,7 @@ def test_workspaces_share_common_widgets():
         for path in python_sources(ROOT / "gui" / source):
             for module in _imports(path):
                 parts = module.split(".")
-                if source == "common" and parts[0] == "cloudet" and parts[1] in workspaces:
+                if source == "common" and len(parts) > 1 and parts[0] == "cloudet" and parts[1] in workspaces:
                     problems.append(f"{path.relative_to(ROOT)}: {module}")
                 if parts[:2] == ["cloudet", "gui"] and len(parts) > 2 and parts[2] in workspaces - {source}:
                     problems.append(f"{path.relative_to(ROOT)}: {module}")
