@@ -1,4 +1,4 @@
-"""PlaneRegion state."""
+"""Manage a scan’s editable planes and its last saved state."""
 
 from __future__ import annotations
 
@@ -24,7 +24,7 @@ ENTITY_KINDS = ("plane", "circle")
 FOCUS_KINDS = ("plane", "circle")
 
 
-def _frozen(self, *_a, **_k):
+def _frozen(self, *_args, **_kwargs):
     raise TypeError("model values are read-only; change them with a ProjectModel command")
 
 
@@ -61,12 +61,12 @@ class FrozenList(list):
         return (FrozenList, (list(self),))
 
 
-def _ro(a: np.ndarray) -> np.ndarray:
-    if not a.flags.writeable:
-        return a
-    v = a.view()
-    v.flags.writeable = False
-    return v
+def _read_only_view(array: np.ndarray) -> np.ndarray:
+    if not array.flags.writeable:
+        return array
+    view = array.view()
+    view.flags.writeable = False
+    return view
 
 
 def freeze(value: Any) -> Any:
@@ -86,7 +86,7 @@ def freeze(value: Any) -> Any:
     if isinstance(value, set):
         return frozenset(value)
     if isinstance(value, np.ndarray):
-        return _ro(value)
+        return _read_only_view(value)
     return value
 
 
@@ -101,16 +101,16 @@ def thaw(value: Any) -> Any:
     return value
 
 
-def _json_default(v):
-    if isinstance(v, np.generic):
-        return v.item()
-    if isinstance(v, np.ndarray):
-        return v.tolist()
-    return str(v)
+def _json_default(value):
+    if isinstance(value, np.generic):
+        return value.item()
+    if isinstance(value, np.ndarray):
+        return value.tolist()
+    return str(value)
 
 
-def _opt_array(v, dtype) -> np.ndarray | None:
-    return None if v is None else _ro(np.asarray(v, dtype=dtype))
+def _optional_array(value, dtype) -> np.ndarray | None:
+    return None if value is None else _read_only_view(np.asarray(value, dtype=dtype))
 
 
 def entity_list(fit: Mapping | None, kind: str) -> Sequence[Mapping]:
@@ -145,9 +145,9 @@ class PlaneRegion:
         set_ = object.__setattr__
         set_(self, "id", int(self.id))
         set_(self, "name", str(self.name))
-        set_(self, "indices", _ro(vertex_row_indices(self.indices, label=f"plane {self.id}")))
-        set_(self, "clicked", _opt_array(self.clicked, np.float64))
-        set_(self, "coarse_plane", _opt_array(self.coarse_plane, np.float64))
+        set_(self, "indices", _read_only_view(vertex_row_indices(self.indices, label=f"plane {self.id}")))
+        set_(self, "clicked", _optional_array(self.clicked, np.float64))
+        set_(self, "coarse_plane", _optional_array(self.coarse_plane, np.float64))
         set_(self, "fit", freeze(self.fit) if self.fit else None)
         set_(self, "extras", freeze(dict(self.extras or {})))
 
@@ -165,26 +165,28 @@ class PlaneRegion:
         return out
 
     def entities(self, kind: str) -> Sequence[Mapping]:
+        """Return the fitted entities of the requested kind."""
         return entity_list(self.fit, kind)
 
     def entity(self, kind: str, index: int) -> Mapping | None:
+        """Find an entity by its recorded index, allowing for removed entities."""
         key = f"{kind}_index"
-        for k, e in enumerate(self.entities(kind)):
-            if int(e.get(key, k)) == int(index):
-                return e
+        for position, entity in enumerate(self.entities(kind)):
+            if int(entity.get(key, position)) == int(index):
+                return entity
         return None
 
     @cached_property
     def digest(self) -> str:
-        """Digest of the saved content (not ``extras``)."""
-        h = hashlib.sha1()
-        h.update(json_bytes([self.id, self.name]))
-        h.update(self.indices.tobytes())
-        for a in (self.clicked, self.coarse_plane):
-            h.update(b"-" if a is None else a.tobytes())
+        """Identify the plane contents used by the repository."""
+        digest = hashlib.sha1()
+        digest.update(json_bytes([self.id, self.name]))
+        digest.update(self.indices.tobytes())
+        for array in (self.clicked, self.coarse_plane):
+            digest.update(b"-" if array is None else array.tobytes())
         fit = None if self.fit is None else fit_content(thaw(self.fit), self.indices)
-        h.update(json_bytes(fit, default=_json_default))
-        return h.hexdigest()
+        digest.update(json_bytes(fit, default=_json_default))
+        return digest.hexdigest()
 
 
 @dataclass(frozen=True)
@@ -198,10 +200,12 @@ class PlaneSummary:
 
     @classmethod
     def of(cls, g: PlaneRegion) -> PlaneSummary:
+        """Summarize a plane without retaining its point indices."""
         return cls(g.id, g.name, int(len(g.indices)), g.fit)
 
     @classmethod
     def from_doc(cls, d: Mapping) -> PlaneSummary:
+        """Read the label, point count and fit used by the plane preview."""
         fit = d.get("fit")
         return cls(
             int(d["plane_id"]),
@@ -211,6 +215,7 @@ class PlaneSummary:
         )
 
     def entities(self, kind: str) -> Sequence[Mapping]:
+        """Return the fitted entities of the requested kind."""
         return entity_list(self.fit, kind)
 
     def doc(self) -> dict:
@@ -220,10 +225,10 @@ class PlaneSummary:
 
 def fingerprint(planes: Sequence[PlaneRegion]) -> str:
     """Order-independent digest of a plane set."""
-    h = hashlib.sha1()
-    for g in sorted(planes, key=lambda g: g.id):
-        h.update(g.digest.encode())
-    return h.hexdigest()
+    digest = hashlib.sha1()
+    for plane in sorted(planes, key=lambda plane: plane.id):
+        digest.update(plane.digest.encode())
+    return digest.hexdigest()
 
 
 @dataclass(frozen=True)
@@ -241,15 +246,15 @@ class ScanView:
     selected_circles: frozenset[int] = frozenset()
 
 def _normalize_view(view: ScanView, planes: Sequence[PlaneRegion]) -> ScanView:
-    ids = [g.id for g in planes]
+    ids = [plane.id for plane in planes]
     active = view.active_plane_id
     selected = view.selected_planes & set(ids)
     if active not in ids:
         active = min(selected) if selected else ids[0] if ids else None
         if active is not None and not selected:
             selected = frozenset({active})
-    g = next((x for x in planes if x.id == active), None)
-    fit = None if g is None else g.fit
+    active_plane = next((plane for plane in planes if plane.id == active), None)
+    fit = None if active_plane is None else active_plane.fit
     circles = entity_indices(fit, "circle")
     circle = view.circle_index if view.circle_index in circles else (circles[0] if circles else 0)
     focus = view.focus if view.focus in FOCUS_KINDS else "plane"
@@ -297,8 +302,9 @@ class ScanDoc:
         unreadable: Mapping[int, str] | None = None,
         point_source: CloudSource | None = None,
     ) -> ScanDoc:
-        planes = tuple(sorted(planes, key=lambda g: g.id))
-        ids = [g.id for g in planes]
+        """Build a scan state with consistent plane IDs and a valid selection."""
+        planes = tuple(sorted(planes, key=lambda plane: plane.id))
+        ids = [plane.id for plane in planes]
         if len(set(ids)) != len(ids):
             raise ValueError(f"duplicate plane ids: {ids}")
         unreadable = FrozenDict({int(k): str(v) for k, v in (unreadable or {}).items()})
@@ -324,19 +330,20 @@ class ScanDoc:
 
     @cached_property
     def fingerprint(self) -> str:
+        """Identify the current contents of the edited planes."""
         return fingerprint(self.planes)
 
     @cached_property
     def disk_fp(self) -> str:
         """:func:`fingerprint` of what the repository holds."""
-        h = hashlib.sha1()
-        for gid in sorted(self.disk):
-            h.update(self.disk[gid].encode())
-        return h.hexdigest()
+        digest = hashlib.sha1()
+        for plane_id in sorted(self.disk):
+            digest.update(self.disk[plane_id].encode())
+        return digest.hexdigest()
 
     def changed_planes(self) -> tuple[PlaneRegion, ...]:
         """Groups whose content differs from the repository (new or edited)."""
-        return tuple(g for g in self.planes if self.disk.get(g.id) != g.digest)
+        return tuple(plane for plane in self.planes if self.disk.get(plane.id) != plane.digest)
 
     def deleted_ids(self) -> tuple[int, ...]:
         """Ids the repository holds that this session deleted."""
@@ -344,19 +351,23 @@ class ScanDoc:
 
     @property
     def dirty(self) -> bool:
+        """Tell whether the plane contents or identities differ from disk."""
         return self.fingerprint != self.disk_fp
 
     @property
     def ids(self) -> tuple[int, ...]:
-        return tuple(g.id for g in self.planes)
+        """List the plane IDs in the current edit state."""
+        return tuple(plane.id for plane in self.planes)
 
     def plane(self, gid: int) -> PlaneRegion:
-        for g in self.planes:
-            if g.id == gid:
-                return g
+        """Require an editable plane with the requested ID."""
+        for plane in self.planes:
+            if plane.id == gid:
+                return plane
         raise KeyError(f"no plane {gid}")
 
     def evolve(self, *, planes: Sequence[PlaneRegion] | None = None, view: ScanView | None = None) -> ScanDoc:
+        """Adopt edits while keeping the saved version and reserving IDs."""
         return ScanDoc.make(
             self.planes if planes is None else planes,
             disk=self.disk,
