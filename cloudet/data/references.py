@@ -49,10 +49,10 @@ def _validated_covariance(value) -> np.ndarray | None:
 
 @dataclass
 class World:
-    """World coordinates and the way they constrain the adjustment.
+    """Saved world coordinates and their intended use.
 
-    The coordinates can be fixed, used with a covariance, used only to start
-    the fit, or left unconstrained. A zero covariance represents exact values.
+    This record retains the chosen mode and any supplied covariance.
+    Adjust takes the cone measurements from the scan readings.
     """
 
     xyz: tuple
