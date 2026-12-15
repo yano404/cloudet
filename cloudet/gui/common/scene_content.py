@@ -14,6 +14,7 @@ if TYPE_CHECKING:
 Point = tuple[float, float, float] | np.ndarray
 Colour = str | tuple[float, float, float]
 
+REGISTERED_CAPTION_PREFIX = "registered · "  # Scenes placed in an adjusted frame.
 PHOTO_MARK_COLOUR = "#193b78"  # Photogrammetry points and stickers paired to them.
 SELECTED_PHOTO_MARK_COLOUR = "#b45309"  # Selected photogrammetry points in the scene.
 UNPAIRED_STICKER_COLOUR = "#8c8c8c"  # Outline of a sticker without a photogrammetry pair.
@@ -164,6 +165,6 @@ class SceneContent:
     scan_stride: int = 1
     fit: CameraFit = CameraFit.SCANS
     focus_point: Point | None = None
-    caption_prefix: str = "registered · "
+    caption_prefix: str = REGISTERED_CAPTION_PREFIX
     display_result: str | None = None
     retain_scans: frozenset[str] = frozenset()

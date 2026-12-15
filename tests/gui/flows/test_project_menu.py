@@ -2,14 +2,16 @@
 
 from threading import Event
 
+import numpy as np
 import pytest
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QApplication, QDialog, QLabel, QMessageBox, QPushButton
 
 from cloudet.gui.common.jobs import JobName
 from cloudet.cli import main
+from cloudet.core.plyio import write_ply_xyz
 from cloudet.data.operations.operation_history import PROJECT_SEED, operation_history_path, read_operation_history
-from cloudet.data.scans import ScanSet, load_scans, save_scans
+from cloudet.data.scans import Scan, ScanSet, load_scans, save_scans
 from cloudet.gui.project_files import ProjectFiles
 from cloudet.gui.common.workers import ComputeWorker
 from cloudet.gui.project_selection import FaceKey
@@ -141,6 +143,17 @@ def test_no_scans_disables_registration(windows, empty_catalogue):
     assert panes.summary.precheck_line.text() == "No scans yet."
     assert panes.precheck_view.head.text() == "No scans yet."
     assert window.view3d.caption.text() == "scans shown: 0"
+
+
+def test_unplaced_scan_has_no_frame_claim(windows, empty_catalogue):
+    project = empty_catalogue
+    points = np.array([[0.0, 0.0, 0.0], [2.0, 0.0, 0.0], [0.0, 2.0, 0.0]])
+    write_ply_xyz(project / "scan.ply", points)
+    save_scans(project, ScanSet([Scan("one", "scan.ply", fixed=True)]))
+    windows.start(project)
+    window = windows.current
+    window.set_workspace("register")
+    assert "registered" not in window.view3d.caption.text().casefold()
 
 
 def test_first_edit_records_starting_state(windows, empty_catalogue, monkeypatch):

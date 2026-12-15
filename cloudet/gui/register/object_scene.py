@@ -10,7 +10,7 @@ from cloudet.core.plane_outline import outline
 from cloudet.data.scan_colours import object_colour
 from cloudet.gui.common.face_regions import MARK_GUIDE_COLOUR, UNASSIGNED_COLOUR, face_regions
 from cloudet.data.object_faces import qualified_face_name
-from cloudet.gui.common.scene_content import LabelledPoint, PickTarget, SceneContent
+from cloudet.gui.common.scene_content import LabelledPoint, PickTarget, REGISTERED_CAPTION_PREFIX, SceneContent
 
 
 SCAN_CONTEXT_COLOUR = "#d4d7db"  # Scans sit behind the objects being assigned.
@@ -88,7 +88,8 @@ def catalogue_scene(browser, scans, selection, photos, *, on_pick, on_context, o
                         targets=tuple(targets), on_pick=on_pick, on_context=on_context, on_region=on_region,
                         on_escape=on_escape,
                         label=label, fit=fit,
-                        uniform_scan_colour=SCAN_CONTEXT_COLOUR, caption_prefix="" if photo_frame else "registered · ")
+                        uniform_scan_colour=SCAN_CONTEXT_COLOUR,
+                        caption_prefix="" if photo_frame else REGISTERED_CAPTION_PREFIX)
 
 
 def _extend(drawn, strokes, meshes, targets):

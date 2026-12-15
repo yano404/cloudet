@@ -13,7 +13,7 @@ from cloudet.data.scan_projects import placed_display_key, read_display_clouds
 
 from .jobs import JobPurpose, RequestOptions
 from .scene import SceneData
-from .scene_content import CameraFit, SceneContent
+from .scene_content import CameraFit, REGISTERED_CAPTION_PREFIX, SceneContent
 
 
 @dataclass(frozen=True)
@@ -195,7 +195,10 @@ class PlacedScans:
             return
         content = self.content
         label = content.label if content is not None else ", ".join(self.scans_shown) or "select a row to see it here"
-        prefix = "registered · " if content is None else content.caption_prefix
+        prefix = REGISTERED_CAPTION_PREFIX if content is None else content.caption_prefix
+        if prefix == REGISTERED_CAPTION_PREFIX and not self.state.view.transforms:
+            if content is None or not content.transforms:
+                prefix = ""
         self.viewport.caption.setText(prefix + label)
 
     def _scene_data(self):
