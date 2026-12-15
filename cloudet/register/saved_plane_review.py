@@ -72,6 +72,7 @@ class FaceReport:
     notes: list[str] = field(default_factory=list)
 
     def over_limit(self) -> list[FacePair]:
+        """List face pairs whose uncertainty exceeds the limit, largest first."""
         return sorted((p for p in self.pairs if p.sigma_um > self.limit_um), key=lambda p: -p.sigma_um)
 
     def face_review_payload(self) -> dict:

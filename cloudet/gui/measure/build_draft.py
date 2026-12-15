@@ -33,6 +33,7 @@ class BuildDraft:
 
     @property
     def is_construction(self):
+        """Tell whether the draft is backed by a geometry construction command."""
         return not isinstance(self.command, str)
 
     @property

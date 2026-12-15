@@ -208,6 +208,7 @@ def _registration_writer(root: str | Path):
 
 @contextmanager
 def registration_writer(root: str | Path):
+    """Hold the project and adjustment locks while publishing a solution."""
     with project_writer(root), _registration_writer(root):
         yield
 

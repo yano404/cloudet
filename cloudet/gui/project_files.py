@@ -133,6 +133,7 @@ class ProjectFiles(QObject):
 
     @property
     def read_only(self) -> bool:
+        """Tell whether this window opened the project without write access."""
         return self.presence.read_only
 
     def require_writable(self) -> None:

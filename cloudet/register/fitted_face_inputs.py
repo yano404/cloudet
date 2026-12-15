@@ -30,6 +30,7 @@ class FacePlane:
 
     @property
     def label(self) -> str:
+        """Name the fitted face together with the scan it came from."""
         return f"{self.scan}/{self.plane}"
 
 

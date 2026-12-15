@@ -51,6 +51,7 @@ class SurveyMeasurement:
         return self.solution.identity
 
     def provenance(self):
+        """Describe the versions of the inputs read for this measurement."""
         return self.reads.provenance()
 
 

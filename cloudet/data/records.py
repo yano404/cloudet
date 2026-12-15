@@ -77,7 +77,7 @@ def record_timestamp(value: str | None) -> str:
 
 def record_document(kind: RecordFormat, body: dict, *, created: str | None = None, units: str = "mm",
                     inputs: Sequence[dict] = ()) -> dict:
-    """Build and validate a record's header and payload for later publication."""
+    """Wrap the body in a validated header with its provenance."""
     document = {"format": kind.name, "version": kind.version, "units": units, "created": record_timestamp(created),
                 "inputs": list(inputs), "body": body}
     return validate_envelope(kind, document)

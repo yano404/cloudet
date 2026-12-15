@@ -91,6 +91,7 @@ class Line:
         return obj
 
     def point_at(self, t: float) -> np.ndarray:
+        """Return the point a signed distance along this line from its origin."""
         return self.point + float(t) * self.direction
 
 

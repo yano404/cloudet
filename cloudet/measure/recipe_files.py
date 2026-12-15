@@ -28,6 +28,7 @@ def replay_project_recipe(root):
 
 
 def load_recipe(path: str | Path) -> dict:
+    """Read a supported saved or exported recipe in project length units."""
     return _checked_recipe_document(read_export_or_record(path, FACE_RECIPE_EXPORT, RECIPE))
 
 

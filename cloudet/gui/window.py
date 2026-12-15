@@ -315,6 +315,7 @@ class ProjectWindow(QMainWindow):
 
 
 def run(project_dir: str | None, *, cloud_path: str | None = None) -> int:
+    """Run the project windows and release the open project on exit."""
     app = QApplication.instance() or QApplication(sys.argv[:1])
     install_appearance()
     app.setWindowIcon(app_icon())

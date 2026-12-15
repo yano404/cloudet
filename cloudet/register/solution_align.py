@@ -89,6 +89,7 @@ class Aligned:
     limit: AlignmentLimit | None = None
 
     def common_text(self) -> str:
+        """Format the translation and rotation removed during alignment."""
         um, ur = self.shift_um, self.turn_urad
         shift = f"{um:.0f} µm" if um < 10_000 else (f"{um / 1e3:.1f} mm" if um < 1e6 else f"{um / 1e6:.3f} m")
         turn = f"{ur:.0f} µrad" if ur < 10_000 else f"{np.degrees(ur * 1e-6):.2f}°"
