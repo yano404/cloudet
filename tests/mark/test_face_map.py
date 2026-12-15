@@ -220,7 +220,7 @@ def test_map_key_changes_with_each_input(make_face, input_name, monkeypatch):
     trial = make_face(sticker_face([]))
     group = trial.region
     plane = trial.geometry
-    cache = trial.view.cache
+    cache = trial.view.residual_map.cache
     key = cache.key(group, plane)
     mark = trial.mark
     if input_name == "bin":
@@ -232,7 +232,8 @@ def test_map_key_changes_with_each_input(make_face, input_name, monkeypatch):
     elif input_name == "band":
         mark.state.settings.features = replace(mark.state.settings.features, height_mm=2.0)
     elif input_name == "backend":
-        different = "cupy" if key[2] == "numpy" else "numpy"
+        backend = mark.compute_for_work(len(group["indices"]))
+        different = "cupy" if backend == "numpy" else "numpy"
         monkeypatch.setattr(mark, "compute_for_work", lambda count: different)
     elif input_name == "cloud":
         mark.state.replace_cloud(np.array(mark.state.full_points, copy=True))
