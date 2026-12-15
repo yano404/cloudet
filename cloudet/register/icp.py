@@ -39,10 +39,10 @@ def edge_from_icp(source: str, target: str, result: IcpResult, information=None)
     )
 
 
-def _cloud(o3d, xyz):
-    pc = o3d.geometry.PointCloud()
-    pc.points = o3d.utility.Vector3dVector(np.ascontiguousarray(xyz, dtype=np.float64))
-    return pc
+def _cloud(open3d, xyz):
+    cloud = open3d.geometry.PointCloud()
+    cloud.points = open3d.utility.Vector3dVector(np.ascontiguousarray(xyz, dtype=np.float64))
+    return cloud
 
 
 def _thin_indices(points: np.ndarray, voxel_mm: float) -> np.ndarray:
@@ -50,8 +50,8 @@ def _thin_indices(points: np.ndarray, voxel_mm: float) -> np.ndarray:
     if voxel_mm <= 0:
         return np.arange(len(points))
     keys = np.floor(points / voxel_mm).astype(np.int64)
-    _, idx = np.unique(keys, axis=0, return_index=True)
-    return np.sort(idx)
+    _, indices = np.unique(keys, axis=0, return_index=True)
+    return np.sort(indices)
 
 
 @dataclass(frozen=True)
@@ -90,8 +90,8 @@ def pair_icp(
     Normals are estimated on the target. The distance limit selects
     correspondences and the Tukey kernel reduces bias across edges. The
     residual noise is bounded by the sensor sigma, with one point per
-    information voxel. The optional block and overlap widths model correlated
-    surface errors for the fit's information matrix.
+    information voxel. The optional block size and shared surface uncertainty
+    account for correlated errors in the information matrix.
     """
     if options is None:
         options = IcpOptions(
@@ -110,34 +110,40 @@ def pair_icp(
     except ImportError as error:  # pragma: no cover - depends on the environment
         raise ImportError("pair_icp needs open3d (pip install 'cloudet[open3d]')") from error
 
-    src = np.asarray(source_xyz, dtype=np.float64).reshape(-1, 3)
-    tgt = np.asarray(target_xyz, dtype=np.float64).reshape(-1, 3)
-    _validate_overlap(src, tgt, options)
+    source_points = np.asarray(source_xyz, dtype=np.float64).reshape(-1, 3)
+    target_points = np.asarray(target_xyz, dtype=np.float64).reshape(-1, 3)
+    _validate_overlap(source_points, target_points, options)
 
-    c = 0.5 * (src.mean(axis=0) + tgt.mean(axis=0))
-    T0 = np.eye(4) if init is None else np.asarray(init, dtype=np.float64)
-    init_c = pose_in_shifted_frames(T0, c)  # ICP works about the pair's centre c
+    origin = 0.5 * (source_points.mean(axis=0) + target_points.mean(axis=0))
+    initial_pose = np.eye(4) if init is None else np.asarray(init, dtype=np.float64)
+    shifted_initial = pose_in_shifted_frames(initial_pose, origin)
 
-    reg, target_cloud = _search_overlap(open3d, src - c, tgt - c, init_c, options)
-    Tc = np.asarray(reg.transformation, dtype=np.float64)
-    corr = np.asarray(reg.correspondence_set, dtype=np.int64).reshape(-1, 2)
-    _require_correspondences(len(corr), options.min_correspondences, options.max_distance_mm)
+    alignment, target_cloud = _search_overlap(
+        open3d, source_points - origin, target_points - origin, shifted_initial, options,
+    )
+    shifted_pose = np.asarray(alignment.transformation, dtype=np.float64)
+    correspondences = np.asarray(alignment.correspondence_set, dtype=np.int64).reshape(-1, 2)
+    _require_correspondences(len(correspondences), options.min_correspondences, options.max_distance_mm)
 
-    p, n, r = _overlap_inliers(src, tgt, corr, Tc, c, target_cloud.normals, options)
-    rmse, sigma, keep, H, n_blocks = _edge_information(p, n, r, options)
+    inlier_points, inlier_normals, inlier_residuals = _overlap_inliers(
+        source_points, target_points, correspondences, shifted_pose, origin, target_cloud.normals, options,
+    )
+    rmse, sigma, information_indices, information, block_count = _edge_information(
+        inlier_points, inlier_normals, inlier_residuals, options,
+    )
 
     return IcpResult(
-        transform=pose_from_shifted_frames(Tc, c),
-        information=H,
-        information_origin=tuple(float(v) for v in c),
-        n_correspondences=int(len(corr)),
-        n_inliers=len(r),
-        n_information=int(len(keep)),
+        transform=pose_from_shifted_frames(shifted_pose, origin),
+        information=information,
+        information_origin=tuple(float(v) for v in origin),
+        n_correspondences=int(len(correspondences)),
+        n_inliers=len(inlier_residuals),
+        n_information=int(len(information_indices)),
         rmse_mm=rmse,
         sigma_mm=sigma,
-        fitness=float(reg.fitness),
-        n_blocks=n_blocks,
-        shape_information=point_to_plane_information(p, n, 1.0) / len(p),
+        fitness=float(alignment.fitness),
+        n_blocks=block_count,
+        shape_information=point_to_plane_information(inlier_points, inlier_normals, 1.0) / len(inlier_points),
     )
 
 
@@ -146,23 +152,25 @@ def _require_correspondences(count, minimum, distance_mm):
         raise ValueError(f"ICP found only {count} correspondences within {distance_mm} mm (too little overlap?)")
 
 
-def _edge_information(p, n, r, options: IcpOptions):
+def _edge_information(points, normals, residuals, options: IcpOptions):
     """Estimate residual noise and weight the correspondences for the pose fit."""
-    rmse = float(np.sqrt(np.mean(r**2)))
+    rmse = float(np.sqrt(np.mean(residuals**2)))
     sigma = max(rmse, float(options.sensor_sigma_mm))
 
-    keep = _thin_indices(p, float(options.info_voxel_mm))
-    H = point_to_plane_information(p[keep], n[keep], sigma)
-    n_blocks = 0
+    indices = _thin_indices(points, float(options.info_voxel_mm))
+    information = point_to_plane_information(points[indices], normals[indices], sigma)
+    block_count = 0
     if options.icp_block_mm is not None or options.icp_shared_sigma_mm is not None:
-        H, n_blocks = correlated_information(p, n, r, H, options.icp_block_mm, options.icp_shared_sigma_mm)
+        information, block_count = correlated_information(
+            points, normals, residuals, information, options.icp_block_mm, options.icp_shared_sigma_mm,
+        )
 
-    return rmse, sigma, keep, H, n_blocks
+    return rmse, sigma, indices, information, block_count
 
 
-def _validate_overlap(src, tgt, options: IcpOptions):
+def _validate_overlap(source, target, options: IcpOptions):
     """Refuse insufficient point sets and invalid settings before aligning."""
-    if len(src) < options.min_correspondences or len(tgt) < options.min_correspondences:
+    if len(source) < options.min_correspondences or len(target) < options.min_correspondences:
         raise ValueError("too few points for ICP")
     if not (options.sensor_sigma_mm > 0):
         raise ValueError("sensor_sigma_mm must be positive")
@@ -174,52 +182,55 @@ def _validate_overlap(src, tgt, options: IcpOptions):
         raise ValueError("icp_shared_sigma_mm must be positive (or None)")
 
 
-def _search_overlap(o3d, source, target, initial, options: IcpOptions):
+def _search_overlap(open3d, source, target, initial, options: IcpOptions):
     """Align the shifted clouds and retain the target cloud with its normals."""
-    src_pc = _cloud(o3d, source)
-    tgt_pc = _cloud(o3d, target)
-    tgt_pc.estimate_normals(
-        o3d.geometry.KDTreeSearchParamHybrid(radius=float(options.normal_radius_mm), max_nn=30)
+    source_cloud = _cloud(open3d, source)
+    target_cloud = _cloud(open3d, target)
+    target_cloud.estimate_normals(
+        open3d.geometry.KDTreeSearchParamHybrid(radius=float(options.normal_radius_mm), max_nn=30)
     )
 
-    reg_mod = o3d.pipelines.registration
-    criteria = reg_mod.ICPConvergenceCriteria(
+    registration = open3d.pipelines.registration
+    criteria = registration.ICPConvergenceCriteria(
         relative_fitness=1e-12, relative_rmse=1e-12, max_iteration=int(options.max_iterations)
     )
     # Plain least squares first: the start can be off by more than the kernel
     # width, and a tight kernel from there rejects the true correspondences.
-    reg = reg_mod.registration_icp(
-        src_pc,
-        tgt_pc,
+    alignment = registration.registration_icp(
+        source_cloud,
+        target_cloud,
         float(options.max_distance_mm),
         initial,
-        reg_mod.TransformationEstimationPointToPlane(),
+        registration.TransformationEstimationPointToPlane(),
         criteria,
     )
     if options.robust_k_mm is not None:
-        reg = reg_mod.registration_icp(
-            src_pc,
-            tgt_pc,
+        alignment = registration.registration_icp(
+            source_cloud,
+            target_cloud,
             float(options.max_distance_mm),
-            reg.transformation,
-            reg_mod.TransformationEstimationPointToPlane(
-                reg_mod.TukeyLoss(k=float(options.robust_k_mm))
+            alignment.transformation,
+            registration.TransformationEstimationPointToPlane(
+                registration.TukeyLoss(k=float(options.robust_k_mm))
             ),
             criteria,
         )
-    return reg, tgt_pc
+    return alignment, target_cloud
 
 
-def _overlap_inliers(src, tgt, corr, Tc, c, target_normals, options: IcpOptions):
+def _overlap_inliers(source, target, correspondences, shifted_pose, origin, target_normals, options: IcpOptions):
     """Keep the final pairs that agree with the target tangent planes."""
-    p = apply(Tc, src[corr[:, 0]] - c)
-    q = tgt[corr[:, 1]] - c
-    n = np.asarray(target_normals, dtype=np.float64)[corr[:, 1]]
-    r = np.einsum("ij,ij->i", p - q, n)
-    inl = np.ones(len(r), dtype=bool) if options.robust_k_mm is None else np.abs(r) <= options.robust_k_mm
-    if int(inl.sum()) < options.min_correspondences:
+    aligned = apply(shifted_pose, source[correspondences[:, 0]] - origin)
+    paired_target = target[correspondences[:, 1]] - origin
+    normals = np.asarray(target_normals, dtype=np.float64)[correspondences[:, 1]]
+    residuals = np.einsum("ij,ij->i", aligned - paired_target, normals)
+    inliers = (
+        np.ones(len(residuals), dtype=bool)
+        if options.robust_k_mm is None else np.abs(residuals) <= options.robust_k_mm
+    )
+    if int(inliers.sum()) < options.min_correspondences:
         raise ValueError(
-            f"ICP kept only {int(inl.sum())} inlier correspondences within "
+            f"ICP kept only {int(inliers.sum())} inlier correspondences within "
             f"{options.robust_k_mm} mm of the target surface"
         )
-    return p[inl], n[inl], r[inl]
+    return aligned[inliers], normals[inliers], residuals[inliers]
