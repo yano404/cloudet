@@ -4,12 +4,12 @@ import shutil
 from pathlib import Path
 import numpy as np
 import pytest
+from cloudet.core.plyio import write_ply_xyz
 from cloudet.data.formats import MARK_PLANE
-from tests.support.project_records import write_project_record
 from cloudet.data.mark_planes import files as plane_files
+from cloudet.data.mark_planes.fit_records import fit_summary_record
 from cloudet.data.mark_planes.fits import load_plane_fit
 from cloudet.data.mark_planes.storage import load_plane_indices
-from tests.support.project_records import save_plane
 from tests.support.plane_storage_testbed import (
     PLANE_POINTS,
     assert_plane_complete,
@@ -20,6 +20,7 @@ from tests.support.plane_storage_testbed import (
     write_plane_records,
     file_snapshot,
 )
+from tests.support.project_records import save_plane, write_project_record
 
 
 @pytest.fixture
@@ -266,8 +267,6 @@ def test_mismatched_size_is_unreadable(tmp_path, damage):
 
     Files cut short or of the wrong size make the group unreadable.
     """
-    from cloudet.core.plyio import write_ply_xyz
-
     plane_directory = write_plane_records(tmp_path)
     ply, idx = attached_file(plane_directory, 1, "ply_file"), attached_file(plane_directory, 1, "indices_file")
     if damage == "ply-truncated":
@@ -348,8 +347,6 @@ def test_occupied_generation_keeps_records(occupied_generation):
 
 def test_skips_incomplete_circles():
     """Fit record skips incomplete circular entries."""
-    from cloudet.data.mark_planes.fit_records import fit_summary_record
-
     circle = {"circle_index": 0, "center": [0.0, 0.0, 0.0], "normal": [0.0, 0.0, 1.0],
               "diameter_mm": 20.32}
     expected = fit_summary_record({"circles": [circle]})

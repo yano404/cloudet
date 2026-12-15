@@ -3,16 +3,19 @@
 import numpy as np
 import pytest
 
-from cloudet.data.input_versions import InputSnapshot
-from cloudet.data.pose_files import read_pose_snapshot
-from cloudet.data.registration_files import covariance_path, transforms_path
+from cloudet.data.files import capture_reads
 from cloudet.data.formats import EDGES, TRANSFORMS, store_payload
-from tests.support.project_records import write_project_record
+from cloudet.data.input_versions import InputSnapshot
+from cloudet.data.markers import MarkerSet, Observation, load_markers, markers_path, save_markers
+from cloudet.data.pose_files import read_pose_snapshot
+from cloudet.data.records import record_inputs
+from cloudet.data.registration_files import covariance_path, transforms_path
 from cloudet.data.scans import Scan, ScanSet, save_scans
 from cloudet.data.settings import RegistrationParams
 from cloudet.register.overlaps import edge_key
 from cloudet.register.precheck import precheck
 from cloudet.register.results import adjust_project
+from tests.support.project_records import write_project_record
 
 
 def two_scans(root):
@@ -54,9 +57,6 @@ def test_changed_observations_block_replay(tmp_path):
 
 
 def test_missing_observations_are_recorded(tmp_path):
-    from cloudet.data.files import capture_reads
-    from cloudet.data.markers import load_markers, markers_path
-    from cloudet.data.records import record_inputs
 
     with capture_reads(include_missing=True) as records:
         assert load_markers(tmp_path) is None
@@ -67,7 +67,6 @@ def test_missing_observations_are_recorded(tmp_path):
 def test_added_observations_block_replay(tmp_path):
     """New observations prevent reproduction."""
     relative = "registration/markers.json"
-    from cloudet.data.markers import MarkerSet, Observation, save_markers
 
     path = save_markers(tmp_path, MarkerSet([Observation("scan", "marker", (1, 2, 3))]))
     snapshot = InputSnapshot(tmp_path, {path: path.read_bytes()})

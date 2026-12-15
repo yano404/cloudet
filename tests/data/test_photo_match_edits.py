@@ -5,9 +5,13 @@ import pytest
 
 pytest.importorskip("PySide6")
 
-from cloudet.data.photo_matches import MatchPair, MatchResult, Similarity, load_matches, save_matches
-from cloudet.register.matching import change_match
+from cloudet.data.markers import MarkerSet, Observation, save_markers
+from cloudet.data.photo_matches import MatchPair, MatchResult, Similarity, load_matches, save_matches, matches_path
+from cloudet.data.photogrammetry import PhotoPoint, PhotoSet, save_photogrammetry
+from cloudet.register.matching import change_match, rematch_project
 from cloudet.register.photo_matching import match_auto, match_from_pairs
+from cloudet.register.use_switch import set_use
+from tests.support.reference_testbed import HELD, saved_reference_project
 
 def matched_photo_points():
     S = Similarity(np.eye(3), np.zeros(3), 1.0)
@@ -128,10 +132,6 @@ def test_manual_changes_keep_their_reasons(tmp_path):
 
 def test_undo_first_match_removes_pairs(tmp_path):
     """Undo of first matching removes the matches."""
-    from cloudet.data.photo_matches import matches_path
-    from cloudet.register.matching import rematch_project
-    from tests.support.reference_testbed import HELD, saved_reference_project
-
     root = saved_reference_project(tmp_path)
     matches_path(root).unlink()
     _, restore = rematch_project(root, HELD)
@@ -142,8 +142,6 @@ def test_undo_first_match_removes_pairs(tmp_path):
 
 @pytest.fixture
 def saved_pairs(tmp_path):
-    from cloudet.data.markers import MarkerSet, Observation, save_markers
-    from cloudet.data.photogrammetry import PhotoPoint, PhotoSet, save_photogrammetry
 
     position = (0., 0., 0.)
     save_photogrammetry(tmp_path, PhotoSet([PhotoPoint("P1", position)]))
@@ -155,10 +153,6 @@ def saved_pairs(tmp_path):
 
 def test_moved_point_blocks_resume(saved_pairs):
     """Cannot resume a pair after its photo point moved."""
-    from cloudet.data.photo_matches import matches_path
-    from cloudet.data.photogrammetry import PhotoPoint, PhotoSet, save_photogrammetry
-    from cloudet.register.use_switch import set_use
-
     key = ("photo", "P1")
     set_use(saved_pairs, key, False)
     save_photogrammetry(saved_pairs, PhotoSet([PhotoPoint("P1", (1., 0., 0.))]))
@@ -173,8 +167,6 @@ def test_moved_point_blocks_resume(saved_pairs):
 
 def test_unchanged_pair_can_resume(saved_pairs):
     """A pair with unchanged inputs can be resumed."""
-    from cloudet.register.use_switch import set_use
-
     key = ("photo", "P1")
     set_use(saved_pairs, key, False)
     set_use(saved_pairs, key, True)

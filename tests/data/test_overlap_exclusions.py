@@ -10,6 +10,7 @@ pytest.importorskip("open3d")
 
 from cloudet.cli import main
 from cloudet.data.formats import EXCLUSIONS, store_payload
+from cloudet.data.input_versions import input_versions
 from cloudet.data.markers import load_markers, save_markers
 from cloudet.data.operations.operation_history import PROJECT_SEED, read_operation_history
 from cloudet.data.overlap_exclusions import (
@@ -17,17 +18,19 @@ from cloudet.data.overlap_exclusions import (
     save_edge_exclusions, temporary_exclusions,
 )
 from cloudet.data.photogrammetry import PhotoPoint, PhotoSet, save_photogrammetry
-from cloudet.data.settings import CloudetSettings, save_settings
 from cloudet.data.registration_files import edges_dir, load_registration
+from cloudet.data.settings import CloudetSettings, save_settings
+from cloudet.data.solutions import check_solution as check_run, record_solution as record_run
+from cloudet.register.adjustment_inputs import edge_exclusions_in_use
 from cloudet.register.centres import compare_centres
 from cloudet.register.loo import CheckOptions, leave_one_out
-from cloudet.register.results import adjust_project
 from cloudet.register.overlaps import compute_edges
 from cloudet.register.photo_matching import llp_sticker_points, match_project
 from cloudet.register.report import registration_report
+from cloudet.register.results import adjust_project
 from cloudet.register.surface_error import pose_without_overlap
-from tests.support.project_records import read_project_json, write_project_record
 from tests.support.overlap_testbed import OVERLAP_SETTINGS, unadjusted_copy, project_with_stickers, project
+from tests.support.project_records import read_project_json, write_project_record
 
 
 @pytest.fixture
@@ -153,10 +156,6 @@ def test_recomputing_icp_keeps_the_exclusion(adjusted_with_excluded_overlap):
 
 def test_check_uses_saved_exclusions(project, tmp_path):
     """Check follows the overlaps the adjustment in use left out not the record of now."""
-    from cloudet.data.overlap_exclusions import add_edge_exclusion, temporary_exclusions
-    from cloudet.register.adjustment_inputs import edge_exclusions_in_use
-    from cloudet.register.loo import leave_one_out
-
     root = unadjusted_copy(project_with_stickers(project, tmp_path))
     once = adjust_project(root, OVERLAP_SETTINGS, exclude_edges=temporary_exclusions([("b", "c")]))  # this run only
     assert once.edge_status[("b", "c")] == (False, "excluded: left out for this run only (--exclude-edge)")
@@ -249,10 +248,6 @@ def test_cli_reinstates_removed_exclusion(cli_excluded_overlap, capsys):
 
 def test_run_inputs_include_exclusions(project, tmp_path):
     """A run record sees the overlaps left out as an input."""
-    from cloudet.data.input_versions import input_versions
-    from cloudet.data.solutions import check_solution as check_run, record_solution as record_run
-    from cloudet.data.overlap_exclusions import add_edge_exclusion, remove_edge_exclusion
-
     root = project_with_stickers(project, tmp_path)
     before = input_versions(root)
     assert before["edge_exclusions"] == {"path": None}

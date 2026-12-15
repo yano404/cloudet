@@ -10,7 +10,10 @@ import numpy as np
 import pytest
 from cloudet.data.files import FileLock, project_write_lock_path, track_publications
 from cloudet.data.markers import load_markers
+from cloudet.data.presence import ProjectPresence
 from cloudet.data.references import references_path
+from cloudet.gui.common.errors import UserError
+from cloudet.mark.plane_model import DiskPlaneRepository, ProjectModel
 from cloudet.register.reference_points import load_reference_points, save_reference_points
 from cloudet.register.use_switch import set_use
 from tests.support.adjustment_window_testbed import project, qapp, walls, window  # noqa: F401
@@ -20,8 +23,6 @@ from tests.support.window_actions import wait_for_result
 
 def test_reopen_does_not_reuse_deleted_id(tmp_path):
     """A deleted group id is not reused after reopening."""
-    from cloudet.mark.plane_model import DiskPlaneRepository, ProjectModel
-
     points = np.eye(3)
     repo = DiskPlaneRepository(root=tmp_path, points_for=lambda _scan: points)
     model = ProjectModel(repo)
@@ -38,8 +39,6 @@ def test_reopen_does_not_reuse_deleted_id(tmp_path):
 
 def test_pending_allocations_get_unique_ids(tmp_path):
     """Two pending group allocations have different ids."""
-    from cloudet.mark.plane_model import DiskPlaneRepository, ProjectModel
-
     barrier = Barrier(2)
 
     def allocate():
@@ -79,7 +78,6 @@ def test_adjust_versions_worker_marker_reads(project, monkeypatch):
 
 
 def test_second_open_cannot_edit_the_project(tmp_path):
-    from cloudet.data.presence import ProjectPresence
 
     first, second = ProjectPresence(), ProjectPresence()
     messages = []
@@ -170,8 +168,6 @@ def test_read_only_disables_adjustment(read_only_registration):
 @pytest.mark.rendering
 def test_read_only_refuses_settings_write(read_only_registration):
     """Read only window refuses to write settings."""
-    from cloudet.gui.common.errors import UserError
-
     window = read_only_registration
     settings_file = window.project_state.view.root / "settings.json"
     before = settings_file.read_bytes()

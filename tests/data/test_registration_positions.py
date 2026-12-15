@@ -5,18 +5,19 @@ from dataclasses import replace
 import numpy as np
 import pytest
 
-from cloudet.register.reference_points import apply_polyworks_cones, load_reference_points, save_reference_points
-from cloudet.data.settings import PositionRegistrationParams, RegistrationParams
-from cloudet.register.adjust import AdjustOptions, PairEdge, adjust
 from cloudet.data.markers import MarkerSet, Observation, load_markers, save_markers
 from cloudet.data.observation_ownership import resolve_position_cones
+from cloudet.data.registration_files import load_registration
+from cloudet.data.scans import DevicePosition, Scan, ScanSet, load_scans, save_scans
+from cloudet.data.settings import PositionRegistrationParams, RegistrationParams
+from cloudet.register.adjust import AdjustOptions, PairEdge, adjust
 from cloudet.register.polyworks_cones import (
     apply_mappings,
     propose_polyworks_mappings,
     read_polyworks_cones,
 )
+from cloudet.register.reference_points import apply_polyworks_cones, load_reference_points, save_reference_points
 from cloudet.register.results import RegistrationResult, registration_doc, save_registration
-from cloudet.data.scans import DevicePosition, Scan, ScanSet, load_scans, save_scans
 
 
 @pytest.fixture
@@ -169,7 +170,6 @@ def test_saved_solution_records_cone_shift(tmp_path, estimated_cone_shift):
     p = PositionRegistrationParams(cone_position_shifts=True, variance_components=False)
     (tmp_path / "registration").mkdir()
     save_registration(tmp_path, RegistrationResult(fitted, p, {}))
-    from cloudet.data.registration_files import load_registration
 
     doc = load_registration(tmp_path)
     assert doc["params"]["cone_position_shifts"]

@@ -6,10 +6,10 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+from cloudet.core.neighbors import VoxelHashGrid, display_xyz
+from cloudet.core.plyio import write_ply_xyz, read_ply_xyz
 from cloudet.data import cloud_identity as hashing
-
-from cloudet.core.plyio import write_ply_xyz
-from cloudet.data.cloud_identity import capture_cloud_source
+from cloudet.data.cloud_identity import capture_cloud_source, cloud_identity
 from cloudet.data.files import track_publications
 from cloudet.data.layout import scan_dir
 from cloudet.data.scan_projects import build_scan_caches
@@ -25,7 +25,6 @@ from cloudet.data.spatial_cache import (
     source_fingerprint,
     voxel_grid_cache_fresh,
 )
-from cloudet.core.neighbors import VoxelHashGrid, display_xyz
 from tests.support.project_records import read_project_json
 
 
@@ -224,7 +223,6 @@ def test_interrupted_save_keeps_loaded_grid(relocated_cloud):
 
 
 def test_source_fingerprint_tracks_file(tmp_path):
-    from cloudet.data.cloud_identity import cloud_identity
 
     pts = np.zeros((10, 3))
     ply = _write_cloud(tmp_path, pts)
@@ -297,9 +295,6 @@ def test_any_cloud_change_updates_identity(tmp_path):
 
     A change anywhere in a large cloud changes its identity.
     """
-    from cloudet.core.plyio import read_ply_xyz
-    from cloudet.data.cloud_identity import cloud_identity
-
     rng = np.random.default_rng(9)
     pts = rng.uniform(-100, 100, size=(400_000, 3))  # 9.6 MB
     ply = _write_cloud(tmp_path, pts)

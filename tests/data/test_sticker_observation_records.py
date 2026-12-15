@@ -3,19 +3,26 @@ from __future__ import annotations
 import json
 import numpy as np
 import pytest
+from cloudet.cli import main
+from cloudet.core.se3 import apply, make_transform, so3_exp
 from cloudet.data.formats import MARKERS, SCANS, store_payload
+from cloudet.data.markers import (
+    MarkerSet,
+    Observation,
+    load_markers,
+    markers_from_payload,
+    markers_path,
+    parse_markers_text,
+    save_markers,
+)
 from cloudet.data.operations.operation_history import operation_history_path
 from cloudet.data.records import UnsupportedRecord
-from tests.support.project_records import write_project_record
-from cloudet.data.markers import MarkerSet, Observation, load_markers, save_markers
 from cloudet.data.scans import Scan, ScanSet
-from cloudet.register.adjust import AdjustOptions, adjust
-from cloudet.data.markers import markers_from_payload
 from cloudet.migrate.marker_records import migrate_markers_doc
+from cloudet.migrate.project_formats import MigrationError, migrate_project
 from cloudet.migrate.record_conversion import load_conversion_payload
-from tests.support.project_records import read_project_json
-from cloudet.data.markers import parse_markers_text
-from cloudet.core.se3 import apply, make_transform, so3_exp
+from cloudet.register.adjust import AdjustOptions, adjust
+from tests.support.project_records import read_project_json, write_project_record
 
 
 def sticker_observation(scan="scan_1", marker="S001", face=(4.0, 5.0, 6.0), h=0.2, **kw):
@@ -47,8 +54,6 @@ def test_xyz_matches_face_plus_dot_height(tmp_path):
 
     A sticker xyz must be its face point plus the dot height.
     """
-    from cloudet.data.markers import markers_path
-
     bad = Observation("scan_1", "S001", (4.0, 5.0, 6.3), kind="sticker", normal=(0, 0, 1), offset_mm=0.2,
                       face_xyz=(4.0, 5.0, 6.0))
     with pytest.raises(ValueError, match="S001.*xyz.*face_xyz"):
@@ -114,7 +119,6 @@ def test_sticker_has_own_variance_factor():
 
 @pytest.fixture(params=[1, 2])
 def older_marker_file(tmp_path, request):
-    from cloudet.data.markers import markers_path
 
     version = request.param
     path = markers_path(tmp_path)
@@ -140,8 +144,6 @@ def test_old_marker_file_keeps_bytes(older_marker_file):
 
 def test_dry_run_reports_without_writing(older_marker_file):
     """Marker dry run reports file without writing."""
-    from cloudet.migrate.project_formats import migrate_project
-
     root, path, version = older_marker_file
     history = operation_history_path(root)
     assert migrate_project(root, dry_run=True) == [str(path), str(history)]
@@ -151,7 +153,6 @@ def test_dry_run_reports_without_writing(older_marker_file):
 
 @pytest.fixture
 def migrated_marker_file(older_marker_file):
-    from cloudet.migrate.project_formats import migrate_project
 
     root, path, version = older_marker_file
     original = path.read_bytes()
@@ -179,8 +180,6 @@ def test_migration_matches_memory_conversion(migrated_marker_file):
 
 def test_migrated_markers_are_current(migrated_marker_file):
     """Migrated markers need no further changes."""
-    from cloudet.migrate.project_formats import migrate_project
-
     root, _, _, _, _ = migrated_marker_file
     assert migrate_project(root) == []
 
@@ -199,8 +198,6 @@ def test_old_sticker_remains_unused(migrated_marker_file):
 
 def test_missing_silver_dot_is_unused(tmp_path):
     """Current sticker without silver dot is unused."""
-    from cloudet.data.markers import markers_path
-
     store_payload(tmp_path / "scans.json", SCANS, {"scans": [
         {"id": "a", "cloud": "a.ply", "fixed": True}]})
     path = markers_path(tmp_path)
@@ -212,8 +209,6 @@ def test_missing_silver_dot_is_unused(tmp_path):
 
 def test_migration_reads_scan_groups(tmp_path):
     """Migration reads groups from the scan folder."""
-    from cloudet.migrate.project_formats import migrate_project
-
     store_payload(tmp_path / "scans.json", SCANS, {"scans": [
         {"id": "a", "cloud": "a.ply", "fixed": True}]})
     paths = [tmp_path / folder / "a" / "groups" / "group_000.json" for folder in ("scans", "measure")]
@@ -230,7 +225,6 @@ def test_migration_reads_scan_groups(tmp_path):
 
 @pytest.fixture
 def project_with_unreadable_group(tmp_path):
-    from cloudet.data.markers import markers_path
 
     store_payload(tmp_path / "scans.json", SCANS, {"scans": [
         {"id": "a", "cloud": "a.ply", "fixed": True}, {"id": "b", "cloud": "b.ply"}]})
@@ -249,7 +243,6 @@ def project_with_unreadable_group(tmp_path):
 
 
 def test_dry_run_identifies_unreadable_group(project_with_unreadable_group):
-    from cloudet.migrate.project_formats import MigrationError, migrate_project
 
     root, unreadable, _ = project_with_unreadable_group
     with pytest.raises(MigrationError) as error:
@@ -260,7 +253,6 @@ def test_dry_run_identifies_unreadable_group(project_with_unreadable_group):
 
 @pytest.fixture
 def incomplete_migration(project_with_unreadable_group, capsys):
-    from cloudet.cli import main
 
     root, unreadable, markers = project_with_unreadable_group
     assert main(["migrate", str(root)]) == 1
@@ -284,9 +276,6 @@ def test_unreadable_file_does_not_stop_batch(incomplete_migration):
 
 def test_invalid_marker_file_is_preserved(tmp_path):
     """Cloudet migrate leaves a markers file of the wrong shape as it is."""
-    from cloudet.migrate.project_formats import MigrationError, migrate_project
-    from cloudet.data.markers import markers_path
-
     store_payload(tmp_path / "scans.json", SCANS, {"scans": [
         {"id": "a", "cloud": "a.ply", "fixed": True}]})
     mp = markers_path(tmp_path)

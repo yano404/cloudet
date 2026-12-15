@@ -10,6 +10,7 @@ from cloudet.cli import main
 from cloudet.data.files import InterruptedProjectUpdate, project_reader, write_atomic
 from cloudet.data.presence import ProjectPresence, project_cli_writer
 from cloudet.data.project_updates import project_update, recover_project_update
+from cloudet.data.scans import ScanSet, save_scans
 
 
 def test_rollback_restores_the_prior_records(tmp_path):
@@ -115,8 +116,6 @@ def test_cli_writer_forces_read_only_window(tmp_path):
 
 def test_export_protects_other_open_project(tmp_path, capsys):
     """Export cannot write into another open project."""
-    from cloudet.data.scans import ScanSet, save_scans
-
     source = tmp_path / "source"
     destination = tmp_path / "destination"
     source.mkdir()

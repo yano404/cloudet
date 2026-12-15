@@ -8,21 +8,23 @@ from dataclasses import replace
 import numpy as np
 import pytest
 
-from cloudet.data.mark_assignment import MarkPlane
+from cloudet.cli import main
 from cloudet.data.face_decisions import FaceDecisions, FaceExclusion
-from cloudet.data.operations.catalogue_operations import record_catalogue_command
-from cloudet.measure.pick_routing import PickInfo, add_pick, route_pick
-from cloudet.data.object_faces import Face, Source
-from cloudet.data.objects import Objects
-from cloudet.data.object_storage import load_objects, save_objects
-from cloudet.data.references import References, World, load_references, save_references
-from cloudet.data.reference_tables import import_table
-from cloudet.data.object_storage import object_catalogue_payload
 from cloudet.data.input_versions import INPUTS, input_versions
-from cloudet.data.solutions import check_solution, load_solutions, record_solution, save_solution
-from tests.support.object_samples import named_photo_points, sample_objects, stored_photo_split
+from cloudet.data.layout import scan_dir
+from cloudet.data.mark_assignment import MarkPlane
+from cloudet.data.object_faces import Face, Source
+from cloudet.data.object_storage import load_objects, object_catalogue_payload, save_objects
+from cloudet.data.objects import Objects
+from cloudet.data.operations.catalogue_operations import record_catalogue_command
 from cloudet.data.records import UnsupportedRecord, edit_entry
-from tests.support.project_records import read_project_json
+from cloudet.data.reference_tables import import_table
+from cloudet.data.references import References, World, load_references, save_references
+from cloudet.data.scans import Scan, ScanSet, save_scans
+from cloudet.data.solutions import check_solution, load_solutions, record_solution, save_solution
+from cloudet.measure.pick_routing import PickInfo, add_pick, route_pick
+from tests.support.object_samples import named_photo_points, sample_objects, stored_photo_split
+from tests.support.project_records import read_project_json, save_plane
 
 
 @pytest.fixture
@@ -222,11 +224,6 @@ def test_records_versions_as_read(tmp_path):
 
 def test_cloudet_objects_shows_a_project(tmp_path, capsys):
     """The CLI on a test project (no objects.json, no run record): it reads, prints and writes nothing."""
-    from cloudet.cli import main
-    from cloudet.data.layout import scan_dir
-    from cloudet.data.scans import Scan, ScanSet, save_scans
-    from tests.support.project_records import save_plane
-
     root = tmp_path
     save_scans(root, ScanSet([Scan("a", "scan.ply", fixed=True)]))
     points = np.array([[0., 0., 0.], [1., 0., 0.], [0., 1., 0.]])
@@ -345,8 +342,6 @@ def test_load_rejects_changed_pick_data(tmp_path, interrupted_regions):
 
 def test_invalid_split_keeps_original():
     """A split with wrong arguments changes nothing."""
-    from cloudet.data.object_faces import Face
-
     objs = sample_objects(named_photo_points())
     objs.add_face(Face("BL1_existing", "existing"), "BL1")
     add_pick(objs, route_pick(objs, PickInfo("s1", np.arange(5)), {}, add_to="BL1_D"), PickInfo("s1", np.arange(5)))
@@ -488,8 +483,6 @@ def test_reports_owner_of_conflicting_faces(saved_face_labels):
 
 def test_unassigned_is_a_reserved_name():
     """Renaming an object cannot use the unassigned name."""
-    from cloudet.data.objects import Objects
-
     objects = Objects()
     original = objects.add_object("Holder")
     with pytest.raises(ValueError, match="Unassigned is reserved"):

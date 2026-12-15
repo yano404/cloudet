@@ -4,6 +4,8 @@ import os
 from pathlib import Path
 import numpy as np
 import pytest
+from cloudet.cli import main
+from cloudet.data.formats import PHOTOGRAMMETRY, store_payload
 from cloudet.data.photo_edits import point_rows, validate_photo_rows
 from cloudet.data.photo_tables import (
     describe_photogrammetry,
@@ -18,7 +20,6 @@ from cloudet.data.photogrammetry import (
     photogrammetry_path,
     save_photogrammetry,
 )
-from cloudet.data.formats import PHOTOGRAMMETRY, store_payload
 from tests.support.project_records import read_project_json, write_project_record
 
 
@@ -186,9 +187,6 @@ def test_missing_name_lists_known_columns():
 @pytest.mark.parametrize("text", ["", "name,x,y,z\n", ",,,\n"])
 def test_empty_import_keeps_saved_points(tmp_path, capsys, text):
     """Empty import preserves the saved points."""
-    from cloudet.cli import main
-    from cloudet.data.photogrammetry import photogrammetry_path
-
     source = tmp_path / "points.csv"
     command = ["photogrammetry", str(tmp_path), "import", str(source)]
     source.write_text("name,x,y,z\nP1,1,2,3\n")
@@ -205,9 +203,6 @@ def test_empty_import_keeps_saved_points(tmp_path, capsys, text):
 
 def test_replacement_backs_up_record(tmp_path):
     """Replacing imported points backs up the previous record."""
-    from cloudet.cli import main
-    from cloudet.data.photogrammetry import photogrammetry_path
-
     source = tmp_path / "points.csv"
     command = ["photogrammetry", str(tmp_path), "import", str(source)]
     source.write_text("P1,1,2,3\n")

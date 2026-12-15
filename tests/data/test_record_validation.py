@@ -5,11 +5,15 @@ import json
 import numpy as np
 import pytest
 
+from cloudet.core.plane_uncertainty import delta_from_gaps
 from cloudet.core.plyio import read_ply_xyz
 from cloudet.core.pose_uncertainty import PoseCovariance, PoseStatus
-from cloudet.data.formats import SCANS, SETTINGS, TRANSFORMS, store_payload
-from cloudet.data.registration_files import load_registration, transforms_path
+from cloudet.data.formats import SCANS, SETTINGS, TRANSFORMS, store_payload, EDGES, load_payload
+from cloudet.data.pose_files import read_pose_snapshot, validate_covariance
+from cloudet.data.references import References, load_references, save_references
+from cloudet.data.registration_files import load_registration, transforms_path, covariance_path, edges_dir
 from cloudet.data.scans import load_scans
+from cloudet.data.settings import CloudetSettings, RegistrationParams, load_settings, save_settings
 from tests.support.project_records import write_project_record
 
 
@@ -26,8 +30,6 @@ def test_scan_rejects_invalid_field(tmp_path, fields, message):
 
 def test_cone_position_needs_known_reference(tmp_path):
     """Reference position links require a matching catalogue entry."""
-    from cloudet.data.references import References, load_references, save_references
-
     references = References()
     references.set_observation("point", "scan", (1, 2, 3), position_id="absent")
     save_references(tmp_path, references)
@@ -83,9 +85,6 @@ def test_missing_covariance_is_not_fixed():
 
 def test_covariance_columns_match_scan_ids(tmp_path):
     """Covariance columns must match the scan ids."""
-    from cloudet.data.pose_files import read_pose_snapshot
-    from cloudet.data.registration_files import covariance_path
-
     store_payload(transforms_path(tmp_path), TRANSFORMS, {"transforms": {"scan": np.eye(4).tolist()}}, root=tmp_path)
     np.savez(covariance_path(tmp_path), covariance=np.eye(6), origin=np.zeros(3),
              scan_ids=np.array(["scan"]), scan_columns=np.empty(0, dtype=np.int64))
@@ -95,14 +94,11 @@ def test_covariance_columns_match_scan_ids(tmp_path):
 
 def test_coincident_surfaces_have_zero_error():
     """Exact coincident faces have zero surface variance."""
-    from cloudet.core.plane_uncertainty import delta_from_gaps
-
     assert delta_from_gaps([0, 0], [0, 0]) == (0, 0)
 
 
 
 def test_mixed_gap_variances_stay_finite():
-    from cloudet.core.plane_uncertainty import delta_from_gaps
 
     variance, sigma = delta_from_gaps([np.sqrt(2), 0, 0, 0, 0, 0], [0, 2, 2, 2, 2, 2])
     assert 0 < variance < 1
@@ -111,15 +107,12 @@ def test_mixed_gap_variances_stay_finite():
 
 def test_covariance_requires_psd():
     """Covariance must be positive semidefinite."""
-    from cloudet.data.pose_files import validate_covariance
-
     with pytest.raises(ValueError, match="not positive semidefinite"):
         validate_covariance(np.array([[1.0, 2.0], [2.0, 1.0]]), "test covariance")
 
 
 @pytest.fixture
 def asymmetric_covariance_archive(tmp_path):
-    from cloudet.data.registration_files import covariance_path
 
     store_payload(transforms_path(tmp_path), TRANSFORMS, {"transforms": {"scan": np.eye(4).tolist()}}, root=tmp_path)
 
@@ -134,7 +127,6 @@ def asymmetric_covariance_archive(tmp_path):
 
 
 def test_covariance_roundoff_is_symmetrized(asymmetric_covariance_archive):
-    from cloudet.data.pose_files import read_pose_snapshot
 
     root = asymmetric_covariance_archive(1.67e-9)
     covariance = read_pose_snapshot(root).pose.covariance
@@ -143,8 +135,6 @@ def test_covariance_roundoff_is_symmetrized(asymmetric_covariance_archive):
 
 def test_asymmetric_covariance_is_refused(asymmetric_covariance_archive):
     """Covariance larger asymmetry is refused."""
-    from cloudet.data.pose_files import read_pose_snapshot
-
     root = asymmetric_covariance_archive(1e-3)
     with pytest.raises(ValueError, match="expected a symmetric covariance matrix"):
         read_pose_snapshot(root)
@@ -152,9 +142,6 @@ def test_asymmetric_covariance_is_refused(asymmetric_covariance_archive):
 
 def test_columns_cannot_join_positions(tmp_path):
     """Covariance columns cannot join distinct positions."""
-    from cloudet.data.pose_files import read_pose_snapshot
-    from cloudet.data.registration_files import covariance_path
-
     store_payload(transforms_path(tmp_path), TRANSFORMS,
                   {"transforms": {"scan_a": np.eye(4).tolist(), "scan_b": np.eye(4).tolist()}}, root=tmp_path)
     np.savez(covariance_path(tmp_path), covariance=np.eye(6), origin=np.zeros(3),
@@ -175,8 +162,6 @@ def test_save_refuses_bad_rigid_transform(tmp_path):
 
 def test_save_checks_icp_block_size(tmp_path):
     """Icp block size is checked before saving."""
-    from cloudet.data.settings import CloudetSettings, RegistrationParams, save_settings
-
     settings = CloudetSettings(registration=RegistrationParams(icp_block_mm=0))
     with pytest.raises(ValueError, match="icp_block_mm: must be positive"):
         save_settings(tmp_path, settings)
@@ -184,7 +169,6 @@ def test_save_checks_icp_block_size(tmp_path):
 
 
 def test_icp_block_size_is_checked_on_read(tmp_path):
-    from cloudet.data.settings import load_settings
 
     write_project_record(tmp_path / "settings.json", SETTINGS, {"registration": {"icp_block_mm": 0}})
     with pytest.raises(ValueError, match="icp_block_mm: must be positive"):
@@ -194,9 +178,6 @@ def test_icp_block_size_is_checked_on_read(tmp_path):
 
 def test_rejects_invalid_overlap_centre(tmp_path):
     """Rejects a cached overlap center with wrong shape."""
-    from cloudet.data.formats import EDGES, load_payload
-    from cloudet.data.registration_files import edges_dir
-
     path = edges_dir(tmp_path) / "index.json"
     path.parent.mkdir(parents=True)
     write_project_record(path, EDGES, {"centers": {"scan": [1, 2]}})
