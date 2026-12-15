@@ -9,7 +9,8 @@ from cloudet.data.operations.operation_updates import record_operation
 from cloudet.data.operations.project_seed import publish_project_actions
 from cloudet.register.reference_points import load_reference_points, save_reference_points
 from cloudet.data.cone_sources import source_file
-from cloudet.data.scans import DevicePosition, ScanSet, load_scans, position_event, save_scans, scans_path
+from cloudet.data.scans import DevicePosition, load_scans, position_event, save_scans
+from cloudet.register.position_history import CREATE_POSITION, MOVE_SCANS, RENAME_POSITION, save_position_edit
 
 
 def _file_name(observation):
@@ -36,25 +37,22 @@ def edit_position(root, pid, name):
 
 
 def _edit_position(root, pid, name):
-    loaded = load_scans(root)
-    scans = loaded if loaded is not None else ScanSet()
+    scans = load_scans(root)
     if pid is None:
         position = DevicePosition.create(name, "position created", actor="edited")
-        catalog = (*scans.positions, position)
         pid = position.id
-        operation = record_operation("register.position.create", creates=(f"position:{pid}",), values={"name": name})
+        save_position_edit(root, scans, CREATE_POSITION, creates=(f"position:{pid}",),
+                           values={"name": name, "events": {pid: position.history[0]}})
     else:
-        position = next((entry for entry in scans.positions if entry.id == pid), None)
+        catalogue = () if scans is None else scans.positions
+        position = next((entry for entry in catalogue if entry.id == pid), None)
         if position is None:
             raise ValueError("That device position no longer exists.")
         if position.name == name:
             return pid
         event = position_event(f"name changed from {position.name}")
-        renamed = replace(position, name=name, history=(*position.history, event))
-        catalog = tuple(renamed if entry.id == pid else entry for entry in scans.positions)
-        operation = record_operation("register.position.rename", targets=(f"position:{pid}",), values={"name": name})
-    with publish_project_actions(root, (operation,), (scans_path(root),)):
-        save_scans(root, replace(scans, positions=catalog))
+        save_position_edit(root, scans, RENAME_POSITION, targets=(f"position:{pid}",),
+                           values={"name": name, "events": {pid: event}})
     return pid
 
 
@@ -75,14 +73,10 @@ def _move_scans(root, pid, ids, *, replace_members=False):
     history = {s.position_key for s in moved} | {pid}
     moved_ids = {scan.id for scan in moved}
     text = "scan membership changed (" + ", ".join(s.id for s in moved) + ")"
-    positions = tuple(replace(p, history=(*p.history, position_event(text))) if p.id in history else p
-                      for p in scans.positions)
+    events = {position.id: position_event(text) for position in scans.positions if position.id in history}
     members = {scan_id: (pid if scan_id in ids else "") for scan_id in moved_ids}
-    operation = record_operation("register.position.scans", targets=tuple(f"scan:{scan_id}" for scan_id in sorted(members)),
-                                 values={"memberships": members})
-    updated = [replace(scan, position_id=members[scan.id]) if scan.id in members else scan for scan in scans]
-    with publish_project_actions(root, (operation,), (scans_path(root),)):
-        save_scans(root, replace(scans, positions=positions, scans=updated))
+    save_position_edit(root, scans, MOVE_SCANS, targets=tuple(f"scan:{scan_id}" for scan_id in sorted(members)),
+                       values={"memberships": members, "events": events})
 
 
 def move_cone_file(root, old, filename, pid):

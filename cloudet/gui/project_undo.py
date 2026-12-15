@@ -12,10 +12,11 @@ from cloudet.measure.survey_workflow import refit_after_edit, undo_build_action
 from cloudet.data.operations.find_history import FIND_LABEL, is_find_action
 from cloudet.measure.timeline_changes import undo_measure_action
 from cloudet.register.observation_history import is_observation_decision, observation_action_label
-from cloudet.register.use_switch import undo_observation
 from cloudet.register.photo_history import (
     photo_registration_action_label, is_photo_registration_action, photo_registration_records, undo_photo_registration,
 )
+from cloudet.register.position_history import is_position_edit, position_action_label, undo_position_edit
+from cloudet.register.use_switch import undo_observation
 
 
 def project_undo_actions(window):
@@ -23,7 +24,8 @@ def project_undo_actions(window):
     return ((is_catalogue_edit, window.catalogue_edits.saved_undo),
             (is_build_edit, partial(_build_edit, window)),
             (is_photo_registration_action, partial(_photo_registration, window)),
-            (is_observation_decision, partial(_observation_decision, window)),
+            (is_observation_decision, partial(_register_edit, window, observation_action_label, undo_observation)),
+            (is_position_edit, partial(_register_edit, window, position_action_label, undo_position_edit)),
             (is_find_action, partial(_timeline_entry, window, FIND_LABEL)),
             (is_timeline_change, partial(_timeline_entry, window, "Timeline change")))
 
@@ -68,11 +70,11 @@ def _photo_registration(window, root, operation):
                       mode=UndoMode.BACKGROUND)
 
 
-def _observation_decision(window, root, operation):
-    label = observation_action_label(operation)
+def _register_edit(window, action_label, undo, root, operation):
+    label = action_label(operation)
 
     def restore(project):
-        return window.files.edit_inputs(partial(undo_observation, project, operation.identity))
+        return window.files.edit_inputs(partial(undo, project, operation.identity))
 
     def adopt(_result, workspace):
         window.status(f"{label} undone.", workspace=workspace)

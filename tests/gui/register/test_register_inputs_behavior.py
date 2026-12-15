@@ -132,6 +132,21 @@ def test_new_position_is_saved_with_an_id(register, monkeypatch):
     assert position.history
 
 
+def test_undo_is_available_after_reopening(root, qtbot, monkeypatch):
+    """The restored project can undo its latest device position edit."""
+    before = load_scans(root)
+    with open_window(qtbot, root) as window:
+        choose_text(monkeypatch, window, "Another stand")
+        button(tab(window.register_panes.tabs, "Positions"), "New position…").click()
+
+    with open_window(qtbot, root) as window:
+        undo = window.edit_history.action
+        assert undo.isEnabled()
+        assert undo.text() == "Undo New position"
+        undo.trigger()
+        assert load_scans(root) == before
+
+
 @pytest.mark.parametrize(("label", "destination"), [("Datum", "datum"), ("Not in a position", "")])
 def test_move_reassigns_selected_scan(register, monkeypatch, label, destination):
     """RG-023: Move to position updates the selected scan's position ID.
