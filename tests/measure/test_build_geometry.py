@@ -18,7 +18,7 @@ from cloudet.measure.centre_face_choices import opposite_face_pairs
 from cloudet.data.survey.editable_recipe import (
     GeometryChoice, add_operation, available_geometry, change_operation, operation_dependents, recipe_from_result,
 )
-from cloudet.measure.measure_export import export_measure
+from cloudet.measure.measure_export import export_choices, export_measure
 from cloudet.measure.measure_records import load_active_survey
 from cloudet.data.survey.recipe_checks import build_frame_spec
 from cloudet.measure.recipe_files import load_recipe, save_portable_recipe, scoped_face_recipe
@@ -166,21 +166,37 @@ def test_one_object_yields_three_widths(tmp_path):
     assert geometry.points["centre:box:point"]["xyz"] == pytest.approx([0., 0., 0.], abs=.01)
 
 
-def test_aligned_export_keeps_survey_point(fitted):
-    """Aligned export keeps the survey point."""
+@pytest.fixture
+def aligned_build(fitted):
     root, record, choices = fitted
     faces = load_objects(root).object("housing").faces
     recipe = add_centre_sizes(recipe_from_result(record), "housing", "Housing", opposite_face_pairs(record, faces, choices.values()))
     recipe["frame"] = build_frame_spec(axis="centre:housing:x:axis", origin="centre:housing:x:far")
     save_survey_recipe(root, record, recipe)
-    run_survey(root)
+    return root, load_active_survey(root)
 
+
+def test_aligned_export_keeps_survey_point(aligned_build):
+    """Aligned export keeps the survey point."""
+    root, record = aligned_build
     name = "centre:housing:x:centre"
     path = export_measure(root, root / "geometry.json", chosen=(name,), aligned=True)
     body = json.loads(Path(path).read_bytes())["body"]
 
     assert body["points"][name]["xyz"] != body["aligned"]["points"][name]["xyz"]
     assert body["solution"]["adjustment_id"] == record.solution.identity
+
+
+def test_anchor_matches_its_plane(aligned_build):
+    root, record = aligned_build
+    key = next(row.identity for row in export_choices(record) if row.face_id == "left")
+    destination = export_measure(root, root / "geometry.json", chosen=(key,), aligned=True)
+    body = json.loads(destination.read_bytes())["body"]
+
+    for geometry, frame in ((body, "survey"), (body["aligned"], "aligned")):
+        plane = geometry["planes"][key]
+        assert plane["uncertainty_origin_frame"] == frame
+        assert abs(np.dot(plane["normal"], plane["uncertainty_origin_xyz_mm"]) + plane["d"]) < 1e-10
 
 
 def test_explains_centre_operands(tmp_path):

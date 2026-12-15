@@ -158,6 +158,8 @@ def _geometry_body(project, record, rows, *, aligned):
             "survey_frame": frame, "cloudet_version": cloudet.__version__,
             "warnings": list(dict.fromkeys((*record.body["warnings"], *assembly["warnings"]))),
             **groups, "measures": measures}
+    if measured:
+        body["uncertainty_frame"] = "survey"
     if registration is not None and registration.get("converged") is False:
         body["warnings"].append("The adjustment did not converge.")
     for row in rows:
@@ -172,7 +174,7 @@ def _geometry_body(project, record, rows, *, aligned):
         if measured:
             frame = RigidFrame(body["frame"]["origin_xyz"], body["frame"]["rotation"])
             body["aligned"]["planes"].update(
-                (identity, transform_record("plane", plane, frame)) for identity, plane in measured.items()
+                (identity, _aligned_measured_plane(plane, frame)) for identity, plane in measured.items()
             )
     return body
 
@@ -180,7 +182,15 @@ def _geometry_body(project, record, rows, *, aligned):
 def _measured_plane(record, row):
     face = record.body["faces"][row.face_id]
     return {**_result_values(row), "normal": face["plane"][:3], "d": face["plane"][3],
-            "face_id": row.face_id, "uncertainty_origin_xyz_mm": face["anchor_xyz_mm"]}
+            "face_id": row.face_id, "uncertainty_origin_xyz_mm": face["anchor_xyz_mm"],
+            "uncertainty_origin_frame": "survey"}
+
+
+def _aligned_measured_plane(plane, frame):
+    aligned = transform_record("plane", plane, frame)
+    aligned["uncertainty_origin_xyz_mm"] = frame.apply_points(plane["uncertainty_origin_xyz_mm"]).tolist()
+    aligned["uncertainty_origin_frame"] = "aligned"
+    return aligned
 
 
 def _summary(body):
@@ -196,7 +206,8 @@ def _summary(body):
     for identity, plane in entities["planes"].items():
         survey_plane = body["planes"][identity]
         if "face_id" in survey_plane:
-            plane.update({key: survey_plane[key] for key in ("face_id", "uncertainty_origin_xyz_mm")})
+            plane.update({key: survey_plane[key]
+                          for key in ("face_id", "uncertainty_origin_xyz_mm", "uncertainty_origin_frame")})
     measures = [{key: row[key] for key in ("name", "value", "unit", "uncertainty", "uncertainty_units", "requirement")}
                 for row in body["measures"]]
     return {"units": "mm", "frame": "aligned" if "aligned" in body else "survey", "uncertainty_frame": "survey",
