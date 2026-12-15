@@ -4,8 +4,10 @@ import pytest
 from PySide6.QtCore import QCoreApplication, QEvent
 from PySide6.QtWidgets import QApplication, QDockWidget, QMessageBox
 
+from cloudet.data.presence import ProjectPresence
 from cloudet.data.scans import ScanSet, save_scans
 from cloudet.gui import window as window_module
+from cloudet.gui.window import ProjectWindow
 from cloudet.gui.common import render_surface
 from cloudet.gui.mark.page import MarkPage
 from cloudet.gui.measure.page import MeasurePage
@@ -14,6 +16,7 @@ from cloudet.measure.survey_workflow import run_survey
 
 from cloudet.gui.project_selection import FaceKey
 from tests.support.photo_testbed import make_photo_window
+from tests.support.project_records import leave_interrupted_update
 from tests.support.project_menu_testbed import choose, edited_mark, windows
 from tests.support.register_view_testbed import window
 from tests.support.survey_testbed import picked_project
@@ -182,3 +185,19 @@ def test_event_loop_exit_closes_project(windows, tmp_path, monkeypatch):
 
     assert windows.current.closed
     assert not list(tmp_path.glob(".cloudet-open-*.json"))
+
+
+def test_read_only_reports_incomplete_update(qtbot, tmp_path, monkeypatch):
+    """Explain why a read-only window cannot open interrupted project records."""
+    leave_interrupted_update(tmp_path)
+    presence = ProjectPresence()
+    presence.open(tmp_path, lambda text: pytest.fail(text))
+    monkeypatch.setattr(QMessageBox, "open", lambda _: None)
+    window = ProjectWindow(tmp_path)
+    try:
+        assert "A project update was interrupted" in window.statusBar().currentMessage()
+        assert window.project_state.view.root is None
+    finally:
+        window.close()
+        presence.close()
+        qtbot.waitUntil(lambda: window.closed)

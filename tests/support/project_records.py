@@ -7,6 +7,8 @@ in-memory repository.
 from __future__ import annotations
 
 import json
+import subprocess
+import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Iterable, Sequence
@@ -170,3 +172,23 @@ def sample_name_rules():
              "Panel One": FaceRule("left plate", "L", "12, 13, 17, 18")}
     return NameRules(tuple(ObjectRule(name, symbols, (*faces, extra[name]) if name in extra else faces)
                            for name, symbols in examples), PATTERN)
+
+
+def leave_interrupted_update(root):
+    """Leave a project journal after a writer exits before publication finishes."""
+    scans = root / "scans.json"
+    scans.write_bytes(b"prior scans")
+    writer = """
+from pathlib import Path
+from cloudet.data.files import write_atomic
+from cloudet.data.project_updates import project_update
+import os, sys
+root = Path(sys.argv[1])
+scans = root / "scans.json"
+with project_update(root, (scans,)):
+    write_atomic(scans, lambda handle: handle.write(b"new scans"))
+    os._exit(23)
+"""
+    result = subprocess.run([sys.executable, "-B", "-c", writer, str(root)], check=False)
+    assert result.returncode == 23
+    return scans

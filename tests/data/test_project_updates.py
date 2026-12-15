@@ -2,8 +2,6 @@
 
 import errno
 import os
-import subprocess
-import sys
 from pathlib import Path
 
 import pytest
@@ -13,6 +11,7 @@ from cloudet.data.files import InterruptedProjectUpdate, project_reader, write_a
 from cloudet.data.presence import ProjectPresence, project_cli_writer
 from cloudet.data.project_updates import capture_project_edit, project_update, recover_project_update
 from cloudet.data.scans import ScanSet, save_scans
+from tests.support.project_records import leave_interrupted_update
 
 
 def test_rollback_restores_the_prior_records(tmp_path):
@@ -90,41 +89,22 @@ def test_cleanup_tolerates_missing_os_file(tmp_path, monkeypatch):
     assert not list(tmp_path.glob(".cloudet-update*"))
 
 
-def stop_update(tmp_path):
-    scans = tmp_path / "scans.json"
-    scans.write_bytes(b"prior scans")
-    writer = """
-from pathlib import Path
-from cloudet.data.files import write_atomic
-from cloudet.data.project_updates import project_update
-import os, sys
-root = Path(sys.argv[1])
-scans = root / "scans.json"
-with project_update(root, (scans,)):
-    write_atomic(scans, lambda handle: handle.write(b"new scans"))
-    os._exit(23)
-"""
-    result = subprocess.run([sys.executable, "-B", "-c", writer, str(tmp_path)], check=False)
-    assert result.returncode == 23
-    return scans
-
-
 def test_reopens_after_a_stopped_update(tmp_path):
-    scans = stop_update(tmp_path)
+    scans = leave_interrupted_update(tmp_path)
     recover_project_update(tmp_path)
     assert scans.read_bytes() == b"prior scans"
 
 
 def test_reader_refuses_interrupted_update(tmp_path):
     """Reader refuses an interrupted update."""
-    stop_update(tmp_path)
+    leave_interrupted_update(tmp_path)
     with pytest.raises(InterruptedProjectUpdate, match="interrupted"):
         with project_reader(tmp_path):
             pytest.fail("opened incomplete records")
 
 
 def test_recovery_keeps_an_unrelated_write(tmp_path):
-    scans = stop_update(tmp_path)
+    scans = leave_interrupted_update(tmp_path)
     scans.write_bytes(b"somebody else's data")
     with pytest.raises(InterruptedProjectUpdate, match="Nothing was restored"):
         recover_project_update(tmp_path)
@@ -168,27 +148,3 @@ def test_export_protects_other_open_project(tmp_path, capsys):
     finally:
         presence.close()
     assert "open for editing" in capsys.readouterr().err
-
-
-@pytest.mark.rendering
-def test_read_only_reports_incomplete_update(qtbot, tmp_path, monkeypatch):
-    """Read only window reports the interrupted update."""
-    # The other tests in this module exercise records without opening a window.
-    from PySide6.QtWidgets import QApplication
-
-    from cloudet.gui.project_files import ProjectFiles
-    from cloudet.gui.window import ProjectWindow
-
-    stop_update(tmp_path)
-    app = QApplication.instance() or QApplication([])
-    presence = ProjectPresence()
-    presence.open(tmp_path, lambda text: pytest.fail(text))
-    monkeypatch.setattr(ProjectFiles, "_warn_project_open", lambda *_: None)
-    window = ProjectWindow(tmp_path)
-    try:
-        assert "A project update was interrupted" in window.statusBar().currentMessage()
-        assert window.project_state.view.root is None
-    finally:
-        window.close()
-        presence.close()
-        qtbot.waitUntil(lambda: window.closed)
