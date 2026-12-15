@@ -232,7 +232,7 @@ class MeasurePage(QWidget):
         self.stages.show_counts(guide_status or found, len(pairs), len(self.inspection.issues),
                                 inspected=self.inspection.ready,
                                 updating=self.inspection.updating,
-                                built=sum(bool(row.values) for row in self.assembly.rows), marked=len(self.assembly.marked),
+                                built=self.assembly.shown_quantity_count, marked=len(self.assembly.marked),
                                 rebuilding=self.assembly.retained)
         notice, destination = "", None
         photo = self.face_search.guides.photos

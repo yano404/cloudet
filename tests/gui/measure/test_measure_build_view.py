@@ -262,6 +262,15 @@ def test_edit_opens_the_original_worksheet(recorded_steps, qtbot):
     assert page.timeline.table.currentIndex().row() == 0
 
 
+
+def test_edit_keeps_saved_results(recorded_steps, qtbot):
+    window, _ = recorded_steps
+    page = _open_clearance(window, qtbot)
+
+    assert [row.name for row in table_records(page.assembly.build.table)] == ["Clearance", "Allowance", "Right flange"]
+    assert page.assembly.build.heading.text() == "Saved results · editing an earlier operation"
+
+
 def test_edit_replays_the_following_steps(recorded_steps, qtbot):
     window, root = recorded_steps
     before = load_active_survey(root).body["assembly"]["planes"]

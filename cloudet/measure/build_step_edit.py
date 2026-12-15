@@ -5,12 +5,13 @@ from dataclasses import dataclass
 
 from cloudet.data.files import project_reader
 from cloudet.data.object_storage import load_objects
-from cloudet.measure.assembly_rows import assembly_geometry_labels
+from cloudet.measure.assembly_rows import assembly_geometry_labels, assembly_rows
 from cloudet.measure.centre_size_recipe import OppositeFaces, add_centre_sizes
 from cloudet.measure.editable_recipe import (
     GeometryChoice, available_geometry, bind_choice, change_operation, operation_dependents,
 )
 from cloudet.measure.frame import ALIGNED_KIND
+from cloudet.measure.measure_records import load_active_survey
 from cloudet.measure.measurement_errors import InvalidMeasurement
 from cloudet.measure.recipe_checks import check_recipe
 from cloudet.measure.ops import CONSTRUCTION_BY_OP, MEASURE_OPS, ScalarField
@@ -35,6 +36,8 @@ class BuildStepEdit:
     root: object
     version: str
     state: object
+    saved_survey: object
+    saved_rows: tuple
     operation: object
     before: dict
     original: dict
@@ -258,5 +261,6 @@ def read_build_step_edit(root, version, identity, *, cancelled):
         current_faces = faces if current is None else {face.id for _, face in current.faces()}
         dependent, independent = _later_steps(history, original, current_faces, _impact_sources(section, row))
         geometry = _selectable_geometry(state, before, section, row)
-        return BuildStepEdit(root, version, state, operation, before, original, section, row,
-                             geometry, dependent, independent)
+        saved = load_active_survey(root)
+        return BuildStepEdit(root, version, state, saved, assembly_rows(saved), operation, before, original,
+                             section, row, geometry, dependent, independent)

@@ -4,10 +4,11 @@ from threading import Event
 
 import pytest
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QDialog, QMenu
+from PySide6.QtWidgets import QMenu
 
 from cloudet.data.operations.operation_history import read_operation_history
 from cloudet.gui.common.errors import UserError
+from cloudet.gui.measure.scene import SceneItem, SceneItemKind
 from cloudet.measure import timeline_changes
 from cloudet.surfaces.catalogue_edits import edit_objects
 from tests.measure.test_measure_assembly import fitted
@@ -49,7 +50,7 @@ def test_last_row_uses_its_own_solution(qtbot, switched_project):
 
 
 @pytest.mark.rendering
-def test_edits_a_historical_row(qtbot, dependent_build, monkeypatch):
+def test_edits_a_historical_row(qtbot, dependent_build):
     root, _, _ = dependent_build
     with open_window(qtbot, root) as window:
         window.set_workspace("measure")
@@ -57,17 +58,21 @@ def test_edits_a_historical_row(qtbot, dependent_build, monkeypatch):
         timeline.table.selectRow(0)
         qtbot.waitUntil(lambda: timeline.preview is not None, timeout=30_000)
 
-        _trigger_edit(timeline, window, monkeypatch)
+        _trigger_edit(window, qtbot)
 
         qtbot.waitUntil(lambda: timeline.rows[0].operation.targets == ("right",), timeout=30_000)
 
 
-def _trigger_edit(timeline, window, monkeypatch):
-    monkeypatch.setattr(window.dialogs, "run", lambda _dialog: QDialog.Accepted)
+def _trigger_edit(window, qtbot):
+    page = window.measure_page
+    timeline = page.timeline
     point = timeline.table.visualRect(timeline.model.index(0, 1)).center()
     timeline.table.customContextMenuRequested.emit(point)
     menu = next(menu for menu in timeline.table.findChildren(QMenu) if menu.isVisible())
     next(action for action in menu.actions() if action.text() == "Edit…").trigger()
+    qtbot.waitUntil(lambda: page.assembly.editing_history and not window.job_queue.sequence.busy)
+    page.viewport.choose_scene_item(SceneItem(SceneItemKind.FACE, "right"))
+    page.assembly.actions.apply_button.click()
 
 
 @pytest.fixture
@@ -85,7 +90,7 @@ def paused_revision(qtbot, dependent_build, monkeypatch):
     with open_window(qtbot, root) as window:
         try:
             window.set_workspace("measure")
-            _trigger_edit(window.measure_page.timeline, window, monkeypatch)
+            _trigger_edit(window, qtbot)
             qtbot.waitUntil(reached_measure.is_set, timeout=10_000)
             yield window, root, history, resume
         finally:

@@ -122,10 +122,23 @@ class BuildOperations:
         choices = self._geometry()
         editable = not self.window.files.read_only
         self.actions.set_available(choices, editable=editable, can_align={"point", "line"} <= {item.kind for item in choices})
-        self.build.present(self.record, self.rows, marked=self.marked, requirements=self.requirements, pending=self.pending)
+        if self.editing_history:
+            edit = self.draft.edit
+            self.build.present(edit.saved_survey, edit.saved_rows, marked=self.marked,
+                               requirements=measure_requirements(edit.saved_survey, edit.saved_rows))
+            self.build.heading.setText("Saved results · editing an earlier operation")
+        else:
+            self.build.present(self.record, self.rows, marked=self.marked,
+                               requirements=self.requirements, pending=self.pending)
         if self.focus is not None:
             self.build.table.choose(self.focus)
         self.actions.present_files(self.record, editable=editable, marked=self.marked, retained=self.retained)
+
+    @property
+    def shown_quantity_count(self):
+        """Count the usable results in the Construction table."""
+        rows = self.draft.edit.saved_rows if self.editing_history else self.rows
+        return sum(bool(row.values) for row in rows)
 
     def _object_choices(self, geometry):
         if self.owner is None:
@@ -384,6 +397,8 @@ class BuildOperations:
 
     def toggle_export(self, identity):
         """Include only explicitly marked quantities in a GUI export."""
+        if self.draft is not None:
+            return
         self.marked.symmetric_difference_update((identity,))
         self._present()
         self.page.refresh_face_guides()
@@ -396,7 +411,8 @@ class BuildOperations:
         if row is None:
             return
         record = self.record
-        editable = not self.window.files.read_only and record is not None and record.is_current
+        editable = (self.draft is None and not self.window.files.read_only
+                    and record is not None and record.is_current)
 
         def edit(run):
             return partial(self._guard, partial(self._edit_quantity, record, row, run)) if editable else None
