@@ -1,12 +1,20 @@
 """Share the chosen overlap between the network, diagnostic rows and 3D."""
 
+from dataclasses import replace
+from threading import Event
+
 import numpy as np
 import pytest
 from PySide6.QtCore import QItemSelectionModel, Qt
 from PySide6.QtTest import QTest
 
+from cloudet.data.scans import load_scans, save_scans
+from cloudet.data.settings import load_settings
 from cloudet.gui.project_selection import ObservationKey, OverlapKey
-from tests.support.register_testbed import adjusted_template, overlap_root, overlap_window
+from cloudet.register import overlap_review
+from cloudet.register.overlaps import compute_edges
+from cloudet.register.results import adjust_project
+from tests.support.register_testbed import adjusted_template, open_window, overlap_root, overlap_window
 from tests.support.window_actions import screen_point, tab, wait_for_result
 
 
@@ -166,16 +174,6 @@ def test_stale_connections_are_disabled(qtbot, network):
 
 def test_new_overlap_wins_over_late_review(qtbot, overlap_root, monkeypatch):
     """Another overlap at the same positions replaces a late review."""
-    from dataclasses import replace
-    from threading import Event
-
-    from cloudet.data.scans import load_scans, save_scans
-    from cloudet.data.settings import load_settings
-    from cloudet.register import overlap_review
-    from cloudet.register.overlaps import compute_edges
-    from cloudet.register.results import adjust_project
-    from tests.support.register_testbed import open_window
-
     scans = load_scans(overlap_root)
     scans.scans.append(replace(scans.get("b"), id="c"))
     save_scans(overlap_root, scans)

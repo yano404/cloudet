@@ -4,19 +4,20 @@ import pytest
 
 pytest.importorskip("PySide6")
 
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import QHeaderView
+
+from cloudet.data.overlap_exclusions import EdgeExclusion, load_edge_exclusions
+from cloudet.data.settings import RegistrationParams
+from cloudet.gui.register.overlap_rows import overlap_rows
 from cloudet.gui.register.position_overview import ALL_POSITIONS
-from tests.support.photo_testbed import qapp, sample_edges
-from tests.support.window_actions import table_rows
-from tests.support.photo_testbed import make_photo_window
+from tests.support.photo_testbed import make_photo_window, qapp, sample_edges
 from tests.support.register_view_testbed import window
+from tests.support.window_actions import table_rows
 
 
 @pytest.fixture
 def overlap_row_examples():
-    from cloudet.gui.register.overlap_rows import overlap_rows
-    from cloudet.data.settings import RegistrationParams
-    from cloudet.data.overlap_exclusions import EdgeExclusion
-
     overlaps = sample_edges({("scan_8", "scan_11"): (40, 9000), ("scan_13", "scan_12"): (30, 8000),
                              ("scan_5", "scan_13"): (2, 1300), ("scan_4", "scan_3"): (20, 1300)})
     document = {"edges": [{"source": "scan_8", "target": "scan_11", "used": True, "chi2": 23.0, "dof": 6,
@@ -191,8 +192,6 @@ def test_positions_hide_empty_detail(window):
 
 @pytest.mark.rendering
 def test_overlaps_are_left_out_with_a_reason(window, qapp, monkeypatch):
-    from cloudet.data.overlap_exclusions import load_edge_exclusions
-
     w = window
     w.register_panes.tabs.setCurrentWidget(w.register_panes.scans_tab.page)
     st = w.register_panes.scans_tab
@@ -248,16 +247,12 @@ def test_findings_sort_by_probability(window_with_findings):
 @pytest.mark.rendering
 def test_findings_show_full_probability(window_with_findings):
     """Findings keep the full p column visible."""
-    from PySide6.QtWidgets import QHeaderView
-
     header = window_with_findings.register_panes.summary.findings.horizontalHeader()
     assert header.sectionResizeMode(2) == QHeaderView.ResizeToContents
     assert header.sectionResizeMode(1) == QHeaderView.Stretch
 
 
 def _choose_finding(window, kind):
-    from PySide6.QtCore import Qt
-
     table = window.register_panes.summary.findings
     model = table.model()
     index = next(model.index(row, 0) for row in range(model.rowCount())
@@ -303,8 +298,6 @@ def test_no_tests_show_explanation(window):
 @pytest.mark.rendering
 def test_cone_table_shows_all_estimates(window):
     """Cone shifts show all estimated positions on request."""
-    from PySide6.QtCore import Qt
-
     doc = window.project_state.view.registration
     doc["scans"] = {scan: {} for scan in ("a", "b", "c", "d", "e", "f", "g")}
     doc["device_positions"] = {"a": "pos-a", "b": "pos-a"}

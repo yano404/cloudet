@@ -1,14 +1,16 @@
 from __future__ import annotations
 
+import json
 from functools import partial
 
 import numpy as np
 import pytest
-from cloudet.surfaces.face_collection import FaceSeed
+
+from cloudet.core.surface_sections import PLANE_STEPS_UM, moving_median, plane_step_um, step_line, thin
 from cloudet.data.pose_files import project_pose
 from cloudet.register.face_gap import ReviewPlacement, face_gap_project
-from cloudet.core.surface_sections import moving_median, step_line, thin
-from cloudet.register.face_sections import face_gap_section
+from cloudet.register.face_sections import face_gap_section, shown_points
+from cloudet.surfaces.face_collection import FaceSeed
 from tests.support.face_gap_testbed import DOWN, NORTH, sample_half_plane, compare_two_scans, sample_plane, write_placed_clouds, scene
 
 
@@ -52,8 +54,7 @@ def test_pictures_use_same_points(step_comparison):
 
 def test_picture_data_has_export_header(step_comparison, tmp_path):
     """Face gap picture data uses the export header."""
-    import json
-
+    # The plot writer selects the Matplotlib backend at import time.
     from cloudet.register.face_plot import save_pictures
 
     face, step, ref = step_comparison
@@ -66,9 +67,6 @@ def test_picture_data_has_export_header(step_comparison, tmp_path):
 
 def test_contours_use_readable_spacing():
     """Contour spacing uses the readable steps."""
-    from cloudet.core.surface_sections import PLANE_STEPS_UM
-    from cloudet.core.surface_sections import plane_step_um
-
     assert plane_step_um(-600, 200, 100, 600) == 100.0
     assert plane_step_um(-600, 200, 30, 600) == 200.0
     assert plane_step_um(-40, 30, 1000, 300) == 10.0
@@ -124,9 +122,8 @@ def test_zoom_shows_each_scans_support(project_clouds):
 
     The zoomed view draws each scans pick or its band points.
     """
+    # The plot writer selects the Matplotlib backend at import time.
     from cloudet.register.face_plot import legend_entries
-    from cloudet.register.face_sections import shown_points
-
     root, write_clouds = project_clouds
     rng = np.random.default_rng(46)
     S = sample_half_plane(rng, 200_000, 50.0)

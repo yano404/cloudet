@@ -6,7 +6,14 @@ import os
 import numpy as np
 import pytest
 
+from cloudet.core.plyio import write_ply_xyz
 from cloudet.data.formats import TRANSFORMS, store_payload
+from cloudet.data.markers import MarkerSet, Observation, save_markers
+from cloudet.data.overlap_files import IcpResult
+from cloudet.data.photogrammetry import PhotoPoint, PhotoSet, save_photogrammetry
+from cloudet.data.scans import Scan, ScanSet, save_scans
+from cloudet.register import overlaps
+from cloudet.register.overlaps import EdgeRecord, EdgeSet
 from tests.support.object_samples import named_photo_points
 
 
@@ -21,9 +28,6 @@ def project_walls(n_side=150, step=2.0):
 
 def sample_edges(pairs):
     """Provide constrained overlaps for tests that do not run ICP."""
-    from cloudet.register.overlaps import EdgeRecord, EdgeSet
-    from cloudet.data.overlap_files import IcpResult
-
     edges = EdgeSet()
     for (a, b), (blocks, inliers) in pairs.items():
         r = IcpResult(transform=np.eye(4), information=np.eye(6) * 1e4, information_origin=(0.0, 0.0, 0.0),
@@ -36,11 +40,6 @@ def sample_edges(pairs):
 
 def write_photo_project(root):
     """Write a small project with a fixed reference frame and saved observations."""
-    from cloudet.core.plyio import write_ply_xyz
-    from cloudet.data.scans import Scan, ScanSet, save_scans
-    from cloudet.data.markers import MarkerSet, Observation, save_markers
-    from cloudet.data.photogrammetry import PhotoPoint, PhotoSet, save_photogrammetry
-
     (root / "ply").mkdir(parents=True, exist_ok=True)
     points = project_walls(40, 5.0)
     for sid in ("scan_1", "scan_2"):
@@ -68,6 +67,7 @@ def write_photo_project(root):
 @pytest.fixture(scope="module")
 def qapp():
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    # Record-only fixtures do not need to load Qt.
     from PySide6.QtWidgets import QApplication
 
     return QApplication.instance() or QApplication([])
@@ -76,6 +76,7 @@ def qapp():
 @pytest.fixture
 def make_photo_window(qapp, tmp_path):
     """Open the project at the point chosen by the test, retaining its layout."""
+    # Only window fixtures need the rendering backend.
     from tests.support.register_testbed import project_window
 
     project = write_photo_project(tmp_path)
@@ -106,9 +107,7 @@ def mark_window(qtbot, make_photo_window):
 
 @pytest.fixture
 def open_inputs(make_photo_window, monkeypatch):
-    from cloudet.register import overlaps as edges_mod
-
-    monkeypatch.setattr(edges_mod, "load_edges", lambda root, scans=None: sample_edges({("scan_1", "scan_2"): (20, 9000)}))
+    monkeypatch.setattr(overlaps, "load_edges", lambda root, scans=None: sample_edges({("scan_1", "scan_2"): (20, 9000)}))
     return make_photo_window
 
 
