@@ -28,6 +28,38 @@ def test_width_is_listed_under_dimensions(with_width):
     assert dimension.parent() == with_width.catalogue_index(BuildSection.DIMENSIONS)
 
 
+def _geometry_names(page):
+    return [mark.label for mark in page.viewport.placed.content.points
+            if isinstance(mark.key, tuple) and mark.key[0] in ("quantity", "width value") and mark.label]
+
+
+def test_no_label_without_a_selection(assembly, with_width):
+    window, _ = assembly
+    page = window.measure_page
+
+    page.viewport.escape()
+
+    assert _geometry_names(page) == []
+
+
+@pytest.mark.parametrize("view", ("browser", "scene"))
+def test_scene_names_the_selected_item(assembly, with_width, qtbot, view):
+    window, _ = assembly
+    page = window.measure_page
+    page.viewport.choose_scene_item(SceneItem(SceneItemKind.QUANTITY, "centre:housing:x:centre"))
+    width = "centre:housing:x:size"
+    if view == "browser":
+        index = with_width.catalogue_index(ConstructionKey(width))
+        tree = with_width.tree
+        tree.scrollTo(index)
+        qtbot.mouseClick(tree.viewport(), Qt.LeftButton, pos=tree.visualRect(index).center())
+    else:
+        page.viewport.choose_scene_item(SceneItem(SceneItemKind.QUANTITY, width))
+
+    assert len(_geometry_names(page)) == 1
+    assert _geometry_names(page)[0].startswith("Housing width x · 30.000 mm")
+
+
 def test_branch_name_has_a_tooltip(with_width):
     branch = with_width.catalogue_index(BuildSection.DIMENSIONS)
     assert branch.data(Qt.ToolTipRole) == "Dimensions"

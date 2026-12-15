@@ -25,8 +25,9 @@ ACTIVE_WIDTH = 4  # Make the chosen quantity distinct without moving the view.
 class BuildScene:
     """Collect drawing inputs without replacing the underlying scan actors."""
 
-    def __init__(self, display):
+    def __init__(self, display, *, named_quantity=None):
         self.display = display
+        self.named_quantity = named_quantity
         self.strokes = []
         self.meshes = []
         self.points = []
@@ -62,13 +63,14 @@ class BuildScene:
             target = self.display(centre[None])
         else:
             target, centre = self._dimension(key, shape, colour, width, width_axis)
-        label = name if shape.amount is not None or kind == "point" or selected or preview else ""
-        if shape.amount is not None:
+        label = name if identity == self.named_quantity else ""
+        if shape.amount is not None and (label or preview):
             error = "" if sigma is None else f" ± {sigma[0]:.0f} {sigma[1]}"
-            label += f" · {shape.amount:.3f} {shape.unit}{error}"
-        if approved:
+            value = f"{shape.amount:.3f} {shape.unit}{error}"
+            label = f"{label} · {value}" if label else value
+        if label and approved:
             label += " ✓"
-        if width_label is not None:
+        if label and width_label is not None:
             _, anchor = width_label
             offset = (WIDTH_LABEL_RIGHT, WIDTH_LABEL_ROWS[width_axis])
             self.points.append(LabelledPoint(("width value", identity), self.display(anchor), colour, label,

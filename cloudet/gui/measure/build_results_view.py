@@ -130,7 +130,8 @@ class BuildResultsView:
 
     def scene(self, display):
         """Add built geometry and the current preview to 3D."""
-        scene = BuildScene(display)
+        selected_result = self.selected_result
+        scene = BuildScene(display, named_quantity=selected_result)
         if self.page.stage is not MeasureStage.BUILD:
             return scene
         draft = self.page.assembly.draft
@@ -142,7 +143,7 @@ class BuildResultsView:
             if identity in self.shapes and identity not in self.hidden:
                 errors = row.uncertainty.get("combined")
                 sigma = (errors[0], row.sigma_units[0]) if errors else None
-                selected = identity == self.selected_result or (operand is not None and identity == operand.identity)
+                selected = identity == selected_result or (operand is not None and identity == operand.identity)
                 scene.shape(identity, row.name, self.shapes[identity], selected=selected,
                             sigma=sigma,
                             approved=self.requirements.get(identity, {}).get("status") == "meets",
