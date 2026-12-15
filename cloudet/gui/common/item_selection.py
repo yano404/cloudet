@@ -1,6 +1,6 @@
 """Project stable selection keys into an item view in one Qt selection change."""
 
-from PySide6.QtCore import QItemSelection, QItemSelectionModel, QModelIndex, Qt
+from PySide6.QtCore import QItemSelection, QItemSelectionModel, QModelIndex, QObject, Qt, Slot
 from PySide6.QtWidgets import QAbstractItemView, QTreeView
 
 
@@ -12,10 +12,11 @@ def select_rows(model, indexes):
     model.select(selection, QItemSelectionModel.ClearAndSelect | QItemSelectionModel.Rows)
 
 
-class ItemSelectionBinding:
-    """Map Qt indexes to the project selection without storing a second choice."""
+class ItemSelectionBinding(QObject):
+    """Map Qt indexes to shared selection while the view receives signals."""
 
     def __init__(self, state, view, *, key_types, index_for, key_for=None):
+        super().__init__(view)
         self.state = state
         self.view = view
         self.key_types = key_types
@@ -49,6 +50,7 @@ class ItemSelectionBinding:
         self.state.update_selection(self.key_types, keys, current=self.key_for(primary))
         return True
 
+    @Slot()
     def present_rows(self, *, scroll=False):
         """Expose the shared keys in the view and return its current index."""
         rows, primary = self._projection()
