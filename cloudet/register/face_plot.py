@@ -19,6 +19,16 @@ import matplotlib.pyplot as plt
 
 
 @dataclass(frozen=True)
+class _FaceLimits:
+    """The two in-plane extents shared by the projection and zoom."""
+
+    u_min: float
+    u_max: float
+    v_min: float
+    v_max: float
+
+
+@dataclass(frozen=True)
 class _FacePlot:
     """Share face geometry and presentation between the two exported figures."""
 
@@ -27,7 +37,7 @@ class _FacePlot:
     section: PointSection
     along: str
     at_mm: float
-    limits: tuple[float, float, float, float]
+    limits: _FaceLimits
     colours: dict
     legend: list[tuple[str, str, bool]]
 
@@ -130,16 +140,19 @@ def save_pictures(face: OverlapFaceSamples, gaps, out_dir: str | Path, *, projec
     return list(publish_exports((zoom, projection, document), project=project, inputs=inputs))
 
 
-def _face_limits(face):
+def _face_limits(face) -> _FaceLimits:
     """Physical bounds of the face grid in its own axes."""
     size = face.bin_mm
-    return (face.bins_i.min() * size, (face.bins_i.max() + 1) * size,
-            face.bins_j.min() * size, (face.bins_j.max() + 1) * size)
+    return _FaceLimits(
+        u_min=face.bins_i.min() * size,
+        u_max=(face.bins_i.max() + 1) * size,
+        v_min=face.bins_j.min() * size,
+        v_max=(face.bins_j.max() + 1) * size,
+    )
 
 
 def _save_zoom(destination, plot: _FacePlot, height_scale: int, point_limit: int):
     """Draw the displayed points with exaggerated height."""
-    lo_u, hi_u, lo_v, hi_v = plot.limits
     line_extent = plot.section.extent
     line_at = (plot.at_mm, plot.at_mm)
     line_u, line_v = (line_extent, line_at) if plot.along == "u" else (line_at, line_extent)
@@ -157,7 +170,9 @@ def _save_zoom(destination, plot: _FacePlot, height_scale: int, point_limit: int
     heights = np.concatenate(scaled_heights) if scaled_heights else np.zeros(1)
     bottom, top = np.quantile(heights, [0.002, 0.998])
     axes.set_zlim(bottom, top)
-    axes.set_box_aspect((hi_u - lo_u, hi_v - lo_v, max(top - bottom, 0.05 * (hi_u - lo_u))))
+    u_width = plot.limits.u_max - plot.limits.u_min
+    v_height = plot.limits.v_max - plot.limits.v_min
+    axes.set_box_aspect((u_width, v_height, max(top - bottom, 0.05 * u_width)))
     axes.set_xlabel("u (mm), right in the view")
     axes.set_ylabel("v (mm), up in the view")
     axes.set_zlabel(f"height × {height_scale} (mm on screen = µm × {height_scale}/1000)")
@@ -174,7 +189,7 @@ def _save_projection(destination, plot: _FacePlot, band_mm: float, smooth_mm: fl
     """Draw the face and the position and data of its section."""
     face = plot.face
     along, at_mm = plot.along, plot.at_mm
-    lo_u, hi_u, lo_v, hi_v = plot.limits
+    limits = plot.limits
     bin_size = face.bin_mm
     if along == "u":
         figure, (face_axes, section_axes) = plt.subplots(2, 1, figsize=(10, 9), sharex=True, gridspec_kw={"height_ratios": [3, 2]})
@@ -189,8 +204,8 @@ def _save_projection(destination, plot: _FacePlot, band_mm: float, smooth_mm: fl
                          s=max(2.0, 4000.0 / max(len(face.bins_i), 1)), cmap="viridis", lw=0,
                          vmin=0.0, vmax=float(np.nanpercentile(spread[finite_bins], 98)))
         figure.colorbar(spread_colours, ax=face_axes, label="max − min of the scans' heights in the bin (µm)", shrink=0.8)
-    face_axes.set_xlim(lo_u - 10, hi_u + 10)
-    face_axes.set_ylim(lo_v - 10, hi_v + 10)
+    face_axes.set_xlim(limits.u_min - 10, limits.u_max + 10)
+    face_axes.set_ylim(limits.v_min - 10, limits.v_max + 10)
     face_axes.set_aspect("equal", adjustable="box")  # the limits stay (datalim would widen them past the face)
     (face_axes.axhspan if along == "u" else face_axes.axvspan)(at_mm - band_mm, at_mm + band_mm, color="k", alpha=0.25, lw=0)
     (face_axes.axhline if along == "u" else face_axes.axvline)(at_mm, color="k", lw=0.8)
