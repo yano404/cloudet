@@ -58,6 +58,15 @@ class CheckOptions:
     mode: CheckMode = CheckMode.EXACT
 
 
+@dataclass(frozen=True)
+class _CheckNotifications:
+    """Report progress and let the caller interrupt refits."""
+
+    progress: Callable[[str, float], None] | None
+    cancelled: Callable[[], bool]
+    completed: Callable[[int, int], None] | None
+
+
 def leave_one_out(
     root: str | Path,
     params: RegistrationParams,
@@ -90,36 +99,39 @@ def leave_one_out(
     if cancelled():
         return None
     with capture_reads(include_missing=True) as records:
-        doc = load_registration(root, name)
-        if doc is None:
+        adjustment = load_registration(root, name)
+        if adjustment is None:
             raise ValueError("no registration to check (Adjust first)")
-        used, inp = inputs_in_use(root, params, name)
+        used, inputs = inputs_in_use(root, params, name)
         rules = load_settings(root).rules
-    adjustment_id = doc.get("adjustment_id")
+    adjustment_id = adjustment.get("adjustment_id")
     check_path = leave_one_out_path(root, adjustment_id) if options.save else None
     snapshot = InputSnapshot(root, records)
-    if not inp.scans.matches_position_bindings(doc.get("device_positions")):
+    if not inputs.scans.matches_position_bindings(adjustment.get("device_positions")):
         raise ValueError("device positions changed since this solution was made (Adjust again)")
-    snapshot.require_observations(doc.get("observation_versions"))
+    snapshot.require_observations(adjustment.get("observation_versions"))
     previous = check_for_adjustment(root, adjustment_id) if options.mode is CheckMode.SCREEN else None
+    notifications = _CheckNotifications(progress, cancelled, completed)
     try:
-        out = _test_observations(inp, used, doc, options, rules, previous,
-                                 progress=progress, cancelled=cancelled, completed=completed)
+        checks = _test_observations(inputs, used, options, rules, previous, notifications)
+        result = _check_document(adjustment, rules, checks)
+        if progress is not None:
+            progress("done", 1.0)
     except AdjustmentCancelled:
         return None
     if cancelled():
         return None
     if options.save:
         with project_writer(root):
-            if (load_registration(root, name) or {}).get("adjustment_id") != out["adjustment_id"]:
+            if (load_registration(root, name) or {}).get("adjustment_id") != result["adjustment_id"]:
                 raise ValueError("the registration changed during the check: its result is not saved")
             snapshot.require_current()
             if cancelled():
                 return None
             if options.mode is CheckMode.SCREEN:
-                _carry_exact_rows(out, check_for_adjustment(root, adjustment_id), rules)
-            store_payload(check_path, CHECK, out, root=root, inputs=record_inputs(root, records))
-    return out
+                _carry_exact_rows(result, check_for_adjustment(root, adjustment_id), rules)
+            store_payload(check_path, CHECK, result, root=root, inputs=record_inputs(root, records))
+    return result
 
 
 
@@ -127,32 +139,36 @@ def _nothing_cancelled():
     return False
 
 
-def _test_observations(inputs, used, document, options, rules, previous, *, progress, cancelled, completed):
-    full = inputs.adjust(used, cancelled=cancelled)
+def _test_observations(inputs, used, options, rules, previous, notifications):
+    full = inputs.adjust(used, cancelled=notifications.cancelled)
     omissions = tuple(testable_observations(inputs, full, options.kinds))
     selected, retained = _check_plan(full, omissions, options.mode, rules, previous)
     refits = CheckRefits.from_adjustment(inputs, used, full)
 
     def started(index, omission):
-        if progress is not None:
-            progress(f"{omission.label} left out", index / len(selected))
+        if notifications.progress is not None:
+            notifications.progress(f"{omission.label} left out", index / len(selected))
 
-    results = refit_observations(refits, selected, workers=options.workers, cancelled=cancelled,
-                                started=started, completed=completed or _ignore_progress)
+    results = refit_observations(
+        refits, selected, workers=options.workers, cancelled=notifications.cancelled,
+        started=started, completed=notifications.completed or _ignore_progress,
+    )
     checks = dict(retained)
     for omission, outcome in zip(selected, results):
         row = {"refit_state": outcome.state.value, "exact": outcome.test is not None}
         if outcome.test is not None:
             row.update(saved_test(outcome.test, rules))
         checks[omission] = row
+    return {omission: checks[omission] for omission in omissions}
+
+
+def _check_document(document, rules, checks):
     output = {"version": CHECK.version, "adjustment_id": document.get("adjustment_id"),
               "adjustment_created": document.get("created"),
               "thresholds": {"strong_p": rules.strong_p, "suspect_p": rules.suspect_p},
               "photogrammetry": {}, "observations": {}, "edges": {}}
-    for omission in omissions:
-        output[omission.section][omission.key] = checks[omission]
-    if progress is not None:
-        progress("done", 1.0)
+    for omission, row in checks.items():
+        output[omission.section][omission.key] = row
     return output
 
 
