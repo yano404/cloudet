@@ -18,36 +18,28 @@ class _FaceGeometry(Protocol):
     sigma_point_mm: float
     label: str
 
-def psd_pinv(matrix) -> np.ndarray:
+def psd_pinv(M) -> np.ndarray:
     """Invert the supported directions of a positive semidefinite matrix."""
-    symmetric_matrix = 0.5 * (matrix + matrix.T)
+    symmetric_matrix = 0.5 * (M + M.T)
     return np.linalg.pinv(symmetric_matrix, rcond=1e-12, hermitian=True)
 
 
-def correlated_information(
-    points, normals, residuals, independent_information, icp_block_mm, icp_shared_sigma_mm,
-) -> tuple[np.ndarray, int]:
-    """Information with spatially correlated surface errors; see :func:`pair_icp`.
+def correlated_information(p, n, r, H_iid, icp_block_mm, icp_shared_sigma_mm) -> tuple[np.ndarray, int]:
+    """Weight ICP with independent noise and spatially correlated surface errors.
 
-    Covariance terms (``Jᵢ = [(pᵢ × nᵢ)ᵀ, nᵢᵀ]``, ``A = Σ JᵢᵀJᵢ``):
-
-    * ``inv(independent_information)``: independent per-point noise (thinned), the floor.
-    * block (``icp_block_mm``): cluster-robust ``A⁻¹ B A⁻¹``,
-      ``B = Σ_b g_b g_bᵀ``, ``g_b = Σ_{i∈b} Jᵢ rᵢ`` over ``icp_block_mm`` cubes.
-      Seen in the residuals: errors that vary within the overlap.
-    * shared (``icp_shared_sigma_mm``): ``σ_shared² (A / N)⁻¹``, one error of size σ_shared
-      shared by the whole overlap (a tilt / offset of the patch). ICP absorbs
-      such an error into the transform, so the residuals cannot show it;
-      it has to be given. Rotation std ≈ σ_shared / (radius of gyration).
-
-    Directions the geometry does not constrain keep zero information.
+    ``p``, ``n`` and ``r`` are points, normals and signed residuals.
+    ``H_iid`` is the independent information from the thinned points.
+    Unconstrained directions keep zero information.
     """
+    points, normals, residuals = p, n, r
     jacobian = np.hstack([np.cross(points, normals), normals])
     normal_matrix = jacobian.T @ jacobian
     normal_inverse = psd_pinv(normal_matrix)
-    covariance = psd_pinv(independent_information)
+    covariance = psd_pinv(H_iid)
     block_count = 0
     if icp_block_mm is not None:
+        # Clustered gradients describe the error that varies within the overlap.
+        # With one gradient g per block, add A⁻¹(Σ g gᵀ)A⁻¹ for A = JᵀJ.
         block_coordinates = np.floor(points / icp_block_mm).astype(np.int64)
         _, block_indices = np.unique(block_coordinates, axis=0, return_inverse=True)
         block_indices = block_indices.reshape(-1)
@@ -58,6 +50,8 @@ def correlated_information(
         gradient_moments = block_gradients.T @ block_gradients * block_correction
         covariance = covariance + normal_inverse @ gradient_moments @ normal_inverse
     if icp_shared_sigma_mm is not None:
+        # ICP absorbs a tilt or offset of the entire overlap into the pose.
+        # Its residuals cannot show this error, so add σ_shared² (A / N)⁻¹.
         covariance = covariance + float(icp_shared_sigma_mm) ** 2 * len(points) * normal_inverse
     return psd_pinv(covariance), block_count
 
