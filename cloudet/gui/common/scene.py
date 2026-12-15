@@ -35,6 +35,14 @@ class SceneData:
     scan_colour: Callable[[str], str] | None = None
 
 
+@dataclass(frozen=True, eq=False)
+class _DrawnScan:
+    points: np.ndarray
+    stride: int
+    transform: np.ndarray
+    style: tuple[str, int, float]
+
+
 class Scene:
     """Own the actors for one plotter, indexed by the scene's stable keys."""
 
@@ -157,22 +165,23 @@ class Scene:
             expected.add(key)
             name = self._name(key)
             size = 3 if selected else 2
+            style = (colour, size, content.scan_opacity)
             prior = self._items.get(key)
-            if (prior is not None and prior[0] is points and prior[1] == content.scan_stride
-                    and np.array_equal(prior[2], transform)):
+            if (prior is not None and prior.points is points and prior.stride == content.scan_stride
+                    and np.array_equal(prior.transform, transform)):
                 actor = self._actor(name)
                 was_hidden = not actor.GetVisibility()
                 if was_hidden:
                     actor.VisibilityOn()
-                if prior[3:] != (colour, size, content.scan_opacity):
-                    self._point_style(name, colour, size, content.scan_opacity)
+                if prior.style != style:
+                    self._point_style(name, *style)
                 elif not was_hidden:
                     continue
             else:
                 self._remove(key)
                 xyz = transform_rows(transform, points[::content.scan_stride])
                 self._point_actor(name, CloudMark(scan, xyz, colour, size, opacity=content.scan_opacity))
-            self._register(key, (name,), (points, content.scan_stride, transform, colour, size, content.scan_opacity))
+            self._register(key, (name,), _DrawnScan(points, content.scan_stride, transform, style))
 
     def _draw_clouds(self, clouds, expected):
         for cloud in clouds:
