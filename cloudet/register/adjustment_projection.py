@@ -3,6 +3,7 @@
 from dataclasses import replace
 
 import numpy as np
+from scipy.stats import chi2
 
 from cloudet.core.pose_uncertainty import largest_point_sigma
 from cloudet.core.se3 import inverse_transform, pose_from_shifted_frames, so3_log, transform_point
@@ -112,9 +113,6 @@ def _observation_reports(observations, solution, covariance, rotation):
 def _cone_shift_statistics(sol, scans):
     if not sol.cone_shift_columns:
         return {}
-    # Load the statistical distribution only when testing the fitted cone shifts.
-    from scipy.stats import chi2
-
     result = {}
     for p, col in sol.cone_shift_columns.items():
         b = sol.cone_shifts[p]

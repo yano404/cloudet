@@ -1,6 +1,8 @@
 """Weights for the pose uncertainty of gaps to a median reference."""
 
 import numpy as np
+from scipy.special import ndtri
+from scipy.stats import qmc
 
 from cloudet.core.pose_uncertainty import scan_block
 from cloudet.register.constants import REVIEW_POSE_SAMPLE_POWER, REVIEW_POSE_SAMPLE_SEED, REVIEW_SAMPLE_BATCH_VALUES
@@ -41,10 +43,6 @@ class MedianGapSampler:
 
     @staticmethod
     def _sample_coefficients(face, pose, scans):
-        # Load the sampling routines only for a Review with pose covariance.
-        from scipy.special import ndtri
-        from scipy.stats import qmc
-
         # The normal displacement in a face bin is affine in its u and v.
         jacobian = np.vstack((
             np.r_[np.cross(face.origin - pose.origin, face.n), face.n],

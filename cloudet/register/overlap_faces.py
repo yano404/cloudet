@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 import numpy as np
+from scipy.spatial import cKDTree
 
 from cloudet.register.constants import (
     OVERLAP_CELL_MM as CELL_MM,
@@ -64,8 +65,6 @@ def icp_points(src_xyz, tgt_xyz, icp_transform, *, overlap_mm: float = OVERLAP_R
                normal_radius_mm: float = ICP_NORMAL_RADIUS_MM):
     """The ICP's last step again: (inliers' source points placed in the target's frame, their target normals,
     their point-to-plane residuals, how many correspondences)."""
-    from scipy.spatial import cKDTree
-
     o3d = load_open3d()
     A = np.asarray(tgt_xyz, float)
     T = np.asarray(icp_transform, float)

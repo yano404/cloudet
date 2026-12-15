@@ -1,12 +1,10 @@
-"""Observation linearization.
-
-Import the test distribution and solver helpers only for the observation test.
-"""
+"""Linearize observations and test their residuals."""
 
 from __future__ import annotations
 
 from dataclasses import dataclass
 import numpy as np
+from scipy.stats import chi2 as chi2_dist
 from cloudet.data.markers import DEFAULT_CLASS
 from cloudet.register.adjustment_diagnostics import OutlierTest
 from cloudet.register.adjustment_types import SolverState
@@ -68,8 +66,6 @@ def group_test(M: np.ndarray, v: np.ndarray, W: np.ndarray):
     """Baarda's test of one observation group: ``v`` = its rows of W r, ``M`` = its block of
     W Q_vv W (Q_vv: the residuals' cofactor), ``W`` its own weight block. The directions with
     a redundancy below 1 % are not tested (nothing else checks them); None when none is left."""
-    from scipy.stats import chi2 as chi2_dist
-
     w, U = np.linalg.eigh(W)
     S = U @ np.diag(1.0 / np.sqrt(np.maximum(w, 1e-300))) @ U.T  # W^(-1/2)
     lam, V = np.linalg.eigh(S @ M @ S)  # the redundancy numbers of its directions
@@ -103,8 +99,6 @@ def prediction_test(gap: np.ndarray, J: np.ndarray, cols: list, C_obs: np.ndarra
     made without it) over ``C_obs + J Q Jᵀ`` (Q: that adjustment's covariance of ``cols``). With
     ``observed`` (orthonormal columns), only those directions are tested (an edge says nothing along
     the others)."""
-    from scipy.stats import chi2 as chi2_dist
-
     C = C_obs + (J @ Ninv[np.ix_(cols, cols)] @ J.T if cols else 0.0)
     g = gap
     if observed is not None:

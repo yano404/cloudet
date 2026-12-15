@@ -7,6 +7,7 @@ from pathlib import Path
 from dataclasses import asdict, dataclass, replace
 
 import numpy as np
+from scipy.spatial import cKDTree
 
 from cloudet.data.markers import load_markers
 from cloudet.data.operations.operation_updates import record_operation
@@ -81,8 +82,6 @@ def _triangles(P: np.ndarray, k: int):
     """Triangles of each point with pairs of its ``k`` nearest neighbours:
     ``(i, j, l)`` index triples, the vertices ordered by the length of the
     side opposite them (shortest first), and the sorted side lengths."""
-    from scipy.spatial import cKDTree
-
     if len(P) < 3:
         return np.zeros((0, 3), dtype=np.int64), np.zeros((0, 3))
     _, nn = cKDTree(P).query(P, k=min(k + 1, len(P)))
@@ -104,8 +103,6 @@ def _triangles(P: np.ndarray, k: int):
 def _assign(A: np.ndarray, B: np.ndarray, S: Similarity, tol: float, free_a, free_b) -> list[tuple[int, int, float]]:
     """One-to-one ``(a, b, distance)`` of B (moved by S) to A within ``tol``,
     nearest first, among the free indices."""
-    from scipy.spatial import cKDTree
-
     fa, fb = np.asarray(sorted(free_a), dtype=np.int64), np.asarray(sorted(free_b), dtype=np.int64)
     if not len(fa) or not len(fb):
         return []
@@ -145,8 +142,6 @@ def _refine(A, B, S, tol, free_a, free_b, fixed, fixed_scale, rounds=10):
 def _hypotheses(A, B, tol_side, fixed_scale, k, max_hypotheses, seed):
     """Similarities from triangles of A and B whose side ratios (and, with a
     fixed scale, lengths) agree."""
-    from scipy.spatial import cKDTree
-
     ta, la = _triangles(A, k)
     tb, lb = _triangles(B, k)
     if not len(ta) or not len(tb):
@@ -195,8 +190,6 @@ def _result(names_a, names_b, A, B, S, tol, pairs, fixed_pairs, kept, fixed_scal
     previous matches carried over as they are (excluded ones, and fixed
     ones that no longer resolve). ``notes``: (point, sticker) -> the note
     the previous matches gave that pair (kept on the same pair)."""
-    from scipy.spatial import cKDTree
-
     notes = notes or {}
     out_pairs = [MatchPair(names_b[b], names_a[a], photo_coordinate_tuple(B[b]), round(float(np.linalg.norm(S.apply(B[b]) - A[a])), 6),
                            fixed=True, note=notes.get((names_b[b], names_a[a]), "")) for a, b in fixed_pairs]
