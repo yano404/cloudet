@@ -248,15 +248,15 @@ def _opt_float(v) -> float | None:
 def _previous_names(
     circles: list[StickerCircle],
     names: list[str | None],
-    was: list[str | None],
-    P: np.ndarray,
+    previous_names: list[str | None],
+    centers: np.ndarray,
     match_mm: float,
 ) -> list[str | None]:
     """Keep confirmed names, sharing one name for a sticker seen in several scans."""
-    out = [name if name is not None else old for name, old in zip(names, was)]
+    out = [name if name is not None else old for name, old in zip(names, previous_names)]
     for i in [i for i in range(len(circles)) if names[i] is None and out[i] is not None]:
         near = [j for j in range(len(circles)) if circles[j].scan != circles[i].scan
-                and out[j] is not None and np.linalg.norm(P[j] - P[i]) <= match_mm]
+                and out[j] is not None and np.linalg.norm(centers[j] - centers[i]) <= match_mm]
         by_hand = sorted({names[j] for j in near if names[j] is not None})
         others = by_hand or sorted({out[j] for j in near} | {out[i]})
         if others and others[0] != out[i]:
@@ -343,49 +343,48 @@ def _sticker_point(circle):
     return StickerPoint(circle.scan, circle.center, source, radius, circle.name if circle.merge_source else None)
 
 
-def _name_new_stickers(circles, names, auto, P, used_names, warnings, *, match_mm, warn_mm, prefix) -> None:
+def _name_new_stickers(circles, names, auto, centers, used_names, warnings, *, match_mm, warn_mm, prefix) -> None:
     """Name the circles still unnamed (in place): a hand-typed name of a circle of another scan
     within ``match_mm``, else a nearby circle's name, else a new name never written before; a
     new name with another scan's circle within ``warn_mm`` is warned about (once per pair)."""
     warned: set[frozenset[int]] = set()
-    for i in range(len(circles)):
-        if names[i] is not None:
+    for index, circle in enumerate(circles):
+        if names[index] is not None:
             continue
-        near = [
-            j for j in range(len(circles))
-            if j != i and circles[j].scan != circles[i].scan
-            and np.linalg.norm(P[j] - P[i]) <= match_mm
+        distances = [
+            (other_index, np.linalg.norm(centers[other_index] - centers[index]))
+            for other_index, other in enumerate(circles) if other.scan != circle.scan
         ]
-        named = sorted({names[j] for j in near if names[j] is not None and not auto[j]})
+        near = [other_index for other_index, distance in distances if distance <= match_mm]
+        named = sorted({names[other] for other in near if names[other] is not None and not auto[other]})
         if len(named) > 1:
             warnings.append(
-                f"{circles[i].scan} {circles[i].source}: near {', '.join(named)}; named {named[0]}"
+                f"{circle.scan} {circle.source}: near {', '.join(named)}; named {named[0]}"
             )
         if named:
-            names[i] = named[0]
+            names[index] = named[0]
             continue
-        plane = [j for j in near if names[j] is not None]
-        if plane:
-            names[i] = names[plane[0]]
+        assigned = next((names[other] for other in near if names[other] is not None), None)
+        if assigned is not None:
+            names[index] = assigned
             continue
-        k = 1
-        while f"{prefix}{k:03d}" in used_names:
-            k += 1
-        names[i] = f"{prefix}{k:03d}"
-        used_names.add(names[i])
-        maybe = [
-            j for j in range(len(circles))
-            if circles[j].scan != circles[i].scan
-            and match_mm < np.linalg.norm(P[j] - P[i]) <= warn_mm
-        ]
+        number = 1
+        while f"{prefix}{number:03d}" in used_names:
+            number += 1
+        name = f"{prefix}{number:03d}"
+        names[index] = name
+        used_names.add(name)
+        maybe = [(other, distance) for other, distance in distances if match_mm < distance <= warn_mm]
         if maybe:
-            j = min(maybe, key=lambda j: np.linalg.norm(P[j] - P[i]))
-            if frozenset((i, j)) in warned:
+            other_index, distance = min(maybe, key=lambda candidate: candidate[1])
+            pair = frozenset((index, other_index))
+            if pair in warned:
                 continue
-            warned.add(frozenset((i, j)))
+            warned.add(pair)
+            other = circles[other_index]
             warnings.append(
-                f"{circles[i].scan} {circles[i].source} (new name {names[i]}): "
-                f"{circles[j].scan} {circles[j].source} is {np.linalg.norm(P[j] - P[i]):.1f} mm away; "
+                f"{circle.scan} {circle.source} (new name {name}): "
+                f"{other.scan} {other.source} is {distance:.1f} mm away; "
                 "if it is the same sticker, give both the same name"
             )
 
