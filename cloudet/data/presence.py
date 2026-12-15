@@ -22,6 +22,8 @@ PROJECT_ALREADY_OPEN = (
 
 
 class ProjectPresence:
+    """Track one window's open project and its exclusive edit rights."""
+
     def __init__(self):
         self.root = None
         self._record = None
@@ -29,18 +31,19 @@ class ProjectPresence:
         self.read_only = False
 
     def open(self, project, warn):
+        """Claim the editor lock or open read-only and report the conflict."""
         root = Path(project).resolve()
         if root == self.root:
             return
         self.close()
         self.root = root
-        machine, pid = gethostname(), os.getpid()
+        machine, process_id = gethostname(), os.getpid()
         editor = _editor_lock(root)
         try:
-            locked = root.is_dir() and editor.acquire(wait=False)
+            lock_acquired = root.is_dir() and editor.acquire(wait=False)
         except OSError:
-            locked = False
-        if not locked:
+            lock_acquired = False
+        if not lock_acquired:
             self.read_only = True
             warn(PROJECT_ALREADY_OPEN)
             return
@@ -48,40 +51,41 @@ class ProjectPresence:
         record = root / f".cloudet-open-{uuid4().hex}.json"
         temporary = record.with_suffix(".tmp")
         try:
-            payload = {"pid": pid, "machine": machine, "opened_at": datetime.now(timezone.utc).isoformat()}
+            payload = {"pid": process_id, "machine": machine, "opened_at": datetime.now(timezone.utc).isoformat()}
             temporary.write_text(json.dumps(record_document(PRESENCE, payload)), encoding="utf-8")
             temporary.replace(record)
             self._record = record
         except OSError:
             _remove(temporary)
 
-        other = False
+        open_elsewhere = False
         for entry in glob_files(root, ".cloudet-open-*.json"):
             try:
-                doc = load_payload(entry, PRESENCE)
-                other_machine, other_pid = doc["machine"], doc["pid"]
-                if not isinstance(other_machine, str) or type(other_pid) is not int or other_pid <= 0:
+                presence = load_payload(entry, PRESENCE)
+                other_machine, other_process_id = presence["machine"], presence["pid"]
+                if not isinstance(other_machine, str) or type(other_process_id) is not int or other_process_id <= 0:
                     continue
             except (OSError, ValueError, TypeError, KeyError):
                 continue
             if other_machine != machine:
-                other = True
-            elif other_pid != pid:
+                open_elsewhere = True
+            elif other_process_id != process_id:
                 try:
-                    os.kill(other_pid, 0)
+                    os.kill(other_process_id, 0)
                 except (ProcessLookupError, OverflowError):
                     _remove(entry)
                 except PermissionError:
-                    other = True  # the process exists under another user
+                    open_elsewhere = True  # the process exists under another user
                 else:
-                    other = True
-        if other:
+                    open_elsewhere = True
+        if open_elsewhere:
             self._editor.release()
             self._editor = None
             self.read_only = True
             warn(PROJECT_ALREADY_OPEN)
 
     def close(self):
+        """Remove this window's presence record and release its editor lock."""
         if self._record is not None:
             _remove(self._record)
             self._record = None
