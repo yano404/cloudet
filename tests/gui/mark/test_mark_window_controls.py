@@ -3,16 +3,21 @@ from __future__ import annotations
 from threading import Event
 
 import numpy as np
-from PySide6.QtWidgets import QMessageBox
+import pytest
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import QFileDialog, QMessageBox, QPushButton
 
+from cloudet.core.plyio import write_ply_xyz
 from cloudet.data.layout import scan_dir
 from cloudet.data.mark_planes.files import scan_plane_docs
+from cloudet.data.markers import MarkerSet, Observation, load_markers, save_markers
+from cloudet.gui.common import docks
 from cloudet.gui.common.jobs import JobName
-from cloudet.gui.mark import plane_actions
+from cloudet.gui.mark import plane_actions, scans
+from cloudet.gui.mark.marker_observations import MARKER_COLUMNS
 from cloudet.gui.window import ProjectWindow
-import pytest
-from tests.support.window_actions import headers, table_rows
 from tests.support.photo_testbed import make_photo_window, mark_window, qapp
+from tests.support.window_actions import headers, table_rows
 
 
 pytestmark = pytest.mark.rendering
@@ -33,8 +38,6 @@ def test_close_drops_late_display(mark_window, monkeypatch):
 
 def test_loading_scan_blocks_close(mark_window, qtbot, monkeypatch):
     """Close during scan load leaves the window open."""
-    from cloudet.gui.mark import scans
-
     read_cloud = scans.read_cloud_for_browser
     started, release = Event(), Event()
 
@@ -60,11 +63,6 @@ def test_loading_scan_blocks_close(mark_window, qtbot, monkeypatch):
 
 def test_tools_surround_scan(mark_window):
     """Mark places the tools around the scan."""
-    from PySide6.QtCore import Qt
-    from PySide6.QtWidgets import QPushButton
-
-    from cloudet.gui.mark.marker_observations import MARKER_COLUMNS
-
     page = mark_window.mark_page
     dock = page.stickers.dock
     table = page.stickers.table
@@ -78,8 +76,6 @@ def test_tools_surround_scan(mark_window):
 
 
 def _visible_marker_scans(table):
-    from cloudet.gui.mark.marker_observations import MARKER_COLUMNS
-
     scan_column = MARKER_COLUMNS.index("Scan")
     return {row[scan_column] for row in table_rows(table)}
 
@@ -94,10 +90,6 @@ def test_markers_default_to_open_scan(mark_window):
 
 def test_sort_keeps_scan_filter(mark_window):
     """Sorting does not change the scan filter."""
-    from PySide6.QtCore import Qt
-
-    from cloudet.gui.mark.marker_observations import MARKER_COLUMNS
-
     stickers = mark_window.mark_page.stickers
     stickers.all_scans.setChecked(True)
     stickers.all_scans.setChecked(False)
@@ -129,11 +121,6 @@ def test_marker_row_focuses_circle(mark_window):
 
 @pytest.mark.parametrize("binary", [True, False])
 def test_add_scans_refuses_a_truncated_cloud(mark_window, tmp_path, monkeypatch, binary):
-    import numpy as np
-    from PySide6.QtWidgets import QFileDialog
-
-    from cloudet.core.plyio import write_ply_xyz
-
     path = tmp_path / "incomplete.ply"
     write_ply_xyz(path, np.array([[1., 2., 3.], [4., 5., 6.]]), binary=binary)
     content = path.read_bytes()
@@ -150,8 +137,6 @@ def test_add_scans_refuses_a_truncated_cloud(mark_window, tmp_path, monkeypatch,
 
 def test_save_shortcut_follows_workspace(mark_window, qtbot):
     """Save shortcut follows mark workspace."""
-    from PySide6.QtCore import Qt
-
     window = mark_window
     host = window.mark_page
     calls = []
@@ -173,8 +158,6 @@ def test_save_shortcut_follows_workspace(mark_window, qtbot):
 
 def test_escape_cancels_marker_fit(mark_window, qtbot):
     """Escape cancels marker fitting in face."""
-    from PySide6.QtCore import Qt
-
     host = mark_window.mark_page
     face = host.face.plots.widget
     mark_window.activateWindow()
@@ -222,8 +205,6 @@ def mark_with_a_floating_face(qtbot, mark_window):
 
 
 def test_floating_face_only_shows_in_mark(mark_with_a_floating_face):
-    from cloudet.gui.common import docks
-
     window = mark_with_a_floating_face
     face_dock = window.mark_page.face.dock
     window.set_workspace("register")
@@ -236,10 +217,6 @@ def test_floating_face_only_shows_in_mark(mark_with_a_floating_face):
 
 def test_reset_layout_keeps_register_layout(qtbot, mark_with_a_floating_face):
     """Resetting mark layout leaves the register layout."""
-    from PySide6.QtCore import Qt
-
-    from cloudet.gui.common import docks
-
     window = mark_with_a_floating_face
     window.set_workspace("register")
     window.set_workspace("mark")
@@ -406,8 +383,6 @@ def sticker_saved_on_leaving_mark(discarded_mark_exit):
 
 def test_register_reads_sticker_on_exit(sticker_saved_on_leaving_mark):
     """Register reads the sticker saved on exit."""
-    from cloudet.data.markers import load_markers
-
     window = sticker_saved_on_leaving_mark
     assert not window.mark_page.scans.has_dirty_planes()
     markers = load_markers(window.project_state.view.root)
@@ -420,8 +395,6 @@ def test_register_reads_sticker_on_exit(sticker_saved_on_leaving_mark):
 
 def test_mark_keeps_saved_snapshot(sticker_saved_on_leaving_mark):
     """A direct file edit is read by the next window."""
-    from cloudet.data.markers import MarkerSet, Observation, load_markers, save_markers
-
     window = sticker_saved_on_leaving_mark
     root = window.project_state.view.root
     markers = load_markers(root)
@@ -475,8 +448,6 @@ def test_workspace_switch_keeps_native_view(mark_window):
 def test_browser_shows_scan_dots(mark_window):
     """Browser shows a dot beside each scan."""
     tree = mark_window.mark_page.browser.tree
-    from PySide6.QtCore import Qt
-
     model = tree.model()
     assert model.rowCount() == 2
     assert all(not model.index(row, 0).data(Qt.DecorationRole).isNull() for row in range(model.rowCount()))
@@ -484,8 +455,6 @@ def test_browser_shows_scan_dots(mark_window):
 
 def test_marker_actions_avoid_table_scroll(mark_window):
     """Marker actions stay outside the scrolling table."""
-    from PySide6.QtWidgets import QPushButton
-
     stickers = mark_window.mark_page.stickers
     dock = stickers.dock
     table_area = stickers.table

@@ -1,9 +1,17 @@
 """Keep marker views current and apply edits to the selected circles."""
 
+from threading import Event
+
 import numpy as np
 import pytest
+from PySide6.QtCore import QItemSelectionModel, Qt
+from PySide6.QtGui import QContextMenuEvent
+from PySide6.QtTest import QTest
+from PySide6.QtWidgets import QMenu, QMessageBox
 
+from cloudet.gui.mark import plane_markers
 from cloudet.gui.mark.marker_view_glyphs import BANDS_ROLE
+from cloudet.mark.marker_views import direction_counts
 from tests.support.mark_face_testbed import fitted_face
 from tests.support.photo_testbed import make_photo_window, mark_window, qapp  # noqa: F401 - fixtures
 from tests.support.window_actions import wait_for_result
@@ -11,8 +19,6 @@ from tests.support.window_actions import wait_for_result
 
 def test_sectors_follow_map_axes():
     """View sectors keep the map directions."""
-    from cloudet.mark.marker_views import direction_counts
-
     distance, angle = np.meshgrid([0.65, 0.75, 0.85, 0.95], np.deg2rad(np.arange(-172.5, 180, 15)))
     # A gap toward negative u is missing on the left of both the map and the drawing.
     keep = np.cos(angle) > 0
@@ -22,10 +28,6 @@ def test_sectors_follow_map_axes():
 
 @pytest.fixture
 def crossed_marker_views(mark_window, qapp, qtbot, monkeypatch):
-    from threading import Event
-
-    from cloudet.gui.mark import plane_markers
-
     page = mark_window.mark_page
     model = mark_window.project_state.mark
     table = page.face.face_markers
@@ -108,10 +110,6 @@ def saved_marker_face(qtbot, mark_window):
 
 @pytest.fixture
 def marker_delete_prompts(saved_marker_face, mark_window, monkeypatch, qtbot):
-    from PySide6.QtCore import Qt
-    from PySide6.QtTest import QTest
-    from PySide6.QtWidgets import QMessageBox
-
     page, table, group = saved_marker_face
     prompts = []
 
@@ -140,11 +138,6 @@ def test_delete_shortcuts_confirm(marker_delete_prompts):
 
 @pytest.fixture
 def deleted_marker_batch(qtbot, qapp, marker_delete_prompts):
-    from PySide6.QtCore import QItemSelectionModel, Qt
-    from PySide6.QtGui import QContextMenuEvent
-    from PySide6.QtTest import QTest
-    from PySide6.QtWidgets import QMenu
-
     page, table, group, prompts = marker_delete_prompts
     table.selectRow(0)
     table.selectionModel().select(table.model().index(1, 1), QItemSelectionModel.Select | QItemSelectionModel.Rows)

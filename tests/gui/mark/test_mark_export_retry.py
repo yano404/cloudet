@@ -1,9 +1,18 @@
 from __future__ import annotations
 
-from cloudet.gui.common.jobs import JobName
 import pytest
-from tests.support.photo_testbed import make_photo_window, qapp, mark_window
-from tests.support.mark_export_testbed import close_without_retry, save_sticker, mark_export_window
+from PySide6.QtWidgets import QMessageBox
+
+from cloudet.data.markers import load_markers
+from cloudet.gui.common.errors import UserError
+from cloudet.gui.common.job_queue import JobQueue
+from cloudet.gui.common.jobs import JobName
+from cloudet.gui.window import ProjectWindow
+from cloudet.mark import sticker_export
+from cloudet.register.adjustment_inputs import adjustment_inputs
+from tests.support.mark_export_testbed import close_without_retry, mark_export_window, save_sticker
+from tests.support.photo_testbed import make_photo_window, mark_window, qapp
+from tests.support.project_records import load_plane_doc
 
 
 pytestmark = pytest.mark.rendering
@@ -12,12 +21,6 @@ pytestmark = pytest.mark.rendering
 @pytest.mark.parametrize("retry_from", ["workspace", "save_all"])
 def test_failed_export_stays_pending(mark_window, monkeypatch, retry_from):
     """Failed sticker export remains pending."""
-    from PySide6.QtWidgets import QMessageBox
-
-    from tests.support.project_records import load_plane_doc
-    from cloudet.data.markers import load_markers
-    from cloudet.mark import sticker_export
-
     window = mark_window
     host = window.mark_page
     recording = host.sticker_recording
@@ -56,8 +59,6 @@ def test_failed_export_stays_pending(mark_window, monkeypatch, retry_from):
 
 
 def assert_sticker_removed(window):
-    from cloudet.register.adjustment_inputs import adjustment_inputs
-
     assert window.project_state.view.settings.registration.use_stickers
     inputs = adjustment_inputs(window.project_state.view.root, window.project_state.view.settings.registration)
     assert inputs.markers is not None
@@ -67,11 +68,6 @@ def assert_sticker_removed(window):
 
 def test_unreadable_scan_stays_pending(mark_export_window, monkeypatch):
     """Unreadable group keeps its scan pending until repaired."""
-    from PySide6.QtWidgets import QMessageBox
-
-    from tests.support.project_records import load_plane_doc
-    from cloudet.data.markers import load_markers
-
     window = mark_export_window
     host = window.mark_page
     gid = save_sticker(window)
@@ -111,15 +107,6 @@ def test_unreadable_scan_stays_pending(mark_export_window, monkeypatch):
 
 def test_register_refuses_pending_export(mark_export_window, monkeypatch):
     """Register refuses pending stickers after reopening."""
-    from PySide6.QtWidgets import QMessageBox
-
-    from cloudet.gui.common.job_queue import JobQueue
-    from cloudet.gui.window import ProjectWindow
-    from tests.support.project_records import load_plane_doc
-    from cloudet.data.markers import load_markers
-    from cloudet.mark import sticker_export
-    from cloudet.gui.common.errors import UserError
-
     window = mark_export_window
     host = window.mark_page
     gid = save_sticker(window)
@@ -166,11 +153,6 @@ def test_register_refuses_pending_export(mark_export_window, monkeypatch):
 
 def test_save_all_retries_after_last_delete(mark_export_window, monkeypatch):
     """Save all retries sticker export after the last group is deleted."""
-    from tests.support.project_records import load_plane_doc
-    from cloudet.data.markers import load_markers
-    from cloudet.mark import sticker_export
-    from cloudet.gui.common.errors import UserError
-
     window = mark_export_window
     host = window.mark_page
     gid = save_sticker(window)
@@ -197,8 +179,6 @@ def test_save_all_retries_after_last_delete(mark_export_window, monkeypatch):
 
 @pytest.fixture
 def closing_with_a_deleted_sticker(mark_window, monkeypatch):
-    from PySide6.QtWidgets import QMessageBox
-
     window = mark_window
     page = window.mark_page
     plane_id = save_sticker(window)
@@ -225,8 +205,6 @@ def closed_after_saving(closing_with_a_deleted_sticker):
 
 def test_close_save_keeps_edit(closed_after_saving):
     """Save on close records the group edit."""
-    from tests.support.project_records import load_plane_doc
-
     window, plane_id = closed_after_saving
     page = window.mark_page
     assert not page.scans.has_dirty_planes()
@@ -235,8 +213,6 @@ def test_close_save_keeps_edit(closed_after_saving):
 
 def test_close_save_republishes_observations(closed_after_saving):
     """Save on close exports the updated observations."""
-    from cloudet.data.markers import load_markers
-
     window, _ = closed_after_saving
     markers = load_markers(window.project_state.view.root)
     assert not any(observation.marker == "SAVED_MARK" for observation in markers.observations)
