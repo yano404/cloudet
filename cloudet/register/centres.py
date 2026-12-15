@@ -72,9 +72,9 @@ def _residual_magnitudes(displacement: np.ndarray, normal: np.ndarray) -> tuple[
     return float(signed), float(np.linalg.norm(tangent))
 
 
-def _rms(v) -> float | None:
-    v = np.asarray(v, dtype=np.float64)
-    return float(np.sqrt(np.mean(v ** 2))) * 1e3 if len(v) else None
+def _rms(values_mm) -> float | None:
+    values_mm = np.asarray(values_mm, dtype=np.float64)
+    return float(np.sqrt(np.mean(values_mm ** 2))) * 1e3 if len(values_mm) else None
 
 
 def _cones_edges(root: Path, params, markers):
@@ -82,14 +82,21 @@ def _cones_edges(root: Path, params, markers):
     accepted edges only."""
     scans = load_scans(root)
     edges = load_edges(root, scans)
-    use, _status = accepted_edges(edges, params, exclusions=exclusions_for(root))
-    cones = MarkerSet([o for o in markers.observations if o.kind != "sticker"], sigma_mm=markers.sigma_mm)
-    a = adjustment_solver.adjust(
-        scans, resolve_position_cones(cones, scans), use,
+    used_overlaps, _status = accepted_edges(edges, params, exclusions=exclusions_for(root))
+    cones = MarkerSet(
+        [observation for observation in markers.observations if observation.kind != "sticker"],
+        sigma_mm=markers.sigma_mm,
+    )
+    adjustment = adjustment_solver.adjust(
+        scans, resolve_position_cones(cones, scans), used_overlaps,
         options=AdjustOptions(centers=(edges.centers if edges else None) or None,
                               variance_components=params.variance_components, fixed_variance=held_classes(params)),
     )
-    return a.transforms, {s: d.translation_std_max_mm * 1e3 for s, d in a.scans.items()}
+    pose_uncertainty = {
+        scan_id: diagnostics.translation_std_max_mm * 1e3
+        for scan_id, diagnostics in adjustment.scans.items()
+    }
+    return adjustment.transforms, pose_uncertainty
 
 
 def compare_centres(root: str | Path, params=None) -> CentreComparison:
@@ -103,36 +110,42 @@ def compare_centres(root: str | Path, params=None) -> CentreComparison:
         raise FileNotFoundError(f"no markers.json in {root}")
     if points is None or matches is None:
         raise FileNotFoundError("no photogrammetry points or matches (cloudet photogrammetry import / match first)")
-    photo_of = {m: np.asarray(pt.xyz, dtype=np.float64) for pt, m, _n in checked_pairs(points, matches, markers)}
-    out = CentreComparison(scale=float(matches.similarity.scale))
-    obs = []
-    for o in markers.observations:
-        if o.kind != "sticker" or not o.use or o.normal is None or o.marker not in photo_of:
+    photo_of = {
+        marker: np.asarray(point.xyz, dtype=np.float64)
+        for point, marker, _note in checked_pairs(points, matches, markers)
+    }
+    report = CentreComparison(scale=float(matches.similarity.scale))
+    observations = []
+    for observation in markers.observations:
+        if (observation.kind != "sticker" or not observation.use
+                or observation.normal is None or observation.marker not in photo_of):
             continue
-        if o.xyz_detect is None:
-            out.left_out.append(f"{o.scan} {o.marker}: no Detect centre (Detect found no raised disc, or one more "
-                                "than 1 mm away: another edge's; or measured before the rim check kept it)")
+        if observation.xyz_detect is None:
+            report.left_out.append(
+                f"{observation.scan} {observation.marker}: no Detect centre (Detect found no raised disc, or one more "
+                "than 1 mm away: another edge's; or measured before the rim check kept it)"
+            )
             continue
-        obs.append(o)
-    if not obs:
+        observations.append(observation)
+    if not observations:
         raise ValueError("no matched sticker observation has both centres")
 
-    _compare_per_scan(out, obs, photo_of, fit_similarity)
+    _compare_per_scan(report, observations, photo_of, fit_similarity)
 
     # common frame: cones + edges registration, one similarity per method (its failure leaves the per-scan part)
     try:
-        T, pose_sigma = _cones_edges(root, params, markers)
+        transforms, pose_sigma = _cones_edges(root, params, markers)
     except ValueError as e:
-        out.left_out.append(f"common frame: no cones + edges registration ({e})")
-        return out
-    oo = [o for o in obs if o.scan in T]
+        report.left_out.append(f"common frame: no cones + edges registration ({e})")
+        return report
+    registered_observations = [observation for observation in observations if observation.scan in transforms]
     try:
-        _common_frame(out, oo, T, pose_sigma, photo_of, _centre_points, params)
+        _common_frame(report, registered_observations, transforms, pose_sigma, photo_of, _centre_points, params)
     except ValueError as e:
-        out.common, out.common_scans = {}, {}
-        out.rows = [r for r in out.rows if r["way"] != "common frame"]
-        out.left_out.append(f"common frame: {e}")
-    return out
+        report.common, report.common_scans = {}, {}
+        report.rows = [row for row in report.rows if row["way"] != "common frame"]
+        report.left_out.append(f"common frame: {e}")
+    return report
 
 
 def _centre_points(observations, method):
@@ -174,54 +187,68 @@ def _compare_per_scan(report, observations, photo_of, fit_similarity):
         report.per_scan[scan] = summary
 
 
-def _common_frame(out, oo, T, pose_sigma, photo_of, pts, params) -> None:
-    """The common-frame part of :func:`compare_centres` (into ``out``)."""
-    if len({o.marker for o in oo}) >= 3:
-        P = np.array([photo_of[o.marker] for o in oo])
-        nrm = np.array([rotate_vector(T[o.scan], np.asarray(o.normal)) for o in oo])
-        for m in METHODS:
-            X = np.array([transform_point(T[o.scan], x) for o, x in zip(oo, pts(oo, m))])
-            S = fit_similarity(P, X, fixed_scale=bool(params.photogrammetry_fixed_scale))
-            r = X - S.apply(P)
-            sp = [_residual_magnitudes(r[k], nrm[k]) for k in range(len(oo))]
-            out.common[m] = {"n": len(oo), "scale": S.scale, "normal_rms_um": _rms([a for a, _ in sp]),
-                             "face_rms_um": _rms([b for _, b in sp])}
-            for k, o in enumerate(oo):
-                out.rows.append({"way": "common frame", "scan": o.scan, "marker": o.marker, "method": m,
-                                 "normal_um": sp[k][0] * 1e3, "face_um": sp[k][1] * 1e3})
-                cs = out.common_scans.setdefault(o.scan, {"n": 0, "pose_sigma_um": pose_sigma.get(o.scan)})
-                cs.setdefault(f"_{m}", []).append(r[k])
-        for sid, cs in out.common_scans.items():
-            for m in METHODS:
-                v = np.array(cs.pop(f"_{m}"))
-                cs["n"] = len(v)
-                cs[m] = {"mean_um": float(np.linalg.norm(v.mean(axis=0))) * 1e3}
+def _common_frame(report, observations, transforms, pose_sigma, photo_of, coordinates, params) -> None:
+    """Compare sticker centres placed by the cone-and-overlap registration."""
+    if len({observation.marker for observation in observations}) >= 3:
+        photo_points = np.array([photo_of[observation.marker] for observation in observations])
+        normals = np.array([
+            rotate_vector(transforms[observation.scan], np.asarray(observation.normal))
+            for observation in observations
+        ])
+        for method in METHODS:
+            placed_centres = np.array([
+                transform_point(transforms[observation.scan], point)
+                for observation, point in zip(observations, coordinates(observations, method))
+            ])
+            similarity = fit_similarity(photo_points, placed_centres, fixed_scale=bool(params.photogrammetry_fixed_scale))
+            residuals = placed_centres - similarity.apply(photo_points)
+            components = [_residual_magnitudes(residuals[k], normals[k]) for k in range(len(observations))]
+            report.common[method] = {
+                "n": len(observations), "scale": similarity.scale,
+                "normal_rms_um": _rms([normal for normal, _ in components]),
+                "face_rms_um": _rms([face for _, face in components]),
+            }
+            for k, observation in enumerate(observations):
+                report.rows.append({
+                    "way": "common frame", "scan": observation.scan, "marker": observation.marker, "method": method,
+                    "normal_um": components[k][0] * 1e3, "face_um": components[k][1] * 1e3,
+                })
+                scan_statistics = report.common_scans.setdefault(
+                    observation.scan, {"n": 0, "pose_sigma_um": pose_sigma.get(observation.scan)},
+                )
+                scan_statistics.setdefault(f"_{method}", []).append(residuals[k])
+        for scan_id, scan_statistics in report.common_scans.items():
+            for method in METHODS:
+                scan_residuals = np.array(scan_statistics.pop(f"_{method}"))
+                scan_statistics["n"] = len(scan_residuals)
+                scan_statistics[method] = {"mean_um": float(np.linalg.norm(scan_residuals.mean(axis=0))) * 1e3}
     else:
-        out.left_out.append("common frame: fewer than 3 matched stickers in registered scans")
+        report.left_out.append("common frame: fewer than 3 matched stickers in registered scans")
 
 
 def format_comparison(c: CentreComparison) -> str:
     """The comparison as text (every scan; the rows are in the JSON)."""
-    L = [f"Sticker centres vs photogrammetry (scale {c.scale:.6f}); RMS normal / in the face, um", ""]
-    L.append("Per scan (rigid fit to the scan's stickers, each point left out of its own fit)")
-    tot = {m: ([], []) for m in METHODS}
-    for sid, x in c.per_scan.items():
-        L.append(f"   {sid:10s} n={x['n']:3d}  "
-                 + "  ".join(f"{m}: {x[m]['normal_rms_um']:4.0f} / {x[m]['face_rms_um']:4.0f}" for m in METHODS))
-    for r in c.rows:
-        if r["way"] == "per scan":
-            tot[r["method"]][0].append(r["normal_um"] / 1e3)
-            tot[r["method"]][1].append(r["face_um"] / 1e3)
-    if c.per_scan:
-        L.append("   all        " + "  ".join(f"{m}: {_rms(tot[m][0]):4.0f} / {_rms(tot[m][1]):4.0f}" for m in METHODS))
-    L += ["", "Common frame (cones + edges registration, one similarity per method)"]
-    if c.common:
-        L.append("   all        " + "  ".join(f"{m}: {c.common[m]['normal_rms_um']:4.0f} / {c.common[m]['face_rms_um']:4.0f}"
-                                          for m in METHODS))
-        L.append("   mean residual per scan (the shift common to its stickers) vs the scan's pose 1σ:")
-        for sid, x in c.common_scans.items():
-            ps = "" if x["pose_sigma_um"] is None else f"  pose 1σ {x['pose_sigma_um']:.0f}"
-            L.append(f"   {sid:10s} n={x['n']:3d}  " + "  ".join(f"{m}: {x[m]['mean_um']:4.0f}" for m in METHODS) + ps)
-    for w in c.left_out:
-        L.append(f"   left out: {w}")
-    return "\n".join(L) + "\n"
+    comparison = c
+    lines = [f"Sticker centres vs photogrammetry (scale {comparison.scale:.6f}); RMS normal / in the face, um", ""]
+    lines.append("Per scan (rigid fit to the scan's stickers, each point left out of its own fit)")
+    residual_totals = {method: ([], []) for method in METHODS}
+    for scan_id, statistics in comparison.per_scan.items():
+        lines.append(f"   {scan_id:10s} n={statistics['n']:3d}  "
+                 + "  ".join(f"{method}: {statistics[method]['normal_rms_um']:4.0f} / {statistics[method]['face_rms_um']:4.0f}" for method in METHODS))
+    for row in comparison.rows:
+        if row["way"] == "per scan":
+            residual_totals[row["method"]][0].append(row["normal_um"] / 1e3)
+            residual_totals[row["method"]][1].append(row["face_um"] / 1e3)
+    if comparison.per_scan:
+        lines.append("   all        " + "  ".join(f"{method}: {_rms(residual_totals[method][0]):4.0f} / {_rms(residual_totals[method][1]):4.0f}" for method in METHODS))
+    lines += ["", "Common frame (cones + edges registration, one similarity per method)"]
+    if comparison.common:
+        lines.append("   all        " + "  ".join(f"{method}: {comparison.common[method]['normal_rms_um']:4.0f} / {comparison.common[method]['face_rms_um']:4.0f}"
+                                          for method in METHODS))
+        lines.append("   mean residual per scan (the shift common to its stickers) vs the scan's pose 1σ:")
+        for scan_id, statistics in comparison.common_scans.items():
+            pose_note = "" if statistics["pose_sigma_um"] is None else f"  pose 1σ {statistics['pose_sigma_um']:.0f}"
+            lines.append(f"   {scan_id:10s} n={statistics['n']:3d}  " + "  ".join(f"{method}: {statistics[method]['mean_um']:4.0f}" for method in METHODS) + pose_note)
+    for warning in comparison.left_out:
+        lines.append(f"   left out: {warning}")
+    return "\n".join(lines) + "\n"
