@@ -451,5 +451,6 @@ def save_reference_points(root: str | Path, refs: References, *,
                   publish_project_actions(root, (operation,), targets))
         with update:
             references = save_references(root, refs)
-            marker_file = marker_records.save_markers(root, MarkerSet(manual + stickers, sigma_mm=saved.sigma_mm))
+            stored = MarkerSet(manual + stickers, sigma_mm=saved.sigma_mm, retired_stickers=saved.retired_stickers)
+            marker_file = marker_records.save_markers(root, stored)
     return marker_file, references

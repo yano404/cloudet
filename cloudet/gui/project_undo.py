@@ -11,11 +11,12 @@ from cloudet.measure.recipe_operations import build_action_label, is_build_edit
 from cloudet.measure.survey_workflow import refit_after_edit, undo_build_action
 from cloudet.data.operations.find_history import FIND_LABEL, is_find_action
 from cloudet.measure.timeline_changes import undo_measure_action
+from cloudet.register.cone_history import undo_cone_file_move
 from cloudet.register.observation_history import is_observation_decision, observation_action_label
 from cloudet.register.photo_history import (
     photo_registration_action_label, is_photo_registration_action, photo_registration_records, undo_photo_registration,
 )
-from cloudet.register.position_history import is_position_edit, position_action_label, undo_position_edit
+from cloudet.register.position_history import is_cone_file_move, is_position_edit, position_action_label, undo_position_edit
 from cloudet.register.use_switch import undo_observation
 
 
@@ -25,6 +26,7 @@ def project_undo_actions(window):
             (is_build_edit, partial(_build_edit, window)),
             (is_photo_registration_action, partial(_photo_registration, window)),
             (is_observation_decision, partial(_register_edit, window, observation_action_label, undo_observation)),
+            (is_cone_file_move, partial(_register_edit, window, position_action_label, undo_cone_file_move)),
             (is_position_edit, partial(_register_edit, window, position_action_label, undo_position_edit)),
             (is_find_action, partial(_timeline_entry, window, FIND_LABEL)),
             (is_timeline_change, partial(_timeline_entry, window, "Timeline change")))

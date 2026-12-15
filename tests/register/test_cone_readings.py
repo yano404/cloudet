@@ -1,12 +1,16 @@
 """Persist repeated probe readings and recover their records on failed writes."""
 
+from dataclasses import replace
+
 import pytest
 
 from cloudet.data.files import track_publications
 from cloudet.data.markers import MarkerSet, Observation, load_markers, markers_path, save_markers
-from cloudet.data.operations.operation_history import operation_history_path
+from cloudet.data.operations.operation_history import operation_history_path, read_operation_history
 from cloudet.data.records import previous_record_path
 from cloudet.data.references import references_path
+from cloudet.data.scans import load_scans, scans_path
+from cloudet.register.cone_history import undo_cone_file_move
 from cloudet.register.reference_points import (
     apply_cone_rows, load_reference_points, parse_rows, reference_observation_rows, save_reference_points, validate_cone_rows,
 )
@@ -109,6 +113,69 @@ def test_file_move_retains_repeated_probes(repeat_probe_file):
     assert {(row.scan, row.position_id) for row in readings} == {("scan_6", destination)}
     assert [(row.reading_id, row.use, row.note) for row in readings] == [
         (row.reading_id, row.use, row.note) for row in repeated]
+
+
+def test_move_keeps_retired_stickers(repeat_probe_file):
+    root, name, _ = repeat_probe_file
+    markers = load_markers(root)
+    retired = Observation("scan_5", "Archived", (1.0, 2.0, 3.0), kind="sticker", use=False)
+    save_markers(root, replace(markers, retired_stickers=(retired,)))
+    destination = edit_position(root, None, "Right station")
+
+    move_cone_file(root, "", name, destination)
+
+    assert load_markers(root).retired_stickers == (retired,)
+
+
+@pytest.fixture
+def moved_probe_file(repeat_probe_file):
+    root, name, original = repeat_probe_file
+    destination = edit_position(root, None, "Right station")
+    move_scans(root, destination, ["scan_6"])
+    positions = load_scans(root).positions
+    move_cone_file(root, "", name, destination)
+    action = read_operation_history(root).latest_undo_candidate()
+    return root, original, positions, action.identity
+
+
+def test_undo_restores_probe_ownership(moved_probe_file):
+    root, original, positions, identity = moved_probe_file
+
+    undo_cone_file_move(root, identity)
+
+    assert [row for row in load_markers(root) if row.marker == "T7"] == original
+    assert load_scans(root).positions == positions
+
+
+def test_undo_keeps_an_independent_note(moved_probe_file):
+    root, original, _, identity = moved_probe_file
+    state = load_reference_points(root)
+    state.references.change_reading("T7", "scan_6", original[0].reading_id, note="new reason")
+    save_reference_points(root, state.references, based_on=state.based_on)
+
+    undo_cone_file_move(root, identity)
+
+    reading = next(row for row in load_markers(root) if row.reading_id == original[0].reading_id)
+    assert reading.note == "new reason"
+
+
+def test_failed_undo_keeps_move_records(moved_probe_file):
+    root, _, _, identity = moved_probe_file
+    markers = markers_path(root)
+    paths = (markers, previous_record_path(markers), references_path(root), scans_path(root), operation_history_path(root))
+    before = {path: path.read_bytes() for path in paths}
+    refused = False
+
+    def stop_scan_write(_staging, target):
+        nonlocal refused
+        if target == scans_path(root) and not refused:
+            refused = True
+            raise OSError("scan publication failed")
+
+    with track_publications(stop_scan_write), pytest.raises(OSError, match="scan publication failed"):
+        undo_cone_file_move(root, identity)
+
+    assert {path: path.read_bytes() for path in paths} == before
 
 
 def test_polyworks_keeps_independent_probes(repeat_probe_file):

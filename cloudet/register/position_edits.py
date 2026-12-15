@@ -1,16 +1,20 @@
 """Edits to the positions catalog and its scan and cone-file memberships."""
 
 from dataclasses import replace
+from uuid import uuid4
 
 from cloudet.data.device_positions import position_update_paths
 from cloudet.data.files import project_writer
 from cloudet.data.observation_ownership import observation_owner
-from cloudet.data.operations.operation_updates import record_operation
+from cloudet.data.operations.operation_history import read_operation_history
 from cloudet.data.operations.project_seed import publish_project_actions
 from cloudet.register.reference_points import load_reference_points, save_reference_points
 from cloudet.data.cone_sources import source_file
 from cloudet.data.scans import DevicePosition, load_scans, position_event, save_scans
-from cloudet.register.position_history import CREATE_POSITION, MOVE_SCANS, RENAME_POSITION, save_position_edit
+from cloudet.register.cone_history import cone_move_values
+from cloudet.register.position_history import (
+    CREATE_POSITION, MOVE_CONE_FILE, MOVE_SCANS, RENAME_POSITION, prepare_position_edit, save_position_edit,
+)
 
 
 def _file_name(observation):
@@ -86,14 +90,27 @@ def move_cone_file(root, old, filename, pid):
     with project_writer(root):
         scans = load_scans(root)
         state = load_reference_points(root)
-        changes = _cone_moves(scans, state.references, old, filename, pid)
-        if changes:
-            operation = record_operation("register.position.cone_file",
-                                         targets=tuple(f"cone:{row.reading_id}" for row in changes.values()),
-                                         values={"filename": filename, "before": old, "position": pid,
-                                                 "scans": {row.reading_id: row.scan for row in changes.values()}})
-            with publish_project_actions(root, (operation,), position_update_paths(root)):
-                _save_cone_move(root, old, filename, pid, changes)
+        refs = state.references
+        changes = _cone_moves(scans, refs, old, filename, pid)
+        if not changes:
+            return
+        history = read_operation_history(root)
+        readings = [(point.name, reading, changes[point.name, index])
+                    for point in refs.points for index, reading in enumerate(point.observations)
+                    if (point.name, index) in changes]
+        event = position_event(f"cone file moved ({filename})")
+        values = {"filename": filename, "memberships": {},
+                  "events": {position.id: event for position in scans.positions if position.id in (old, pid)},
+                  **cone_move_values(history, readings)}
+        targets = tuple(f"cone:{after.reading_id}" for _, _, after in readings)
+        operation, updated = prepare_position_edit(history, scans, MOVE_CONE_FILE, targets=targets, values=values)
+        for point in refs.points:
+            point.observations = [changes.get((point.name, index), reading)
+                                  for index, reading in enumerate(point.observations)]
+        refs.edits.append({**event, "op": "move cone file", "target": filename, "before": old, "after": pid})
+        with publish_project_actions(root, (operation,), position_update_paths(root)):
+            save_reference_points(root, refs, based_on=state.based_on)
+            save_scans(root, updated)
 
 
 def _cone_moves(scans, refs, old, filename, pid):
@@ -107,19 +124,6 @@ def _cone_moves(scans, refs, old, filename, pid):
                 continue
             # Keep an unassigned file's storage key, even when its source scan has been moved.
             new_scan = target or obs.scan
-            changes[point.name, i] = replace(obs, scan=new_scan, position_id=pid)
+            changes[point.name, i] = replace(obs, scan=new_scan, position_id=pid,
+                                             reading_id=obs.reading_id or uuid4().hex)
     return changes
-
-
-def _save_cone_move(root, old, filename, pid, changes):
-    scans = load_scans(root)
-    state = load_reference_points(root)
-    refs = state.references
-    for point in refs.points:
-        point.observations = [changes.get((point.name, index), observation)
-                              for index, observation in enumerate(point.observations)]
-    event = position_event(f"cone file moved ({filename})")
-    refs.edits.append({**event, "op": "move cone file", "target": filename, "before": old, "after": pid})
-    save_reference_points(root, refs, based_on=state.based_on)
-    catalog = tuple(replace(p, history=(*p.history, event)) if p.id in (old, pid) else p for p in scans.positions)
-    save_scans(root, replace(scans, positions=catalog))

@@ -16,6 +16,7 @@ from cloudet.data.markers import MarkerSet, Observation, load_markers, save_mark
 from cloudet.data.photo_matches import MatchPair, MatchResult, Similarity, save_matches
 from cloudet.data.registration_files import load_registration, transforms_path
 from cloudet.data.scans import Scan, ScanSet, load_scans, save_scans
+from cloudet.register.position_edits import move_cone_file
 from tests.support.register_testbed import open_window, root
 
 
@@ -308,8 +309,6 @@ def test_fit_keeps_markers_for_failed_cloud(overview_root, qtbot):
 @pytest.fixture
 def moved_probe(overview_root):
     """Move an imported cone file while its previous scan keeps a saved pose."""
-    from cloudet.register.position_edits import move_cone_file
-
     filename = "markers_位置 2.txt"
     markers = load_markers(overview_root)
     imported = Observation("b", "Imported", (40., 70., 60.), source=f"{filename}:1 (P1-T20)",
@@ -318,6 +317,16 @@ def moved_probe(overview_root):
     save_markers(overview_root, replace(markers, observations=[*markers, imported, entered]))
     move_cone_file(overview_root, "side", filename, "")
     return overview_root
+
+
+def test_menu_restores_cone_file(moved_probe, qtbot):
+    with open_window(qtbot, moved_probe) as window:
+        action = window.edit_history.action
+        assert action.isEnabled() and action.text() == "Undo Move cone file"
+        action.trigger()
+
+        reading = next(row for row in load_markers(moved_probe) if row.marker == "Imported")
+        assert reading.position_id == "side"
 
 
 @pytest.mark.parametrize("tab", ["Positions", "Objects"])

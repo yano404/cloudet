@@ -17,12 +17,14 @@ from cloudet.data.scans import DevicePosition, ScanSet, load_scans, save_scans, 
 CREATE_POSITION = "register.position.create"
 RENAME_POSITION = "register.position.rename"
 MOVE_SCANS = "register.position.scans"
+MOVE_CONE_FILE = "register.position.cone_file"
 
 _POSITION_EDIT_VERSION = 1
 _LABELS = {
     CREATE_POSITION: "New position",
     RENAME_POSITION: "Rename position",
     MOVE_SCANS: "Move scans",
+    MOVE_CONE_FILE: "Move cone file",
 }
 
 
@@ -61,9 +63,19 @@ class PositionAssignments:
                        self.positions)
 
 
-def is_position_edit(action):
+def _replays_position_edit(action):
     """Identify position edits with sufficient evidence to replay their changes."""
     return action.kind in _LABELS and action.values.get("position_edit_version") == _POSITION_EDIT_VERSION
+
+
+def is_position_edit(action):
+    """Identify a position edit that only writes the scan catalogue."""
+    return _replays_position_edit(action) and action.kind != MOVE_CONE_FILE
+
+
+def is_cone_file_move(action):
+    """Identify a cone-file move with recorded scan and observation assignments."""
+    return action.kind == MOVE_CONE_FILE and _replays_position_edit(action)
 
 
 def position_action_label(action):
@@ -104,7 +116,7 @@ def _apply_scan_membership(assignment, action):
 
 
 _APPLY = {CREATE_POSITION: _apply_position_creation, RENAME_POSITION: _apply_position_name,
-          MOVE_SCANS: _apply_scan_membership}
+          MOVE_SCANS: _apply_scan_membership, MOVE_CONE_FILE: _apply_scan_membership}
 
 
 def _seed_assignments(seed):
@@ -133,9 +145,9 @@ def replay_position_edits(history):
             break
     if baseline is None:
         return None
-    if any(not is_position_edit(action) and action.identity not in history.undone_ids for action in recorded):
+    if any(not _replays_position_edit(action) and action.identity not in history.undone_ids for action in recorded):
         return None
-    identities = {action.identity for action in recorded if is_position_edit(action)}
+    identities = {action.identity for action in recorded if _replays_position_edit(action)}
     relevant = history.for_replay(lambda action: action.identity in identities)
     outcome = replay_operations(baseline, relevant, _APPLY)
     if any(entry.status is OperationStatus.UNAVAILABLE for entry in outcome.outcomes):
@@ -143,17 +155,22 @@ def replay_position_edits(history):
     return outcome
 
 
-def save_position_edit(root, scans, kind, *, targets=(), values, creates=()):
-    """Apply one position action and publish its projection under the writer lock."""
+def prepare_position_edit(history, scans, kind, *, targets=(), values, creates=()):
+    """Record a position command and project the scan catalogue it specifies."""
     current = PositionAssignments.from_scans(scans)
     values = {**values, "position_edit_version": _POSITION_EDIT_VERSION}
-    history = read_operation_history(root)
     if history is not None and history.operations:
         known = replay_position_edits(history)
         if known is None or known.state != current:
             values = {**values, "input_positions": current.assignment_values()}
     action = record_operation(kind, targets=targets, values=values, creates=creates)
-    updated = _APPLY[kind](current, action).with_scans(scans)
+    return action, _APPLY[kind](current, action).with_scans(scans)
+
+
+def save_position_edit(root, scans, kind, *, targets=(), values, creates=()):
+    """Apply one position action and publish its projection under the writer lock."""
+    history = read_operation_history(root)
+    action, updated = prepare_position_edit(history, scans, kind, targets=targets, values=values, creates=creates)
     with publish_project_actions(root, (action,), (scans_path(root),)):
         save_scans(root, updated)
 
@@ -200,33 +217,41 @@ def _restore_position_catalogue(saved, original, earlier):
     return tuple(position for position in restored if position is not None)
 
 
+def restore_position_assignments(undo, scans):
+    """Restore only the scan and position choices owned by the selected action."""
+    latest = undo.history.latest_undo_candidate()
+    if latest is None or latest.identity != undo.original.identity:
+        raise CalculationRefused("The latest recorded action changed. Choose Undo again.")
+    prefix = undo.history.through(undo.original.identity)
+    original = replay_position_edits(prefix)
+    if original is None:
+        raise CalculationRefused("The recorded position choices could not be reconstructed.")
+    undo.require_applied(original.outcomes, "The earlier position choices are not known. They were kept.")
+    earlier = replay_position_edits(OperationHistory((*prefix.operations, undo.reversal)))
+    if earlier is None:
+        raise CalculationRefused("The earlier position choices could not be reconstructed.")
+    live = PositionAssignments.from_scans(scans)
+    memberships = _restore_scan_choices(live.memberships, original.state.memberships, earlier.state.memberships)
+    positions = _restore_position_catalogue(live.positions, original.state.positions, earlier.state.positions)
+    removed = {position.id for position in live.positions} - {position.id for position in positions}
+    if set(memberships.values()) & removed:
+        raise CalculationRefused("A scan still uses this position. Move it before undoing the position.")
+    return PositionAssignments(earlier.state.exists, positions, memberships)
+
+
 def undo_position_edit(root, identity):
     """Undo only the recorded differences, leaving later unrelated choices intact."""
     with undo_operation(root, identity, is_position_edit) as undo:
-        latest = undo.history.latest_undo_candidate()
-        if latest is None or latest.identity != undo.original.identity:
-            raise CalculationRefused("The latest recorded action changed. Choose Undo again.")
-        prefix = undo.history.through(identity)
-        original = replay_position_edits(prefix)
-        if original is None:
-            raise CalculationRefused("The recorded position choices could not be reconstructed.")
-        undo.require_applied(original.outcomes, "The earlier position choices are not known. They were kept.")
-        earlier = replay_position_edits(OperationHistory((*prefix.operations, undo.reversal)))
-        if earlier is None:
-            raise CalculationRefused("The earlier position choices could not be reconstructed.")
         scans = load_scans(root)
-        live = PositionAssignments.from_scans(scans)
-        memberships = _restore_scan_choices(live.memberships, original.state.memberships, earlier.state.memberships)
-        positions = _restore_position_catalogue(live.positions, original.state.positions, earlier.state.positions)
-        removed = {position.id for position in live.positions} - {position.id for position in positions}
+        restored = restore_position_assignments(undo, scans)
+        current = PositionAssignments.from_scans(scans)
+        removed = {position.id for position in current.positions} - {position.id for position in restored.positions}
         if removed:
-            if set(memberships.values()) & removed:
-                raise CalculationRefused("A scan still uses this position. Move it before undoing the position.")
             _require_unreferenced_positions(root, scans, removed)
-        updated = PositionAssignments(earlier.state.exists, positions, memberships).with_scans(scans)
+        updated = restored.with_scans(scans)
         path = scans_path(root)
         with publish_operations(root, undo.history, (undo.reversal,), (path,)):
-            if earlier.state.exists or updated.scans or updated.positions:
+            if restored.exists or updated.scans or updated.positions:
                 save_scans(root, updated)
             else:
                 remove_file(path)
