@@ -43,6 +43,7 @@ def build_photogrammetry_parser() -> argparse.ArgumentParser:
 
 
 def run_photogrammetry(args) -> int:
+    """Dispatch point import, matching, or comparison of saved centre estimates."""
     project = Path(args.project_dir)
 
     params = load_settings(project).registration

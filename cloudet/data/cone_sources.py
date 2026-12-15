@@ -17,4 +17,5 @@ def is_polyworks_cones(name: str) -> bool:
 
 
 def source_file(source):
+    """Read the filename from a cone source that can include a reading label."""
     return source.rpartition(":")[0] if " (" in source else source

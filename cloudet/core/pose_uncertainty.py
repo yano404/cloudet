@@ -78,6 +78,7 @@ class PlaneObservation:
         object.__setattr__(self, "n_points", int(self.n_points))
 
     def fit_variance(self) -> float:
+        """Return the normal-direction fit variance in square millimetres."""
         if self.fit_var_mm2 is not None:
             v = float(self.fit_var_mm2)
             if not np.isfinite(v) or v < 0.0:

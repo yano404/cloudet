@@ -33,6 +33,7 @@ from cloudet.data.spatial_cache import display_key, save_voxel_grid, voxel_grid_
 
 
 def is_multiscan(root: str | Path) -> bool:
+    """Tell whether the folder has a scan catalogue without opening its records."""
     return scans_path(root).is_file()
 
 

@@ -86,6 +86,7 @@ REMOVED_COMMANDS = {
 
 
 def main(argv=None) -> int:
+    """Dispatch a command or open the app for the requested project."""
     argv = list(sys.argv[1:] if argv is None else argv)
 
     if argv and argv[0] in ("-h", "--help"):

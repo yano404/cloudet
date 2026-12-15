@@ -110,7 +110,9 @@ def mad_sigma(
     seed: int = 0,
     ctx: ArrayContext | None = None,
 ) -> float:
-    """Robust sigma estimate: 1.4826 * median absolute deviation.
+    """Estimate robust sigma from one-dimensional signed residuals.
+
+    The estimate is 1.4826 times the median absolute deviation.
 
     Insensitive to outliers and much less biased by threshold
     truncation than the plain standard deviation.

@@ -132,6 +132,7 @@ def migrate_group_doc(doc: dict) -> dict:
 
 
 def group_doc_needs_migrate(doc: dict) -> bool:
+    """Find plane coefficients stored in the combined four-value form."""
     fit = doc.get("fit")
     if not isinstance(fit, dict):
         return False

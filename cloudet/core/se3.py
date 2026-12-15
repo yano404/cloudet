@@ -66,6 +66,7 @@ def so3_log(R) -> np.ndarray:
 
 
 def make_transform(R=None, t=None) -> np.ndarray:
+    """Build a homogeneous transform, with identity rotation and zero offset by default."""
     T = np.eye(4)
     if R is not None:
         T[:3, :3] = np.asarray(R, dtype=np.float64)

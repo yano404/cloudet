@@ -26,6 +26,7 @@ class Name:
 
     @property
     def file(self) -> str:
+        """Return the filename for this plane, generation and attachment role."""
         return file_name(self.plane_id, self.gen, self.role, self.index)
 
 
