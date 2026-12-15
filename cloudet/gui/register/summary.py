@@ -180,7 +180,6 @@ class SummaryPanel:
         self._layout = lay
 
     def set_blocker(self, reason=""):
-        """Explain why the next adjustment cannot run, or clear the notice."""
         """Show why Adjust is unavailable for the current inputs."""
         if not self.window.project_state.view.scans:
             self.precheck_line.set_notice("No scans yet.", role="muted")
