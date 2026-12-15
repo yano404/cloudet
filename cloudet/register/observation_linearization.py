@@ -51,6 +51,7 @@ class Linear:
 
     @property
     def W(self) -> np.ndarray:
+        """Sum the contributions of all variance classes to the weight matrix."""
         return sum(Wc for _c, Wc in self.weights)
 
 
@@ -120,31 +121,41 @@ class ObservationKind:
     """Defaults: no unknowns of its own, links nothing by itself, gives no marker points."""
 
     def classes(self) -> list:
+        """Return triples of variance class, observation count and direction count."""
         return []
 
     def parents(self) -> dict:
+        """Map detailed variance classes to their reported parent classes."""
         return {}
 
     def sightings(self) -> list:
+        """Return triples of scan ID, marker ID and measured coordinates."""
         return []
 
     def ties(self, by_marker: dict) -> list:
+        """Return sets of scans whose positions are linked by the observation."""
         return []
 
     def datum_scans(self, by_marker: dict) -> set:
+        """Identify scans with a direct tie to the reference coordinate frame."""
         return set()
 
     def extra_width(self) -> int:
+        """Count the adjustment unknowns owned by this observation group."""
         return 0
 
     def extra_names(self) -> list:
+        """Name the extra unknowns in their column order."""
         return []
 
     def start(self, o, column: int) -> None:
+        """Prepare the group for the working origin and its first unknown column."""
         pass
 
     def update(self, delta: np.ndarray) -> None:
+        """Apply this group's part of the adjustment correction."""
         pass
 
     def normals(self, sol: SolverState) -> list:
+        """Return marker IDs and normal vectors in the common frame."""
         return []

@@ -17,10 +17,7 @@ questions, and :func:`cloudet.register.adjust.adjust`, its quick tests and the e
 Frames: the adjustment solves about an origin ``o``, every frame shifted by −o
 (:func:`cloudet.core.se3.pose_in_shifted_frames`). A scan's correction is a twist applied on
 the left in the shifted common frame; ``T`` (exported → common, shifted) and the markers ``X``
-(shifted) are the solution. A new kind (a plane seen by several scans: 3 numbers per scan, its offset
-along the normal and two tilts, with a surface error) is one more class here.
-
-The adjustment solver imports these observation types to construct its system.
+(shifted) are the solution.
 """
 
 from __future__ import annotations
@@ -85,8 +82,10 @@ from cloudet.register.photogrammetry_model import (
 @dataclass
 class MarkerObservation(ObservationKind):
     """Scan ``scan`` measured marker ``marker`` at ``x`` (its exported frame): ``T_s x − X_m = 0``,
-    weighted ``1/σ²`` per coordinate, or for a sticker with a normal by ``σ_n² n nᵀ + σ_t² (I − n nᵀ)``
-    (``n`` turned with its scan; two variance classes, ``…:normal`` and ``…:tangent``)."""
+    weighted ``1/σ²`` per coordinate. A sticker with a normal has covariance
+    ``σ_n² n nᵀ + σ_t² (I − n nᵀ)`` and separate normal and tangent variance classes.
+    The normal ``n`` rotates with its scan.
+    """
 
     scan: str
     marker: str
@@ -99,22 +98,27 @@ class MarkerObservation(ObservationKind):
 
     @property
     def parts(self) -> list:
+        """List the variance classes and the number of directions in each."""
         key = marker_class_key(self.kind)
         return [(key, 3)] if self.direction is None else [(f"{key}:normal", 1), (f"{key}:tangent", 2)]
 
     def classes(self) -> list:
+        """Count this observation once in each of its variance classes."""
         return [(c, 1, dim) for c, dim in self.parts]
 
     def parents(self) -> dict:
+        """Group directional sticker classes under the same marker kind."""
         if self.direction is None:
             return {}
         key = marker_class_key(self.kind)
         return {f"{key}:normal": key, f"{key}:tangent": key}
 
     def sightings(self) -> list:
+        """Identify the scan and marker at the measured coordinates."""
         return [(self.scan, self.marker, self.x)]
 
     def start(self, o, column: int) -> None:
+        """Shift the measured coordinates to the solver origin."""
         self.xs = self.x - o
 
     def weights(self, R: np.ndarray, scale: dict) -> list:
@@ -128,6 +132,7 @@ class MarkerObservation(ObservationKind):
         return [(cn, scale[cn] / self.direction[1] ** 2 * P), (ct, scale[ct] / self.direction[2] ** 2 * (np.eye(3) - P))]
 
     def registered(self, sol: SolverState) -> np.ndarray:
+        """Place the measured point in the shifted common frame."""
         T = sol.T[self.scan]
         return transform_point(T, self._corrected(sol, self.xs))
 
@@ -144,6 +149,7 @@ class MarkerObservation(ObservationKind):
             blocks.append((sol.cone_shift_columns[position], -sol.T[self.scan][:3, :3]))
 
     def linearize(self, sol: SolverState) -> Linear:
+        """Compute the position residual and sensitivities to pose, marker and cone shift."""
         y = self.registered(sol)
         r = y - sol.X[self.marker]
         blocks = []
@@ -155,20 +161,26 @@ class MarkerObservation(ObservationKind):
         return Linear(r, cols, J, self.weights(sol.T[self.scan][:3, :3], sol.scale), [slice(0, 3)])
 
     def normals(self, sol: SolverState) -> list:
+        """Rotate the sticker's measured normal into the common frame."""
         return [] if self.direction is None else [(self.marker, rotate_vector(sol.T[self.scan], self.direction[0]))]
 
     def report(self, sol: SolverState, tests: list, Rg: np.ndarray, ctx: dict) -> None:
+        """Report the point residual and its optional normal in the output frame."""
         test = tests[0] if tests else None
-        y = self.registered(sol)
-        r = Rg.T @ (y - sol.X[self.marker])
+        placed = self.registered(sol)
+        residual = Rg.T @ (placed - sol.X[self.marker])
         if self.direction is None:
-            res = ObservationResidual(self.scan, self.marker, r, self.sigma, self.kind, test=test, reading_id=self.reading_id)
+            observation = ObservationResidual(
+                self.scan, self.marker, residual, self.sigma, self.kind, test=test, reading_id=self.reading_id,
+            )
         else:
-            d = self.direction
-            res = ObservationResidual(self.scan, self.marker, r, self.sigma, self.kind,
-                                      Rg.T @ sol.T[self.scan][:3, :3] @ d[0], d[1], d[2], test=test,
-                                      reading_id=self.reading_id)
-        ctx["observations"].append(res)
+            direction = self.direction
+            observation = ObservationResidual(
+                self.scan, self.marker, residual, self.sigma, self.kind,
+                Rg.T @ sol.T[self.scan][:3, :3] @ direction[0], direction[1], direction[2],
+                test=test, reading_id=self.reading_id,
+            )
+        ctx["observations"].append(observation)
 
     def prediction_test(self, b: SolverState, scales: dict, photo: PhotogrammetryObservations | None = None,
                         photo_point: tuple | None = None):
@@ -216,19 +228,24 @@ class EdgeObservation(ObservationKind):
 
     @property
     def source(self) -> str:
+        """Identify the scan being transformed by this overlap."""
         return self.edge.source
 
     @property
     def target(self) -> str:
+        """Identify the scan the overlap transformation maps into."""
         return self.edge.target
 
     def classes(self) -> list:
+        """Count one overlap with as many observed directions as its information rank."""
         return [(EDGES, 1, information_rank(self.edge.information))]  # the rank does not depend on the origin
 
     def ties(self, by_marker: dict) -> list:
+        """Link the two scans that contribute the relative pose."""
         return [{self.source, self.target}]
 
     def start(self, o, column: int) -> None:
+        """Express the measured transform and information about the solver origin."""
         self.Tij = pose_in_shifted_frames(self.edge.transform, o)
         self.H = shift_information(self.edge.information, self.edge.information_origin, o)
 
@@ -242,17 +259,21 @@ class EdgeObservation(ObservationKind):
         return blocks
 
     def linearize(self, sol: SolverState) -> Linear:
+        """Compare the relative pose with the ICP observation in the target frame."""
         e = relative_pose_residual(sol.T[self.source], self.Tij, sol.T[self.target])
         cols, J = dense_jacobian(self._blocks(sol))
         return Linear(e, cols, J, [(EDGES, sol.scale[EDGES] * self.H)], [slice(0, 6)])
 
     def report(self, sol: SolverState, tests: list, Rg: np.ndarray, ctx: dict) -> None:
+        """Report the overlap's residual, weighted error and test."""
         test = tests[0] if tests else None
         if self.source not in sol.scan_col and self.target not in sol.scan_col:
             test = self.prediction_test(sol, sol.scale[EDGES])
-        e = relative_pose_residual(sol.T[self.source], self.Tij, sol.T[self.target])
-        ctx["edges"].append(EdgeResidual(self.source, self.target, e, float(e @ (sol.scale[EDGES] * self.H) @ e),
-                                         information_rank(self.H), test))
+        residual = relative_pose_residual(sol.T[self.source], self.Tij, sol.T[self.target])
+        ctx["edges"].append(EdgeResidual(
+            self.source, self.target, residual, float(residual @ (sol.scale[EDGES] * self.H) @ residual),
+            information_rank(self.H), test,
+        ))
 
     def prediction_test(self, b: SolverState, weight_scale: float):
         """Against adjustment ``b`` made without the edge, in the frame its information is given in: the
@@ -286,38 +307,42 @@ class EdgeObservation(ObservationKind):
 
 def marker_observations(markers, known: set, in_use: set, default_sigma_mm: float | None) -> list:
     """The used marker observations of the enabled scans (an unknown scan is an error)."""
-    out = []
+    observations = []
     if markers is None:
-        return out
-    for o in markers.used():
-        if o.scan not in known:
-            raise ValueError(f"marker {o.marker!r}: unknown scan {o.scan!r}")
-        if o.scan not in in_use:
+        return observations
+    for reading in markers.used():
+        if reading.scan not in known:
+            raise ValueError(f"marker {reading.marker!r}: unknown scan {reading.scan!r}")
+        if reading.scan not in in_use:
             continue
-        aniso = o.normal is not None and o.sigma_n_mm is not None
-        sigma = markers.sigma_of(o)
+        directional = reading.normal is not None and reading.sigma_n_mm is not None
+        sigma = markers.sigma_of(reading)
         if sigma is None:
             sigma = default_sigma_mm
-        if aniso:  # the sigma it is weighted with, per coordinate (sigma_mm is not used)
-            sigma = float(np.sqrt((o.sigma_n_mm**2 + 2 * o.sigma_t_mm**2) / 3))
+        if directional:  # the sigma it is weighted with, per coordinate (sigma_mm is not used)
+            sigma = float(np.sqrt((reading.sigma_n_mm**2 + 2 * reading.sigma_t_mm**2) / 3))
         if sigma is None:
-            raise ValueError(f"{o.scan}/{o.marker}: no sigma_mm (set it in markers.json or pass default_sigma_mm)")
-        out.append(MarkerObservation(o.scan, o.marker, np.asarray(o.xyz, dtype=np.float64), float(sigma), o.kind,
-                                     (np.asarray(o.normal, dtype=np.float64), float(o.sigma_n_mm), float(o.sigma_t_mm))
-                                     if aniso else None, reading_id=o.reading_id))
-    return out
+            raise ValueError(
+                f"{reading.scan}/{reading.marker}: no sigma_mm (set it in markers.json or pass default_sigma_mm)"
+            )
+        observations.append(MarkerObservation(
+            reading.scan, reading.marker, np.asarray(reading.xyz, dtype=np.float64), float(sigma), reading.kind,
+            (np.asarray(reading.normal, dtype=np.float64), float(reading.sigma_n_mm), float(reading.sigma_t_mm))
+            if directional else None, reading_id=reading.reading_id,
+        ))
+    return observations
 
 
 def edge_observations(edges, known: set, in_use: set) -> list:
     """The edges between enabled scans (an unknown scan is an error)."""
-    out = []
-    for e in edges:
-        for sid in (e.source, e.target):
-            if sid not in known:
-                raise ValueError(f"edge {e.source}->{e.target}: unknown scan {sid!r}")
-        if e.source in in_use and e.target in in_use:
-            out.append(EdgeObservation(e))
-    return out
+    observations = []
+    for edge in edges:
+        for scan_id in (edge.source, edge.target):
+            if scan_id not in known:
+                raise ValueError(f"edge {edge.source}->{edge.target}: unknown scan {scan_id!r}")
+        if edge.source in in_use and edge.target in in_use:
+            observations.append(EdgeObservation(edge))
+    return observations
 
 
 def build(known: set, in_use: set, *, markers=None, edges=(), photogrammetry=None,
@@ -330,11 +355,11 @@ def build(known: set, in_use: set, *, markers=None, edges=(), photogrammetry=Non
             raise ValueError("the photogrammetry frame needs photogrammetry points matched to stickers")
         if not photogrammetry.fixed_scale:
             raise ValueError("the photogrammetry frame needs the photogrammetry scale held at 1")
-    out: list = marker_observations(markers, known, in_use, default_sigma_mm)
+    observations: list = marker_observations(markers, known, in_use, default_sigma_mm)
     if photogrammetry is not None:
-        observed = {m for o in out for _s, m, _x in o.sightings()}
+        observed = {marker for observation in observations for _s, marker, _x in observation.sightings()}
         group = PhotogrammetryObservations.from_points(photogrammetry, observed, photogrammetry_datum)
         if photogrammetry_datum and not group.k:
             raise ValueError("the photogrammetry frame needs photogrammetry points on stickers the scans observe")
-        out.append(group)
-    return out + edge_observations(edges, known, in_use)
+        observations.append(group)
+    return observations + edge_observations(edges, known, in_use)
