@@ -75,3 +75,20 @@ class MacPreferences(QObject):
     def save_construct_section(self, section, expanded):
         """Keep a Construct section's open state for the next window."""
         self._settings.setValue(f"{_PREFERENCES}construct_sections/{section}", expanded)
+
+    def column_widths(self, view):
+        """Return the widths explicitly chosen for an interactive view."""
+        values = self._settings.value(f"{_PREFERENCES}column_widths/{view}", [], type=list)
+        try:
+            widths = tuple(int(value) for value in values)
+        except (TypeError, ValueError):
+            return ()
+        return widths if all(width > 0 for width in widths) else ()
+
+    def save_column_widths(self, view, widths):
+        """Remember one view's column widths on this Mac."""
+        self._settings.setValue(f"{_PREFERENCES}column_widths/{view}", list(widths))
+
+    def clear_column_widths(self, view):
+        """Let this view use its default column widths again."""
+        self._settings.remove(f"{_PREFERENCES}column_widths/{view}")

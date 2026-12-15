@@ -28,6 +28,11 @@ def test_width_is_listed_under_dimensions(with_width):
     assert dimension.parent() == with_width.catalogue_index(BuildSection.DIMENSIONS)
 
 
+def test_branch_name_has_a_tooltip(with_width):
+    branch = with_width.catalogue_index(BuildSection.DIMENSIONS)
+    assert branch.data(Qt.ToolTipRole) == "Dimensions"
+
+
 def test_omits_a_centre_without_faces(with_width):
     branch = with_width.catalogue_index(BuildSection.CONSTRUCTION)
     tree = with_width.proxy

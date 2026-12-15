@@ -207,6 +207,7 @@ class ProjectWindow(QMainWindow):
         """Restore the active workspace’s default dock arrangement."""
         self.dock_layout.reset(available=self.workspaces.available_panes(self.workspace))
         if self.workspace == "measure" and self.measure_page is not None:
+            self.measure_page.browser.build_widths.reset_column_widths()
             self.measure_page.choose_stage(self.measure_page.stage)
 
     def showEvent(self, event):  # noqa: N802 (Qt)

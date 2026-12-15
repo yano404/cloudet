@@ -1,6 +1,8 @@
-"""Own dock arrangements as the project window changes workspace."""
+"""Keep the dock arrangements and column widths of the workspace."""
 
-from PySide6.QtCore import QByteArray, Qt
+from PySide6.QtCore import QByteArray, QObject, Qt
+from PySide6.QtWidgets import QHeaderView
+
 
 class WorkspaceLayout:
     """Restore one workspace's docks and save only the composed arrangement."""
@@ -115,3 +117,57 @@ class WorkspaceLayout:
     def _check_floating_bounds(self):
         if self.window.isVisible():
             self.docks.bring_back_lost(self.workspace)
+
+
+class TreeColumnWidths(QObject):
+    """Fit a tree by default and remember the widths the user chooses."""
+
+    def __init__(self, tree, preferences, view):
+        super().__init__(tree)
+        self._header = tree.header()
+        self._preferences = preferences
+        self._view = view
+        self._defaults = None
+        self._manual = ()
+        self._applying_widths = False
+        self._header.sectionResized.connect(self._remember_widths)
+        self._header.geometriesChanged.connect(self.fit_default_widths)
+
+    def use_interactive_columns(self, defaults):
+        """Enable interactive sizing using a function of the available width."""
+        self._manual = self._preferences.column_widths(self._view)
+        self._header.setSectionResizeMode(QHeaderView.Interactive)
+        self._defaults = defaults
+        if len(self._manual) == self._header.count():
+            self._apply_column_widths(self._manual)
+        else:
+            self._manual = ()
+            self.fit_default_widths()
+
+    def pause_width_recording(self):
+        """Leave another set of columns free to use its own sizing."""
+        self._defaults = None
+
+    def fit_default_widths(self):
+        """Recompute default widths while the user has no saved widths."""
+        if self._defaults is not None and not self._manual and not self._applying_widths:
+            self._apply_column_widths(self._defaults(self._header.viewport().width()))
+
+    def reset_column_widths(self):
+        """Return to the live default sizing."""
+        self._preferences.clear_column_widths(self._view)
+        self._manual = ()
+        self.fit_default_widths()
+
+    def _apply_column_widths(self, widths):
+        self._applying_widths = True
+        try:
+            for column, width in enumerate(widths):
+                self._header.resizeSection(column, max(self._header.minimumSectionSize(), width))
+        finally:
+            self._applying_widths = False
+
+    def _remember_widths(self, *_change):
+        if self._defaults is not None and not self._applying_widths:
+            self._manual = tuple(self._header.sectionSize(column) for column in range(self._header.count()))
+            self._preferences.save_column_widths(self._view, self._manual)

@@ -4,7 +4,7 @@ from collections import Counter, defaultdict, deque
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
-    QHBoxLayout, QHeaderView, QLabel, QPushButton, QSizePolicy, QStyle, QTabWidget, QTreeView,
+    QHBoxLayout, QHeaderView, QLabel, QPushButton, QSizePolicy, QTabWidget, QTreeView,
     QVBoxLayout, QWidget,
 )
 
@@ -14,6 +14,7 @@ from cloudet.gui.common.item_selection import ItemSelectionBinding
 from cloudet.gui.common.catalogue_rows import CatalogueNote
 from cloudet.gui.common.objects_model import CatalogueView, ObjectsProxy
 from cloudet.gui.common.status_marks import test_colour
+from cloudet.gui.common.workspace_layout import TreeColumnWidths
 from cloudet.gui.measure.finding_text import source_finding
 from cloudet.gui.measure.inspection_panel import issue_label
 from cloudet.gui.measure.next_pick import FaceNameEditor
@@ -47,7 +48,7 @@ def displayed_scan_sources(face, acquired):
 class MeasureBrowser(QTabWidget):
     """Present the saved object tree and retain its selection on reload."""
 
-    def __init__(self, settings, model, state, selected):
+    def __init__(self, settings, model, state, selected, preferences):
         super().__init__()
         self.selected = selected
         self.model = model
@@ -65,6 +66,7 @@ class MeasureBrowser(QTabWidget):
         header.setSectionResizeMode(0, QHeaderView.Stretch)
         header.setSectionResizeMode(1, QHeaderView.Interactive)
         header.resizeSection(1, self.tree.fontMetrics().horizontalAdvance("✓ 99 scans") + self.tree.indentation())
+        self.build_widths = TreeColumnWidths(self.tree, preferences, "build_catalogue")
         self.tree_selection = ItemSelectionBinding(state, self.tree, key_types=(*MEASURE_TYPES, ConstructionKey),
                                                    index_for=self._visible_choice)
         self.tree.selectionModel().selectionChanged.connect(self._take_catalogue_choice)
@@ -140,6 +142,7 @@ class MeasureBrowser(QTabWidget):
         """Use the catalog in Faces and Build, and the issue list in Inspect."""
         active = stage is MeasureStage.INSPECT
         build = stage is MeasureStage.BUILD
+        self.build_widths.pause_width_recording()
         self.proxy.show_view(CatalogueView.BUILD if build else CatalogueView.MEASURE)
         self._size_catalogue_columns(build)
         self.tree.setVisible(not active)
@@ -156,43 +159,30 @@ class MeasureBrowser(QTabWidget):
 
     def _size_catalogue_columns(self, build):
         header = self.tree.header()
-        header.setSectionResizeMode(1, QHeaderView.Fixed if build else QHeaderView.Interactive)
         margins = self.catalogue_margins
         if build:
             self.objects_layout.setContentsMargins(0, margins.top(), 0, margins.bottom())
             self.tree.setIndentation(self.tree.fontMetrics().horizontalAdvance("M"))
-            header.setSectionResizeMode(2, QHeaderView.Fixed)
-            header.setSectionResizeMode(3, QHeaderView.Fixed)
-            padding = header.style().pixelMetric(QStyle.PM_HeaderMargin, None, header)
-            title = self.proxy.headerData(3, Qt.Horizontal)
-            header.resizeSection(3, header.fontMetrics().horizontalAdvance(title) + padding)
-            self._fit_build_values()
+            self.build_widths.use_interactive_columns(self._default_build_widths)
         else:
             self.objects_layout.setContentsMargins(margins)
             self.tree.setIndentation(self.catalogue_indentation)
+            header.setSectionResizeMode(0, QHeaderView.Stretch)
             header.resizeSection(1, self.tree.fontMetrics().horizontalAdvance("✓ 99 scans") + self.tree.indentation())
         self.tree_selection.present_rows()
 
-    def _fit_build_values(self):
-        # Resize only after the proxy has finished publishing the displayed rows.
-        for column in (1, 2):
-            self.tree.resizeColumnToContents(column)
+    def _default_build_widths(self, available):
         header = self.tree.header()
-        name_width = self.tree.sizeHintForColumn(0)
-        available = header.viewport().width() - header.sectionSize(3) - name_width
-        excess = header.sectionSize(1) + header.sectionSize(2) - available
-        for column in (2, 1):
-            shrink = min(max(excess, 0), header.sectionSize(column) - header.minimumSectionSize())
-            header.resizeSection(column, header.sectionSize(column) - shrink)
-            excess -= shrink
+        details = tuple(max(header.sectionSizeHint(column), self.tree.sizeHintForColumn(column))
+                        for column in range(1, self.proxy.columnCount()))
+        return available - sum(details), *details
 
     def show_constructions(self, rows, caption, warnings, *, centre_note=""):
         """Set the Build columns and their coordinate frame on the existing tree."""
         self.model.show_build_rows(rows)
         self.construction_note.setText(caption)
         build = self.proxy.columnCount() == 4
-        if build:
-            self._fit_build_values()
+        self.build_widths.fit_default_widths()
         self.construction_note.setVisible(build and bool(caption))
         if len(warnings) > 1:
             warning = f"{len(warnings)} construction warnings (hover for details)"

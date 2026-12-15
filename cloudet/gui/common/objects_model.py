@@ -378,9 +378,13 @@ class ObjectsProxy(RowFilter):
             cell = row.cells[index.column()] if row is not None else None
             if role == KEY_ROLE and row is not None:
                 return row.identity
-            if cell is not None:
-                return cell.table_value(role)
-            return source.data(role) if index.column() < 2 else None
+            if cell is None and index.column() >= 2:
+                return None
+            read_role = source.data if cell is None else cell.table_value
+            value = read_role(role)
+            if role == Qt.ToolTipRole and index.column() == 0 and not value:
+                return read_role(Qt.DisplayRole)
+            return value
         if self._view is CatalogueView.RULES:
             return self._draft_value(source, role)
         row = source.data(_REGISTER_PRESENTATION)
