@@ -4,6 +4,7 @@ from enum import Enum
 
 from PySide6.QtCore import Qt
 
+from cloudet.data.survey.centre_size_recipe import NO_OPPOSITE_FACES, NOMINAL_SIZE_NOT_CHOSEN
 from cloudet.gui.common.catalogue_rows import CatalogueCells
 from cloudet.gui.common.record_items import RecordCell
 from cloudet.gui.project_selection import ConstructionKey, FaceKey
@@ -62,13 +63,17 @@ def build_catalogue_rows(rows, choices, marked, requirements, *, retained, edita
     return (*measured, *headings)
 
 
-def missing_centre_note(rows):
-    """Report missing centres below the tree using the saved fit explanations."""
+def centre_notices(rows):
+    """Describe missing face choices separately from failed centre calculations."""
     by_reason = {}
     for row in rows:
         if row.kind == "centre" and not row.values:
             by_reason.setdefault(row.warning, []).append(row.name)
-    return " · ".join(f"{', '.join(names)}: {reason}" for reason, names in by_reason.items())
+    missing_inputs, warnings = [], []
+    for reason, names in by_reason.items():
+        notices = missing_inputs if reason in (NO_OPPOSITE_FACES, NOMINAL_SIZE_NOT_CHOSEN) else warnings
+        notices.append(f"{', '.join(names)}: {reason}")
+    return " · ".join(missing_inputs), tuple(warnings)
 
 
 def _export_cell(row, marked, editable):

@@ -78,8 +78,7 @@ class MeasureBrowser(QTabWidget):
         self.notice.hide()
         layout.addWidget(self.notice)
         layout.addWidget(self.tree, 1)
-        self.construction_note = QLabel(objectName="muted")
-        self.construction_note.setWordWrap(True)
+        self.construction_note = Notice(role="muted")
         self.construction_note.hide()
         layout.addWidget(self.construction_note)
         self.construction_warning = Notice(role="caution")
@@ -183,17 +182,16 @@ class MeasureBrowser(QTabWidget):
     def show_constructions(self, rows, caption, warnings, *, centre_note=""):
         """Set the Build columns and their coordinate frame on the existing tree."""
         self.model.show_build_rows(rows)
-        self.construction_note.setText(caption)
+        self.construction_note.set_notice("\n".join(filter(None, (caption, centre_note))), details=centre_note)
         build = self.proxy.columnCount() == 4
         self.build_widths.fit_default_widths()
-        self.construction_note.setVisible(build and bool(caption))
+        self.construction_note.setVisible(build and bool(self.construction_note.text()))
         if len(warnings) > 1:
             warning = f"{len(warnings)} construction warnings (hover for details)"
         else:
             warning = next(iter(warnings), "")
-        self.construction_warning.set_notice(" · ".join(filter(None, (centre_note, warning))))
-        self.construction_warning.setToolTip("\n".join(filter(None, (centre_note, *warnings))))
-        self.construction_warning.setVisible(build and bool(centre_note or warning))
+        self.construction_warning.set_notice(warning, details="\n".join(warnings))
+        self.construction_warning.setVisible(build and bool(warning))
 
     def refresh_catalogue(self):
         """Refresh the panels that describe the selected catalogue record."""

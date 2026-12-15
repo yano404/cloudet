@@ -12,6 +12,10 @@ from cloudet.data.survey.measurement_errors import InvalidMeasurement
 from cloudet.data.survey.ops import RECIPE_OPERAND_KEYS
 
 
+NO_OPPOSITE_FACES = "no opposite faces"
+NOMINAL_SIZE_NOT_CHOSEN = "no opposite face (nominal size not chosen)"
+
+
 @dataclass(frozen=True)
 class OppositeFaces:
     """A chosen pair, or a signed nominal offset from the one available plane."""
@@ -68,7 +72,7 @@ def _build_axis(recipe, prefix, pair):
     if first is None or second is None:
         measured = first or second
         if measured is None or pair.nominal_offset_mm is None:
-            row["reason"] = "no opposite faces" if measured is None else "no opposite face (nominal size not chosen)"
+            row["reason"] = NO_OPPOSITE_FACES if measured is None else NOMINAL_SIZE_NOT_CHOSEN
             return row
         assumed = _nominal_plane(recipe, prefix, measured, pair.nominal_offset_mm)
         first, second = measured, assumed

@@ -13,7 +13,7 @@ from cloudet.gui.common.commands import command
 from cloudet.gui.common.errors import UserError
 from cloudet.gui.common.object_dialogs import ask_text
 from cloudet.gui.common.record_items import KEY_ROLE
-from cloudet.gui.measure.build_catalogue import build_catalogue_rows, missing_centre_note
+from cloudet.gui.measure.build_catalogue import build_catalogue_rows, centre_notices
 from cloudet.gui.measure.build_scene import BuildScene
 from cloudet.gui.measure.stages import MeasureStage
 from cloudet.gui.project_selection import ConstructionKey, FaceKey
@@ -116,7 +116,8 @@ class BuildResultsView:
         )
         projection = build_catalogue_rows(rows, export_choices(survey), set(export_selection(survey)), requirements,
                                           retained=self.rebuilding, editable=self.can_mark)
-        self.page.browser.show_constructions(projection, caption, warnings, centre_note=missing_centre_note(rows))
+        missing_inputs, centre_warnings = centre_notices(rows)
+        self.page.browser.show_constructions(projection, caption, (*warnings, *centre_warnings), centre_note=missing_inputs)
 
     def _width_positions(self, recipe):
         positions = {}

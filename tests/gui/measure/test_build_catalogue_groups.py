@@ -1,9 +1,11 @@
 """Present measurements and constructed geometry in separate branches."""
 
+from dataclasses import replace
+
 import pytest
 from PySide6.QtCore import Qt
 
-from cloudet.gui.measure.build_catalogue import BuildSection
+from cloudet.gui.measure.build_catalogue import BuildSection, centre_notices
 from cloudet.gui.measure.scene import SceneItem, SceneItemKind
 from cloudet.gui.project_selection import ConstructionKey
 from tests.gui.measure.test_measure_build_view import assembly
@@ -79,7 +81,22 @@ def test_omits_a_centre_without_faces(with_width):
 
 
 def test_explains_the_missing_centres(with_width):
-    assert with_width.construction_warning.text() == "Housing centre y, Housing centre z: no opposite faces"
+    note = with_width.construction_note
+    assert note.text().splitlines()[-1] == "Housing centre y, Housing centre z: no opposite faces"
+    assert note.objectName() == "muted"
+
+
+def test_failed_centre_is_a_warning(assembly, with_width):
+    window, _ = assembly
+    failure = "opposite face geometry unavailable"
+    rows = [replace(row, warning=failure) if row.name == "Housing centre z" else row
+            for row in window.measure_page.assembly.results.rows]
+    missing, warnings = centre_notices(rows)
+
+    with_width.show_constructions((), "Construction survey frame", warnings, centre_note=missing)
+
+    assert with_width.construction_warning.text() == f"Housing centre z: {failure}"
+    assert with_width.construction_warning.objectName() == "cautionNotice"
 
 def test_recipe_controls_live_in_timeline(assembly):
     window, _ = assembly
