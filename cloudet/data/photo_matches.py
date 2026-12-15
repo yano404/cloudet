@@ -43,12 +43,11 @@ MATCHES_FILE = "photogrammetry_matches.json"
 
 @dataclass(frozen=True)
 class MatchPair:
-    """Photogrammetry point ``photo`` (at ``photo_xyz`` when matched: a pair
-    is for that point, not for whatever later carries its name) is LLP
-    sticker ``marker``. ``fixed``: given by hand, kept by every matching;
-    ``excluded``: not used (its point and sticker stay unmatched); both
-    independent, so a fixed pair excluded and used again is still fixed.
-    ``note``: why it was fixed or excluded by hand; kept by every matching."""
+    """Pair a sticker with a photo point at the coordinates used for the match.
+
+    A fixed pair and its note survive automatic rematching. Exclusion
+    reserves its point and sticker while leaving the fixed state intact.
+    """
 
     photo: str
     marker: str

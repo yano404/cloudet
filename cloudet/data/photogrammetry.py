@@ -49,20 +49,20 @@ class PhotoPoint:
             raise ValueError("a photogrammetry point needs a name")
         if len(self.xyz) != 3:
             raise ValueError(f"{self.name}: xyz must have 3 values")
-        xyz = tuple(float(v) for v in self.xyz)
-        if not all(math.isfinite(v) for v in xyz):
+        xyz = tuple(float(coordinate) for coordinate in self.xyz)
+        if not all(math.isfinite(coordinate) for coordinate in xyz):
             raise ValueError(f"{self.name}: non-finite coordinate {xyz}")
         object.__setattr__(self, "xyz", xyz)
         if self.sigma_mm is not None and not (math.isfinite(self.sigma_mm) and self.sigma_mm > 0):
             raise ValueError(f"{self.name}: sigma_mm must be a positive number")
         if self.covariance is not None:
-            C = np.asarray(self.covariance, dtype=np.float64)
-            if C.shape != (3, 3) or not np.all(np.isfinite(C)):
+            covariance = np.asarray(self.covariance, dtype=np.float64)
+            if covariance.shape != (3, 3) or not np.all(np.isfinite(covariance)):
                 raise ValueError(f"{self.name}: covariance must be a finite 3×3 matrix")
-            C = 0.5 * (C + C.T)
-            if np.linalg.eigvalsh(C)[0] <= 0:
+            covariance = 0.5 * (covariance + covariance.T)
+            if np.linalg.eigvalsh(covariance)[0] <= 0:
                 raise ValueError(f"{self.name}: covariance must be positive definite")
-            object.__setattr__(self, "covariance", tuple(tuple(float(v) for v in row) for row in C))
+            object.__setattr__(self, "covariance", tuple(tuple(float(value) for value in row) for row in covariance))
 
 
 @dataclass
@@ -74,18 +74,20 @@ class PhotoSet:
 
     def __post_init__(self) -> None:
         seen: set[str] = set()
-        for p in self.points:
-            if p.name in seen:
-                raise ValueError(f"point {p.name!r} is listed twice")
-            seen.add(p.name)
+        for point in self.points:
+            if point.name in seen:
+                raise ValueError(f"point {point.name!r} is listed twice")
+            seen.add(point.name)
         if self.sigma_mm is not None and not (math.isfinite(self.sigma_mm) and self.sigma_mm > 0):
             raise ValueError("sigma_mm must be a positive number")
 
     def used(self) -> list[PhotoPoint]:
-        return [p for p in self.points if p.use]
+        """Return the points currently in use in their recorded order."""
+        return [point for point in self.points if point.use]
 
     def get(self, name: str) -> PhotoPoint | None:
-        return next((p for p in self.points if p.name == name), None)
+        """Look up one measured point by name."""
+        return next((point for point in self.points if point.name == name), None)
 
     def covariance_of(self, p: PhotoPoint, default_sigma_mm: float | None = None) -> np.ndarray:
         """3×3 covariance (mm²) of ``p``: its own, its sigma, the file's, or ``default_sigma_mm``."""
@@ -104,38 +106,38 @@ def photogrammetry_path(root: str | Path) -> Path:
     return Path(root) / "registration" / PHOTOGRAMMETRY_FILE
 
 
-def _point_to_json(p: PhotoPoint) -> dict:
-    d: dict = {"name": p.name, "xyz": [float(v) for v in p.xyz]}
-    if not p.use:
-        d["use"] = False
-    if p.sigma_mm is not None:
-        d["sigma_mm"] = float(p.sigma_mm)
-    if p.covariance is not None:
-        d["covariance"] = [list(row) for row in p.covariance]
-    if p.note:
-        d["note"] = p.note
-    return d
+def _point_to_json(point: PhotoPoint) -> dict:
+    document: dict = {"name": point.name, "xyz": [float(coordinate) for coordinate in point.xyz]}
+    if not point.use:
+        document["use"] = False
+    if point.sigma_mm is not None:
+        document["sigma_mm"] = float(point.sigma_mm)
+    if point.covariance is not None:
+        document["covariance"] = [list(row) for row in point.covariance]
+    if point.note:
+        document["note"] = point.note
+    return document
 
 
-def _point_from_json(payload: dict, index: int, unit: float) -> PhotoPoint:
+def _point_from_json(payload: dict, index: int, unit_mm: float) -> PhotoPoint:
     if not isinstance(payload, dict):
         raise ValueError(f"points[{index}] must be an object")
     for key in ("name", "xyz"):
         if key not in payload:
             raise ValueError(f"points[{index}] is missing '{key}'")
     try:
-        xyz = [float(v) * unit for v in payload["xyz"]]
+        xyz = [float(coordinate) * unit_mm for coordinate in payload["xyz"]]
         sigma = payload.get("sigma_mm")
         return PhotoPoint(
             name=str(payload["name"]),
             xyz=tuple(xyz),
             use=bool(payload.get("use", True)),
             sigma_mm=None if sigma is None else float(sigma),
-            covariance=None if payload.get("covariance") is None else tuple(tuple(r) for r in payload["covariance"]),
+            covariance=None if payload.get("covariance") is None else tuple(tuple(row) for row in payload["covariance"]),
             note=str(payload.get("note", "")),
         )
-    except (TypeError, ValueError) as e:
-        raise ValueError(f"points[{index}]: {e}") from e
+    except (TypeError, ValueError) as error:
+        raise ValueError(f"points[{index}]: {error}") from error
 
 
 def photogrammetry_update_paths(root: str | Path) -> tuple[Path, Path]:
@@ -170,10 +172,10 @@ def load_photogrammetry(root: str | Path, *, contents=None) -> PhotoSet | None:
     """Read ``registration/photogrammetry.json`` (coordinates in mm); ``None`` if absent."""
     path = photogrammetry_path(root)
     try:
-        doc = load_payload(path, PHOTOGRAMMETRY, contents=contents)
+        document = load_payload(path, PHOTOGRAMMETRY, contents=contents)
     except FileNotFoundError:
         return None
-    return photogrammetry_from_payload(path, doc)
+    return photogrammetry_from_payload(path, document)
 
 
 def photogrammetry_from_payload(path, doc):
@@ -184,15 +186,15 @@ def photogrammetry_from_payload(path, doc):
     if version > PHOTOGRAMMETRY_VERSION:
         raise ValueError(f"{path}: unsupported photogrammetry version {version}")
     try:
-        unit = photogrammetry_unit_mm(str(doc.get("units", "mm")))
-    except ValueError as e:
-        raise ValueError(f"{path}: {e}") from None
-    raw = doc.get("points")
-    if not isinstance(raw, list):
+        unit_mm = photogrammetry_unit_mm(str(doc.get("units", "mm")))
+    except ValueError as error:
+        raise ValueError(f"{path}: {error}") from None
+    point_records = doc.get("points")
+    if not isinstance(point_records, list):
         raise ValueError(f"{path}: 'points' must be a list")
     sigma = doc.get("sigma_mm")
     try:
-        return PhotoSet([_point_from_json(d, i, unit) for i, d in enumerate(raw)],
+        return PhotoSet([_point_from_json(record, index, unit_mm) for index, record in enumerate(point_records)],
                         sigma_mm=None if sigma is None else float(sigma))
-    except ValueError as e:
-        raise ValueError(f"{path}: {e}") from None
+    except ValueError as error:
+        raise ValueError(f"{path}: {error}") from None
