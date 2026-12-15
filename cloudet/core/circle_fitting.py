@@ -209,63 +209,69 @@ def _plateau_search(u, v, feature, initial_center, radius, half, step):
     return center, best, on_edge
 
 
-def _classify(uvh, center, R, p: CircleFeatureParams):
-    rp = fit_ring_plane(uvh, center, p.ring_inner_ratio * R, p.ring_outer_ratio * R)
-    if rp is None:
+def _classify(local_points, center_uv, radius, params: CircleFeatureParams):
+    datum_fit = fit_ring_plane(
+        local_points, center_uv, params.ring_inner_ratio * radius, params.ring_outer_ratio * radius,
+    )
+    if datum_fit is None:
         return None
-    co = rp[0]
-    h = uvh[:, 2] - (co[0] * uvh[:, 0] + co[1] * uvh[:, 1] + co[2])
-    sgn = 1.0 if p.height_mm >= 0 else -1.0
-    feat = sgn * h > abs(p.height_mm)
-    return rp, h, feat
+    coefficients = datum_fit[0]
+    heights = local_points[:, 2] - (
+        coefficients[0] * local_points[:, 0] + coefficients[1] * local_points[:, 1] + coefficients[2]
+    )
+    height_sign = 1.0 if params.height_mm >= 0 else -1.0
+    feature_mask = height_sign * heights > abs(params.height_mm)
+    return datum_fit, heights, feature_mask
 
 
 def _point_key(uvh: np.ndarray) -> np.ndarray:
     """Pseudo-random value in [0, 1) fixed by each point's coordinates."""
-    x = np.sin(uvh[:, 0] * 12.9898 + uvh[:, 1] * 78.233 + uvh[:, 2] * 37.719) * 43758.5453
-    return x - np.floor(x)
+    hashed_coordinate = np.sin(uvh[:, 0] * 12.9898 + uvh[:, 1] * 78.233 + uvh[:, 2] * 37.719) * 43758.5453
+    return hashed_coordinate - np.floor(hashed_coordinate)
 
 
-def _thin(uvh: np.ndarray, pool_r: float, R: float, p: CircleFeatureParams) -> np.ndarray:
+def _thin(local_points: np.ndarray, pool_radius: float, radius: float, params: CircleFeatureParams) -> np.ndarray:
     """Thin the pool so the rim band holds at most ~``max_band_points``.
 
     The kept fraction is a power of two and the choice is fixed by point
     coordinates, so nearby seeds keep the same subset.
     """
-    area = np.pi * ((p.band_outer_ratio * R) ** 2 - (p.band_inner_ratio * R) ** 2)
-    expected = len(uvh) / (np.pi * pool_r**2) * area
-    if expected <= p.max_band_points:
-        return uvh
-    k = int(np.ceil(np.log2(expected / p.max_band_points)))
-    return uvh[_point_key(uvh) < 2.0**-k]
+    band_area = np.pi * ((params.band_outer_ratio * radius) ** 2 - (params.band_inner_ratio * radius) ** 2)
+    expected_points = len(local_points) / (np.pi * pool_radius**2) * band_area
+    if expected_points <= params.max_band_points:
+        return local_points
+    halvings = int(np.ceil(np.log2(expected_points / params.max_band_points)))
+    return local_points[_point_key(local_points) < 2.0**-halvings]
 
 
-def _band(uvh, feat, center, R, p):
-    d = np.hypot(uvh[:, 0] - center[0], uvh[:, 1] - center[1])
-    b = (d > p.band_inner_ratio * R) & (d < p.band_outer_ratio * R)
-    return uvh[b, 0], uvh[b, 1], feat[b]
+def _band(local_points, features, center_uv, radius, params):
+    distance = np.hypot(local_points[:, 0] - center_uv[0], local_points[:, 1] - center_uv[1])
+    in_band = (distance > params.band_inner_ratio * radius) & (distance < params.band_outer_ratio * radius)
+    return local_points[in_band, 0], local_points[in_band, 1], features[in_band]
 
 
-def _seed_from_click(uvh, click, R, p: CircleFeatureParams):
+def _seed_from_click(local_points, click, radius, params: CircleFeatureParams):
     """Coarse centre: centroid of feature points near the click."""
-    d = np.hypot(uvh[:, 0] - click[0], uvh[:, 1] - click[1])
-    near = uvh[d <= p.ring_outer_ratio * R]
-    if len(near) < 50:
+    distance = np.hypot(local_points[:, 0] - click[0], local_points[:, 1] - click[1])
+    nearby = local_points[distance <= params.ring_outer_ratio * radius]
+    if len(nearby) < 50:
         return None
-    A = np.c_[near[:, 0], near[:, 1], np.ones(len(near))]
-    co, *_ = np.linalg.lstsq(A, near[:, 2], rcond=None)
+    design = np.c_[nearby[:, 0], nearby[:, 1], np.ones(len(nearby))]
+    coefficients, *_ = np.linalg.lstsq(design, nearby[:, 2], rcond=None)
     for _ in range(3):
-        res = near[:, 2] - A @ co
-        datum = np.abs(res) < 0.5 * abs(p.height_mm)
-        if datum.sum() < 20:
+        residuals = nearby[:, 2] - design @ coefficients
+        datum_mask = np.abs(residuals) < 0.5 * abs(params.height_mm)
+        if datum_mask.sum() < 20:
             break
-        co, *_ = np.linalg.lstsq(A[datum], near[datum, 2], rcond=None)
-    res = near[:, 2] - A @ co
-    sgn = 1.0 if p.height_mm >= 0 else -1.0
-    f = (sgn * res > abs(p.height_mm)) & (np.hypot(near[:, 0] - click[0], near[:, 1] - click[1]) <= 1.5 * R)
-    if f.sum() < 20:
+        coefficients, *_ = np.linalg.lstsq(design[datum_mask], nearby[datum_mask, 2], rcond=None)
+    residuals = nearby[:, 2] - design @ coefficients
+    height_sign = 1.0 if params.height_mm >= 0 else -1.0
+    feature_mask = (height_sign * residuals > abs(params.height_mm)) & (
+        np.hypot(nearby[:, 0] - click[0], nearby[:, 1] - click[1]) <= 1.5 * radius
+    )
+    if feature_mask.sum() < 20:
         return None
-    return np.array([near[f, 0].mean(), near[f, 1].mean()])
+    return np.array([nearby[feature_mask, 0].mean(), nearby[feature_mask, 1].mean()])
 
 
 @dataclass(frozen=True, eq=False)
@@ -297,143 +303,153 @@ def fit_circle_feature(
     the centroid of nearby feature points). Returns ``None`` when there is no
     feature of the requested sign near the seed or not enough datum points.
     """
-    p = params or CircleFeatureParams()
-    R = 0.5 * float(diameter_mm)
-    if R <= 0:
+    configuration = params or CircleFeatureParams()
+    radius = 0.5 * float(diameter_mm)
+    if radius <= 0:
         raise ValueError("diameter_mm must be > 0")
-    cloud = points if isinstance(points, FaceCloud) else FaceCloud(points, frame, p.slab_mm)
+    cloud = points if isinstance(points, FaceCloud) else FaceCloud(points, frame, configuration.slab_mm)
     seed = np.asarray(seed_uv, dtype=np.float64).reshape(2)
-    pool_r = p.ring_outer_ratio * R + 3.0 * R
-    uvh = cloud.near(seed, pool_r)
-    if len(uvh) < 100:
+    pool_radius = configuration.ring_outer_ratio * radius + 3.0 * radius
+    local_points = cloud.near(seed, pool_radius)
+    if len(local_points) < 100:
         return None
-    uvh = _thin(uvh, pool_r, R, p)
+    local_points = _thin(local_points, pool_radius, radius, configuration)
     if from_click:
-        s = _seed_from_click(uvh, seed, R, p)
-        if s is None:
+        refined_seed = _seed_from_click(local_points, seed, radius, configuration)
+        if refined_seed is None:
             return None
-        seed = s
-    rng = np.random.default_rng(p.seed)
+        seed = refined_seed
+    random = np.random.default_rng(configuration.seed)
 
-    located = _locate_feature(uvh, seed, R, p)
-    if located is None:
+    location = _locate_feature(local_points, seed, radius, configuration)
+    if location is None:
         return None
-    sigma = _split_center_sigma(located, R, p.n_splits, rng)
-    return _describe_feature(cloud.frame, uvh, R, p, located, sigma)
+    center_sigma = _split_center_sigma(location, radius, configuration.n_splits, random)
+    return _describe_feature(cloud.frame, local_points, radius, configuration, location, center_sigma)
 
 
-def _locate_feature(uvh, center, R, p) -> _FeatureLocation | None:
+def _locate_feature(local_points, center_uv, radius, params) -> _FeatureLocation | None:
     """Find the best disc center on the coarse and fine search grids."""
-    coarse_half = max(0.1 * R, 0.5)
+    coarse_half = max(0.1 * radius, 0.5)
     for _ in range(6):
-        cls = _classify(uvh, center, R, p)
-        if cls is None:
+        classified = _classify(local_points, center_uv, radius, params)
+        if classified is None:
             return None
-        _, _, feat = cls
-        u, v, f = _band(uvh, feat, center, R, p)
-        if f.sum() < 20 or (~f).sum() < 20:
+        _, _, feature_mask = classified
+        band_u, band_v, band_features = _band(local_points, feature_mask, center_uv, radius, params)
+        if band_features.sum() < 20 or (~band_features).sum() < 20:
             return None
-        new, _, on_edge = _plateau_search(u, v, f, center, R, coarse_half, 0.04)
-        moved = float(np.hypot(*(new - center)))
-        center = new
-        if not on_edge and moved < 0.05:
+        candidate, _, on_edge = _plateau_search(band_u, band_v, band_features, center_uv, radius, coarse_half, 0.04)
+        shift = float(np.hypot(*(candidate - center_uv)))
+        center_uv = candidate
+        if not on_edge and shift < 0.05:
             break
     for _ in range(3):
-        cls = _classify(uvh, center, R, p)
-        if cls is None:
+        classified = _classify(local_points, center_uv, radius, params)
+        if classified is None:
             return None
-        rp, h, feat = cls
-        u, v, f = _band(uvh, feat, center, R, p)
-        new, best, _ = _plateau_search(u, v, f, center, R, 0.08, SIGMA_FLOOR_MM)
-        moved = float(np.hypot(*(new - center)))
-        center = new
-        if moved < 0.005:
+        datum_fit, heights, feature_mask = classified
+        band_u, band_v, band_features = _band(local_points, feature_mask, center_uv, radius, params)
+        candidate, agreement, _ = _plateau_search(
+            band_u, band_v, band_features, center_uv, radius, 0.08, SIGMA_FLOOR_MM,
+        )
+        shift = float(np.hypot(*(candidate - center_uv)))
+        center_uv = candidate
+        if shift < 0.005:
             break
     return _FeatureLocation(
-        center=center,
-        ring_fit=rp,
-        heights=h,
-        feature_mask=feat,
-        band_u=u,
-        band_v=v,
-        band_feature_mask=f,
-        agreement=best,
+        center=center_uv,
+        ring_fit=datum_fit,
+        heights=heights,
+        feature_mask=feature_mask,
+        band_u=band_u,
+        band_v=band_v,
+        band_feature_mask=band_features,
+        agreement=agreement,
     )
 
 
-def _split_center_sigma(location: _FeatureLocation, R, n_splits, rng):
+def _split_center_sigma(location: _FeatureLocation, radius, split_count, random):
     # Split-half scatter: the bootstrap of this argmax estimator collapses onto
     # one lattice point when the step is sharp, so compare disjoint halves.
-    diffs = []
-    for _ in range(int(n_splits)):
-        half = rng.random(len(location.band_u)) < 0.5
+    center_differences = []
+    for _ in range(int(split_count)):
+        first_half = random.random(len(location.band_u)) < 0.5
         centers = []
-        for mask in (half, ~half):
+        for mask in (first_half, ~first_half):
             u = location.band_u[mask]
             v = location.band_v[mask]
             features = location.band_feature_mask[mask]
-            center, _, _ = _plateau_search(u, v, features, location.center, R, 0.3, 0.03)
-            center, _, _ = _plateau_search(u, v, features, center, R, 0.03, SIGMA_FLOOR_MM)
+            center, _, _ = _plateau_search(u, v, features, location.center, radius, 0.3, 0.03)
+            center, _, _ = _plateau_search(u, v, features, center, radius, 0.03, SIGMA_FLOOR_MM)
             centers.append(center)
-        diffs.append(centers[0] - centers[1])
+        center_differences.append(centers[0] - centers[1])
     sigma = None
-    if len(diffs) >= 3:
-        d = np.asarray(diffs)
+    if len(center_differences) >= 3:
+        differences = np.asarray(center_differences)
         # Var(half_a - half_b) = 4 Var(full) per axis for an n^-1/2 estimator.
-        sigma = float(0.5 * np.sqrt(max(float(np.linalg.eigvalsh(d.T @ d / len(d))[-1]), 0.0)))
+        sigma = float(0.5 * np.sqrt(max(
+            float(np.linalg.eigvalsh(differences.T @ differences / len(differences))[-1]), 0.0,
+        )))
     return sigma
 
 
-def _describe_feature(fr, uvh, R, p, location: _FeatureLocation, sigma):
+def _describe_feature(frame, local_points, radius, params, location: _FeatureLocation, sigma):
     """Measure the fit's height and coverage and describe weak evidence."""
     center = location.center
-    co, ring, ring_res, ring_keep, ring_mad = location.ring_fit
-    d = np.hypot(uvh[:, 0] - center[0], uvh[:, 1] - center[1])
-    ang = np.arctan2(uvh[:, 1] - center[1], uvh[:, 0] - center[0])
-    inside = d < p.inside_ratio * R
-    dr = np.hypot(ring[:, 0] - center[0], ring[:, 1] - center[1])
-    ring_sel = (dr >= p.ring_inner_ratio * R) & (dr <= p.ring_outer_ratio * R)
+    coefficients, ring, ring_residuals, ring_inliers, ring_mad_mm = location.ring_fit
+    distance = np.hypot(local_points[:, 0] - center[0], local_points[:, 1] - center[1])
+    angle = np.arctan2(local_points[:, 1] - center[1], local_points[:, 0] - center[0])
+    inside = distance < params.inside_ratio * radius
+    ring_distance = np.hypot(ring[:, 0] - center[0], ring[:, 1] - center[1])
+    ring_mask = (ring_distance >= params.ring_inner_ratio * radius) & (
+        ring_distance <= params.ring_outer_ratio * radius
+    )
     height = None
-    if inside.sum() >= 5 and ring_sel.sum() >= 5:
-        height = float(np.median(location.heights[inside]) - np.median(ring_res[ring_sel]))
+    if inside.sum() >= 5 and ring_mask.sum() >= 5:
+        height = float(np.median(location.heights[inside]) - np.median(ring_residuals[ring_mask]))
     feature_mask = location.feature_mask
-    feat_cov = _occupancy(d[feature_mask], ang[feature_mask], p.band_inner_ratio * R, R)
-    ring_ang = np.arctan2(ring[:, 1] - center[1], ring[:, 0] - center[0])
-    ring_cov = _occupancy(dr, ring_ang, p.ring_inner_ratio * R, p.ring_outer_ratio * R)
-    out_frac = float(1.0 - ring_keep.mean()) if len(ring_keep) else 1.0
+    feature_coverage = _occupancy(
+        distance[feature_mask], angle[feature_mask], params.band_inner_ratio * radius, radius,
+    )
+    ring_angle = np.arctan2(ring[:, 1] - center[1], ring[:, 0] - center[0])
+    ring_coverage = _occupancy(
+        ring_distance, ring_angle, params.ring_inner_ratio * radius, params.ring_outer_ratio * radius,
+    )
+    ring_outlier_fraction = float(1.0 - ring_inliers.mean()) if len(ring_inliers) else 1.0
     band_features = location.band_feature_mask
     mismatch = float(1.0 - location.agreement / max(len(band_features), 1))
 
     warnings: list[str] = []
-    if ring_cov < 0.85:
+    if ring_coverage < 0.85:
         warnings.append("datum ring incomplete (near face edge or hole)")
-    if out_frac > 0.1:
+    if ring_outlier_fraction > 0.1:
         warnings.append("other structure in datum ring")
-    if feat_cov < 0.85:
+    if feature_coverage < 0.85:
         warnings.append("feature only partly covered")
     if mismatch > 0.15:
         warnings.append("high classification mismatch")
-    if height is None or np.sign(height) != np.sign(p.height_mm) or abs(height) < 0.5 * abs(p.height_mm):
+    if height is None or np.sign(height) != np.sign(params.height_mm) or abs(height) < 0.5 * abs(params.height_mm):
         warnings.append("feature height below threshold")
 
-    h0 = float(co[0] * center[0] + co[1] * center[1] + co[2])
-    c3 = fr.to_world(float(center[0]), float(center[1]), h0)
-    nrm = fr.normal - co[0] * fr.u - co[1] * fr.v
-    nrm = nrm / np.linalg.norm(nrm)
-    circle = Circle(center=c3, normal=nrm, diameter_mm=2.0 * R, diameter_fixed=True)
+    center_height = float(coefficients[0] * center[0] + coefficients[1] * center[1] + coefficients[2])
+    world_center = frame.to_world(float(center[0]), float(center[1]), center_height)
+    normal = frame.normal - coefficients[0] * frame.u - coefficients[1] * frame.v
+    normal = normal / np.linalg.norm(normal)
+    circle = Circle(center=world_center, normal=normal, diameter_mm=2.0 * radius, diameter_fixed=True)
     return CircleFeatureFit(
         circle=circle,
         center_uv=center,
-        up_normal=nrm,
+        up_normal=normal,
         feature_height_mm=height,
         center_sigma_mm=sigma,
         mismatch=mismatch,
-        feature_coverage=float(feat_cov),
-        ring_coverage=float(ring_cov),
-        ring_mad_mm=float(ring_mad),
-        ring_outlier_frac=out_frac,
+        feature_coverage=float(feature_coverage),
+        ring_coverage=float(ring_coverage),
+        ring_mad_mm=float(ring_mad_mm),
+        ring_outlier_frac=ring_outlier_fraction,
         n_band=int(len(band_features)),
         n_feature=int(band_features.sum()),
-        n_ring=int(ring_sel.sum()),
+        n_ring=int(ring_mask.sum()),
         warnings=warnings,
     )
