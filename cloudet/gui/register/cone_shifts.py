@@ -63,6 +63,7 @@ class ConeShiftCard(InformationCard):
         self.details.setVisible(expanded)
 
     def fill(self, doc, rules):
+        """Present this solution's cone shifts using the project's test thresholds."""
         estimates = doc.get("cone_shifts") or {}
         self.setVisible(bool(estimates))
         if not estimates:

@@ -84,6 +84,7 @@ class CompareView(QWidget):
         self._shown_scene = None
 
     def realign(self) -> None:
+        """Recompute the displayed scan moves using the selected alignment basis."""
         if self.res is not None and self.labels is not None and self.pair is not None:
             self.res["moves"] = aligned_moves(**{**self.res["align"], "mode": self.align.currentData()})
             self.show_result(self.res, *self.labels, pair=self.pair, keep_tab=True)

@@ -37,6 +37,7 @@ class ReviewRequest:
 
     @property
     def selection(self):
+        """Identify the chosen scan pair, face and placement for this Review request."""
         return self.look.source, self.look.target, self.index, self.placement
 
     def calculate(self, job):

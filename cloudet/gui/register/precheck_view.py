@@ -47,6 +47,7 @@ class PrecheckView(QWidget):
         self.foot.hide()
 
     def show_result(self, pc, previous, params) -> None:
+        """Show which poses the inputs determine and the change from the last check."""
         t = self.table
         moved = changes(previous, pc)
         positions = any(r.position for r in pc.scans)

@@ -291,6 +291,7 @@ class RegisterPanes:
         layout.addWidget(self.card_box)
 
     def on_tab(self) -> None:
+        """Show the active Register tab and exchange its 3D focus in one update."""
         if self.window.workspace != "register" or self.window.project_state.view.root is None:
             return
         with self.window.view3d.rendering_held(), self.window.placed_view.replacing_focus():

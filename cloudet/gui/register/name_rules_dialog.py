@@ -344,6 +344,7 @@ class NameRulesDialog(QDialog):
         self._highlight_points()
 
     def accept(self):
+        """Validate the draft and close only after applying its valid rules."""
         try:
             names = self.read_names()
         except ValueError as e:

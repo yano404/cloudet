@@ -24,6 +24,7 @@ class ReferenceConeView:
         self.window = window
 
     def show(self, data, references) -> None:
+        """Show the cone or reading selected in the browser and link its observations."""
         st = references
         dflt = st.default_sigma_mm
         if data[0] == "cones":

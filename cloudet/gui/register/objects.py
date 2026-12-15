@@ -163,6 +163,7 @@ class ObjectsTab:
     # ---------------------------------------------------------------- reading
 
     def shown(self) -> None:
+        """Bring the Objects browser and its selection up to date when shown."""
         self.refresh()
 
     def refresh(self, *, completed=None) -> None:
