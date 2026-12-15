@@ -83,6 +83,8 @@ def is_valid_scan_id(scan_id: str) -> bool:
 
 @dataclass(frozen=True)
 class DevicePosition:
+    """An equipment setup identified independently of its display name."""
+
     id: str
     name: str
     history: tuple[dict, ...] = ()
@@ -95,6 +97,7 @@ class DevicePosition:
 
     @classmethod
     def create(cls, name, event, *, actor="default accepted", legacy=False):
+        """Create a position and record how its starting name was chosen."""
         position_id = legacy_position_id(name) if legacy else "pos-" + uuid4().hex
         return cls(position_id, name, (position_event(event, actor),), name if legacy else "")
 
@@ -105,6 +108,7 @@ def legacy_position_id(name: str) -> str:
 
 
 def position_event(event, actor="edited"):
+    """Record a position decision with its actor and time."""
     return {"at": datetime.now(timezone.utc).isoformat(timespec="seconds"), "event": event, "decided_by": actor}
 
 
@@ -137,6 +141,7 @@ class Scan:
 
     @property
     def position_key(self):
+        """Return the recorded position identifier or its earlier name."""
         return self.position_id or self.position
 
 
@@ -149,10 +154,10 @@ class ScanSet:
 
     def __post_init__(self) -> None:
         seen: set[str] = set()
-        for s in self.scans:
-            if s.id in seen:
-                raise ValueError(f"duplicate scan id {s.id!r}")
-            seen.add(s.id)
+        for scan in self.scans:
+            if scan.id in seen:
+                raise ValueError(f"duplicate scan id {scan.id!r}")
+            seen.add(scan.id)
 
     def __len__(self) -> int:
         return len(self.scans)
@@ -161,30 +166,37 @@ class ScanSet:
         return iter(self.scans)
 
     def ids(self) -> list[str]:
-        return [s.id for s in self.scans]
+        """Return the scan IDs in catalogue order."""
+        return [scan.id for scan in self.scans]
 
     def get(self, scan_id: str) -> Scan:
-        for s in self.scans:
-            if s.id == scan_id:
-                return s
+        """Return the scan for an ID, raising KeyError if it is absent."""
+        for scan in self.scans:
+            if scan.id == scan_id:
+                return scan
         raise KeyError(scan_id)
 
     def __contains__(self, scan_id: object) -> bool:
         return any(s.id == scan_id for s in self.scans)
 
     def enabled(self) -> list[Scan]:
+        """Return the scans included in registration and display."""
         return [s for s in self.scans if s.enabled]
 
     def position_name(self, key):
+        """Resolve a position ID to its display name."""
         return next((pos.name for pos in self.positions if pos.id == key), key)
 
     def members(self, key):
+        """Return the scans assigned to the requested position."""
         return [s for s in self if key and s.position_key == key]
 
     def position_bindings(self):
+        """Return the position identifiers of assigned scans."""
         return {s.id: s.position_key for s in self if s.position_key}
 
     def matches_position_bindings(self, saved):
+        """Compare the assignments, resolving position names in older records."""
         aliases = {p.legacy_name: p.id for p in self.positions if p.legacy_name}
         return self.position_bindings() == {sid: aliases.get(key, key) for sid, key in (saved or {}).items()}
 
@@ -199,6 +211,7 @@ class ScanSet:
         return {scan.id: groups[scan.position_key].id if scan.position_key else scan.id for scan in enabled}
 
     def fixed(self) -> list[Scan]:
+        """Return the scans marked as fixed references."""
         return [s for s in self.scans if s.fixed]
 
 
@@ -212,8 +225,8 @@ _DRIVE = re.compile(r"[A-Za-z]:/")
 
 def cloud_is_absolute(cloud: str) -> bool:
     """``/...``, ``C:/...`` or ``//server/...`` (either separator), on any machine."""
-    s = cloud.replace("\\", "/")
-    return s.startswith("/") or _DRIVE.match(s) is not None
+    normalized = cloud.replace("\\", "/")
+    return normalized.startswith("/") or _DRIVE.match(normalized) is not None
 
 
 def resolve_cloud_path(project_dir: str | Path, scan: Scan, *, path_type: type[PurePath] = Path) -> PurePath:
@@ -328,32 +341,32 @@ def _relative_cloud_path(project_dir: str | Path, cloud: str | Path, *, pathmod=
     """``cloud`` relative to ``project_dir``, with ``/`` (``pathmod``: the
     machine's ``os.path``; ``ntpath`` lets tests write as Windows does)."""
     try:
-        rel = pathmod.relpath(str(cloud), str(project_dir))
+        relative_path = pathmod.relpath(str(cloud), str(project_dir))
     except ValueError:  # different drive on Windows: keep the path as given
-        rel = str(cloud)
-    return rel.replace(pathmod.sep, "/")
+        relative_path = str(cloud)
+    return relative_path.replace(pathmod.sep, "/")
 
 
 def _auto_ids(stems: Sequence[str]) -> list[str]:
     """Short ids from file stems: ``..._12`` -> ``scan_12`` when unambiguous."""
     numbers = []
     for stem in stems:
-        m = _LAST_NUMBER_RE.search(stem)
-        numbers.append(m.group(1).lstrip("0") or "0" if m else None)
+        match = _LAST_NUMBER_RE.search(stem)
+        numbers.append(match.group(1).lstrip("0") or "0" if match else None)
     use_numbers = all(n is not None for n in numbers) and len(set(numbers)) == len(
         numbers
     )
     ids: list[str] = []
     used: set[str] = set()
-    for stem, num in zip(stems, numbers):
-        base = f"scan_{num}" if use_numbers else re.sub(r"[^A-Za-z0-9_.\-]", "_", stem)
+    for stem, number in zip(stems, numbers):
+        base = f"scan_{number}" if use_numbers else re.sub(r"[^A-Za-z0-9_.\-]", "_", stem)
         base = base.strip("_") or "scan"
-        cand, k = base, 2
-        while cand in used:
-            cand = f"{base}_{k}"
-            k += 1
-        used.add(cand)
-        ids.append(cand)
+        candidate, suffix = base, 2
+        while candidate in used:
+            candidate = f"{base}_{suffix}"
+            suffix += 1
+        used.add(candidate)
+        ids.append(candidate)
     return ids
 
 
@@ -397,21 +410,21 @@ def scan_set_from_files(
     ids = _auto_ids([f.stem for f in files])
     scans = [
         Scan(
-            id=sid,
-            cloud=_relative_cloud_path(project_dir, f),
-            fixed=bool(fixed_first and i == 0),
+            id=scan_id,
+            cloud=_relative_cloud_path(project_dir, cloud_file),
+            fixed=bool(fixed_first and index == 0),
         )
-        for i, (sid, f) in enumerate(zip(ids, files))
+        for index, (scan_id, cloud_file) in enumerate(zip(ids, files))
     ]
     return ScanSet(scans)
 
 
 def scan_cloud_path(root, scan_id: str) -> Path:
     """The source cloud of scan ``scan_id`` of the project at ``root`` (scans.json), resolved."""
-    s = next((x for x in load_scans(root).scans if x.id == scan_id), None)
-    if s is None:
+    scan = next((entry for entry in load_scans(root).scans if entry.id == scan_id), None)
+    if scan is None:
         raise KeyError(f"{scan_id} is not a scan of this project")
-    return resolve_cloud_path(root, s)
+    return resolve_cloud_path(root, scan)
 
 
 def known_scan_ids(scans) -> list[str]:
