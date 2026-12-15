@@ -175,45 +175,45 @@ def _save_projection(destination, plot: _FacePlot, band_mm: float, smooth_mm: fl
     face = plot.face
     along, at_mm = plot.along, plot.at_mm
     lo_u, hi_u, lo_v, hi_v = plot.limits
-    b = face.bin_mm
+    bin_size = face.bin_mm
     if along == "u":
-        fig, (ax0, ax1) = plt.subplots(2, 1, figsize=(10, 9), sharex=True, gridspec_kw={"height_ratios": [3, 2]})
+        figure, (face_axes, section_axes) = plt.subplots(2, 1, figsize=(10, 9), sharex=True, gridspec_kw={"height_ratios": [3, 2]})
     else:
-        fig, (ax0, ax1) = plt.subplots(1, 2, figsize=(13, 7), sharey=True, gridspec_kw={"width_ratios": [3, 2]})
+        figure, (face_axes, section_axes) = plt.subplots(1, 2, figsize=(13, 7), sharey=True, gridspec_kw={"width_ratios": [3, 2]})
     spread = spread_per_bin(plot.gaps) * 1e3  # µm: how far the scans' heights lie apart in each bin
     for i0, j0 in zip(face.bins_i, face.bins_j):
-        ax0.add_patch(plt.Rectangle((i0 * b, j0 * b), b, b, color="#dddddd", lw=0))
-    ok = np.isfinite(spread)
-    if ok.any():
-        sc = ax0.scatter((face.bins_i[ok] + 0.5) * b, (face.bins_j[ok] + 0.5) * b, c=spread[ok], marker="s",
+        face_axes.add_patch(plt.Rectangle((i0 * bin_size, j0 * bin_size), bin_size, bin_size, color="#dddddd", lw=0))
+    finite_bins = np.isfinite(spread)
+    if finite_bins.any():
+        spread_colours = face_axes.scatter((face.bins_i[finite_bins] + 0.5) * bin_size, (face.bins_j[finite_bins] + 0.5) * bin_size, c=spread[finite_bins], marker="s",
                          s=max(2.0, 4000.0 / max(len(face.bins_i), 1)), cmap="viridis", lw=0,
-                         vmin=0.0, vmax=float(np.nanpercentile(spread[ok], 98)))
-        fig.colorbar(sc, ax=ax0, label="max − min of the scans' heights in the bin (µm)", shrink=0.8)
-    ax0.set_xlim(lo_u - 10, hi_u + 10)
-    ax0.set_ylim(lo_v - 10, hi_v + 10)
-    ax0.set_aspect("equal", adjustable="box")  # the limits stay (datalim would widen them past the face)
-    (ax0.axhspan if along == "u" else ax0.axvspan)(at_mm - band_mm, at_mm + band_mm, color="k", alpha=0.25, lw=0)
-    (ax0.axhline if along == "u" else ax0.axvline)(at_mm, color="k", lw=0.8)
-    ax0.plot([0], [0], "k+", ms=10)
-    ax0.set_ylabel("v (mm), up in the view")
+                         vmin=0.0, vmax=float(np.nanpercentile(spread[finite_bins], 98)))
+        figure.colorbar(spread_colours, ax=face_axes, label="max − min of the scans' heights in the bin (µm)", shrink=0.8)
+    face_axes.set_xlim(lo_u - 10, hi_u + 10)
+    face_axes.set_ylim(lo_v - 10, hi_v + 10)
+    face_axes.set_aspect("equal", adjustable="box")  # the limits stay (datalim would widen them past the face)
+    (face_axes.axhspan if along == "u" else face_axes.axvspan)(at_mm - band_mm, at_mm + band_mm, color="k", alpha=0.25, lw=0)
+    (face_axes.axhline if along == "u" else face_axes.axvline)(at_mm, color="k", lw=0.8)
+    face_axes.plot([0], [0], "k+", ms=10)
+    face_axes.set_ylabel("v (mm), up in the view")
     if along == "v":
-        ax0.set_xlabel("u (mm), right in the view")
-    ax0.set_title(f"the face seen as at the pick (grey: the range, the union of the picks; colour: how far the "
+        face_axes.set_xlabel("u (mm), right in the view")
+    face_axes.set_title(f"the face seen as at the pick (grey: the range, the union of the picks; colour: how far the "
                   f"scans lie apart; band: the section ±{band_mm:g} mm)", fontsize=9)
-    _draw_section(ax1, plot.section, plot.colours, plot.scans_in_draw_order, rotated=along == "v")
+    _draw_section(section_axes, plot.section, plot.colours, plot.scans_in_draw_order, rotated=along == "v")
     if along == "u":
-        ax1.set_xlabel("u (mm), right in the view")
-        ax1.set_ylabel("height from the plane (µm), ↑ nearer to you")
+        section_axes.set_xlabel("u (mm), right in the view")
+        section_axes.set_ylabel("height from the plane (µm), ↑ nearer to you")
     else:
-        ax1.set_xlabel("height from the plane (µm), → nearer to you")
-    hr = height_range(plot.section)
-    if hr is not None:
-        (ax1.set_ylim if along == "u" else ax1.set_xlim)(*hr)
-    ax1.grid(alpha=0.3)
-    ax1.legend(fontsize=7, title=f"lines: moving median over {smooth_mm:g} mm of the same points", title_fontsize=7)
+        section_axes.set_xlabel("height from the plane (µm), → nearer to you")
+    height_limits = height_range(plot.section)
+    if height_limits is not None:
+        (section_axes.set_ylim if along == "u" else section_axes.set_xlim)(*height_limits)
+    section_axes.grid(alpha=0.3)
+    section_axes.legend(fontsize=7, title=f"lines: moving median over {smooth_mm:g} mm of the same points", title_fontsize=7)
     where = (f"line v = {at_mm:.1f} mm" if along == "u" else f"line u = {at_mm:.1f} mm") + f" (±{band_mm:g} mm)"
-    ax1.set_title(f"every scan's points near the {where}\n"
+    section_axes.set_title(f"every scan's points near the {where}\n"
                   + "\n".join(text for _, text, _ in plot.legend), fontsize=7)
-    fig.tight_layout()
-    fig.savefig(destination, dpi=110)
-    plt.close(fig)
+    figure.tight_layout()
+    figure.savefig(destination, dpi=110)
+    plt.close(figure)
