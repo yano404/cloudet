@@ -67,3 +67,11 @@ class MacPreferences(QObject):
         defaults = ViewSettings()
         self.update(**{name: _LOCAL_DEFAULTS[name] if name in _LOCAL_DEFAULTS else getattr(defaults, name)
                        for name in names})
+
+    def construct_section_expanded(self, section, default):
+        """Restore the open state of a Construct section on this Mac."""
+        return self._read(f"construct_sections/{section}", default)
+
+    def save_construct_section(self, section, expanded):
+        """Keep a Construct section's open state for the next window."""
+        self._settings.setValue(f"{_PREFERENCES}construct_sections/{section}", expanded)

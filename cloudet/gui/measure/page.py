@@ -57,7 +57,6 @@ class MeasurePage(QWidget):
         self.edits = ObjectOperations(self)
         self.picks = PickOperations(self)
         self.assembly = BuildOperations(self)
-        self.browser.mount_build_actions(self.assembly.actions)
         self.inspection = InspectionView(self)
         self.browser.mount_inspection(self.inspection.panel)
         self.timeline = TimelineView(self)
@@ -101,12 +100,13 @@ class MeasurePage(QWidget):
         self.nominal = QPushButton("Use nominal size…")
         self.nominal.clicked.connect(lambda: self.window.guard(self.assembly.use_nominal_size, workspace="measure"))
         self.nominal.hide()
-        self.assembly.actions.layout().addWidget(self.nominal)
+        self.assembly.actions.add_context_action(self.nominal)
 
     def _mount_panes(self):
         docks = self.window.dockset
         panes = {
             "measure_browser": self,
+            "measure_construct": self.assembly.actions,
             "measure_residuals": self.faces.residuals,
             "measure_review": self.faces.review,
             "measure_build": self.assembly.results.panel,
@@ -161,11 +161,12 @@ class MeasurePage(QWidget):
     def stage_panes(self):
         """Return the panes available in the current stage."""
         timeline = ("measure_timeline",) if self.timeline.rows else ()
-        if self.timeline.preview is not None and not self.assembly.editing_history:
-            return ("measure_browser", *timeline)
         stage = self.stage
+        construct = ("measure_construct",) if stage is MeasureStage.BUILD else ()
+        if self.timeline.preview is not None and not self.assembly.editing_history:
+            return "measure_browser", *construct, *timeline
         if stage is MeasureStage.BUILD:
-            return "measure_browser", "measure_build", *timeline
+            return "measure_browser", *construct, "measure_build", *timeline
         if stage is MeasureStage.FACES and self.previous_solution_name and self.assembly.results.panel.comparing:
             return "measure_browser", "measure_build", *timeline
         if self.selected_face is not None and self.faces.record is not None:
@@ -188,12 +189,11 @@ class MeasurePage(QWidget):
         if before is MeasureStage.BUILD and stage is not before:
             self.assembly.cancel()
             self.assembly.toggle_axes(False)
-        self.assembly.actions.setVisible(stage is MeasureStage.BUILD)
         self.next_pick.setVisible(stage is MeasureStage.FACES and self.selected_face is not None)
         self.next_pick.new_face.setVisible(stage is MeasureStage.FACES)
         if stage is not MeasureStage.FACES or before is not stage:
             self.browser.face_name_editor.hide()
-        self.browser.show_inspection(stage is MeasureStage.INSPECT)
+        self.browser.show_stage(stage)
         self.show_stage_panes(force=True)
         if stage is MeasureStage.INSPECT:
             self.inspection.enter()

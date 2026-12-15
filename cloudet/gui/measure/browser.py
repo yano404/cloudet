@@ -17,6 +17,7 @@ from cloudet.gui.common.status_marks import test_colour
 from cloudet.gui.measure.finding_text import source_finding
 from cloudet.gui.measure.inspection_panel import issue_label
 from cloudet.gui.measure.next_pick import FaceNameEditor
+from cloudet.gui.measure.stages import MeasureStage
 from cloudet.gui.project_selection import FaceInputKey, FaceKey, ObjectKey
 from cloudet.measure.inspection import IssueKind
 from cloudet.measure.review_sources import review_sources
@@ -97,10 +98,6 @@ class MeasureBrowser(QTabWidget):
         layout.addWidget(action, 1)
         return action
 
-    def mount_build_actions(self, controls):
-        """Place the construction controls above the object tree in Build."""
-        self.objects_layout.insertWidget(0, controls)
-
     def mount_find_actions(self, find, cancel):
         """Keep acquisition controls immediately above the Faces tree."""
         row = QHBoxLayout()
@@ -124,11 +121,12 @@ class MeasureBrowser(QTabWidget):
         self.inspection = panel
         self.objects_layout.addWidget(panel, 1)
 
-    def show_inspection(self, active):
+    def show_stage(self, stage):
         """Use the catalog in Faces and Build, and the issue list in Inspect."""
+        active = stage is MeasureStage.INSPECT
         self.tree.setVisible(not active)
-        self.actions.setVisible(not active)
-        self.card.setVisible(not active and bool(self.card.text()))
+        self.actions.setVisible(stage is MeasureStage.FACES)
+        self.card.setVisible(stage is MeasureStage.FACES and bool(self.card.text()))
         if active:
             self.inspection.mount_face_card()
         else:
@@ -188,7 +186,7 @@ class MeasureBrowser(QTabWidget):
     def show_card(self, text):
         """Show the selected row's short description."""
         self.card.setText(text)
-        self.card.setVisible(bool(text) and self.tree.isVisible())
+        self.card.setVisible(bool(text) and self.tree.isVisible() and not self.actions.isHidden())
 
     def show_notice(self, text):
         """Keep an object read failure visible while the viewport reads scans."""

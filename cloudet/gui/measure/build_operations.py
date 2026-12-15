@@ -26,7 +26,7 @@ class BuildOperations:
     def __init__(self, page):
         self.page = page
         self.window = page.window
-        self.actions = BuildActions()
+        self.actions = BuildActions(self.window.preferences)
         self.results = BuildResultsView(page, self._save, self.choose_quantity, self._present)
         self.history = BuildHistory(self.window, self.results.panel)
         self.file_operations = BuildFiles(page, self._load_recipe)

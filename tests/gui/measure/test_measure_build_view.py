@@ -6,15 +6,19 @@ import pytest
 import numpy as np
 
 from PySide6.QtCore import Qt
+from PySide6.QtWidgets import QToolButton
 
 from cloudet.cli import main
 from cloudet.data.formats import RECIPE, store_payload
 from cloudet.data.object_storage import load_objects, save_objects
 from cloudet.gui.measure.scene import SceneItem, SceneItemKind
 from cloudet.gui.common.viewport import PointerRay
+from cloudet.gui.common.preferences import MacPreferences
+from cloudet.gui.measure.build_actions import BuildActions
 from cloudet.gui.measure.stages import MeasureStage
 from cloudet.measure.measure_records import load_active_survey
 from cloudet.data.survey.editable_recipe import add_operation, available_geometry, recipe_from_result
+from cloudet.data.survey.ops import CONSTRUCTION_OPS
 from cloudet.measure.survey_workflow import run_survey
 from cloudet.gui.project_selection import ObjectKey
 from tests.support.window_actions import table_records
@@ -115,8 +119,7 @@ def test_preview_precedes_recipe_change(assembly, qtbot):
     """Preview is visible before the recipe changes."""
     window, root = assembly
     page = window.measure_page
-    action, *_ = page.assembly.actions.menus["plane"].menu().actions()
-    action.trigger()
+    page.assembly.actions.constructions["offset"].click()
     page.browser.choose_face("left")
     page.assembly.actions.name.setText("Inspection limit")
     page.assembly.actions.parameters_by_key["distance_mm"].setValue(2.5)
@@ -217,17 +220,17 @@ def test_built_has_one_results_table(assembly, qtbot):
     assert [table.model().headerData(index, Qt.Horizontal) for index in range(table.model().columnCount())] == [
         "export", "name", "value", "1σ",
     ]
-    assert page.stage_panes() == ("measure_browser", "measure_build", "measure_timeline")
-    assert page.browser.isAncestorOf(page.assembly.actions.export)
+    assert page.stage_panes() == ("measure_browser", "measure_construct", "measure_build", "measure_timeline")
+    assert window.dockset.docks["measure_construct"].isAncestorOf(page.assembly.actions.export)
 
 
 @pytest.fixture
 def recorded_steps(assembly, qtbot):
     window, root = assembly
     page = window.measure_page
-    action = page.assembly.actions.menus["plane"].menu().actions()[0]
+    action = page.assembly.actions.constructions["offset"]
     for source, name in (("left", "Clearance"), ("Clearance", "Allowance"), ("right", "Right flange")):
-        action.trigger()
+        action.click()
         if source in ("left", "right"):
             page.viewport.choose_scene_item(SceneItem(SceneItemKind.FACE, source))
         else:
@@ -236,6 +239,38 @@ def recorded_steps(assembly, qtbot):
         page.assembly.actions.apply_button.click()
         qtbot.waitUntil(lambda: not window.job_queue.sequence.busy)
     return window, root
+
+
+def test_recipe_operations_have_buttons(assembly):
+    window, _ = assembly
+    actions = window.measure_page.assembly.actions
+
+    assert {key: button.text() for key, button in actions.constructions.items()} == {
+        definition.recipe_op: definition.menu_label for definition in CONSTRUCTION_OPS
+    }
+    assert all(not button.icon().isNull() for button in actions.constructions.values())
+
+
+def test_reopens_saved_sections(assembly, qtbot):
+    window, _ = assembly
+    actions = window.measure_page.assembly.actions
+    heading = next(button for button in actions.findChildren(QToolButton) if button.text() == "MAKE AN AXIS")
+    assert not heading.isChecked()
+    heading.click()
+
+    reopened = BuildActions(MacPreferences())
+    qtbot.addWidget(reopened)
+    heading = next(button for button in reopened.findChildren(QToolButton) if button.text() == "MAKE AN AXIS")
+    assert heading.isChecked()
+
+
+def test_editor_disables_other_commands(assembly):
+    window, _ = assembly
+    actions = window.measure_page.assembly.actions
+    actions.constructions["offset"].click()
+
+    assert actions.editor.isVisible()
+    assert all(not button.isEnabled() for button in actions.constructions.values())
 
 
 def _open_clearance(window, qtbot):

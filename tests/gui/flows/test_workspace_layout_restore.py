@@ -124,6 +124,55 @@ def test_added_pane_keeps_saved_arrangement(qtbot, make_photo_window):
     assert not built.geometry().intersects(window.centralWidget().geometry())
 
 
+def test_places_construct_from_prior_state(qtbot, make_photo_window):
+    names = [pane.name for pane in MEASURE_LAYOUT.panes if pane.name != "measure_construct"]
+    old = QMainWindow()
+    qtbot.addWidget(old)
+    for name in names:
+        dock = QDockWidget(old, objectName=f"n2_dock_{name}")
+        old.addDockWidget(Qt.TopDockWidgetArea, dock)
+    docks.layout_settings().setValue("layout/measure", {"panes": names, "state": old.saveState(5)})
+
+    window = make_photo_window()
+    window.show()
+    window.set_workspace("measure")
+    construct = window.dockset.docks["measure_construct"]
+    assert construct.isHidden()
+    window.measure_page.choose_stage(MeasureStage.BUILD)
+
+    assert construct.isVisible()
+    assert window.dockWidgetArea(construct) == Qt.RightDockWidgetArea
+
+
+def test_construct_uses_native_visibility(make_photo_window):
+    window = make_photo_window()
+    window.show()
+    window.set_workspace("measure")
+    window.measure_page.choose_stage(MeasureStage.BUILD)
+    dock = window.dockset.docks["measure_construct"]
+    dock.toggleViewAction().trigger()
+    assert dock.isHidden()
+    dock.toggleViewAction().trigger()
+    assert dock.isVisible()
+    window.measure_page.choose_stage(MeasureStage.INSPECT)
+    assert dock.isHidden()
+
+
+def test_keeps_moved_construct(make_photo_window):
+    window = make_photo_window()
+    window.show()
+    window.set_workspace("measure")
+    window.measure_page.choose_stage(MeasureStage.BUILD)
+    dock = window.dockset.docks["measure_construct"]
+    window.addDockWidget(Qt.LeftDockWidgetArea, dock)
+    window.dock_layout.save()
+    window.addDockWidget(Qt.RightDockWidgetArea, dock)
+
+    window.dock_layout.restore(available=window.measure_page.stage_panes())
+
+    assert window.dockWidgetArea(dock) == Qt.LeftDockWidgetArea
+
+
 def test_same_pane_set_keeps_arrangement(qtbot, make_photo_window):
     """A window can reopen its layout when the available panes match."""
     window = make_photo_window()
