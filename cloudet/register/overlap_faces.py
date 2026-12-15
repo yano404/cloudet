@@ -2,8 +2,6 @@
 
 Each scan is fitted independently in the shared grid. Smoothly connected cells form planes,
 cylinders or unclassified surfaces. The points and information are read from the cached overlap.
-
-Load the spatial or fitting backend only for the points and shapes this operation needs.
 """
 
 from __future__ import annotations
@@ -23,6 +21,7 @@ from cloudet.register.constants import (
     OVERLAP_SPLIT_SPAN_MM as SPLIT_SPAN_MM,
 )
 from cloudet.data.constants import ICP_NORMAL_RADIUS_MM, ICP_ROBUST_K_MM, OVERLAP_RADIUS_MM
+from cloudet.core.cylinder import Cylinder, refine_cylinder_geometric
 from cloudet.core.se3 import transform_rows
 from cloudet.core.local_planes import voxel_key
 from cloudet.core.open3d_backend import load_open3d
@@ -290,8 +289,6 @@ def _separate_shapes(grid, points, cell_mm, grow_deg, plane_deg, cylinder_deg):
 def _fit_cylinder(points, centres, normals, axis):
     """A cylinder through a face's points: the axis the cells' normals are ⟂ to, its point and radius from the
     cells' centres seen along the axis (a circle), refined on the points; None when it does not fit."""
-    from cloudet.core.cylinder import Cylinder, refine_cylinder_geometric
-
     a = np.asarray(axis, float) / np.linalg.norm(axis)
     u, v = plane_uv_basis(a, normalized=True)
     x, y = centres @ u, centres @ v
