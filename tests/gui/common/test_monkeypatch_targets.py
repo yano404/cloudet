@@ -1,7 +1,4 @@
-"""Every ``monkeypatch.setattr(<cloudet module>, "<name>", …)`` in the tests lands where it can act: the
-module defines the name (callers that import it at call time get the patch) or its own code reads it. A
-patch on a module that only re-exports the name (``registration.run`` after its split) reaches nothing,
-and the test that relies on it passes without testing anything."""
+"""Check that test patches reach a module that defines or reads the patched name."""
 
 from __future__ import annotations
 
@@ -15,21 +12,34 @@ TESTS = Path(__file__).resolve().parents[2]
 
 
 def _module_aliases(tree: ast.AST) -> dict[str, str]:
-    out = {}
+    modules = {}
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
-            for a in node.names:
-                if a.name.startswith("cloudet") and a.asname:
-                    out[a.asname] = a.name
+            for imported in node.names:
+                if imported.name.startswith("cloudet"):
+                    modules[imported.asname or imported.name] = imported.name
         elif isinstance(node, ast.ImportFrom) and node.module and node.module.startswith("cloudet"):
-            for a in node.names:
-                full = f"{node.module}.{a.name}"
+            for imported in node.names:
+                full_name = f"{node.module}.{imported.name}"
                 try:
-                    if find_spec(full) is not None:
-                        out[a.asname or a.name] = full
+                    if find_spec(full_name) is not None:
+                        modules[imported.asname or imported.name] = full_name
                 except (ImportError, ValueError):
                     pass
-    return out
+    return modules
+
+
+def _patch_targets(node: ast.AST):
+    """Yield module expressions and names set by either patch syntax."""
+    if (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+            and node.func.attr == "setattr" and len(node.args) >= 2):
+        target, name = node.args[:2]
+        if isinstance(name, ast.Constant) and isinstance(name.value, str):
+            yield target, name.value
+    if isinstance(node, (ast.Assign, ast.AnnAssign)):
+        for target in node.targets if isinstance(node, ast.Assign) else [node.target]:
+            if isinstance(target, ast.Attribute):
+                yield target.value, target.attr
 
 
 @lru_cache(maxsize=None)
@@ -59,16 +69,10 @@ def test_patches_reach_runtime_readers():
     assert any(source.parent != TESTS for source in sources)
     for source in sources:
         tree = ast.parse(source.read_text(encoding="utf-8"))
-        alias = _module_aliases(tree)
+        modules = _module_aliases(tree)
         for node in ast.walk(tree):
-            if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
-                    and node.func.attr == "setattr" and len(node.args) >= 2):
-                continue
-            target, name = node.args[0], node.args[1]
-            if not (isinstance(target, ast.Name) and target.id in alias and isinstance(name, ast.Constant)
-                    and isinstance(name.value, str)):
-                continue
-            mod = alias[target.id]
-            if name.value not in _reaches(mod):
-                missed.append(f"{source.relative_to(TESTS)}:{node.lineno}: {mod} neither defines nor reads {name.value}")
+            for target, name in _patch_targets(node):
+                module = modules.get(ast.unparse(target))
+                if module is not None and name not in _reaches(module):
+                    missed.append(f"{source.relative_to(TESTS)}:{node.lineno}: {module} neither defines nor reads {name}")
     assert not missed, "patches that reach nothing:\n" + "\n".join(missed)
