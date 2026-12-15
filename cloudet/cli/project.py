@@ -13,8 +13,6 @@ from cloudet.data.presence import project_cli_writer
 
 
 def _changes_project(command, args) -> bool:
-    if command == "convert-project":
-        return True
     if command == "register":
         return not args.report or args.adjust_only or args.force or args.check or args.restore_previous
     if command == "measure":

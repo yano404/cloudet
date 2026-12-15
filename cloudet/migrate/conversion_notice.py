@@ -28,12 +28,7 @@ def project_conversion_notice(root):
         return None
     summary = "Run cloudet migrate before opening this project." if required else mark_notice
     argument = _project_argument(root)
-    lines = [summary]
-    if required:
-        lines.append(f"cloudet migrate {argument}")
-    if mark_notice is not None:
-        lines.append(f"cloudet convert-project {argument}")
-    lines.append("")
+    lines = [summary, f"cloudet migrate {argument}", ""]
     files = (*required, *_mark_conversion_files(directories))
     lines.extend(str(path.relative_to(root)) for path in sorted(set(files)))
     return "\n".join(lines)

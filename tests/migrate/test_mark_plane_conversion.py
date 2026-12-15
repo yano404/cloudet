@@ -16,6 +16,7 @@ from cloudet.data.mark_planes.files import scan_plane_files
 from cloudet.data.markers import markers_path
 from cloudet.data.object_face_records import face_source_records, stored_object_faces
 from cloudet.data.object_storage import load_objects, objects_path
+from cloudet.data.operations.operation_history import PROJECT_SEED, operation_history_path, read_operation_history
 from cloudet.data.mark_planes.availability import old_mark_work
 from cloudet.data.records import read_record
 from cloudet.migrate.conversion_notice import project_conversion_notice
@@ -124,7 +125,11 @@ def named_groups(previous_project):
 
 def test_report_lists_inherited_names(named_groups, capsys):
     root, _ = named_groups
-    assert main(["convert-project", str(root)]) == 0
+    before = {path.relative_to(root): path.read_bytes() for path in root.rglob("*") if path.is_file()}
+    assert main(["migrate", str(root), "--dry-run"]) == 0
+    assert "a\tSurvey fit D\t1\tSurvey fit D p1" in capsys.readouterr().out
+    assert {path.relative_to(root): path.read_bytes() for path in root.rglob("*") if path.is_file()} == before
+    assert main(["migrate", str(root)]) == 0
     rows = [(entry["group"], entry["fit"], entry["plane"])
             for entry in load_payload(root / MARK_CONVERSION_INDEX, MARK_PLANE_CONVERSION)["converted"]]
     assert rows == [
@@ -165,7 +170,7 @@ def test_default_names_use_plane_number(named_groups):
 def test_report_distinguishes_repeated_names(repeated_marker_names, capsys):
     """Conversion report disambiguates repeated plane names."""
     root = repeated_marker_names
-    assert main(["convert-project", str(root)]) == 0
+    assert main(["migrate", str(root)]) == 0
 
     rows = load_payload(root / MARK_CONVERSION_INDEX, MARK_PLANE_CONVERSION)["converted"]
     assert [row["plane"] for row in rows] == ["same", "same (2)"]
@@ -223,9 +228,13 @@ def test_conversion_keeps_original_records(previous_project):
 
 def test_converted_project_is_left_alone(previous_project):
     root, scan = previous_project
-    convert_mark_planes(root)
+    assert main(["migrate", str(root)]) == 0
+    seed, = read_operation_history(root).operations
+    assert seed.kind == PROJECT_SEED
     records = {entry: entry.stat().st_mtime_ns for entry in (scan / "planes").iterdir()}
-    assert convert_mark_planes(root) == ()
+    history_path = operation_history_path(root)
+    records[history_path] = history_path.stat().st_mtime_ns
+    assert main(["migrate", str(root)]) == 0
     assert not old_mark_work(root)
     assert all(entry.stat().st_mtime_ns == stamp for entry, stamp in records.items())
 
@@ -276,7 +285,7 @@ def test_cli_refuses_active_groups(previous_project, capsys, flags):
     root, _ = previous_project
 
     assert main(["evaluate-faces", str(root), *flags]) == 1
-    assert "cloudet convert-project" in capsys.readouterr().err
+    assert "cloudet migrate" in capsys.readouterr().err
 
 
 def test_cli_accepts_empty_catalogue(tmp_path, capsys):
@@ -323,7 +332,7 @@ def test_repeated_names_match_measured_dot(repeated_marker_names):
 def test_report_names_unmatched_marker(repeated_marker_names, capsys):
     """Unmatched marker name is in the conversion report."""
     root = repeated_marker_names
-    assert main(["convert-project", str(root)]) == 0
+    assert main(["migrate", str(root)]) == 0
 
     notices = unassigned_markers(root)
     assert [row["marker"] for row in notices] == ["S003"]
@@ -352,7 +361,7 @@ def test_copied_report_keeps_pending_groups(previous_project, capsys):
 
     assert old_mark_work(root, scan=scan)
     assert main(["evaluate-faces", str(root)]) == 1
-    assert "cloudet convert-project" in capsys.readouterr().err
+    assert "cloudet migrate" in capsys.readouterr().err
 
 
 def test_old_objects_trigger_conversion(previous_project, capsys):
@@ -364,7 +373,7 @@ def test_old_objects_trigger_conversion(previous_project, capsys):
     store_payload(objects, OBJECTS, previous)
 
     assert main(["evaluate-faces", str(root)]) == 1
-    assert "cloudet convert-project" in capsys.readouterr().err
+    assert "cloudet migrate" in capsys.readouterr().err
 
 
 @pytest.mark.parametrize("flags", [(), ("--estimate-delta",)])

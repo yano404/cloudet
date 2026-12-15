@@ -11,7 +11,7 @@ from cloudet.data.osfiles import glob_files, list_dir
 
 
 _RECORD = re.compile(r"group_(\d{3,})\.json")
-CONVERSION_REQUIRED = "Run cloudet convert-project on this project to open its saved Mark planes."
+CONVERSION_REQUIRED = "Run cloudet migrate on this project to open its saved Mark planes."
 
 
 def previous_mark_record_number(path):
@@ -65,5 +65,5 @@ def require_mark_planes(root, *, scan=None):
     if scan is None and _has_previous_object_sources(root):
         raise MarkConversionRequired(
             "The object assignments refer to old Groups. Restore the Objects file that matches these planes, "
-            "or run cloudet convert-project on the original project with its Groups."
+            "or run cloudet migrate on the original project with its Groups."
         )

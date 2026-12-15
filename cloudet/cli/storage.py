@@ -11,42 +11,15 @@ from pathlib import Path
 from cloudet.data.cloud_conversion import text_xyz_to_ply
 from cloudet.data.scan_projects import build_scan_caches
 from cloudet.data.scans import load_scans
-from cloudet.migrate.mark_plane_conversion import convert_mark_planes, unassigned_markers
-from cloudet.migrate.project_formats import MigrationError, migrate_project
-
-
-def build_convert_project_parser() -> argparse.ArgumentParser:
-    """Set up the one-time conversion of saved Mark planes."""
-    parser = argparse.ArgumentParser(
-        prog="cloudet convert-project",
-        description="Convert saved Mark groups to individual planes and retain the original files.",
-    )
-    parser.add_argument("project", help="Project to convert while its window is closed")
-    return parser
-
-
-def run_convert_project(args) -> int:
-    """Convert the project and print its old-to-new plane table."""
-
-    converted = convert_mark_planes(args.project)
-    if not converted:
-        print("No Mark groups need conversion.")
-        return 0
-    print("scan\tgroup\tfit\tplane")
-    for row in converted:
-        print(f"{row['scan']}\t{row['group']}\t{row['fit']}\t{row['plane']}")
-    for row in unassigned_markers(args.project):
-        print(f"{row['scan']} · {row['marker']} · {row['source']}: {row['reason']}", file=sys.stderr)
-    return 0
+from cloudet.migrate.project_formats import migrate_workspace
 
 
 def build_migrate_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         prog="cloudet migrate",
         description=(
-            "Convert project records to the current format, retaining the original files. "
-            "Use --dry-run to list the records first. Use convert-project to split saved "
-            "Mark groups into individual planes."
+            "Convert saved Mark planes, project records and operation history, retaining the original files. "
+            "Use --dry-run to preview the conversion."
         ),
     )
     p.add_argument("project_dir", help="project directory to convert while its window is closed")
@@ -67,8 +40,6 @@ def build_migrate_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="report files that would change without writing",
     )
-    p.add_argument("--operation-history", action="store_true",
-                   help="also start an operation history when there is no scan catalog")
     return p
 
 
@@ -120,31 +91,40 @@ def run_migrate(args) -> int:
     if not project.is_dir():
         print(f"error: project directory not found: {project}", file=sys.stderr)
         return 1
-    errors: list[str] = []
     try:
-        changed = migrate_project(
+        result = migrate_workspace(
             project,
             recipe_path=args.recipe,
             geometry_path=args.geometry,
             dry_run=args.dry_run,
-            operation_history=args.operation_history,
             warn=lambda message: print(f"warning: {message}", file=sys.stderr),
         )
-    except MigrationError as e:  # the others were migrated: say both
-        changed, errors = e.changed, e.errors
     except (OSError, ValueError, KeyError, TypeError, json.JSONDecodeError) as e:
         print(f"error: {e}", file=sys.stderr)
         return 1
-    verb = "would update" if args.dry_run else "updated"
-    if changed:
-        print(f"{verb} {len(changed)} file(s):")
-        for path in changed:
+    if result.mark_groups:
+        _report_mark_conversion(result, preview=args.dry_run)
+    if result.changed:
+        verb = "would update" if args.dry_run else "updated"
+        print(f"{verb} {len(result.changed)} file(s):")
+        for path in result.changed:
             print(f"  {path}")
-    elif not errors:
+    elif not result.mark_groups and not result.errors:
         print("nothing to migrate")
-    for err in errors:
+    for err in result.errors:
         print(f"error: {err}", file=sys.stderr)
-    return 1 if errors else 0
+    return 1 if result.errors else 0
+
+
+def _report_mark_conversion(result, *, preview):
+    if preview:
+        print("Mark groups would be converted first. Project records and history are checked after that step.")
+    if result.planes:
+        print("scan\tgroup\tfit\tplane")
+        for row in result.planes:
+            print(f"{row['scan']}\t{row['group']}\t{row['fit']}\t{row['plane']}")
+    for row in result.unassigned:
+        print(f"{row['scan']} · {row['marker']} · {row['source']}: {row['reason']}", file=sys.stderr)
 
 
 def build_cache_parser() -> argparse.ArgumentParser:

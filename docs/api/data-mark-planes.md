@@ -10,4 +10,4 @@ Each saved plane names its fitted geometry and its point attachments in the scan
     options:
       members: [PlaneFiles, read_plane_record]
 
-For projects with old Group records, run `cloudet convert-project` with the project closed. The conversion keeps the original Group folders under `.before-mark-plane-conversion`.
+For projects with old Group records, run `cloudet migrate` with the project closed. The conversion keeps the original Group folders under `.before-mark-plane-conversion`.

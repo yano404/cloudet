@@ -12,7 +12,7 @@ from cloudet.data.formats import (
     GEOMETRY, GROUP, MARKERS, MARK_PLANE, MATCHES, OBJECTS, PHOTOGRAMMETRY, RECIPE, SETTINGS, TRANSFORMS,
     encode_payload, validate_payload,
 )
-from cloudet.data.mark_planes.availability import previous_mark_record_number, require_mark_planes
+from cloudet.data.mark_planes.availability import old_mark_work, previous_mark_record_number, require_mark_planes
 from cloudet.data.mark_planes.paths import parse_name
 from cloudet.data.mark_planes.reader import read_plane_record
 from cloudet.data.operations.catalogue_records import object_region_attachments, objects_path
@@ -33,6 +33,7 @@ from cloudet.migrate.conversion_notice import mark_conversion_notice
 from cloudet.migrate.geometry_records import geometry_needs_migrate, migrate_geometry, migrate_saved_plane
 from cloudet.migrate.history_records import history_conversion_path, migrate_operation_history
 from cloudet.migrate.input_backups import convert_input_backups, migrate_matching
+from cloudet.migrate.mark_plane_conversion import convert_mark_planes, unassigned_markers
 from cloudet.migrate.marker_records import migrate_markers_doc
 from cloudet.migrate.overlap_generations import migrate_overlap_generation
 from cloudet.migrate.position_records import migrate_position_records
@@ -57,6 +58,39 @@ class MigrationError(ValueError):
         super().__init__(f"{len(errors)} file(s) could not be migrated: " + "; ".join(errors))
 
 
+@dataclass(frozen=True)
+class WorkspaceMigration:
+    """The Mark conversion and the remaining project record updates."""
+
+    mark_groups: bool
+    planes: tuple = ()
+    unassigned: tuple = ()
+    changed: tuple[str, ...] = ()
+    errors: tuple[str, ...] = ()
+
+
+def migrate_workspace(root, *, recipe_path=None, geometry_path=None, dry_run=False, warn=None):
+    """Bring Mark planes, project records and their history through conversion in order."""
+    root = Path(root).resolve()
+    _, explicit = _conversion_inputs(recipe_path, geometry_path)
+    access = project_reader if dry_run else project_writer
+    with ExitStack() as locks:
+        for folder in _conversion_lock_folders(root, explicit):
+            locks.enter_context(access(folder))
+        mark_groups = old_mark_work(root)
+        planes = convert_mark_planes(root, dry_run=dry_run) if mark_groups else ()
+        if dry_run and mark_groups:
+            return WorkspaceMigration(mark_groups, planes)
+        unassigned = tuple(unassigned_markers(root)) if planes else ()
+        needs_history = objects_path(root).is_file() or (root / SURVEY_RECIPE).is_file()
+        try:
+            changed = migrate_project(root, recipe_path=recipe_path, geometry_path=geometry_path, dry_run=dry_run,
+                                      operation_history=needs_history, warn=warn)
+        except MigrationError as error:
+            return WorkspaceMigration(mark_groups, planes, unassigned, tuple(error.changed), tuple(error.errors))
+        return WorkspaceMigration(mark_groups, planes, unassigned, tuple(changed))
+
+
 def migrate_project(
     project_dir: str | Path,
     *,
@@ -68,17 +102,11 @@ def migrate_project(
 ) -> list[str]:
     """Convert known project records, returning the files changed or planned."""
     root = Path(project_dir).resolve()
-    selected = {kind.name: Path(path) for kind, path in ((RECIPE, recipe_path), (GEOMETRY, geometry_path))
-                if path is not None}
-    explicit = {kind: path.resolve() for kind, path in selected.items()}
-    for kind, path in explicit.items():
-        if not path.is_file():
-            raise FileNotFoundError(f"Migration input is missing or is not a file: {selected[kind]}")
+    selected, explicit = _conversion_inputs(recipe_path, geometry_path)
     migration = _ProjectMigration(root, dry_run, warn=warn)
     access = project_reader if dry_run else project_writer
-    folders = {root, *(path.parent for path in explicit.values() if not path.is_relative_to(root))}
     with ExitStack() as locks:
-        for folder in sorted(folders):
+        for folder in _conversion_lock_folders(root, explicit):
             locks.enter_context(access(folder))
             require_committed_update(folder)
         for kind, path in selected.items():
@@ -100,6 +128,19 @@ def migrate_project(
         raise MigrationError(migration.changed, migration.errors)
     return migration.changed
 
+
+def _conversion_inputs(recipe_path, geometry_path):
+    selected = {kind.name: Path(path) for kind, path in ((RECIPE, recipe_path), (GEOMETRY, geometry_path))
+                if path is not None}
+    explicit = {kind: path.resolve() for kind, path in selected.items()}
+    for kind, path in explicit.items():
+        if not path.is_file():
+            raise FileNotFoundError(f"Migration input is missing or is not a file: {selected[kind]}")
+    return selected, explicit
+
+
+def _conversion_lock_folders(root, explicit):
+    return sorted({root, *(path.parent for path in explicit.values() if not path.is_relative_to(root))})
 
 
 def _verify_history_conversion(root):

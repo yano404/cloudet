@@ -194,8 +194,8 @@ def cli_migrated_project(older_project):
 
 
 def test_cli_migrates_project_records(cli_migrated_project):
-    root, group = cli_migrated_project
-    plane = read_project_json(group)["fit"]["planes"][0]
+    root, _ = cli_migrated_project
+    plane = load_payload(root / "planes" / "plane_000.json", MARK_PLANE)["fit"]["plane"]
     assert plane["normal"] == [0.0, 0.0, 1.0]
     assert "abcd" not in plane
     recipe = read_project_json(root / "recipe.json")

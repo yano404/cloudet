@@ -226,9 +226,9 @@ def test_warns_before_unconverted_mark(windows, sample_project, monkeypatch, ent
 
     warning = windows.current.findChild(QMessageBox)
     assert warning.isVisible()
-    assert "Run cloudet convert-project" in warning.text()
+    assert "Run cloudet migrate" in warning.text()
     command, _, _ = warning.detailedText().partition("\n")
-    assert_conversion_command(command, "convert-project", sample_project)
+    assert_conversion_command(command, "migrate", sample_project)
 
 
 @pytest.mark.parametrize("entry,mark_groups", [("startup", False), ("menu", True)])
@@ -252,7 +252,6 @@ def test_lists_all_records_to_convert(windows, sample_project, monkeypatch, entr
     warning = windows.current.findChild(QMessageBox)
     assert "Run cloudet migrate" in warning.text()
     commands, _, files = warning.detailedText().partition("\n\n")
-    expected = ["migrate", "convert-project"] if mark_groups else ["migrate"]
-    for command, action in zip(commands.splitlines(), expected, strict=True):
-        assert_conversion_command(command, action, sample_project)
+    command, = commands.splitlines()
+    assert_conversion_command(command, "migrate", sample_project)
     assert set(files.splitlines()) == set(records)

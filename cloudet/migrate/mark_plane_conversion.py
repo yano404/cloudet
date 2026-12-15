@@ -9,7 +9,9 @@ import numpy as np
 
 from cloudet.core.multiplane import plane_region_rows
 from cloudet.core.plyio import iter_ply_xyz, read_ply_count, read_ply_xyz_rows, write_ply_xyz
-from cloudet.data.files import copy_atomic, file_digest, project_writer, read_bytes, write_atomic, write_json_atomic, write_npy_atomic
+from cloudet.data.files import (
+    copy_atomic, file_digest, project_reader, project_writer, read_bytes, write_atomic, write_json_atomic, write_npy_atomic,
+)
 from cloudet.data.formats import (
     MARKERS, MARK_PLANE, MARK_PLANE_CONVERSION, OBJECTS, encode_payload, load_payload, store_payload, validate_payload,
 )
@@ -127,23 +129,27 @@ def _converted(number, group, index, geometry, circles, split_points, first):
     )
 
 
-def convert_mark_planes(root):
-    """Publish the new planes and update references while retaining the old files."""
+def convert_mark_planes(root, *, dry_run=False):
+    """Preview or publish Mark planes and their references, retaining the old files."""
     root = Path(root).resolve()
-    with project_writer(root):
-        recover_project_update(root)
+    access = project_reader if dry_run else project_writer
+    with access(root):
+        if not dry_run:
+            recover_project_update(root)
         if not old_mark_work(root):
             require_mark_planes(root)
             return ()
         _require_catalogue_history(root)
         report = _conversion_report(root)
         sources, archives = _scan_conversions(root, report)
+        mapping = tuple(entry for scan, (_, rows) in sources.items() for entry in _scan_mapping(scan, rows))
+        if dry_run:
+            return mapping
         if not sources:
             with project_update(root, (), move_folders=archives):
                 pass
             return ()
         planes = [_plan_plane(directory, row) for directory, rows in sources.values() for row in rows]
-        mapping = tuple(entry for scan, (_, rows) in sources.items() for entry in _scan_mapping(scan, rows))
         _publish_conversion(root, sources, planes, mapping, archives, report)
     return mapping
 

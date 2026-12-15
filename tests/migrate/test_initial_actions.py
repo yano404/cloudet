@@ -24,7 +24,7 @@ from tests.measure.test_measure_assembly import fitted
 def test_preview_does_not_write(fitted, capsys):
     root, _, _ = fitted
 
-    assert main(["migrate", str(root), "--dry-run", "--operation-history"]) == 0
+    assert main(["migrate", str(root), "--dry-run"]) == 0
 
     assert "operations.json" in capsys.readouterr().out
     assert read_operation_history(root) is None
@@ -203,7 +203,7 @@ def test_refuses_unconverted_plane_records(fitted, dry_run):
     (groups / "group_001.json").write_text("{}")
     files = {path.relative_to(root): path.read_bytes() for path in root.rglob("*") if path.is_file()}
 
-    with pytest.raises(MarkConversionRequired, match="convert-project"):
+    with pytest.raises(MarkConversionRequired, match="cloudet migrate"):
         migrate_project(root, operation_history=True, dry_run=dry_run)
 
     assert {path.relative_to(root): path.read_bytes() for path in root.rglob("*") if path.is_file()} == files
