@@ -43,7 +43,8 @@ from cloudet.register.use_switch import set_overlap_use
 
 
 def build_register_parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(
+    """Accept registration inputs and select which calculations to run."""
+    parser = argparse.ArgumentParser(
         prog="cloudet register",
         description=(
             "Register the scans of a multi-scan project: ICP between every "
@@ -52,14 +53,14 @@ def build_register_parser() -> argparse.ArgumentParser:
             "and covariance.npz. Settings: 'registration' in settings.json."
         ),
     )
-    p.add_argument("project_dir", help="multi-scan project directory (scans.json)")
-    p.add_argument("--force", action="store_true", help="recompute every ICP edge")
-    p.add_argument(
+    parser.add_argument("project_dir", help="multi-scan project directory (scans.json)")
+    parser.add_argument("--force", action="store_true", help="recompute every ICP edge")
+    parser.add_argument(
         "--adjust-only",
         action="store_true",
         help="adjust with the cached edges (no ICP)",
     )
-    p.add_argument(
+    parser.add_argument(
         "--report",
         metavar="FILE",
         default=None,
@@ -67,57 +68,58 @@ def build_register_parser() -> argparse.ArgumentParser:
               "Alone it computes nothing (it says so, and warns when the saved ICP edges no longer "
               "match the clouds or the ICP settings); with --adjust-only / --force it reports after them"),
     )
-    k = p.add_argument_group(
+    observations = parser.add_argument_group(
         "kinds of observation",
         "leave a kind out of this run (settings.json unchanged; recorded in transforms.json)",
     )
     for kind, what in (("cones", "the cones (and other non-sticker markers)"), ("stickers", "the stickers"),
                        ("edges", "the ICP edges"), ("photogrammetry", "the photogrammetry points")):
-        k.add_argument(f"--no-{kind}", action="store_true", help=f"adjust without {what}")
-    k.add_argument("--exclude-photogrammetry", metavar="OBJECTS", default=None,
+        observations.add_argument(f"--no-{kind}", action="store_true", help=f"adjust without {what}")
+    observations.add_argument("--exclude-photogrammetry", metavar="OBJECTS", default=None,
                    help="leave out the photogrammetry points assigned to these objects, by name, comma-separated. "
                         "An empty list uses all objects. Recorded in transforms.json")
-    k.add_argument("--exclude-edge", metavar="SCAN-SCAN", action="append", default=[],
+    observations.add_argument("--exclude-edge", metavar="SCAN-SCAN", action="append", default=[],
                    help="leave this ICP overlap out of this run only (e.g. scan_13-scan_12; repeat for more). The "
                         "overlaps recorded as left out (cloudet edge-exclusions) are left out anyway. Recorded in "
                         "transforms.json")
-    k.add_argument("--leave-out-undetermined", action="store_true",
+    observations.add_argument("--leave-out-undetermined", action="store_true",
                    help="when the kinds used leave some scans undetermined, adjust without them "
                         "(they get no transform); otherwise they are listed and nothing is written")
-    p.add_argument("--reference", metavar="SCAN|photogrammetry", default=None,
+    parser.add_argument("--reference", metavar="SCAN|photogrammetry", default=None,
                    help="the reference for this run: a scan (held fixed) or 'photogrammetry' (no scan fixed; the "
                         "photogrammetry frame, its scale held). Default: the setting ('reference'; scans.json's "
                         "fixed scan when empty). Recorded in transforms.json")
-    p.add_argument("--check", action="store_true",
+    parser.add_argument("--check", action="store_true",
                    help="the leave-one-out test, exactly: adjust the registration in use again without each "
                         "photogrammetry point and marker observation (variance components estimated again) and "
                         "list the suspect ones (saved with the adjustment ID; a minute or two). After an "
                         "adjustment the quick test (every weight kept) is listed anyway")
-    p.add_argument("--restore-previous", action="store_true",
+    parser.add_argument("--restore-previous", action="store_true",
                    help="swap the adjustment in use and the one before the last Adjust (registration/previous/); "
                         "nothing is computed")
-    g = p.add_argument_group(
+    sticker_noise = parser.add_argument_group(
         "sticker noise",
         "override the settings for this run (recorded in transforms.json, settings.json unchanged)",
     )
     for part, where in (("normal", "along the face normal"), ("tangent", "in the face")):
-        g.add_argument(
+        sticker_noise.add_argument(
             f"--hold-sticker-{part}",
             action=argparse.BooleanOptionalAction,
             default=None,
             help=f"variance components leave the sticker noise {where} as given (or estimate it)",
         )
-        g.add_argument(
+        sticker_noise.add_argument(
             f"--sticker-sigma-{part}",
             type=float,
             metavar="MM",
             default=None,
             help=f"a-priori sticker noise {where} (mm)",
         )
-    return p
+    return parser
 
 
 def run_register(args) -> int:
+    """Dispatch registration, reporting, Check or restoration from the CLI."""
     project = Path(args.project_dir)
 
     if args.restore_previous:
@@ -234,30 +236,28 @@ def _adjust_for_register(project, args, params, exclude_edges):
 
 
 def _show_registration(project, args, params, res):
-
-
     print(f"  reference: {reference_text(params.reference)}")
     print(f"  observations: {kinds_text({'used_observations': observation_kinds(params)})}"
           + (f"; left out (no transform): {', '.join(res.excluded)}" if res.excluded else ""))
-    for (a, b), (ok, why) in res.edge_status.items():
-        print(f"  edge {a} -> {b}: {'used' if ok else 'not used (' + why + ')'}")
-    adj = res.adjustment
-    for name, stats in adj.classes.items():
+    for (source, target), (used, reason) in res.edge_status.items():
+        print(f"  edge {source} -> {target}: {'used' if used else 'not used (' + reason + ')'}")
+    adjustment = res.adjustment
+    for name, stats in adjustment.classes.items():
         factor = "not estimated" if stats.variance_factor is None else f"{stats.variance_factor:8.3f}"
         print(f"  {name:16s} n={stats.count:4d} variance factor {factor}")
-    for sid, d in adj.scans.items():
-        tag = "fixed" if d.fixed else (
-            f"|d|={float(np.linalg.norm(d.displacement)):.3f} mm  "
-            f"std<={d.translation_std_max_mm * 1e3:.1f} um, {d.rotation_std_max_rad * 1e6:.1f} urad"
+    for scan, diagnostics in adjustment.scans.items():
+        tag = "fixed" if diagnostics.fixed else (
+            f"|d|={float(np.linalg.norm(diagnostics.displacement)):.3f} mm  "
+            f"std<={diagnostics.translation_std_max_mm * 1e3:.1f} um, {diagnostics.rotation_std_max_rad * 1e6:.1f} urad"
         )
-        print(f"  {sid:10s} {tag}")
-    ph = adj.photogrammetry
-    if ph is not None and ph.covariance.size:
-        sd = "held" if ph.scale_std is None else f"±{ph.scale_std * 1e6:.0f} ppm"
-        print(f"  photogrammetry: {len(ph.residuals)} points, scale {ph.similarity.scale:.6f} ({sd}), "
-              f"rotation ±{ph.rotation_std_rad * 1e6:.0f} urad, translation ±{ph.translation_std_mm * 1e3:.0f} um")
-    elif ph is not None:
-        print(f"  photogrammetry: none of its {len(ph.unused)} matched points is on a sticker a scan observes")
+        print(f"  {scan:10s} {tag}")
+    photo = adjustment.photogrammetry
+    if photo is not None and photo.covariance.size:
+        scale_error = "held" if photo.scale_std is None else f"±{photo.scale_std * 1e6:.0f} ppm"
+        print(f"  photogrammetry: {len(photo.residuals)} points, scale {photo.similarity.scale:.6f} ({scale_error}), "
+              f"rotation ±{photo.rotation_std_rad * 1e6:.0f} urad, translation ±{photo.translation_std_mm * 1e3:.0f} um")
+    elif photo is not None:
+        print(f"  photogrammetry: none of its {len(photo.unused)} matched points is on a sticker a scan observes")
     if res.saved_solution_id is not None:
         print(f"warning: the adjustment did not converge; saved solution {res.saved_solution_id}. "
               "The solution in use by Measure is unchanged.", file=sys.stderr)
@@ -281,46 +281,47 @@ def _edge_exclusions_for_run(project: Path, pairs: list[str]) -> list:
     if not pairs:
         return recorded
     scans = load_scans(project)
-    known = {s.id for s in scans.scans} if scans is not None else None
-    have = {e.pair for e in recorded}
-    extra = [e for e in temporary_exclusions(parse_pair(t, known) for t in pairs) if e.pair not in have]
-    _warn_no_edge(project, scans, [e.pair for e in extra])
-    return [*recorded, *extra]
+    known = {scan.id for scan in scans.scans} if scans is not None else None
+    recorded_pairs = {exclusion.pair for exclusion in recorded}
+    one_run = [exclusion for exclusion in temporary_exclusions(parse_pair(label, known) for label in pairs) if exclusion.pair not in recorded_pairs]
+    _warn_no_edge(project, scans, [exclusion.pair for exclusion in one_run])
+    return [*recorded, *one_run]
 
 
 def _warn_no_edge(project: Path, scans, pairs) -> None:
     """Say on stderr when a pair to leave out has no ICP edge in the cache (it then changes nothing)."""
 
     edges = load_edges(project, scans)
-    there = {frozenset(p) for p in (edges.records if edges else {})}
-    for p in pairs:
-        if p not in there:
-            print(f"warning: no ICP edge between {overlap_pair_label(p)} is computed: leaving it out changes nothing now",
+    computed_pairs = {frozenset(pair) for pair in (edges.records if edges else {})}
+    for pair in pairs:
+        if pair not in computed_pairs:
+            print(f"warning: no ICP edge between {overlap_pair_label(pair)} is computed: leaving it out changes nothing now",
                   file=sys.stderr)
 
 
 def build_edge_exclusions_parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(
+    """Accept the project and how to list or change its overlap exclusions."""
+    parser = argparse.ArgumentParser(
         prog="cloudet edge-exclusions",
         description="The ICP overlaps left out of the adjustment by a decision, with why and when "
                     "(registration/excluded_edges.json). Adjust, Check and `cloudet register` leave them out; "
                     "computing the ICP again does not bring them back. Changes apply at the next Adjust.",
     )
-    p.add_argument("project_dir", help="multi-scan project directory (scans.json)")
-    sub = p.add_subparsers(dest="action", required=True)
-    sub.add_parser("list", help="the overlaps left out, and whether the adjustment in use left them out")
-    a = sub.add_parser("add", help="record an overlap as left out")
-    a.add_argument("pair", metavar="SCAN-SCAN", help="the two scans, e.g. scan_13-scan_12")
-    a.add_argument("--reason", required=True, help="why it is left out (required)")
-    a.add_argument("--date", default=None, help="the day it was decided (YYYY-MM-DD; default today)")
-    r = sub.add_parser("remove", help="use an overlap again (take it out of the record)")
-    r.add_argument("pair", metavar="SCAN-SCAN", help="the two scans, e.g. scan_13-scan_12")
-    return p
+    parser.add_argument("project_dir", help="multi-scan project directory (scans.json)")
+    actions = parser.add_subparsers(dest="action", required=True)
+    actions.add_parser("list", help="the overlaps left out, and whether the adjustment in use left them out")
+    add_action = actions.add_parser("add", help="record an overlap as left out")
+    add_action.add_argument("pair", metavar="SCAN-SCAN", help="the two scans, e.g. scan_13-scan_12")
+    add_action.add_argument("--reason", required=True, help="why it is left out (required)")
+    add_action.add_argument("--date", default=None, help="the day it was decided (YYYY-MM-DD; default today)")
+    remove_action = actions.add_parser("remove", help="use an overlap again (take it out of the record)")
+    remove_action.add_argument("pair", metavar="SCAN-SCAN", help="the two scans, e.g. scan_13-scan_12")
+    return parser
 
 
 def run_edge_exclusions(args) -> int:
+    """List or edit the project's decisions to leave overlaps out."""
     project = Path(args.project_dir)
-
 
     try:
         scans = load_scans(project)
@@ -362,28 +363,28 @@ def _run_check(project: Path) -> int:
     """The exact leave-one-out check of the registration in use, saved and listed."""
 
     try:
-        doc = load_registration(project)
-        if doc is None:
+        registration = load_registration(project)
+        if registration is None:
             print(f"error: no registration in {project} (adjust first)", file=sys.stderr)
             return 1
-        last = [-1.0]
+        last_fraction = [-1.0]
 
         def progress(msg, frac):
-            if frac - last[0] >= 0.1 or frac >= 1.0:
-                last[0] = frac
+            if frac - last_fraction[0] >= 0.1 or frac >= 1.0:
+                last_fraction[0] = frac
                 print(f"[{frac:4.0%}] {msg}", flush=True)
 
-        res = leave_one_out(project, load_settings(project).registration, progress=progress)
+        checks = leave_one_out(project, load_settings(project).registration, progress=progress)
     except (OSError, ValueError) as e:
         print(f"error: {e}", file=sys.stderr)
         return 1
     print("  exact check (each observation left out, adjusted again):")
-    _print_suspects(with_exact(doc, res, include_quick=False), all_kinds=True)
+    _print_suspects(with_exact(registration, checks, include_quick=False), all_kinds=True)
     failures = sum("p" not in row for section in ("photogrammetry", "observations", "edges")
-                   for row in res[section].values())
+                   for row in checks[section].values())
     if failures:
         print(f"  {failures} observations could not be tested by refitting")
-    print(f"wrote {leave_one_out_path(project, res['adjustment_id'])}")
+    print(f"wrote {leave_one_out_path(project, checks['adjustment_id'])}")
     return 0
 
 
@@ -395,26 +396,30 @@ def _print_suspects(doc: dict, *, all_kinds: bool) -> None:
     counts = test_counts(doc)
     kinds = ("photogrammetry", "cones", "stickers", "edges") if all_kinds else ("photogrammetry", "edges")
     rows = []
-    for p in (doc.get("photogrammetry") or {}).get("points", []):
-        rows.append(("photogrammetry", f"{p['name']} (sticker {p['marker']})", p.get("test")))
-    for e in doc.get("edges", []):
-        if e.get("used"):
-            rows.append(("edges", f"{e['source']}–{e['target']}", e.get("test")))
+    for point in (doc.get("photogrammetry") or {}).get("points", []):
+        rows.append(("photogrammetry", f"{point['name']} (sticker {point['marker']})", point.get("test")))
+    for overlap in doc.get("edges", []):
+        if overlap.get("used"):
+            rows.append(("edges", f"{overlap['source']}–{overlap['target']}", overlap.get("test")))
     if all_kinds:
-        for o in doc.get("observations", []):
-            kind = "stickers" if o.get("kind") == "sticker" else "cones"
-            rows.append((kind, f"{o['scan']} / {o['marker']}", o.get("test")))
+        for observation in doc.get("observations", []):
+            kind = "stickers" if observation.get("kind") == "sticker" else "cones"
+            rows.append((kind, f"{observation['scan']} / {observation['marker']}", observation.get("test")))
     for kind in kinds:
-        c = counts[kind]
-        if not c["tested"]:
+        kind_counts = counts[kind]
+        if not kind_counts["tested"]:
             continue
-        n = c["strong"] + c["suspect"]
-        how = "" if all_kinds else " (quick: every weight kept; --check for the exact test)"
-        print(f"  leave-one-out, {kind}: {n} suspect ({c['strong']} strongly) of {c['tested']} tested{how}")
-        bad = sorted((r for r in rows if r[0] == kind and r[2] and r[2].get("level") in {"suspect", "strong"}),
-                     key=lambda r: -r[2]["chi2"])
-        for _k, what, t in bad:
-            print(f"    {LEVEL_WORDS[t['level']]:17s} {what}: chi2 {t['chi2']:.1f} ({t['dof']} dof), p {t['p']:.2g}")
+        suspect_count = kind_counts["strong"] + kind_counts["suspect"]
+        method = "" if all_kinds else " (quick: every weight kept; --check for the exact test)"
+        print(f"  leave-one-out, {kind}: {suspect_count} suspect ({kind_counts['strong']} strongly) "
+              f"of {kind_counts['tested']} tested{method}")
+        flagged = sorted(
+            (row for row in rows if row[0] == kind and row[2] and row[2].get("level") in {"suspect", "strong"}),
+            key=lambda row: -row[2]["chi2"],
+        )
+        for _kind, label, test in flagged:
+            print(f"    {LEVEL_WORDS[test['level']]:17s} {label}: "
+                  f"chi2 {test['chi2']:.1f} ({test['dof']} dof), p {test['p']:.2g}")
 
 
 def _warn_stale_edges(project: Path, params) -> None:
@@ -422,29 +427,29 @@ def _warn_stale_edges(project: Path, params) -> None:
     pairs are left to compute (a cancelled run): when ``compute_edges`` would compute anything."""
 
     try:
-        f = edge_freshness(project, params)
+        freshness = edge_freshness(project, params)
     except (OSError, ValueError) as e:
         print(f"warning: could not check whether the saved ICP edges are up to date ({e})", file=sys.stderr)
         return
-    if not f.computed:
+    if not freshness.computed:
         print(f"warning: no ICP edges are saved; compute them with `cloudet register {project}`", file=sys.stderr)
         return
-    if not f.stale:
+    if not freshness.stale:
         return
-    if f.unverified_generation:
+    if freshness.unverified_generation:
         print(f"warning: run `cloudet migrate {project}` to check whether the saved overlaps can be kept. "
               "Computing them again can invalidate checks and comparisons of earlier solutions.", file=sys.stderr)
         return
     why = []
-    if f.params_changed:
+    if freshness.params_changed:
         why.append("the ICP settings changed since")
-    elif f.stale_scans and f.cloud_location_unverified:
-        why.append(f"the clouds of {', '.join(f.stale_scans)} cannot be checked: the edges were saved in the "
+    elif freshness.stale_scans and freshness.cloud_location_unverified:
+        why.append(f"the clouds of {', '.join(freshness.stale_scans)} cannot be checked: the edges were saved in the "
                    "older form, by a path the clouds are not at now (the project was moved)")
-    elif f.stale_scans:
-        why.append(f"the clouds of {', '.join(f.stale_scans)} changed since")
-    if f.missing_pairs:
-        why.append(f"{len(f.missing_pairs)} pair(s) were never computed (a cancelled run?)")
+    elif freshness.stale_scans:
+        why.append(f"the clouds of {', '.join(freshness.stale_scans)} changed since")
+    if freshness.missing_pairs:
+        why.append(f"{len(freshness.missing_pairs)} pair(s) were never computed (a cancelled run?)")
     print(f"warning: the saved ICP edges are stale ({'; '.join(why)}); compute them again and adjust "
           f"with `cloudet register {project}`", file=sys.stderr)
 

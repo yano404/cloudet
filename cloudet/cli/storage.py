@@ -15,36 +15,38 @@ from cloudet.migrate.project_formats import migrate_workspace
 
 
 def build_migrate_parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(
+    """Accept the project and optional records to convert."""
+    parser = argparse.ArgumentParser(
         prog="cloudet migrate",
         description=(
             "Convert saved Mark planes, project records and operation history, retaining the original files. "
             "Use --dry-run to preview the conversion."
         ),
     )
-    p.add_argument("project_dir", help="project directory to convert while its window is closed")
-    p.add_argument(
+    parser.add_argument("project_dir", help="project directory to convert while its window is closed")
+    parser.add_argument(
         "--recipe",
         default=None,
         metavar="FILE",
         help="recipe JSON to migrate (default: geometry_recipe.json / recipe.json under project if present)",
     )
-    p.add_argument(
+    parser.add_argument(
         "--geometry",
         default=None,
         metavar="FILE",
         help="geometry.json to migrate (default: geometry.json under project if present)",
     )
-    p.add_argument(
+    parser.add_argument(
         "--dry-run",
         action="store_true",
         help="preview the conversion without writing files",
     )
-    return p
+    return parser
 
 
 def build_convert_parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(
+    """Accept source clouds, output paths and text decoding options."""
+    parser = argparse.ArgumentParser(
         prog="cloudet convert",
         description=(
             "Convert text point clouds (x,y,z per line; comma, tab, semicolon "
@@ -53,8 +55,8 @@ def build_convert_parser() -> argparse.ArgumentParser:
             "are skipped unless --force is given."
         ),
     )
-    p.add_argument("inputs", nargs="+", type=Path, metavar="INPUT", help="text point cloud file(s)")
-    p.add_argument(
+    parser.add_argument("inputs", nargs="+", type=Path, metavar="INPUT", help="text point cloud file(s)")
+    parser.add_argument(
         "-o",
         "--output",
         default=None,
@@ -64,28 +66,29 @@ def build_convert_parser() -> argparse.ArgumentParser:
             "(created if missing; default: next to each input, with a .ply suffix)"
         ),
     )
-    p.add_argument(
+    parser.add_argument(
         "--delimiter",
         choices=("auto", "comma", "semicolon", "tab", "space"),
         default="auto",
         help="column separator (default: auto-detect from the first data line)",
     )
-    p.add_argument(
+    parser.add_argument(
         "--chunk-rows",
         type=int,
         default=4_000_000,
         metavar="N",
         help="rows parsed per chunk (default: 4000000)",
     )
-    p.add_argument(
+    parser.add_argument(
         "--force",
         action="store_true",
         help="overwrite existing output files",
     )
-    return p
+    return parser
 
 
 def run_migrate(args) -> int:
+    """Run or preview a migration and report the files it affects."""
     project = Path(args.project_dir)
 
     if not project.is_dir():
@@ -128,7 +131,8 @@ def _report_mark_conversion(result, *, preview):
 
 
 def build_cache_parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(
+    """Accept the project and scans whose caches should be prepared."""
+    parser = argparse.ArgumentParser(
         prog="cloudet cache",
         description=(
             "Prepare the display points and the pick index of every scan of a "
@@ -136,41 +140,41 @@ def build_cache_parser() -> argparse.ArgumentParser:
             "only loads them. Up-to-date caches are kept unless --force."
         ),
     )
-    p.add_argument("project", help="multi-scan project folder (with scans.json)")
-    p.add_argument("--scan", action="append", default=None, metavar="ID", help="only these scans (repeatable)")
-    p.add_argument("--force", action="store_true", help="rebuild even if the caches are up to date")
-    return p
+    parser.add_argument("project", help="multi-scan project folder (with scans.json)")
+    parser.add_argument("--scan", action="append", default=None, metavar="ID", help="only these scans (repeatable)")
+    parser.add_argument("--force", action="store_true", help="rebuild even if the caches are up to date")
+    return parser
 
 
 def run_cache(args) -> int:
+    """Prepare and report the display and pick caches for selected scans."""
     root = Path(args.project)
-
 
     scans = load_scans(root)
     if scans is None:
         print(f"error: {root} has no scans.json (cache works on multi-scan projects)", file=sys.stderr)
         return 1
-    wanted = [s for s in scans.enabled() if args.scan is None or s.id in args.scan]
-    unknown = sorted(set(args.scan or ()) - {s.id for s in scans})
+    selected_scans = [scan for scan in scans.enabled() if args.scan is None or scan.id in args.scan]
+    unknown = sorted(set(args.scan or ()) - {scan.id for scan in scans})
     if unknown:
         print(f"error: unknown scan(s): {', '.join(unknown)}", file=sys.stderr)
         return 1
-    disabled = sorted(set(args.scan or ()) - {s.id for s in scans.enabled()})
+    disabled = sorted(set(args.scan or ()) - {scan.id for scan in scans.enabled()})
     if disabled:
         print(f"error: disabled scan(s): {', '.join(disabled)} (enable them in scans.json)", file=sys.stderr)
         return 1
     failed = 0
-    for scan in wanted:
-        t0 = time.perf_counter()
+    for scan in selected_scans:
+        start_time = time.perf_counter()
         try:
-            r = build_scan_caches(root, scan, force=args.force)
+            cache = build_scan_caches(root, scan, force=args.force)
         except (OSError, ValueError) as e:
             print(f"error: {scan.id}: {e}", file=sys.stderr)
             failed += 1
             continue
         print(
-            f"{scan.id}: display {r['display']}, pick index {r['grid']} "
-            f"({r['n_points']:,} points, {time.perf_counter() - t0:.1f} s)",
+            f"{scan.id}: display {cache['display']}, pick index {cache['grid']} "
+            f"({cache['n_points']:,} points, {time.perf_counter() - start_time:.1f} s)",
             flush=True,
         )
     return 1 if failed else 0
@@ -180,23 +184,24 @@ def run_convert(args, destinations) -> int:
     """Convert each input to the destination for which writing was authorised."""
 
     failed = 0
-    for src, dst in zip(args.inputs, destinations, strict=True):
-        if dst.exists() and not args.force:
-            print(f"skip {src} ({dst} exists; use --force to overwrite)")
+    for source, destination in zip(args.inputs, destinations, strict=True):
+        if destination.exists() and not args.force:
+            print(f"skip {source} ({destination} exists; use --force to overwrite)")
             continue
         try:
-            r = text_xyz_to_ply(
-                src,
-                dst,
+            converted = text_xyz_to_ply(
+                source,
+                destination,
                 delimiter=args.delimiter,
                 chunk_rows=args.chunk_rows,
                 overwrite=args.force,
             )
         except (OSError, ValueError) as e:
-            print(f"error: {src}: {e}", file=sys.stderr)
+            print(f"error: {source}: {e}", file=sys.stderr)
             failed += 1
             continue
-        lo = ", ".join(f"{v:.3f}" for v in r.bbox_min)
-        hi = ", ".join(f"{v:.3f}" for v in r.bbox_max)
-        print(f"converted {r.src} -> {r.dst}  ({r.n_points} points; bbox [{lo}] .. [{hi}])")
+        minimum = ", ".join(f"{v:.3f}" for v in converted.bbox_min)
+        maximum = ", ".join(f"{v:.3f}" for v in converted.bbox_max)
+        print(f"converted {converted.src} -> {converted.dst}  "
+              f"({converted.n_points} points; bbox [{minimum}] .. [{maximum}])")
     return 1 if failed else 0
