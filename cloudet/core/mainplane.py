@@ -112,40 +112,29 @@ def _connectivity_main_mask(
 def _inlier_grid(points, inlier_mask, axes, cell_mm, context, device_points, inlier_count):
     """Count projected inliers per grid cell and return their cell indices."""
     axis_u, axis_v = axes
-    if context.name == "cupy" and inlier_count >= GPU_CONNECTIVITY_MIN_POINTS:
+    use_gpu = context.name == "cupy" and inlier_count >= GPU_CONNECTIVITY_MIN_POINTS
+    if use_gpu:
         array_module = context.xp
         gpu_points = device_points.pts if device_points is not None else context.to_device(points)
-        gpu_mask = context.to_device_bool(inlier_mask)
-        inliers = gpu_points[gpu_mask]
-        gpu_axis_u = array_module.asarray(axis_u, dtype=array_module.float64)
-        gpu_axis_v = array_module.asarray(axis_v, dtype=array_module.float64)
-        gpu_center = inliers.mean(axis=0)
-        projected_u = (inliers - gpu_center) @ gpu_axis_u
-        projected_v = (inliers - gpu_center) @ gpu_axis_v
-        lower_u = float(projected_u.min().item())
-        lower_v = float(projected_v.min().item())
-        gpu_cells_u = array_module.floor((projected_u - lower_u) / cell_mm).astype(array_module.int64)
-        gpu_cells_v = array_module.floor((projected_v - lower_v) / cell_mm).astype(array_module.int64)
-        grid_shape = (int(gpu_cells_u.max().item()) + 1, int(gpu_cells_v.max().item()) + 1)
-        gpu_counts = array_module.zeros(grid_shape, dtype=array_module.int64)
-        array_module.add.at(gpu_counts, (gpu_cells_u, gpu_cells_v), 1)
-        counts = context.asnumpy(gpu_counts)
-        center = context.asnumpy(gpu_center)
-        cells_u = context.asnumpy(gpu_cells_u)
-        cells_v = context.asnumpy(gpu_cells_v)
+        inliers = gpu_points[context.to_device_bool(inlier_mask)]
+        axis_u = array_module.asarray(axis_u, dtype=array_module.float64)
+        axis_v = array_module.asarray(axis_v, dtype=array_module.float64)
     else:
+        array_module = np
         inliers = points[inlier_mask]
-        center = inliers.mean(axis=0)
-        projected_u = (inliers - center) @ axis_u
-        projected_v = (inliers - center) @ axis_v
-        lower_u = float(projected_u.min())
-        lower_v = float(projected_v.min())
-        cells_u = np.floor((projected_u - lower_u) / cell_mm).astype(np.int64)
-        cells_v = np.floor((projected_v - lower_v) / cell_mm).astype(np.int64)
-        grid_shape = (int(cells_u.max()) + 1, int(cells_v.max()) + 1)
-        counts = np.zeros(grid_shape, dtype=np.int64)
-        np.add.at(counts, (cells_u, cells_v), 1)
 
+    center = inliers.mean(axis=0)
+    projected_u = (inliers - center) @ axis_u
+    projected_v = (inliers - center) @ axis_v
+    lower_u = float(projected_u.min().item())
+    lower_v = float(projected_v.min().item())
+    cells_u = array_module.floor((projected_u - lower_u) / cell_mm).astype(array_module.int64)
+    cells_v = array_module.floor((projected_v - lower_v) / cell_mm).astype(array_module.int64)
+    grid_shape = (int(cells_u.max().item()) + 1, int(cells_v.max().item()) + 1)
+    counts = array_module.zeros(grid_shape, dtype=array_module.int64)
+    array_module.add.at(counts, (cells_u, cells_v), 1)
+    if use_gpu:
+        counts, center, cells_u, cells_v = map(context.asnumpy, (counts, center, cells_u, cells_v))
     return counts, center, cells_u, cells_v, lower_u, lower_v
 
 
