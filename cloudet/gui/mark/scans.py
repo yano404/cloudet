@@ -60,7 +60,7 @@ class MarkScans:
                             "Add scans in Mark", workspace="mark")
         else:
             self.page.window().status("new project: add point clouds in Mark with Add scans (the top of its Browser)", workspace="mark")
-        self.page.stickers.refresh_marker_rows(reload_disk=True)
+        self.page.stickers.refresh_marker_rows()
 
     def _open_first_scan(self, scan_count: int) -> None:
         """Open the project's first fixed scan (else its first) with its cloud, so the scan shown
@@ -322,7 +322,7 @@ class MarkScans:
                 self.page.browser.cloud.load_cloud()
             else:
                 self.page.browser.cloud.load_cloud(prepared=prepared)
-        self.page.stickers.refresh_marker_rows(reload_disk=False)
+        self.page.stickers.refresh_marker_rows()
         if load_cloud:
             self.page.window().status(
                 f"{sid} (register): {len(self.page.state.full_points):,} points, {len(self.page.edits.planes)} planes", workspace="mark"

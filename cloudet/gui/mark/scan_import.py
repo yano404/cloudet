@@ -60,7 +60,7 @@ class ScanImport:
                 return []
         self.page.window().files.reload_registration(scans=add_scans(self.page.window().project_state.view.root, proposed))
         self.page.state.old_single_project = False  # it is a multi-scan project now (the user added scans)
-        self.page.stickers.refresh_marker_rows(reload_disk=True)
+        self.page.stickers.refresh_marker_rows()
         ids = [s.id for s in proposed]
         self.page.window().status(f"Added {counted(len(ids), 'scan')}: {', '.join(ids)}", workspace="mark")
         if self.page.state.open_scan is None:

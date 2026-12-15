@@ -87,19 +87,15 @@ class ScanMarkers:
         summaries = self.page.window().project_state.mark.summaries(sid)
         return [(plane.id, circle) for plane in summaries for circle in plane.entities("circle")]
 
-    def reload_observations(self) -> None:
+    def use_saved_observations(self) -> None:
         """Adopt the visible marker observations from the project's shared records."""
         window = self.page.window()
         self._markers = window.project_state.view.catalogue.markers
         self.error = window.files.marker_read_problem()
 
-    def ensure_observations(self):
-        """Use the saved revision the open project holds."""
-        self.reload_observations()
-
     def _cone_observations(self, sid: str) -> list:
         """Cone (contact) marker observations for ``sid`` from markers.json."""
-        self.ensure_observations()
+        self.use_saved_observations()
         markers = self._markers
         if markers is None:
             return []

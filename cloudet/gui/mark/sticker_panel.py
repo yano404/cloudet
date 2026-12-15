@@ -28,7 +28,7 @@ class StickerPanel:
 
     def _write_markers(self, approved=()) -> str:
         """Publish the saved sticker measurements after showing any changed pairs."""
-        self.refresh_marker_rows(reload_disk=True)
+        self.refresh_marker_rows()
         preview = self._export_preview()
         changes = preview.merged.pair_changes
         if changes != approved:
@@ -90,9 +90,9 @@ class StickerPanel:
             unreadable={sid: self.page.window().project_state.mark.unreadable(sid) for sid in sids},
         )
 
-    def refresh_marker_rows(self, *, reload_disk=False):
+    def refresh_marker_rows(self):
         """Refresh the scan's marker table and the face's marker views."""
-        self._refresh(reload_disk=reload_disk)
+        self._refresh()
         self.page.face.refresh_markers()
 
     def _refresh_saved_markers(self):
@@ -116,18 +116,15 @@ class StickerPanel:
     def discard_pending_marker_edits(self):
         """Restore saved planes and refresh the marker preview from the project."""
         self.page.window().edit_history.discard_mark_edits()
-        self.refresh_marker_rows(reload_disk=True)
+        self.refresh_marker_rows()
 
-    def _refresh(self, *, reload_disk: bool = False) -> None:
+    def _refresh(self) -> None:
         """Refresh the sticker rows and observations in the scan view."""
-        self._refresh_rows(reload_disk)
+        self._refresh_rows()
         self.page.browser.plane_tree.refresh_sticker_rows()
 
-    def _refresh_rows(self, reload_disk):
-        if reload_disk:
-            self.overlays.reload_observations()
-        else:
-            self.overlays.ensure_observations()
+    def _refresh_rows(self):
+        self.overlays.use_saved_observations()
         if self.overlays.error is not None:  # nothing to build the table from: say why
             self._rows, self._warnings = None, []
             self.page.duplicate_stickers.refresh(())
@@ -219,7 +216,7 @@ class StickerPanel:
             if self.page.window().dialogs.run(box) != QMessageBox.Save:
                 return
             self._show_saved_planes(self._save_planes())
-        self.refresh_marker_rows(reload_disk=True)
+        self.refresh_marker_rows()
         preview = self._export_preview()
         if not self._confirm_export(preview.rows, preview.merged):
             return
@@ -237,12 +234,12 @@ class StickerPanel:
         except ExportPreviewChanged as error:
             raise UserError(str(error)) from error
         except ChangedMeanwhile as error:
-            self.refresh_marker_rows(reload_disk=True)
+            self.refresh_marker_rows()
             raise UserError("Saved observations changed. Review the refreshed table before sending again.") from error
         state = self.page.window().project_state
         state.publish_catalogue(state.view.catalogue.with_sticker_export(preview.merged.markers))
         self.page.browser.sync_action_states()
-        self.refresh_marker_rows(reload_disk=True)
+        self.refresh_marker_rows()
         return (sum(row.used for row in preview.rows),
                 sum(observation.kind != STICKER_CLASS for observation in preview.merged.markers.observations))
 

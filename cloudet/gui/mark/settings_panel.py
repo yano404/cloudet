@@ -178,7 +178,7 @@ class MarkSettings:
             height_message = f"default step height {saved.features.height_mm:g} mm"
             summary = height_message if summary == "unchanged" else f"{summary} · {height_message}"
         if patch.sections.get("markers"):
-            page.stickers.refresh_marker_rows(reload_disk=False)
+            page.stickers.refresh_marker_rows()
             old = current.markers.centre_warning_mm
             new = saved.markers.centre_warning_mm
             message = f"sticker centre warning {old:g} → {new:g} mm: Markers updates the warnings"
