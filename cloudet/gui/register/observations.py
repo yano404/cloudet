@@ -130,15 +130,18 @@ class ObservationsTable:
         self.actions.show_available_actions(available)
 
     def edit_table(self) -> None:
+        """Open the input editor for the current observation kind."""
         self.window.register_panes.inputs.edit_table("photogrammetry" if self.kind == "photogrammetry" else "cones")
 
     def set_kind(self, kind) -> None:
+        """Filter the table by observation kind and show its input actions."""
         self.kind = kind
         self.filter_buttons[kind].setChecked(True)
         self._sync_buttons()
         self._apply_filter()
 
     def set_position(self, pid):
+        """Filter observations by position ID, or clear the position filter."""
         if pid != self.position_filter:
             self.position_filter = pid
             self._apply_filter()
@@ -157,20 +160,21 @@ class ObservationsTable:
         return True
 
     def fill(self) -> None:
+        """Read the inputs and show diagnostics from the displayed solution."""
         window = self.window
         view = window.project_state.view
         if view.root is None or view.settings is None:
             return
-        doc, label = window.files.shown_doc()
+        registration, label = window.files.shown_doc()
         try:
-            rows = load_observation_rows(view.root, view.settings.registration, doc, scans=view.scans,
+            rows = load_observation_rows(view.root, view.settings.registration, registration, scans=view.scans,
                                          read=window.files.read_for_view, catalogue=view.catalogue)
-        except (OSError, ValueError) as e:
+        except (OSError, ValueError) as error:
             rows = []
-            window.files.note_read_problem("Observations", e)
+            window.files.note_read_problem("Observations", error)
         else:
             window.files.note_read_problem("Observations", None)
-        self._detail = f"{label} · residuals of the fit" if doc else "not adjusted: the inputs only"
+        self._detail = f"{label} · residuals of the fit" if registration else "not adjusted: the inputs only"
         records = (self._table_row(identity, row) for identity, row in numbered_records(rows, lambda row: row.key))
         self.table.records.present_records(records)
         self._records_pending = False
@@ -247,36 +251,36 @@ class ObservationsTable:
     def _changed(self, identity, column, value, _role) -> None:
         if self.window.files.read_only:
             return
-        r = self.table.records.payload_for_record(identity)
-        if r is None:
+        observation = self.table.records.payload_for_record(identity)
+        if observation is None:
             return
-        key = r.key
+        key = observation.key
         window = self.window
-        records = {"cone": ("markers",), "sticker": ("markers",), "photogrammetry": ("matches",)}.get(r.kind, ())
+        records = {"cone": ("markers",), "sticker": ("markers",), "photogrammetry": ("matches",)}.get(observation.kind, ())
         if column == self.USE:
             use = value in (Qt.Checked, Qt.Checked.value)
-            if use == r.use:
+            if use == observation.use:
                 return
-            note = self.notes.pop(key, "" if use else r.note)
+            note = self.notes.pop(key, "" if use else observation.note)
             try:
-                said = set_use(window.project_state.view.root, key, use, note)
-            except (OSError, ValueError) as e:
+                message = set_use(window.project_state.view.root, key, use, note)
+            except (OSError, ValueError) as error:
                 window.files.inputs_changed(records=records)  # the table as the files say
-                raise UserError(f"not changed: {e}") from e
-            window.status(said + " — applies at the next Adjust; Pre-check runs again", workspace="register")
+                raise UserError(f"not changed: {error}") from error
+            window.status(message + " — applies at the next Adjust; Pre-check runs again", workspace="register")
             window.files.inputs_changed(records=records)
         elif column == self.NOTE:
             text = str(value).strip()
-            if r.note_editable:
+            if observation.note_editable:
                 try:
                     window.status(set_note(window.project_state.view.root, key, text), workspace="register")
-                except (OSError, ValueError) as e:
+                except (OSError, ValueError) as error:
                     window.files.inputs_changed(records=records)
-                    raise UserError(f"note not saved: {e}") from e
+                    raise UserError(f"note not saved: {error}") from error
                 window.files.inputs_changed(records=records)
             else:  # saved with the use change (an overlap or a pair left out takes it as its reason)
                 self.notes[key] = text
-                self.table.records.update_record(self._table_row(identity, r))
+                self.table.records.update_record(self._table_row(identity, observation))
                 window.status("note kept: it is saved as the reason when the use is unticked", workspace="register")
 
     def select_keys(self, keys) -> int:
@@ -297,6 +301,7 @@ class ObservationsTable:
         return len(indexes)
 
     def selected_keys(self) -> list:
+        """Return the observation keys selected in the table."""
         return [self.table.record_at(index).key for index in self.table.selectionModel().selectedRows()]
 
     def _remember_selection(self) -> None:

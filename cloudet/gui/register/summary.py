@@ -60,55 +60,67 @@ class _ObservationTest(NamedTuple):
 
 def single_tests(doc: dict) -> list[_ObservationTest]:
     """List observation tests in probability order, with their approximation flag."""
-    out = []
-    for o in doc.get("observations", []):
-        t = o.get("test")
-        if t and "p" in t:
-            kind = "sticker" if o.get("kind") == "sticker" else "cone"
-            key = (kind, o["scan"], o["marker"])
-            if o.get("reading_id"):
-                key = (*key, o["reading_id"])
-            out.append(_ObservationTest(kind, f"{o['marker']} in {o['scan']}", t["p"], key, t.get("exact") is False))
-    for p in (doc.get("photogrammetry") or {}).get("points", []):
-        t = p.get("test")
-        if t and "p" in t:
-            out.append(_ObservationTest("photogrammetry", p["name"], t["p"], ("photo", p["name"]),
-                                        t.get("exact") is False))
-    for e in doc.get("edges", []):
-        t = e.get("test") if e.get("used") else None
-        if t and "p" in t:
-            out.append(_ObservationTest("ICP overlap", f"{e['source']}–{e['target']}".replace("scan_", ""), t["p"],
-                                        ("overlap", e["source"], e["target"]), t.get("exact") is False))
-    return sorted(out, key=lambda row: row.p)
+    rows = []
+    for observation in doc.get("observations", []):
+        test = observation.get("test")
+        if test and "p" in test:
+            kind = "sticker" if observation.get("kind") == "sticker" else "cone"
+            key = (kind, observation["scan"], observation["marker"])
+            if observation.get("reading_id"):
+                key = (*key, observation["reading_id"])
+            label = f"{observation['marker']} in {observation['scan']}"
+            rows.append(_ObservationTest(kind, label, test["p"], key, test.get("exact") is False))
+    for point in (doc.get("photogrammetry") or {}).get("points", []):
+        test = point.get("test")
+        if test and "p" in test:
+            name = point["name"]
+            rows.append(_ObservationTest("photogrammetry", name, test["p"], ("photo", name), test.get("exact") is False))
+    for overlap in doc.get("edges", []):
+        test = overlap.get("test") if overlap.get("used") else None
+        if test and "p" in test:
+            label = f"{overlap['source']}–{overlap['target']}".replace("scan_", "")
+            key = ("overlap", overlap["source"], overlap["target"])
+            rows.append(_ObservationTest("ICP overlap", label, test["p"], key, test.get("exact") is False))
+    return sorted(rows, key=lambda row: row.p)
+
+
+def _fit_test_totals(document: dict) -> tuple[float, float]:
+    classes = (document.get("classes") or {}).values()
+    return (
+        sum(float(statistics.get("chi2", 0.0)) for statistics in classes),
+        sum(float(statistics.get("redundancy", 0.0)) for statistics in classes),
+    )
 
 
 def _overall_fit(doc: dict | None, *, scans=None) -> tuple[str, list[tuple[str, float]]]:
     """Global test and the three largest centre uncertainties, grouped by position."""
     if not doc:
         return "", []
-    cls = doc.get("classes") or {}
-    total = sum(float(c.get("chi2", 0.0)) for c in cls.values())
-    red = sum(float(c.get("redundancy", 0.0)) for c in cls.values())
-    test = f"χ²/dof {total / red:.3f}, p {chi2.sf(total, red):.2g}" if red > 0 else ""
+    total, redundancy = _fit_test_totals(doc)
+    test = f"χ²/dof {total / redundancy:.3f}, p {chi2.sf(total, redundancy):.2g}" if redundancy > 0 else ""
     positions = doc.get("device_positions") or {}
-    ordered = sorted(((s, d.get("translation_std_max_mm", 0.0) * 1e3) for s, d in (doc.get("scans") or {}).items()
-                      if not d.get("fixed")), key=lambda x: -x[1])
+    estimates = (
+        (scan_id, diagnostics.get("translation_std_max_mm", 0.0) * 1e3)
+        for scan_id, diagnostics in (doc.get("scans") or {}).items() if not diagnostics.get("fixed")
+    )
+    ordered = sorted(estimates, key=lambda estimate: -estimate[1])
     top = {}
     for scan, sigma in ordered:
         key = positions.get(scan, scan)
         top.setdefault(key, sigma)
-    return test, [(scans.position_name(s) if scans is not None else s, v) for s, v in list(top.items())[:3]]
+    return test, [
+        (scans.position_name(position) if scans is not None else position, uncertainty)
+        for position, uncertainty in list(top.items())[:3]
+    ]
 
 
 def _overall_fit_tip(doc: dict | None) -> str:
     """On hovering: the χ² and its dof, whether the weights are estimated."""
     if not doc:
         return ""
-    cls = doc.get("classes") or {}
-    total = sum(float(c.get("chi2", 0.0)) for c in cls.values())
-    red = sum(float(c.get("redundancy", 0.0)) for c in cls.values())
+    total, redundancy = _fit_test_totals(doc)
     vce = (doc.get("params") or {}).get("variance_components")
-    return (f"χ² {total:.1f} / dof {red:.1f}" + (" · weights estimated (VCE): ≈ 1 by construction" if vce else "")
+    return (f"χ² {total:.1f} / dof {redundancy:.1f}" + (" · weights estimated (VCE): ≈ 1 by construction" if vce else "")
             + "\nLargest 1σ standard uncertainty for translation at the scan's centre.")
 
 
@@ -168,6 +180,7 @@ class SummaryPanel:
         self._layout = lay
 
     def set_blocker(self, reason=""):
+        """Explain why the next adjustment cannot run, or clear the notice."""
         """Show why Adjust is unavailable for the current inputs."""
         if not self.window.project_state.view.scans:
             self.precheck_line.set_notice("No scans yet.", role="muted")
@@ -254,12 +267,13 @@ class SummaryPanel:
     # ------------------------------------------------------------------ the summary
 
     def fill(self) -> None:
+        """Present the current settings and diagnostics of the displayed solution."""
         window = self.window
         if window.project_state.view.settings is not None and window.project_state.view.scans is not None:
             self.fill_settings()
         doc, label = window.files.shown_doc()
         self.connections.set_solution(doc)
-        sol_lines, w = summary_lines(doc)
+        solution_notes, weight_scales = summary_lines(doc)
         name = label.removeprefix("solution ") if doc else "—"
         pending = window.project_state.view.pending
         settings_changed = pending is not None and pending.result.params != window.project_state.view.settings.registration
@@ -270,7 +284,7 @@ class SummaryPanel:
             message = "Settings changed since this Adjust"
         notice = f' · <span style="color:{CAUTION_COLOUR}">{message}</span>' if message else ""
         self.solution.setText(f"Solution shown: <b>{escape(name)}</b>{notice}")
-        self.solution.setToolTip("<br>".join(map(escape, sol_lines)))
+        self.solution.setToolTip("<br>".join(map(escape, solution_notes)))
         self.convergence.setVisible(bool(doc and doc.get("converged") is False))
         test, errors = _overall_fit(doc, scans=window.project_state.view.scans)
         fit = self.cards["overall_fit"]
@@ -280,7 +294,7 @@ class SummaryPanel:
                            for position, sigma in errors)
             text += f'<br>largest uncertainty<table width="100%" cellspacing="2">{rows}</table>'
         fit.setText(text)
-        fit.setToolTip(_overall_fit_tip(doc) + ("\nWeight scales: " + " · ".join(w) if w else ""))
+        fit.setToolTip(_overall_fit_tip(doc) + ("\nWeight scales: " + " · ".join(weight_scales) if weight_scales else ""))
         fit.setVisible(doc is not None)
         self.cone_shifts.fill(doc or {}, window.project_state.view.settings.rules)
         self._fill_findings(doc, window.project_state.view.settings.rules)

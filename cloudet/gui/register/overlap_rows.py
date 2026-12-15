@@ -33,13 +33,16 @@ class OverlapRow:
 
     @property
     def pair(self) -> tuple[str, str]:
+        """Return the source and target scan IDs in registration order."""
         return self.source, self.target
 
     @property
     def differs(self) -> bool:
+        """Tell whether the next Adjust will use the pair differently."""
         return self.in_use is not None and self.in_use != self.used_next
 
     def label(self) -> str:
+        """Format the two scans for the overlap tree."""
         return f"{short_scan(self.source)} ↔ {short_scan(self.target)}"
 
     def flag(self) -> str:
@@ -66,28 +69,29 @@ class OverlapRow:
 
 def overlap_rows(edges, params, exclusions, doc: dict | None, *, positions=None) -> list[OverlapRow]:
     """One row per computed pair that overlaps (``edges``: the EdgeSet; ``doc``: the adjustment in use)."""
-    in_use = {(e["source"], e["target"]): e for e in (doc or {}).get("edges", [])}
-    excluded = {e.pair for e in exclusions}
-    out = []
-    for (a, b), rec in (edges.records.items() if edges is not None else ()):
-        if rec.status == "no_overlap":
+    in_use = {(overlap["source"], overlap["target"]): overlap for overlap in (doc or {}).get("edges", [])}
+    excluded = {exclusion.pair for exclusion in exclusions}
+    rows = []
+    for (source, target), record in (edges.records.items() if edges is not None else ()):
+        if record.status == "no_overlap":
             continue
-        ok, why = edge_acceptance(rec, params, exclusions, positions=positions)
-        is_excluded = frozenset((a, b)) in excluded
-        by_rule = not ok and not is_excluded
-        setting_off = ok and not params.use_edges
-        r = rec.result
-        d = in_use.get((a, b), {})
-        test = d.get("test") if d.get("used") else None
+        accepted, reason = edge_acceptance(record, params, exclusions, positions=positions)
+        is_excluded = frozenset((source, target)) in excluded
+        by_rule = not accepted and not is_excluded
+        setting_off = accepted and not params.use_edges
+        icp = record.result
+        fitted = in_use.get((source, target), {})
+        test = fitted.get("test") if fitted.get("used") else None
         if test and "p" not in test:
             test = None
-        out.append(OverlapRow(
-            a, b, rec.status, None if r is None else int(r.n_blocks), None if r is None else int(r.n_inliers),
-            None if r is None else float(r.rmse_mm) * 1e3, bool(ok and params.use_edges),
-            "not used (setting)" if setting_off else overlap_rule_text(why or rec.message),
-            is_excluded, (bool(d["used"]) if d else None), overlap_rule_text(str(d.get("reason", ""))),
-            (d["chi2"] / d["dof"]) if d.get("dof") else None,
+        rows.append(OverlapRow(
+            source, target, record.status, None if icp is None else int(icp.n_blocks),
+            None if icp is None else int(icp.n_inliers),
+            None if icp is None else float(icp.rmse_mm) * 1e3, bool(accepted and params.use_edges),
+            "not used (setting)" if setting_off else overlap_rule_text(reason or record.message),
+            is_excluded, (bool(fitted["used"]) if fitted else None), overlap_rule_text(str(fitted.get("reason", ""))),
+            (fitted["chi2"] / fitted["dof"]) if fitted.get("dof") else None,
             None if not test else float(test["chi2"]), None if not test else int(test["dof"]),
             None if not test else float(test["p"]),
             by_rule=by_rule, setting_off=setting_off, approximate_check=bool(test and test.get("exact") is False)))
-    return out
+    return rows
