@@ -20,6 +20,18 @@ def fit_voxel_moments(counts, sums, products):
     return centres, eigenvectors[:, :, 0], np.sqrt(np.clip(eigenvalues[:, 0], 0, None))
 
 
+def voxel_coordinate_moments(points: np.ndarray, point_cells: np.ndarray, cell_count: int):
+    """Accumulate each voxel's coordinate sums and products for a plane fit."""
+    coordinate_sums = np.stack([np.bincount(point_cells, points[:, axis], minlength=cell_count)
+                                for axis in range(3)], axis=1)
+    coordinate_products = np.zeros((cell_count, 3, 3))
+    for i in range(3):
+        for j in range(i, 3):
+            products = np.bincount(point_cells, points[:, i] * points[:, j], minlength=cell_count)
+            coordinate_products[:, i, j] = coordinate_products[:, j, i] = products
+    return coordinate_sums, coordinate_products
+
+
 def local_planes(points: np.ndarray, local_mm: float, min_points: int, max_rms_mm: float):
     """Fit each occupied voxel and its neighbours, then test whether it is planar."""
     indices = np.floor(points / local_mm).astype(np.int64)
@@ -27,13 +39,7 @@ def local_planes(points: np.ndarray, local_mm: float, min_points: int, max_rms_m
     keys, first_points, point_cells = np.unique(point_keys, return_index=True, return_inverse=True)
     cell_count = len(keys)
     cell_counts = np.bincount(point_cells, minlength=cell_count).astype(np.float64)
-    cell_sums = np.stack([np.bincount(point_cells, points[:, axis], minlength=cell_count)
-                          for axis in range(3)], axis=1)
-    cell_products = np.zeros((cell_count, 3, 3))
-    for i in range(3):
-        for j in range(i, 3):
-            products = np.bincount(point_cells, points[:, i] * points[:, j], minlength=cell_count)
-            cell_products[:, i, j] = cell_products[:, j, i] = products
+    cell_sums, cell_products = voxel_coordinate_moments(points, point_cells, cell_count)
     occupied = indices[first_points]
     counts = np.zeros(cell_count)
     sums = np.zeros((cell_count, 3))

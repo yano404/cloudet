@@ -24,7 +24,7 @@ from cloudet.register.constants import (
 from cloudet.data.constants import ICP_NORMAL_RADIUS_MM, ICP_ROBUST_K_MM, OVERLAP_RADIUS_MM
 from cloudet.core.cylinder import Cylinder, refine_cylinder_geometric
 from cloudet.core.se3 import transform_rows
-from cloudet.core.local_planes import voxel_key
+from cloudet.core.local_planes import fit_voxel_moments, voxel_coordinate_moments, voxel_key
 from cloudet.core.open3d_backend import load_open3d
 from cloudet.core.plane_geometry import plane_uv_basis
 __all__ = ["FacesFound", "LABELS", "OverlapFace", "OverlapFaceOptions", "cell_planes",
@@ -86,19 +86,12 @@ def icp_points(src_xyz, tgt_xyz, icp_transform, *, overlap_mm: float = OVERLAP_R
 
 def cell_planes(pts, cell_mm: float = CELL_MM):
     """Per ``cell_mm`` cell of ``pts`` alone: (keys, centroid, normal, RMS about the plane, count)."""
-    pts = np.asarray(pts, float)
-    point_keys = voxel_key(np.floor(pts / cell_mm).astype(np.int64))
+    points = np.asarray(pts, float)
+    point_keys = voxel_key(np.floor(points / cell_mm).astype(np.int64))
     keys, point_cells, counts = np.unique(point_keys, return_inverse=True, return_counts=True)
-    cell_count = len(keys)
-    coordinate_sums = np.stack([np.bincount(point_cells, pts[:, i], minlength=cell_count) for i in range(3)], axis=1)
-    product_sums = np.zeros((cell_count, 3, 3))
-    for a in range(3):
-        for b in range(a, 3):
-            product_sums[:, a, b] = product_sums[:, b, a] = np.bincount(point_cells, pts[:, a] * pts[:, b], minlength=cell_count)
-    centres = coordinate_sums / counts[:, None]
-    covariance = product_sums / counts[:, None, None] - centres[:, :, None] * centres[:, None, :]
-    eigenvalues, eigenvectors = np.linalg.eigh(covariance)
-    return keys, centres, eigenvectors[:, :, 0], np.sqrt(np.clip(eigenvalues[:, 0], 0, None)), counts
+    sums, products = voxel_coordinate_moments(points, point_cells, len(keys))
+    centres, normals, rms = fit_voxel_moments(counts, sums, products)
+    return keys, centres, normals, rms, counts
 
 
 @dataclass(frozen=True)
