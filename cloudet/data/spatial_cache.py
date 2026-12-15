@@ -181,29 +181,13 @@ def _save_cached_arrays(directory, source, fingerprint, arrays, should_stop):
         lock.release()
 
 
-def _display_fingerprint(
-    source_path: str | Path | CloudSource,
-    n_points: int,
-    *,
-    voxel_size: float,
-    max_points: int,
-    backend: str,
-    seed: int,
-    memo_dir: str | Path | None = None,
-    write_memo: bool = False,
-    should_stop=None,
-) -> dict:
-    return source_fingerprint(
-        source_path,
-        n_points,
-        memo_dir=memo_dir,
-        write_memo=write_memo,
-        should_stop=should_stop,
-        voxel_size=float(voxel_size),
-        max_points=int(max_points),
-        backend=str(backend).lower(),
-        seed=int(seed),
-    )
+def _display_conditions(voxel_size, max_points, backend, seed):
+    return {
+        "voxel_size": float(voxel_size),
+        "max_points": int(max_points),
+        "backend": str(backend).lower(),
+        "seed": int(seed),
+    }
 
 
 def voxel_grid_cache_fresh(
@@ -294,17 +278,13 @@ def load_display_xyz(
 ) -> np.ndarray | None:
     """Return cached display XYZ if the fingerprint matches; otherwise ``None``."""
     try:
-        directory = display_cache_path(
-            project_dir,
-            voxel_size=voxel_size,
-            max_points=max_points,
-            backend=backend,
-            seed=seed,
-        )
+        conditions = _display_conditions(voxel_size, max_points, backend, seed)
+        directory = display_cache_path(project_dir, **conditions)
         source = capture_cloud_source(source_path)
-        fingerprint = partial(_display_fingerprint, source, n_points, voxel_size=voxel_size,
-                              max_points=max_points, backend=backend, seed=seed, memo_dir=_memo_dir(project_dir),
-                              should_stop=should_stop)
+        fingerprint = partial(
+            source_fingerprint, source, n_points, memo_dir=_memo_dir(project_dir),
+            should_stop=should_stop, **conditions,
+        )
         arrays = _load_cached_arrays(directory, source, _DISPLAY_FIELDS, fingerprint)
         if arrays is None:
             return None
@@ -338,24 +318,12 @@ def save_display_xyz(
         if xyz.ndim != 2 or xyz.shape[1] != 3:
             raise ValueError("xyz must have shape (M, 3)")
         source = capture_cloud_source(source_path)
-        fingerprint = _display_fingerprint(
-            source,
-            n_points,
-            voxel_size=voxel_size,
-            max_points=max_points,
-            backend=backend,
-            seed=seed,
-            memo_dir=_memo_dir(project_dir),
-            write_memo=True,
-            should_stop=should_stop,
+        conditions = _display_conditions(voxel_size, max_points, backend, seed)
+        fingerprint = source_fingerprint(
+            source, n_points, memo_dir=_memo_dir(project_dir), write_memo=True,
+            should_stop=should_stop, **conditions,
         )
-        directory = display_cache_path(
-            project_dir,
-            voxel_size=voxel_size,
-            max_points=max_points,
-            backend=backend,
-            seed=seed,
-        )
+        directory = display_cache_path(project_dir, **conditions)
         return _save_cached_arrays(directory, source, fingerprint, {"xyz": xyz}, should_stop)
     except (OSError, ValueError, TypeError, KeyError):
         return None
