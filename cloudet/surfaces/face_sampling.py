@@ -92,62 +92,62 @@ def _range_grid(face) -> tuple[np.ndarray, int, int]:
 
 @dataclass(frozen=True)
 class OverlapFaceSamples:
-    """S's pick: F, P and the bins (registered frame)."""
+    """A picked reference surface and the points and bins in its frame."""
 
     scan: str
-    seed: np.ndarray  # the pick's start: S's source point nearest the chosen candidate
-    origin: np.ndarray  # u = v = 0: the seed's foot on P
+    seed: np.ndarray  # point nearest the selected position
+    origin: np.ndarray  # u = v = 0: the seed projected onto the reference surface
     n: np.ndarray  # facing the camera at the pick
     u: np.ndarray
     v: np.ndarray
     bin_mm: float
-    n_points: int  # F's points
-    mad_um: float  # F's spread about P (1.4826 MAD)
-    beyond: bool  # F reaches the cube's faces: only a part of it was read
+    n_points: int
+    mad_um: float  # spread about the reference surface (1.4826 MAD)
+    beyond: bool  # the picked area reaches the crop boundary
     bins_i: np.ndarray  # the range (u index)
     bins_j: np.ndarray  # (v index)
     h: np.ndarray  # h_S per range bin (mm; nan without a value)
     uvh: np.ndarray  # F's points: u, v, h (mm)
     index: np.ndarray  # F's vertex numbers in S's source cloud
     camera: tuple = ()  # (view_dir, view_up) at the pick
-    datum: tuple = ()  # the scans whose planes P is the mean of (v2.3 D); () = S's own plane (Mark's pick)
+    datum: tuple = ()  # scans contributing to the reference plane, empty for the seed scan alone
     datum_weights: tuple = ()  # their weights (fractions, the same order): the share of the range bins each covers
-    # the range as the union of every seeing scan's own pick (v2.5, plan B): {scan: Region} of the scans other
-    # than S whose pick was taken as this face, and {scan: bool per range bin} which bins each pick covers
-    # (S's included); {} for S's pick alone. ``base``: S's pick alone (its range), the union rebuilt from it.
+    # Regions and bin ownership retain each scan's support separately in the combined face.
     regions: dict = field(default_factory=dict)
     owners: dict = field(default_factory=dict)
     refused: dict = field(default_factory=dict)  # {scan: why its pick was not taken as this face}
     # {scan: (its pick's plane against P: the turn about u, about v, in mrad)}; the weighted mean is 0
     plane_tilts: dict = field(default_factory=dict)
-    base: "OverlapFaceSamples | None" = None
-    cube_mm: float = 1500.0  # the cube the seed scan's pick was read in (a face reused is read in the same; review 5)
+    base: "OverlapFaceSamples | None" = None  # seed scan alone, for rebuilding the combined face
+    cube_mm: float = 1500.0  # seed scan's crop width, reused when reading the face again
     # A cylinder is unrolled with u along its circumference, v along its axis, and h positive outward.
     surface: str = "plane"
     radius_mm: float = 0.0
     compute_backend: str | None = None
 
     def bin_of(self, u_mm: float, v_mm: float) -> tuple[int, int]:
+        """Find the grid indices of a point in face coordinates."""
         return int(np.floor(u_mm / self.bin_mm)), int(np.floor(v_mm / self.bin_mm))
 
     def to_world(self, u_mm, v_mm, h_mm=0.0) -> np.ndarray:
+        """Express face coordinates in the registered frame."""
         u_mm, v_mm, h_mm = np.broadcast_arrays(np.asarray(u_mm, float), np.asarray(v_mm, float), np.asarray(h_mm, float))
         return self.origin + u_mm[..., None] * self.u + v_mm[..., None] * self.v + h_mm[..., None] * self.n
 
     def box(self, band_mm: float = BAND_MM) -> tuple[np.ndarray, np.ndarray]:
-        """The registered box holding every range bin within ±band of P."""
-        b = self.bin_mm
-        us = (self.bins_i.min() * b, (self.bins_i.max() + 1) * b)
-        vs = (self.bins_j.min() * b, (self.bins_j.max() + 1) * b)
-        P = np.array([self.to_world(u, v, h) for u in us for v in vs for h in (-band_mm, band_mm)])
-        return P.min(axis=0), P.max(axis=0)
+        """Bound the face bins and a band above and below them in registered axes."""
+        bin_mm = self.bin_mm
+        u_bounds = (self.bins_i.min() * bin_mm, (self.bins_i.max() + 1) * bin_mm)
+        v_bounds = (self.bins_j.min() * bin_mm, (self.bins_j.max() + 1) * bin_mm)
+        corners = np.array([self.to_world(u, v, h) for u in u_bounds for v in v_bounds for h in (-band_mm, band_mm)])
+        return corners.min(axis=0), corners.max(axis=0)
 
     def holds(self, x, tol_mm: float = 3.0) -> bool:
-        """Whether x lies on F: within tol of P, in a range bin."""
-        r = np.asarray(x, dtype=np.float64) - self.origin
-        if abs(float(r @ self.n)) > tol_mm:
+        """Test whether the point is near the surface and within its occupied bins."""
+        offset = np.asarray(x, dtype=np.float64) - self.origin
+        if abs(float(offset @ self.n)) > tol_mm:
             return False
-        i, j = self.bin_of(float(r @ self.u), float(r @ self.v))
+        i, j = self.bin_of(float(offset @ self.u), float(offset @ self.v))
         return bool(np.any((self.bins_i == i) & (self.bins_j == j)))
 
 
@@ -155,12 +155,12 @@ def view_axes(normal, view_dir, view_up):
     """Orient the face normal and tangent axes to the view."""
     n = np.asarray(normal, dtype=np.float64)
     n = n / np.linalg.norm(n)
-    vd = np.asarray(view_dir, dtype=np.float64)
-    vd = vd / np.linalg.norm(vd)
-    if n @ vd > 0:
+    view_direction = np.asarray(view_dir, dtype=np.float64)
+    view_direction = view_direction / np.linalg.norm(view_direction)
+    if n @ view_direction > 0:
         n = -n  # facing the camera: + is near
     up = np.asarray(view_up, dtype=np.float64)
-    right = np.cross(vd, up)
+    right = np.cross(view_direction, up)
     u = right - (right @ n) * n
     if np.linalg.norm(u) < 1e-9:
         u = np.cross(up - (up @ n) * n, n)
@@ -175,52 +175,58 @@ def view_axes(normal, view_dir, view_up):
 def pick_face(points_reg: np.ndarray, index: np.ndarray, x, view_dir, view_up, detection, *, scan: str,
               crop_centre=None, cube_mm: float = CUBE_MM, bin_mm: float = BIN_MM,
               min_points: int = MIN_POINTS) -> OverlapFaceSamples:
-    """Mark's pick on S's points (registered frame; ``index``: their vertex numbers) at x, then the
-    range and h_S (§3). A pick without a usable region raises SurfaceExtractionRefused."""
-    P = np.asarray(points_reg, dtype=np.float64)
-    if not len(P):
+    """Pick a face, retaining source vertex numbers and median height per occupied bin."""
+    points = np.asarray(points_reg, dtype=np.float64)
+    if not len(points):
         raise SurfaceExtractionRefused("no point of this scan here")
     x = np.asarray(x, dtype=np.float64)
 
-    def d2(c):  # squared distances to c, without an (N, 3) temporary
-        out = P @ (-2.0 * c)
-        out += np.einsum("ij,ij->i", P, P)
-        out += float(c @ c)
-        return out
+    def squared_distances(centre):
+        # Expanding the squared norm avoids allocating another three-column point array.
+        distances = points @ (-2.0 * centre)
+        distances += np.einsum("ij,ij->i", points, points)
+        distances += float(centre @ centre)
+        return distances
 
-    sq = d2(x)
-    k = int(np.argmin(sq))
-    seed = P[k]
-    det = detection
-    nb = np.flatnonzero(d2(seed) <= float(det.local_radius_mm) ** 2)
-    if len(nb) < int(det.min_neighbor_points):
+    query_distance_squared = squared_distances(x)
+    seed_index = int(np.argmin(query_distance_squared))
+    seed = points[seed_index]
+    neighbour_indices = np.flatnonzero(squared_distances(seed) <= float(detection.local_radius_mm) ** 2)
+    minimum = int(detection.min_neighbor_points)
+    if len(neighbour_indices) < minimum:
         raise SurfaceExtractionRefused(
-            f"could not extract a face ({len(nb)} points near the pick, fewer than {int(det.min_neighbor_points)})"
+            f"could not extract a face ({len(neighbour_indices)} points near the pick, fewer than {minimum})"
         )
     try:
-        idx, plane = pick_plane_region(P, seed, nb, det, compute_backend=det.compute_backend)
+        picked_indices, plane = pick_plane_region(
+            points, seed, neighbour_indices, detection, compute_backend=detection.compute_backend,
+        )
     except (SurfaceExtractionRefused, DegenerateGeometry) as error:
         raise SurfaceExtractionRefused(f"could not extract a face ({error})") from error
-    idx = np.asarray(idx, dtype=np.int64)
-    if len(idx) < int(det.min_neighbor_points):
-        raise SurfaceExtractionRefused(f"could not extract a face ({len(idx)} points)")
-    F = P[idx]
-    n0 = np.asarray(plane.normal, dtype=np.float64)
-    n0 = n0 / np.linalg.norm(n0)
-    origin = seed - (float(seed @ n0) + float(plane.d) / float(np.linalg.norm(plane.normal))) * n0  # the seed's foot on P
-    n, u, v = view_axes(n0, view_dir, view_up)
-    r = F - origin
-    uvh = np.c_[r @ u, r @ v, r @ n]
+    picked_indices = np.asarray(picked_indices, dtype=np.int64)
+    if len(picked_indices) < minimum:
+        raise SurfaceExtractionRefused(f"could not extract a face ({len(picked_indices)} points)")
+    picked_points = points[picked_indices]
+    unit_normal = np.asarray(plane.normal, dtype=np.float64)
+    unit_normal = unit_normal / np.linalg.norm(unit_normal)
+    seed_height = float(seed @ unit_normal) + float(plane.d) / float(np.linalg.norm(plane.normal))
+    origin = seed - seed_height * unit_normal
+    n, u, v = view_axes(unit_normal, view_dir, view_up)
+    offsets = picked_points - origin
+    uvh = np.c_[offsets @ u, offsets @ v, offsets @ n]
     i, j = np.floor(uvh[:, 0] / bin_mm).astype(np.int64), np.floor(uvh[:, 1] / bin_mm).astype(np.int64)
-    off = 1 << 20  # the range: the distinct (i, j), by one int64 key (np.unique(axis=0) sorts rows: seconds)
-    keys, pos = np.unique((i + off) << 32 | (j + off), return_inverse=True)
-    foot = np.c_[(keys >> 32) - off, (keys & 0xFFFFFFFF) - off]
-    h = bin_medians_dense(pos.ravel(), uvh[:, 2], len(keys), min_points)
+    index_bias = 1 << 20  # Offset the signed indices before packing each pair into one sorting key.
+    keys, bin_indices = np.unique((i + index_bias) << 32 | (j + index_bias), return_inverse=True)
+    distinct_bins = np.c_[(keys >> 32) - index_bias, (keys & 0xFFFFFFFF) - index_bias]
+    h = bin_medians_dense(bin_indices.ravel(), uvh[:, 2], len(keys), min_points)
     beyond = False
     if crop_centre is not None:
-        beyond = bool(np.any(np.abs(F - np.asarray(crop_centre, dtype=np.float64)) >= cube_mm / 2.0 - EDGE_MM))
-    return OverlapFaceSamples(scan, seed, origin, n, u, v, float(bin_mm), int(len(F)), float(mad_sigma(uvh[:, 2])) * 1e3, beyond,
-                foot[:, 0], foot[:, 1], h, uvh, np.asarray(index)[idx], (np.asarray(view_dir, float), np.asarray(view_up, float)))
+        beyond = bool(np.any(np.abs(picked_points - np.asarray(crop_centre, dtype=np.float64)) >= cube_mm / 2.0 - EDGE_MM))
+    return OverlapFaceSamples(
+        scan, seed, origin, n, u, v, float(bin_mm), int(len(picked_points)), float(mad_sigma(uvh[:, 2])) * 1e3, beyond,
+        distinct_bins[:, 0], distinct_bins[:, 1], h, uvh, np.asarray(index)[picked_indices],
+        (np.asarray(view_dir, float), np.asarray(view_up, float)),
+    )
 
 
 @dataclass(frozen=True)
@@ -246,63 +252,64 @@ def scan_region(face: OverlapFaceSamples, points_reg: np.ndarray, index: np.ndar
     bins of that range and within ``same_mm`` of its P, the one nearest the pick x. Taken as the face when
     the pick's plane lies within ``same_deg`` of n; otherwise (no such seed, the pick fails)
     :class:`RegionRefused` with the reason. The pick's u, v, h are ``face``'s."""
-    P = np.asarray(points_reg, dtype=np.float64)
-    if not len(P):
+    points = np.asarray(points_reg, dtype=np.float64)
+    if not len(points):
         raise RegionRefused("no point of it here")
     x = np.asarray(x, dtype=np.float64)
-    r = P - face.origin
-    h = r @ face.n
-    on = np.abs(h) <= same_mm
-    on[on] = _positions(face, np.c_[r[on] @ face.u, r[on] @ face.v]) >= 0
-    if not on.any():
+    offsets = points - face.origin
+    heights = offsets @ face.n
+    on_face = np.abs(heights) <= same_mm
+    on_face[on_face] = _positions(face, np.c_[offsets[on_face] @ face.u, offsets[on_face] @ face.v]) >= 0
+    if not on_face.any():
         who = ", ".join([face.scan, *face.regions]) if face.regions else face.scan
         raise RegionRefused(f"none of its points lies on the picks of {who} (in their range, within {same_mm:g} mm "
                             "of P)")
-    cand = np.flatnonzero(on)
-    k = int(cand[np.argmin(np.einsum("ij,ij->i", P[cand] - x, P[cand] - x))])
-    seed = P[k]
-    seed_h = float(h[k])
+    candidates = np.flatnonzero(on_face)
+    seed_index = int(candidates[np.argmin(np.einsum("ij,ij->i", points[candidates] - x, points[candidates] - x))])
+    seed = points[seed_index]
+    seed_height = float(heights[seed_index])
     reach = float(detection.local_radius_mm)
-    d2 = P @ (-2.0 * seed)
-    d2 += np.einsum("ij,ij->i", P, P)
-    d2 += float(seed @ seed)
-    nb = np.flatnonzero(d2 <= reach ** 2)
-    if len(nb) < int(detection.min_neighbor_points):
-        raise RegionRefused(f"too few points at the pick ({len(nb)}, fewer than {int(detection.min_neighbor_points)})")
+    distance_squared = points @ (-2.0 * seed)
+    distance_squared += np.einsum("ij,ij->i", points, points)
+    distance_squared += float(seed @ seed)
+    neighbour_indices = np.flatnonzero(distance_squared <= reach ** 2)
+    if len(neighbour_indices) < int(detection.min_neighbor_points):
+        raise RegionRefused(f"too few points at the pick ({len(neighbour_indices)}, fewer than {int(detection.min_neighbor_points)})")
     try:
-        idx, plane = pick_plane_region(P, seed, nb, detection, compute_backend=detection.compute_backend)
+        picked_indices, plane = pick_plane_region(points, seed, neighbour_indices, detection, compute_backend=detection.compute_backend)
     except (SurfaceExtractionRefused, DegenerateGeometry) as error:
         raise RegionRefused(f"the pick failed ({error})") from error
-    idx = np.asarray(idx, dtype=np.int64)
-    if len(idx) < int(detection.min_neighbor_points):
-        raise RegionRefused(f"the pick took too few points ({len(idx)})")
-    nrm = np.asarray(plane.normal, dtype=np.float64)
-    nrm = nrm / np.linalg.norm(nrm)
-    angle = float(np.degrees(np.arccos(min(1.0, abs(float(nrm @ face.n))))))
+    picked_indices = np.asarray(picked_indices, dtype=np.int64)
+    if len(picked_indices) < int(detection.min_neighbor_points):
+        raise RegionRefused(f"the pick took too few points ({len(picked_indices)})")
+    unit_normal = np.asarray(plane.normal, dtype=np.float64)
+    unit_normal = unit_normal / np.linalg.norm(unit_normal)
+    angle = float(np.degrees(np.arccos(min(1.0, abs(float(unit_normal @ face.n))))))
     if angle > same_deg:
         raise RegionRefused(f"its plane is {angle:.1f}° from the face's (over {same_deg:g}°): another surface")
-    r = P[idx] - face.origin
-    uvh = np.c_[r @ face.u, r @ face.v, r @ face.n]
-    mad = float(mad_sigma(plane.signed_distances(P[idx]))) * 1e3
-    return Region(scan, uvh, np.asarray(index)[idx], mad, angle, seed_h)
+    offsets = points[picked_indices] - face.origin
+    uvh = np.c_[offsets @ face.u, offsets @ face.v, offsets @ face.n]
+    spread_um = float(mad_sigma(plane.signed_distances(points[picked_indices]))) * 1e3
+    return Region(scan, uvh, np.asarray(index)[picked_indices], spread_um, angle, seed_height)
 
 
 def _reframe(uvh: np.ndarray, src: OverlapFaceSamples, dst: OverlapFaceSamples) -> np.ndarray:
     """Points given in ``src``'s u, v, h, in ``dst``'s."""
     uvh = np.asarray(uvh, dtype=np.float64)
-    r = src.to_world(uvh[:, 0], uvh[:, 1], uvh[:, 2]) - dst.origin
-    return np.c_[r @ dst.u, r @ dst.v, r @ dst.n]
+    offsets = src.to_world(uvh[:, 0], uvh[:, 1], uvh[:, 2]) - dst.origin
+    return np.c_[offsets @ dst.u, offsets @ dst.v, offsets @ dst.n]
 
 
 def region_in_face_frame(region: Region, src: OverlapFaceSamples, dst: OverlapFaceSamples) -> Region:
+    """Express a region's points in the destination face coordinates."""
     return Region(region.scan, _reframe(region.uvh, src, dst), region.index, region.mad_um, region.angle_deg,
                   region.seed_h_mm)
 
 
 def region_size(face: OverlapFaceSamples, scan: str, n_points: int, mad_um: float) -> dict:
     """A pick's size in the range (its bins, points) and its spread about its own plane."""
-    m = face.owners.get(scan)
-    return {"bins": int(np.count_nonzero(m)) if m is not None else int(len(face.bins_i)), "points": int(n_points),
+    owned_bins = face.owners.get(scan)
+    return {"bins": int(np.count_nonzero(owned_bins)) if owned_bins is not None else int(len(face.bins_i)), "points": int(n_points),
             "mad_um": float(mad_um)}
 
 
@@ -326,17 +333,18 @@ def scan_heights(face: OverlapFaceSamples, uvh: np.ndarray, min_points: int = MI
 
 def band_points(face: OverlapFaceSamples, points_reg: np.ndarray, index: np.ndarray, *, band_mm: float = BAND_MM,
                 max_angle_deg: float = MAX_ANGLE_DEG, with_bins: bool = False):
-    """A scan's points on the face (§3): in the range's bins, within ±band of P, local surface within
-    max_angle of n. Returns (u, v, h in mm; their vertex numbers) and, with ``with_bins``, each point's
-    bin (its position in face.bins)."""
-    P = np.asarray(points_reg)
-    h_all = P @ face.n
+    """Return points in the occupied bins and band that match the local face orientation.
+
+    The result contains face coordinates in mm, vertex numbers and, if requested, bin indices.
+    """
+    points = np.asarray(points_reg)
+    h_all = points @ face.n
     h_all -= float(face.origin @ face.n)
     near = np.abs(h_all) <= band_mm
-    P, idx = np.asarray(P[near], dtype=np.float64), np.asarray(index)[near]
-    r = P - face.origin
-    uvh = np.c_[r @ face.u, r @ face.v, h_all[near]]
-    del r
+    points, vertex_indices = np.asarray(points[near], dtype=np.float64), np.asarray(index)[near]
+    offsets = points - face.origin
+    uvh = np.c_[offsets @ face.u, offsets @ face.v, h_all[near]]
+    del offsets
     grid, i0, j0 = _range_grid(face)
     i = np.floor(uvh[:, 0] / face.bin_mm).astype(np.int64) - i0
     j = np.floor(uvh[:, 1] / face.bin_mm).astype(np.int64) - j0
@@ -344,13 +352,12 @@ def band_points(face: OverlapFaceSamples, points_reg: np.ndarray, index: np.ndar
     pos = np.full(len(i), -1, dtype=np.int64)
     pos[ok] = grid[i[ok], j[ok]]
     inside = pos >= 0
-    P, idx, uvh, pos = P[inside], idx[inside], uvh[inside], pos[inside]
-    # the local planes in voxels laid along the face (u, v, h), not the frame's axes: which points are
-    # kept depends on the face alone, whatever frame the registration is in (v2.3 C)
+    points, vertex_indices, uvh, pos = points[inside], vertex_indices[inside], uvh[inside], pos[inside]
+    # Align the voxels to the face so a change of the registered axes preserves the local test.
     keep = local_normals_ok_dense(uvh, np.array([0.0, 0.0, 1.0]), max_angle_deg)
     if with_bins:
-        return uvh[keep], idx[keep], pos[keep]
-    return uvh[keep], idx[keep]
+        return uvh[keep], vertex_indices[keep], pos[keep]
+    return uvh[keep], vertex_indices[keep]
 
 
 def scan_plane(uvh: np.ndarray) -> tuple[np.ndarray, float] | None:
@@ -359,13 +366,13 @@ def scan_plane(uvh: np.ndarray) -> tuple[np.ndarray, float] | None:
     coordinates; None with too few points."""
     if len(uvh) < MEAN_PLANE_MIN_POINTS:
         return None
-    pl = robust_fit_plane(np.asarray(uvh, dtype=np.float64)).plane
-    nrm = np.asarray(pl.normal, dtype=np.float64)
-    k = float(np.linalg.norm(nrm))
-    nrm, d = nrm / k, float(pl.d) / k
-    if nrm[2] < 0:
-        nrm, d = -nrm, -d
-    return nrm, -d / nrm[2]
+    plane = robust_fit_plane(np.asarray(uvh, dtype=np.float64)).plane
+    normal = np.asarray(plane.normal, dtype=np.float64)
+    normal_length = float(np.linalg.norm(normal))
+    normal, d = normal / normal_length, float(plane.d) / normal_length
+    if normal[2] < 0:
+        normal, d = -normal, -d
+    return normal, -d / normal[2]
 
 
 def datum_words(face: OverlapFaceSamples, short: bool = False) -> str:
