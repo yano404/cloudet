@@ -75,6 +75,7 @@ class MainPlaneResult:
 
     @property
     def n_main(self) -> int:
+        """Count the input points in the selected planar component."""
         return int(np.count_nonzero(self.main_mask))
 
 
@@ -110,29 +111,25 @@ def label_components(occupied: np.ndarray) -> np.ndarray:
     return remap[lab]
 
 
-def _select_main_component(
-    iu,
-    iv,
-    counts,
-    labels,
-    clicked,
-    center,
-    u,
-    v,
-    cs: float,
-    umin: float,
-    vmin: float,
-) -> tuple[int, list[str], float]:
-    """Pick the connected component under ``clicked``, else the largest."""
+def _clicked_cell(clicked, center, axes, cell_mm, minimum):
+    """Project the clicked point onto the same grid as the inliers."""
+    if clicked is None:
+        return None
+    u, v = axes
+    umin, vmin = minimum
+    cu = (np.asarray(clicked, dtype=np.float64) - center) @ u
+    cv = (np.asarray(clicked, dtype=np.float64) - center) @ v
+    return int(np.floor((cu - umin) / cell_mm)), int(np.floor((cv - vmin) / cell_mm))
+
+
+def _select_main_component(counts, labels, clicked_cell) -> tuple[int, list[str]]:
+    """Pick the connected component at the clicked cell or the largest one."""
     reasons: list[str] = []
     n_components = int(labels.max())
     grid_shape = labels.shape
     main_label = 0
-    if clicked is not None:
-        cu = (np.asarray(clicked, dtype=np.float64) - center) @ u
-        cv = (np.asarray(clicked, dtype=np.float64) - center) @ v
-        ci = int(np.floor((cu - umin) / cs))
-        cj = int(np.floor((cv - vmin) / cs))
+    if clicked_cell is not None:
+        ci, cj = clicked_cell
         if 0 <= ci < grid_shape[0] and 0 <= cj < grid_shape[1]:
             main_label = int(labels[ci, cj])
         if main_label == 0:
@@ -142,8 +139,7 @@ def _select_main_component(
             labels.ravel(), weights=counts.ravel(), minlength=n_components + 1
         )
         main_label = int(np.argmax(sizes[1:])) + 1
-    point_in_main = labels[iu, iv] == main_label
-    return main_label, reasons, float(point_in_main.mean())
+    return main_label, reasons
 
 
 def _connectivity_main_mask(
@@ -178,11 +174,10 @@ def _connectivity_main_mask(
         main_mask[inlier_mask] = True
         return main_mask, diag, ["no_occupied_cells"]
 
-    main_label, reasons, main_fraction = _select_main_component(
-        iu_np, iv_np, counts, labels, clicked, center_np, u, v, cs, umin, vmin
-    )
-    diag["main_fraction_of_inliers"] = main_fraction
+    clicked_cell = _clicked_cell(clicked, center_np, (u, v), cs, (umin, vmin))
+    main_label, reasons = _select_main_component(counts, labels, clicked_cell)
     point_in_main = labels[iu_np, iv_np] == main_label
+    diag["main_fraction_of_inliers"] = float(point_in_main.mean())
     main_mask = np.zeros(n, dtype=bool)
     main_mask[np.flatnonzero(inlier_mask)] = point_in_main
     return main_mask, diag, reasons
