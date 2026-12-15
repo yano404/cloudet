@@ -61,12 +61,12 @@ class StickerTableRow:
 
 def _circles_of(docs: list[dict]):
     """Read each circle together with its plane identity and display label."""
-    for doc in docs:
-        plane_id = doc.get("plane_id")
-        name = str(doc.get("name", f"p{plane_id}"))
-        for c in (doc.get("fit") or {}).get("circles") or []:
-            index = int(c.get("circle_index", 0))
-            yield plane_id, index, f"{name}/cir{index}", c
+    for document in docs:
+        plane_id = document.get("plane_id")
+        name = str(document.get("name", f"p{plane_id}"))
+        for circle in (document.get("fit") or {}).get("circles") or []:
+            index = int(circle.get("circle_index", 0))
+            yield plane_id, index, f"{name}/cir{index}", circle
 
 
 def _exported(c: dict, select) -> bool:
@@ -77,30 +77,33 @@ def _exported(c: dict, select) -> bool:
 
 def _rows_of(scan: str, docs: list[dict], select, centre_warning_mm: float) -> list[StickerTableRow]:
     rows = []
-    for plane_id, circle_index, source, c in _circles_of(docs):
-        if not is_marker_circle(c):  # other circles of the scan are not markers
+    for plane_id, circle_index, source, circle in _circles_of(docs):
+        if not is_marker_circle(circle):  # other circles of the scan are not markers
             continue
-        q = c.get("feature_quality") if isinstance(c.get("feature_quality"), dict) else {}
-        name = c.get("name")
-        top = marker_point(c)
-        finish_failed = (c.get("rim_finish") or {}).get("failed")
+        quality = circle.get("feature_quality") if isinstance(circle.get("feature_quality"), dict) else {}
+        name = circle.get("name")
+        top = marker_point(circle)
+        finish_failed = (circle.get("rim_finish") or {}).get("failed")
         rows.append(StickerTableRow(
             scan=scan,
             source=source,
             name=name.strip() if isinstance(name, str) and name.strip() else None,
-            name_auto=bool(c.get("name_auto")),
+            name_auto=bool(circle.get("name_auto")),
             center=top,
-            diameter_mm=float(c.get("diameter_mm", 0.0)),
-            height_mm=q.get("feature_height_mm", c.get("normal_offset_mm")),
-            sigma_mm=q.get("center_sigma_mm", c.get("center_sigma_mm")),
-            mismatch=q.get("mismatch"),
-            status=str(c.get("status") or ""),
-            dot_height_mm=(c.get("dot") or {}).get("height_mm"),
-            dot_n=(c.get("dot") or {}).get("n_dot"),
-            warnings=list(q.get("warnings") or []) + dot_warnings(c) + rim_check_warnings(c, centre_warning_mm=centre_warning_mm) + (
-                [RIM_FINISH_FAILED_WARNING.format(why=finish_failed)] if finish_failed else []),
-            used=_exported(c, select),
-            selected=bool(select(c)),
+            diameter_mm=float(circle.get("diameter_mm", 0.0)),
+            height_mm=quality.get("feature_height_mm", circle.get("normal_offset_mm")),
+            sigma_mm=quality.get("center_sigma_mm", circle.get("center_sigma_mm")),
+            mismatch=quality.get("mismatch"),
+            status=str(circle.get("status") or ""),
+            dot_height_mm=(circle.get("dot") or {}).get("height_mm"),
+            dot_n=(circle.get("dot") or {}).get("n_dot"),
+            warnings=(
+                list(quality.get("warnings") or []) + dot_warnings(circle)
+                + rim_check_warnings(circle, centre_warning_mm=centre_warning_mm)
+                + ([RIM_FINISH_FAILED_WARNING.format(why=finish_failed)] if finish_failed else [])
+            ),
+            used=_exported(circle, select),
+            selected=bool(select(circle)),
             plane_id=plane_id,
             circle_index=circle_index,
         ))
@@ -133,38 +136,41 @@ def sticker_table(
     rows: list[StickerTableRow] = []
     circles = []
     skipped: list[str] = []
-    held: list[str] = []  # scans with a plane that cannot be read: their stickers in markers.json kept as they are
+    retained_scans: list[str] = []  # Keep the published stickers if any plane of the scan cannot be read.
     centre_warning_mm = (settings or load_settings(root)).markers.centre_warning_mm
-    for sid in scan_ids:
-        if sid in docs:
-            d, bad = docs[sid], dict((unreadable or {}).get(sid) or {})
+    for scan_id in scan_ids:
+        if scan_id in docs:
+            documents, unreadable_planes = docs[scan_id], dict((unreadable or {}).get(scan_id) or {})
         else:
-            d, bad = scan_plane_docs(scan_dir(root, sid))
-        if bad:
-            held.append(sid)
-            skipped += [f"{sid}: plane {gid} cannot be read ({why}); none of {sid}'s circles are written and its "
-                        "stickers in markers.json are kept as they are" for gid, why in sorted(bad.items())]
-        scan_rows = _rows_of(sid, d, select, centre_warning_mm)
-        if sid in held:
-            for r in scan_rows:
-                if r.used:
-                    r.used = False
-                    r.warnings.append(f"not exported: a plane of {sid} cannot be read (its stickers in markers.json "
+            documents, unreadable_planes = scan_plane_docs(scan_dir(root, scan_id))
+        if unreadable_planes:
+            retained_scans.append(scan_id)
+            skipped += [
+                f"{scan_id}: plane {plane_id} cannot be read ({reason}); none of {scan_id}'s circles are written and its "
+                "stickers in markers.json are kept as they are"
+                for plane_id, reason in sorted(unreadable_planes.items())
+            ]
+        scan_rows = _rows_of(scan_id, documents, select, centre_warning_mm)
+        if scan_id in retained_scans:
+            for row in scan_rows:
+                if row.used:
+                    row.used = False
+                    row.warnings.append(f"not exported: a plane of {scan_id} cannot be read (its stickers in markers.json "
                                       "are kept as they are)")
         else:
-            circles += circles_from_docs(d, sid, select=lambda c: _exported(c, select))
+            circles += circles_from_docs(documents, scan_id, select=lambda circle: _exported(circle, select))
         rows += scan_rows
     if existing is _READ_EXISTING_MARKERS:
         existing = load_markers(root)
-    replaced = [sid for sid in scan_ids if sid not in held]
-    merged = merge_stickers(circles, existing, sigma_mm=sigma_mm, scans=replaced,
+    replaced_scans = [scan_id for scan_id in scan_ids if scan_id not in retained_scans]
+    merged = merge_stickers(circles, existing, sigma_mm=sigma_mm, scans=replaced_scans,
                             restored_observations=restored_observations)
-    merged.replaced_scans = frozenset(replaced)
+    merged.replaced_scans = frozenset(replaced_scans)
     if manual is not None:
-        stickers = [o for o in merged.markers.observations if o.kind == STICKER_CLASS]
+        stickers = [observation for observation in merged.markers.observations if observation.kind == STICKER_CLASS]
         merged.markers = replace(merged.markers, observations=list(manual) + stickers)
     merged.pair_changes = _changed_pair_notices(root, merged, matches)
-    _summarize_exports(rows, merged, held, skipped)
+    _summarize_exports(rows, merged, retained_scans, skipped)
     return rows, merged
 
 
@@ -228,24 +234,24 @@ def _summarize_exports(rows, merged, held, skipped):
     """Attach warnings and the exported name and scan count to the preview."""
     merged.warnings[:0] = skipped
     # Every selected circle that is not exported is said before export, with why.
-    dropped = [f"{r.scan} {r.source}" + (f" {r.name}" if r.name else "")
-               + f" ({next((w for w in r.warnings if 'not exported' in w), 'no marker point')})"
-               for r in rows if r.selected and not r.used and r.scan not in held]
+    dropped = [f"{row.scan} {row.source}" + (f" {row.name}" if row.name else "")
+               + f" ({next((warning for warning in row.warnings if 'not exported' in warning), 'no marker point')})"
+               for row in rows if row.selected and not row.used and row.scan not in held]
     if dropped:
         merged.warnings.append(
             f"{len(dropped)} selected circle(s) are not exported (an earlier export of them is "
             "removed): " + "; ".join(dropped)
         )
-    warned = [f"{r.scan} {r.source}" + (f" {r.name}" if r.name else "")
-              + " (" + "; ".join(r.warnings) + ")"
-              for r in rows if r.used and r.warnings]
+    warned = [f"{row.scan} {row.source}" + (f" {row.name}" if row.name else "")
+              + " (" + "; ".join(row.warnings) + ")"
+              for row in rows if row.used and row.warnings]
     if warned:  # each row's Status gives its warnings: a note
         merged.notes.append(f"{len(warned)} circle(s) exported with warnings: " + "; ".join(warned))
-    seen = {r["name"]: len(r["scans"]) for r in merged.rows}
-    for r in rows:
-        if r.used and (observation := merged.by_circle.get(r.circle_key)) is not None:
-            r.export_name = observation.marker
-            r.n_scans = seen.get(r.export_name, 0)
+    scan_counts = {row["name"]: len(row["scans"]) for row in merged.rows}
+    for row in rows:
+        if row.used and (observation := merged.by_circle.get(row.circle_key)) is not None:
+            row.export_name = observation.marker
+            row.n_scans = scan_counts.get(row.export_name, 0)
 
 
 @dataclass
@@ -266,61 +272,65 @@ class MarkerPanelRow:
     residual_tangent_mm: float | None = None  # stickers: in the face
 
 
-def build_sticker_panel_rows(rows: list[StickerTableRow], merged: StickerMerge, transforms: dict | None = None) -> list[MarkerPanelRow]:
+def build_sticker_panel_rows(
+    rows: list[StickerTableRow], merged: StickerMerge, transforms: dict | None = None,
+) -> list[MarkerPanelRow]:
     """The Markers panel's rows: ``rows`` / ``merged`` of :func:`sticker_table`
     (stickers as they would be exported, the other classes as markers.json
     has them) with the residuals of the adjustment ``transforms`` (the
     transforms.json document) where it has the observation."""
-    obs = merged.markers.observations
+    observations = merged.markers.observations
     scans_of: dict[str, set[str]] = {}
-    for o in obs:
-        if o.use:
-            scans_of.setdefault(o.marker, set()).add(o.scan)
-    residual, by_circle = _observation_residuals(transforms or {}, merged)
+    for observation in observations:
+        if observation.use:
+            scans_of.setdefault(observation.marker, set()).add(observation.scan)
+    by_name, by_circle = _observation_residuals(transforms or {}, merged)
 
-    def with_residual(row: MarkerPanelRow, d) -> MarkerPanelRow:
-        if d is not None:
-            row.residual_mm = float(np.linalg.norm(d.get("residual_mm") or [0.0, 0.0, 0.0]))
-            row.residual_normal_mm = d.get("residual_normal_mm")
-            row.residual_tangent_mm = d.get("residual_tangent_mm")
+    def with_residual(row: MarkerPanelRow, residual) -> MarkerPanelRow:
+        if residual is not None:
+            row.residual_mm = float(np.linalg.norm(residual.get("residual_mm") or [0.0, 0.0, 0.0]))
+            row.residual_normal_mm = residual.get("residual_normal_mm")
+            row.residual_tangent_mm = residual.get("residual_tangent_mm")
         return row
 
-    out = []
-    for r in rows:
-        o = merged.by_circle.get(r.circle_key) if r.used else None
-        out.append(with_residual(MarkerPanelRow(
-            kind=STICKER_CLASS, scan=r.scan, name=r.export_name or r.name or "", xyz=None if r.center is None else tuple(r.center),
-            use=o is not None and o.use, note="" if o is None else o.note,
-            n_scans=len(scans_of.get(r.export_name, ())) if r.used else 0, sticker=r,
-        ), by_circle.get(r.circle_key) if o is not None else None))
-    for o in obs:
-        if o.kind != STICKER_CLASS:
-            out.append(with_residual(MarkerPanelRow(
-                kind=o.kind, scan=o.scan, name=o.marker, xyz=tuple(o.xyz), use=o.use, note=o.note,
-                n_scans=len(scans_of.get(o.marker, ())),
-            ), residual.get((o.scan, o.marker, o.kind))))
-    return out
+    panel_rows = []
+    for sticker in rows:
+        observation = merged.by_circle.get(sticker.circle_key) if sticker.used else None
+        panel_rows.append(with_residual(MarkerPanelRow(
+            kind=STICKER_CLASS, scan=sticker.scan, name=sticker.export_name or sticker.name or "",
+            xyz=None if sticker.center is None else tuple(sticker.center),
+            use=observation is not None and observation.use, note="" if observation is None else observation.note,
+            n_scans=len(scans_of.get(sticker.export_name, ())) if sticker.used else 0, sticker=sticker,
+        ), by_circle.get(sticker.circle_key) if observation is not None else None))
+    for observation in observations:
+        if observation.kind != STICKER_CLASS:
+            panel_rows.append(with_residual(MarkerPanelRow(
+                kind=observation.kind, scan=observation.scan, name=observation.marker,
+                xyz=tuple(observation.xyz), use=observation.use, note=observation.note,
+                n_scans=len(scans_of.get(observation.marker, ())),
+            ), by_name.get((observation.scan, observation.marker, observation.kind))))
+    return panel_rows
 
 
 def _observation_residuals(document, merged):
-    named, circles = {}, {}
+    by_name, by_circle = {}, {}
     candidates = defaultdict(list)
     for observation in merged.by_circle.values():
         candidates[observation.scan, observation.marker].append(observation)
     for row in document.get("observations") or ():
         scan, marker, kind = (row.get(key) for key in ("scan", "marker", "kind"))
         if kind != STICKER_CLASS:
-            named[scan, marker, kind] = row
+            by_name[scan, marker, kind] = row
             continue
         key = circle_key(scan, row.get("plane_id"), row.get("circle_index"))
         if key is not None:
             options = (merged.by_circle[key],) if key in merged.by_circle else ()
         else:
             options = candidates[scan, marker]
-        observed = [obs for obs in options if _is_residual_of_point(document, row, obs)]
+        observed = [observation for observation in options if _is_residual_of_point(document, row, observation)]
         if len(observed) == 1:
-            circles[observed[0].circle_key] = row
-    return named, circles
+            by_circle[observed[0].circle_key] = row
+    return by_name, by_circle
 
 
 def _is_residual_of_point(document, row, observation):
