@@ -10,6 +10,7 @@ from scipy.optimize import brentq
 from cloudet.core.cell_means import cell_means
 from cloudet.core.constants import DEFAULT_SURFACE_SIGMA_MM
 
+
 class _FaceGeometry(Protocol):
     corners: np.ndarray
     normal: np.ndarray
@@ -17,12 +18,10 @@ class _FaceGeometry(Protocol):
     sigma_point_mm: float
     label: str
 
-
-
-
 def psd_pinv(M) -> np.ndarray:
-    M = 0.5 * (M + M.T)
-    return np.linalg.pinv(M, rcond=1e-12, hermitian=True)
+    """Invert the supported directions of a positive semidefinite matrix."""
+    symmetric_matrix = 0.5 * (M + M.T)
+    return np.linalg.pinv(symmetric_matrix, rcond=1e-12, hermitian=True)
 
 
 def correlated_information(p, n, r, H_iid, icp_block_mm, icp_shared_sigma_mm) -> tuple[np.ndarray, int]:
@@ -41,23 +40,24 @@ def correlated_information(p, n, r, H_iid, icp_block_mm, icp_shared_sigma_mm) ->
 
     Directions the geometry does not constrain keep zero information.
     """
-    J = np.hstack([np.cross(p, n), n])
-    A = J.T @ J
-    A_inv = psd_pinv(A)
-    cov = psd_pinv(H_iid)
-    G = 0
+    jacobian = np.hstack([np.cross(p, n), n])
+    normal_matrix = jacobian.T @ jacobian
+    normal_inverse = psd_pinv(normal_matrix)
+    covariance = psd_pinv(H_iid)
+    block_count = 0
     if icp_block_mm is not None:
-        keys = np.floor(p / icp_block_mm).astype(np.int64)
-        _, block = np.unique(keys, axis=0, return_inverse=True)
-        block = block.reshape(-1)
-        G = int(block.max()) + 1
-        g = np.zeros((G, 6))
-        np.add.at(g, block, J * r[:, None])
-        B = g.T @ g * (G / (G - 1) if G > 1 else 1.0)
-        cov = cov + A_inv @ B @ A_inv
+        block_coordinates = np.floor(p / icp_block_mm).astype(np.int64)
+        _, block_indices = np.unique(block_coordinates, axis=0, return_inverse=True)
+        block_indices = block_indices.reshape(-1)
+        block_count = int(block_indices.max()) + 1
+        block_gradients = np.zeros((block_count, 6))
+        np.add.at(block_gradients, block_indices, jacobian * r[:, None])
+        block_correction = block_count / (block_count - 1) if block_count > 1 else 1.0
+        gradient_moments = block_gradients.T @ block_gradients * block_correction
+        covariance = covariance + normal_inverse @ gradient_moments @ normal_inverse
     if icp_shared_sigma_mm is not None:
-        cov = cov + float(icp_shared_sigma_mm) ** 2 * len(p) * A_inv
-    return psd_pinv(cov), G
+        covariance = covariance + float(icp_shared_sigma_mm) ** 2 * len(p) * normal_inverse
+    return psd_pinv(covariance), block_count
 
 
 def plane_fit_variance(
@@ -72,86 +72,94 @@ def plane_fit_variance(
     the number of points; ``sigma_point_mm`` is independent per-point noise
     whose contribution scales as ``1/N``.
     """
-    n = max(int(n_points), 1)
-    d = float(face_sigma_mm)
-    s = float(sigma_point_mm)
-    if d < 0.0 or s < 0.0:
+    point_count = max(int(n_points), 1)
+    face_sigma = float(face_sigma_mm)
+    point_sigma = float(sigma_point_mm)
+    if face_sigma < 0.0 or point_sigma < 0.0:
         raise ValueError("face_sigma_mm and sigma_point_mm must be non-negative")
-    return d * d + (s * s) / n
+    return face_sigma * face_sigma + (point_sigma * point_sigma) / point_count
 
 
 def delta_from_gaps(g_mm, v0_mm2, cos2=None, *, rounds: int = 50) -> tuple[float, float]:
     """``(σ_surface², 1σ of σ_surface²)`` (mm²) from gaps ``g`` with known variances ``v0``
     besides surface error (see above). σ_surface² is held at ≥ 0."""
-    g2 = np.asarray(g_mm, dtype=np.float64) ** 2
-    v0 = np.asarray(v0_mm2, dtype=np.float64)
-    k = np.ones_like(v0) * 2.0 if cos2 is None else 1.0 + np.asarray(cos2, dtype=np.float64)
-    if not g2.size or g2.shape != v0.shape:
+    squared_gaps = np.asarray(g_mm, dtype=np.float64) ** 2
+    known_variances = np.asarray(v0_mm2, dtype=np.float64)
+    surface_factors = np.ones_like(known_variances) * 2.0 if cos2 is None else 1.0 + np.asarray(cos2, dtype=np.float64)
+    if not squared_gaps.size or squared_gaps.shape != known_variances.shape:
         raise ValueError("expected gaps and variances with matching nonempty shapes")
-    k = np.broadcast_to(k, v0.shape)
-    if not np.all(np.isfinite(g2)) or not np.all(np.isfinite(v0)) or np.any(v0 < 0):
+    surface_factors = np.broadcast_to(surface_factors, known_variances.shape)
+    if (not np.all(np.isfinite(squared_gaps)) or not np.all(np.isfinite(known_variances))
+            or np.any(known_variances < 0)):
         raise ValueError("expected finite gaps and nonnegative variances")
-    if not np.all(np.isfinite(k)) or np.any(k <= 0):
+    if not np.all(np.isfinite(surface_factors)) or np.any(surface_factors <= 0):
         raise ValueError("expected positive variance factors")
-    exact = v0 == 0
-    if np.any(exact):
-        initial = float(np.sum(g2[exact] / k[exact] ** 2) / np.sum(1 / k[exact]))
+    exact_inputs = known_variances == 0
+    if np.any(exact_inputs):
+        exact_factors = surface_factors[exact_inputs]
+        initial = float(np.sum(squared_gaps[exact_inputs] / exact_factors ** 2) / np.sum(1 / exact_factors))
         if initial == 0:
             return 0.0, 0.0
-        d2 = initial
+        surface_variance = initial
     else:
-        d2 = 0.0
+        surface_variance = 0.0
     for _ in range(rounds):
-        w = 1.0 / (v0 + k * d2) ** 2
-        new = max(float(np.sum(w * (g2 - v0)) / np.sum(w * k)), 0.0)
-        if new == 0 and exact.any():
+        weights = 1.0 / (known_variances + surface_factors * surface_variance) ** 2
+        weighted_excess = np.sum(weights * (squared_gaps - known_variances))
+        next_variance = max(float(weighted_excess / np.sum(weights * surface_factors)), 0.0)
+        if next_variance == 0 and exact_inputs.any():
             def balance(variance):
                 # Cancel the common factor 1/variance² before evaluating the boundary.
-                scaled_weights = np.zeros_like(v0)
-                scaled_weights[exact] = 1.0 / k[exact] ** 2
-                scaled_weights[~exact] = (variance / (v0[~exact] + k[~exact] * variance)) ** 2
-                return float(np.sum(scaled_weights * (g2 - v0 - k * variance)))
+                scaled_weights = np.zeros_like(known_variances)
+                scaled_weights[exact_inputs] = 1.0 / surface_factors[exact_inputs] ** 2
+                total_variances = known_variances[~exact_inputs] + surface_factors[~exact_inputs] * variance
+                scaled_weights[~exact_inputs] = (variance / total_variances) ** 2
+                return float(np.sum(scaled_weights * (squared_gaps - known_variances - surface_factors * variance)))
 
-            if balance(0) <= 0 or balance(d2) > 0:
+            if balance(0) <= 0 or balance(surface_variance) > 0:
                 raise ValueError("the gaps do not determine a finite surface variance")
-            fraction = brentq(lambda scale: balance(d2 * scale), 0.0, 1.0, xtol=np.finfo(float).eps)
-            d2 *= fraction
-            if d2 <= 0:
+            fraction = brentq(lambda scale: balance(surface_variance * scale), 0.0, 1.0, xtol=np.finfo(float).eps)
+            surface_variance *= fraction
+            if surface_variance <= 0:
                 raise ValueError("surface variance is below the precision of the input")
             break
-        if abs(new - d2) <= 1e-12:
-            d2 = new
+        if abs(next_variance - surface_variance) <= 1e-12:
+            surface_variance = next_variance
             break
-        d2 = new
-    w = 1.0 / (v0 + k * d2) ** 2
-    # Var(g²) = 2 (v0 + kσ_surface²)² for a Gaussian gap; with these weights the estimate's variance is 2 / (Σ w k)²·Σ w
-    se = float(np.sqrt(2.0 * np.sum(w)) / np.sum(w * k))
-    return d2, se
+        surface_variance = next_variance
+    weights = 1.0 / (known_variances + surface_factors * surface_variance) ** 2
+    # Gaussian squared gaps give the estimate variance 2 Σw / (Σwk)².
+    standard_error = float(np.sqrt(2.0 * np.sum(weights)) / np.sum(weights * surface_factors))
+    return surface_variance, standard_error
 
 
-def region_offsets(points: np.ndarray, plane: _FaceGeometry, *, grid: int = 3, min_points: int = 50) -> tuple[np.ndarray, np.ndarray]:
+def region_offsets(
+    points: np.ndarray, plane: _FaceGeometry, *, grid: int = 3, min_points: int = 50,
+) -> tuple[np.ndarray, np.ndarray]:
     """Offsets (mm, along the normal) of the regions of a ``grid`` × ``grid``
     cut of the face's inlier extent from the face's own least-squares plane,
     and each region's point count (regions with fewer than ``min_points``
     are left out)."""
-    pts = np.asarray(points, dtype=np.float64)
-    n, c = plane.normal, plane.center
-    a1 = plane.corners[1] - plane.corners[0]
-    a2 = plane.corners[3] - plane.corners[0]
-    L1, L2 = float(np.linalg.norm(a1)), float(np.linalg.norm(a2))
-    if L1 <= 0 or L2 <= 0:
+    coordinates = np.asarray(points, dtype=np.float64)
+    normal, center = plane.normal, plane.center
+    first_side = plane.corners[1] - plane.corners[0]
+    second_side = plane.corners[3] - plane.corners[0]
+    first_length, second_length = float(np.linalg.norm(first_side)), float(np.linalg.norm(second_side))
+    if first_length <= 0 or second_length <= 0:
         return np.zeros(0), np.zeros(0, dtype=int)
-    a1, a2 = a1 / L1, a2 / L2
-    q = pts - plane.corners[0]
-    s1, s2 = q @ a1, q @ a2
-    h = (pts - c) @ n
-    A = np.c_[np.ones(len(pts)), s1, s2]  # the face's own plane (offset + two tilts) about n
-    coef, *_ = np.linalg.lstsq(A, h, rcond=None)
-    r = h - A @ coef
-    i1 = np.clip((s1 / L1 * grid).astype(int), 0, grid - 1)
-    i2 = np.clip((s2 / L2 * grid).astype(int), 0, grid - 1)
-    cell = i1 * grid + i2
-    means, counts = cell_means(cell, (r,), cell_count=grid * grid, minimum_count=min_points, pairwise=True)
+    first_side, second_side = first_side / first_length, second_side / second_length
+    from_corner = coordinates - plane.corners[0]
+    first_coordinate, second_coordinate = from_corner @ first_side, from_corner @ second_side
+    heights = (coordinates - center) @ normal
+    design = np.c_[np.ones(len(coordinates)), first_coordinate, second_coordinate]
+    coefficients, *_ = np.linalg.lstsq(design, heights, rcond=None)
+    residuals = heights - design @ coefficients
+    first_index = np.clip((first_coordinate / first_length * grid).astype(int), 0, grid - 1)
+    second_index = np.clip((second_coordinate / second_length * grid).astype(int), 0, grid - 1)
+    cell_indices = first_index * grid + second_index
+    means, counts = cell_means(
+        cell_indices, (residuals,), cell_count=grid * grid, minimum_count=min_points, pairwise=True,
+    )
     return means[:, 0], counts
 
 
