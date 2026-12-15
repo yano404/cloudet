@@ -11,6 +11,7 @@ license = { text = "MIT" }
 dependencies = [
     "numpy>=1.24",
     "scipy",
+    "matplotlib",
     # App UI (required: cloudet is GUI-first)
     "PySide6>=6.5",
     "pyvista>=0.43",
