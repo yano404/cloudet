@@ -57,6 +57,10 @@ def timeline_find_key(history, adjustment):
     originals = _find_actions(history.operations, adjustment)
     if originals and "outcome" in originals[0].values:
         return originals[0].values["outcome"].get("previous_result_key")
+    return _seed_acquisition_key(history, adjustment)
+
+
+def _seed_acquisition_key(history, adjustment):
     seed = next((operation for operation in history.operations if operation.kind == PROJECT_SEED), None)
     return None if seed is None else seed.values["acquisitions"].get(adjustment)
 
@@ -82,17 +86,21 @@ def edited_find_scope(history, adjustment):
 
 def derived_find_selection(history, adjustment):
     """Follow explicit Find revisions across automatically reacquired adjustments."""
-    if history is None or _find_actions(history.operations, adjustment):
+    if history is None:
         return None
-    originals = [operation for operation in history.operations if is_find_action(operation)]
+    effective = tuple(operation for operation in effective_actions(history).values()
+                      if is_find_action(operation) and not operation.suppressed)
+    if _find_actions(effective, adjustment):
+        return None
+    originals = [operation for operation in history.operations
+                 if is_find_action(operation) and operation.values.get("adjustment") != adjustment]
     if not originals:
         return None
-    current = next((operation for operation in reversed(tuple(effective_actions(history).values()))
-                    if is_find_action(operation) and not operation.suppressed), None)
+    current = effective[-1] if effective else None
     latest = originals[-1]
     if current is not None and current.identity == latest.identity and current.targets == latest.targets:
         return None
-    prior_result = timeline_find_key(history, adjustment) if current is None else None
+    prior_result = _seed_acquisition_key(history, adjustment) if current is None else None
     targets = () if current is None else current.targets
     identity = None if current is None else current.identity
     version = json_digest({"find": identity, "targets": targets, "prior_result": prior_result})

@@ -14,6 +14,7 @@ from cloudet.data.object_faces import Face
 from cloudet.data.object_storage import load_objects, save_objects
 from cloudet.data.operations.find_history import FIND_SELECTION_CHANGED
 from cloudet.data.operations.operation_history import read_operation_history
+from cloudet.data.photogrammetry import PhotoPoint, load_photogrammetry, save_photogrammetry
 from cloudet.data.settings import load_settings, save_settings
 from cloudet.data.registration_files import covariance_path, load_registration, transforms_path
 from cloudet.data.solutions import record_solution, save_solution
@@ -208,3 +209,52 @@ def test_scope_survives_a_solution_switch(edited_inactive_search):
     refit_after_switch(root, "placed", "shifted")
 
     assert tuple(load_face_acquisition(root, original.solution).faces) == ("unused",)
+
+
+@pytest.fixture
+def inherited_side(search_project):
+    root = search_project
+    photos = load_photogrammetry(root)
+    corners = ((52., -20., .28), (82., -20., .28), (82., 20., .28), (52., 20., .28))
+    side_points = [PhotoPoint(f"S{index}", corner) for index, corner in enumerate(corners)]
+    photos.points.extend(side_points)
+    save_photogrammetry(root, photos)
+    objects = load_objects(root)
+    objects.unassigned.append(Face("side", "Side", photo=tuple(point.name for point in side_points)))
+    save_objects(root, objects)
+    _saved_search_poses(root)
+    use_in_measure(root, "s0001")
+    find(root)
+    run_survey(root)
+    _, _, original = _latest_request(root)
+
+    use_in_measure(root, "s0002")
+    refit_after_switch(root, "shifted", "placed")
+    history = read_operation_history(root)
+    retarget_measure_action(root, history.history_version, original, ("find",), ("side",))
+    assert refit_stale(root, "shifted").is_current
+    return root
+
+
+def test_undo_restores_the_inherited_plane(inherited_side):
+    root = inherited_side
+    find(root)
+    run_survey(root)
+    _, _, local = _latest_request(root)
+
+    undo_measure_action(root, local)
+    restored = refit_stale(root, "shifted")
+
+    assert restored.face("side").plane is not None
+
+
+def test_refit_accepts_restored_selection(inherited_side):
+    root = inherited_side
+    find(root)
+    run_survey(root)
+    _, _, local = _latest_request(root)
+
+    undo_measure_action(root, local)
+    restored = refit_stale(root, "shifted")
+
+    assert restored.is_current
