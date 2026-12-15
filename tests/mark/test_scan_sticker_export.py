@@ -5,16 +5,19 @@ import pytest
 
 pytest.importorskip("PySide6")
 
-from cloudet.data.marker_checks import check_manual_markers
-from cloudet.data.markers import MarkerSet, Observation, load_markers, save_markers
-from cloudet.data.markers import markers_path
-from cloudet.data.layout import scan_dir
-from cloudet.mark.sticker_table import export_markers, sticker_table, unexported_stickers
-from cloudet.data.scans import load_scans
-from cloudet.mark.stickers import (
-    FEW_DOT_POINTS, NO_DOT_WARNING, NOT_MEASURED_WARNING, StickerCircle, merge_stickers,
-)
 from PySide6.QtCore import Qt
+from PySide6.QtWidgets import QDialog, QPlainTextEdit
+
+from cloudet.data.layout import scan_dir
+from cloudet.data.marker_checks import check_manual_markers
+from cloudet.data.markers import MarkerSet, Observation, load_markers, markers_path, save_markers
+from cloudet.data.photo_matches import MatchPair, MatchResult, Similarity, load_matches, save_matches
+from cloudet.data.scans import load_scans
+from cloudet.gui.common.errors import UserError
+from cloudet.mark.sticker_table import export_markers, sticker_table, unexported_stickers
+from cloudet.mark.stickers import (
+    DETECT_DISAGREE_WARNING, FEW_DOT_POINTS, NO_DOT_WARNING, NOT_MEASURED_WARNING, StickerCircle, merge_stickers,
+)
 from tests.support.scan_project_testbed import (
     open_scan,
     dot_measurement_record,
@@ -142,9 +145,6 @@ def test_failed_rim_finish_blocks_export(tmp_path):
 
 def test_reports_circles_sharing_location():
     """Two circles of one scan at one place are reported."""
-    from cloudet.mark.stickers import (
-    FEW_DOT_POINTS, NO_DOT_WARNING, NOT_MEASURED_WARNING, StickerCircle, merge_stickers,
-)
 
     def circ(scan, x, src):
         return StickerCircle(scan, None, (x, 0.0, 0.0), (0.0, 0.0, 1.0), None, None, src)
@@ -226,8 +226,6 @@ def test_warning_lists_unlocated_dots(stickers_with_dot_measurements):
 
 def test_warned_circles_listed_before_export(tmp_path):
     """Exported circles with quality warnings are listed before export."""
-    from cloudet.mark.stickers import DETECT_DISAGREE_WARNING
-
     root = write_scan_project(tmp_path)
     rim = dict(sticker_feature(0, (100.0, 0.0, 0.0)), reasons=["circular_feature", "uv_selection"],
                rim_check={"detect_offset_mm": 0.45, "detect": {"mismatch": 0.05}, "line_gap_mm": 0.2})
@@ -406,8 +404,6 @@ def test_unreadable_group_keeps_old_stickers(open_mark, tmp_path):
 
 def test_saving_unchanged_markers_is_a_no_op(tmp_path):
     """Mark's every save writes markers.json: an unchanged one is not written, so its .bak keeps the last change."""
-    from cloudet.data.markers import save_markers
-
     root = write_scan_project(tmp_path)
     old = MarkerSet([Observation("scan_5", "T1", (1, 2, 3))])
     new = MarkerSet([Observation("scan_5", "T1", (1, 2, 4))])
@@ -439,8 +435,6 @@ def test_report_names_refittable_circles(tmp_path):
 
 @pytest.fixture
 def project_with_a_saved_pair(tmp_path):
-    from cloudet.data.photo_matches import MatchPair, MatchResult, Similarity, save_matches
-
     root = write_scan_project(tmp_path)
     write_saved_features(scan_dir(root, "scan_5"), [sticker_feature(0, (100., 0., 0.))])
     export_markers(root, sticker_table(root, ("scan_5", "scan_6"))[1])
@@ -463,10 +457,6 @@ def test_replacing_sticker_lists_saved_pair(project_with_a_saved_pair):
 @pytest.mark.rendering
 def test_cancel_rename_keeps_saved_marker(open_mark, project_with_a_saved_pair, monkeypatch):
     """Cancelling changed sticker names keeps the saved measurement."""
-    from PySide6.QtWidgets import QDialog, QPlainTextEdit
-    from cloudet.data.photo_matches import load_matches
-    from cloudet.gui.common.errors import UserError
-
     project = project_with_a_saved_pair
     page = open_mark(project)
     open_scan(page, "scan_5")

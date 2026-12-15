@@ -7,17 +7,22 @@ import pytest
 
 pytest.importorskip("PySide6")
 
+from cloudet.core.plane_levels import split_by_height
+from cloudet.data.name_rules import FaceRule, NameRules, ObjectRule, PATTERN
+from cloudet.data.object_faces import Face
 from cloudet.data.object_storage import load_objects, save_objects
-from cloudet.data.operations.operation_history import read_operation_history
+from cloudet.data.objects import Objects
 from cloudet.data.operations.catalogue_splits import record_level_split
+from cloudet.data.operations.operation_history import read_operation_history
 from cloudet.data.photogrammetry import PhotoPoint, PhotoSet, save_photogrammetry
-from cloudet.surfaces import level_proposals
-from cloudet.surfaces.level_proposals import propose_levels
+from cloudet.data.rules import RuleValues
 from cloudet.gui.register.objects_ops import proposal_flag
-from cloudet.measure.history.rows import measure_timeline
 from cloudet.measure.history.changes import TimelineCommand, change_measure_action
+from cloudet.measure.history.rows import measure_timeline
 from cloudet.register.object_tree import proposal_words
+from cloudet.surfaces import level_proposals
 from cloudet.surfaces.catalogue_edits import edit_objects
+from cloudet.surfaces.level_proposals import propose_levels
 from tests.support.object_samples import named_photo_points, sample_objects
 
 
@@ -169,9 +174,6 @@ def test_restore_allows_renamed_part():
 
 def test_default_spacing_keeps_split(monkeypatch):
     """Default level spacing preserves the existing split."""
-    from cloudet.data.rules import RuleValues
-    from cloudet.core.plane_levels import split_by_height
-
     points = named_photo_points()
     names = [name for name in points if name.startswith("ZBL1D")]
     xyz = np.asarray([points[name] for name in names]) + np.array([1.25, -2.75, 0.375])
@@ -195,21 +197,15 @@ def test_default_spacing_keeps_split(monkeypatch):
 
 def test_level_names_use_project_rules():
     """Level names use only the projects rules."""
-    from cloudet.data.object_faces import Face
-    from cloudet.data.objects import Objects
-    from cloudet.surfaces.level_proposals import level_proposals
-    from cloudet.data.name_rules import FaceRule, NameRules, ObjectRule, PATTERN
-    from cloudet.data.rules import RuleValues
-
     sample = {name.replace("ZBL1", "ZAA"): xyz for name, xyz in named_photo_points().items() if name.startswith("ZBL1D")}
     face = Face("D", "end", photo=tuple(sample))
     objects = Objects(unassigned=[face])
-    assert "follows_name_rules" not in level_proposals(objects, sample, RuleValues())["D"]
+    assert "follows_name_rules" not in level_proposals.level_proposals(objects, sample, RuleValues())["D"]
     rule = NameRules((ObjectRule("Frame", ("AA",), (FaceRule("end", "D"),
                                                    FaceRule("end plate", "D", "21–24"))),), PATTERN)
-    assert level_proposals(objects, sample, RuleValues(), name_rules=rule)["D"]["follows_name_rules"]
+    assert level_proposals.level_proposals(objects, sample, RuleValues(), name_rules=rule)["D"]["follows_name_rules"]
     wrong_alias = NameRules((ObjectRule("Frame", ("BB",), (FaceRule("end", "D"),)),), PATTERN)
-    assert "follows_name_rules" not in level_proposals(objects, sample, RuleValues(), name_rules=wrong_alias)["D"]
+    assert "follows_name_rules" not in level_proposals.level_proposals(objects, sample, RuleValues(), name_rules=wrong_alias)["D"]
 
 
 def test_line_cannot_be_reference_level():

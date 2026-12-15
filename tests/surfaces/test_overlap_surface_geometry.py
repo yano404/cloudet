@@ -2,10 +2,17 @@ from __future__ import annotations
 
 import numpy as np
 import pytest
+from scipy.spatial.transform import Rotation
 
 pytest.importorskip("open3d")
 
-from cloudet.register.overlap_faces import OverlapFaceOptions, overlap_faces
+from cloudet.core.plyio import write_ply_xyz
+from cloudet.data.scans import Scan, ScanSet, save_scans
+from cloudet.register.cylinder_surface import cylinder_review
+from cloudet.register.overlap_faces import OverlapFaceOptions, directions, overlap_faces
+from cloudet.register.overlap_review import OverlapLook
+from cloudet.register.precheck import OverlapHold
+
 
 @pytest.fixture(scope="module")
 def mixed_surfaces():
@@ -30,9 +37,6 @@ def test_a_cylinder_grows_as_one_face(mixed_surfaces):
 
 def test_cylinder_reveals_weak_axis(mixed_surfaces):
     """Cylinder support identifies the weak axis."""
-    from cloudet.register.overlap_faces import directions
-    from cloudet.register.precheck import OverlapHold
-
     information = np.zeros((6, 6))
     information[:3, :3] = np.eye(3) * 1e6
     information[3:, 3:] = np.diag([1e4, 1e2, 1e4])
@@ -104,12 +108,6 @@ def test_icp_points_have_own_face_labels():
 
 @pytest.fixture(scope="module")
 def relocated_cylinder_review(tmp_path_factory):
-    from scipy.spatial.transform import Rotation
-
-    from cloudet.register.cylinder_surface import cylinder_review
-    from cloudet.register.overlap_review import OverlapLook
-    from cloudet.core.plyio import write_ply_xyz
-    from cloudet.data.scans import Scan, ScanSet, save_scans
     rng = np.random.default_rng(5)
     angle = rng.uniform(0, np.pi, 60_000)
     height = rng.uniform(0, 300, 60_000)
