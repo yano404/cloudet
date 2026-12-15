@@ -44,8 +44,10 @@ class AssemblyTable(RecordTable):
         self.setSelectionMode(QAbstractItemView.SingleSelection)
         self.setEditTriggers(QAbstractItemView.NoEditTriggers)
         self.verticalHeader().hide()
+        self.verticalHeader().setSectionResizeMode(QHeaderView.ResizeToContents)
+        self.setTextElideMode(Qt.ElideNone)
         self.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeToContents)
-        self.horizontalHeader().setSectionResizeMode(1, QHeaderView.Stretch)
+        self.horizontalHeader().setSectionResizeMode(3, QHeaderView.Stretch)
         self.selectionModel().currentChanged.connect(self._select)
         self.clicked.connect(self._toggle_export)
 

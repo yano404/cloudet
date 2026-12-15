@@ -26,7 +26,7 @@ class SectionCard(InformationCard):
         if not framed:
             self.setObjectName("")
         card_layout = self.layout()
-        card_layout.setSpacing(6 if framed else 3)
+        card_layout.setSpacing(6 if framed else 2)
 
         self._heading = QToolButton(self)
         self._heading.setObjectName("sectionTitle")
@@ -41,7 +41,7 @@ class SectionCard(InformationCard):
         self._body = QWidget(self)
         self.body_layout = QVBoxLayout(self._body)
         self.body_layout.setContentsMargins(0, 0, 0, 0)
-        self.body_layout.setSpacing(6 if framed else 3)
+        self.body_layout.setSpacing(6 if framed else 2)
         self._heading.toggled.connect(self._show_body)
         self._heading.toggled.connect(self.expansion_changed)
         self._show_body(expanded)

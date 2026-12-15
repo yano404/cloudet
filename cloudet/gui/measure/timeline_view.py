@@ -54,7 +54,7 @@ class TimelineView(QWidget):
         self.table.setContextMenuPolicy(Qt.CustomContextMenu)
         self.table.verticalHeader().hide()
         self.table.verticalHeader().setSectionResizeMode(QHeaderView.ResizeToContents)
-        self.table.horizontalHeader().setStretchLastSection(True)
+        self.table.setTextElideMode(Qt.ElideNone)
         self.table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeToContents)
         self.table.selectionModel().currentRowChanged.connect(self._choose_row)
         self.table.clicked.connect(self._revisit_latest)
@@ -101,6 +101,7 @@ class TimelineView(QWidget):
         with QSignalBlocker(self.table.selectionModel()):
             self.model.clear()
             self.model.setHorizontalHeaderLabels(("#", "operation", "target", "result"))
+            self.table.horizontalHeader().setSectionResizeMode(2, QHeaderView.Stretch)
             for row in rows:
                 self.model.appendRow(_row_items(row))
             current = next((number for number, row in enumerate(rows) if row.operation.identity == selected), len(rows) - 1)
