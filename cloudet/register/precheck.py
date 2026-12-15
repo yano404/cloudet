@@ -60,10 +60,10 @@ class ScanTies:
         else:
             parts.append("no overlap")
         parts += [f"overlap {_pair(self.scan, o)} left out" for o in self.left_out]
-        ph = self.links.get("photogrammetry")
-        if ph:
-            parts.append("photogrammetry with " + (", ".join(_short(o) for o in ph) if len(ph) <= 4
-                                                  else f"{len(ph)} scans"))
+        photo_partners = self.links.get("photogrammetry")
+        if photo_partners:
+            parts.append("photogrammetry with " + (", ".join(_short(scan) for scan in photo_partners)
+                                                  if len(photo_partners) <= 4 else f"{len(photo_partners)} scans"))
         return " · ".join(parts)
 
 
@@ -73,8 +73,8 @@ def _short(s: str) -> str:
 
 def scan_order(s: str):
     """By the number, then the letters: scan_1a, scan_1b, scan_2, …, scan_14."""
-    m = re.match(r"^(.*?)(\d+)(\D*)$", s)
-    return (m.group(1), int(m.group(2)), m.group(3)) if m else (s, -1, "")
+    match = re.match(r"^(.*?)(\d+)(\D*)$", s)
+    return (match.group(1), int(match.group(2)), match.group(3)) if match else (s, -1, "")
 
 
 def _pair(a: str, b: str) -> str:
@@ -88,25 +88,26 @@ def cone_text(cones) -> str:
     for name, partners in cones:
         by_partner.setdefault(tuple(partners), []).append(name)
 
-    def key(n):
-        m = re.match(r"^(.*?)(\d+)$", n)
-        return (m.group(1), int(m.group(2))) if m else (n, -1)
+    def marker_order(name):
+        match = re.match(r"^(.*?)(\d+)$", name)
+        return (match.group(1), int(match.group(2))) if match else (name, -1)
 
-    out = []
-    for partners, names in sorted(by_partner.items(), key=lambda kv: key(min(kv[1], key=key))):
-        names = sorted(names, key=key)
-        runs, cur = [], [names[0]]
-        for n in names[1:]:
-            (pa, ia), (pb, ib) = key(cur[-1]), key(n)
-            if pa == pb and ia >= 0 and ib == ia + 1:
-                cur.append(n)
+    descriptions = []
+    for partners, names in sorted(by_partner.items(), key=lambda group: marker_order(min(group[1], key=marker_order))):
+        names = sorted(names, key=marker_order)
+        runs, current = [], [names[0]]
+        for name in names[1:]:
+            previous_prefix, previous_number = marker_order(current[-1])
+            prefix, number = marker_order(name)
+            if previous_prefix == prefix and previous_number >= 0 and number == previous_number + 1:
+                current.append(name)
             else:
-                runs.append(cur)
-                cur = [n]
-        runs.append(cur)
-        ids = ", ".join(r[0] if len(r) == 1 else f"{r[0]}–{r[-1]}" for r in runs)
-        out.append(f"{ids} ({', '.join(_short(p) for p in partners)})")
-    return ", ".join(out)
+                runs.append(current)
+                current = [name]
+        runs.append(current)
+        ids = ", ".join(run[0] if len(run) == 1 else f"{run[0]}–{run[-1]}" for run in runs)
+        descriptions.append(f"{ids} ({', '.join(_short(scan) for scan in partners)})")
+    return ", ".join(descriptions)
 
 
 @dataclass
@@ -162,31 +163,36 @@ class PreCheck:
     transforms: dict = field(default_factory=dict)  # Preliminary poses, before a solution has been saved
 
     def largest(self, k: int = 3) -> list:
-        return [r for r in self.scans if r.t_std_um is not None][:k]
+        """Return the entries with the largest estimated centre uncertainties."""
+        return [entry for entry in self.scans if entry.t_std_um is not None][:k]
 
     def summary(self) -> str:
+        """Summarize whether Adjust can run and the largest estimated uncertainty."""
         if not self.ok:
             return f"Pre-check: not determined — {self.reason}"
         top = self.largest(1)
-        unit = "device positions" if any(r.position for r in self.scans) else "scans"
+        unit = "device positions" if any(entry.position for entry in self.scans) else "scans"
         return (f"Pre-check: all {len(self.scans)} {unit} determined"
                 + (f" · largest 1σ {top[0].position or top[0].scan} {top[0].t_std_um:.0f} µm" if top else ""))
 
 
-def _links(inputs) -> dict:
-    """scan -> kind -> the other scans it shares an observation of that kind with."""
-    representatives = inputs.scans.position_representatives()
-    by_kind: dict[str, dict[str, set]] = {"cones": {}, "stickers": {}}
-    for observation in inputs.markers.observations if inputs.markers is not None else ():
+def _scan_groups_by_marker(markers, representatives) -> dict[str, dict[str, set[str]]]:
+    """Group each measured marker by its kind, name and enabled representative scans."""
+    groups: dict[str, dict[str, set[str]]] = {"cones": {}, "stickers": {}}
+    for observation in markers.observations if markers is not None else ():
         if not observation.use or observation.scan not in representatives:
             continue
         kind = "stickers" if observation.kind == STICKER_CLASS else "cones"
-        by_kind[kind].setdefault(observation.marker, set()).add(representatives[observation.scan])
+        groups[kind].setdefault(observation.marker, set()).add(representatives[observation.scan])
+    return groups
+
+
+def _links(inputs, representatives, marker_groups) -> dict:
+    """Describe the observation kinds that connect each pair of representative scans."""
     enabled = set(representatives.values())
     links: dict[str, dict[str, set]] = {scan: {} for scan in enabled}
-    for kind, groups in by_kind.items():
+    for kind, groups in marker_groups.items():
         for scans in groups.values():
-            scans = scans & enabled
             for scan in scans:
                 if peers := scans - {scan}:
                     links[scan].setdefault(kind, set()).update(peers)
@@ -197,7 +203,7 @@ def _links(inputs) -> dict:
             links[target].setdefault("overlaps", set()).add(source)
     photo = inputs.photogrammetry
     if photo is not None and photo.markers:
-        sticker_scans = by_kind["stickers"]
+        sticker_scans = marker_groups["stickers"]
         tied = set().union(*(sticker_scans.get(marker, set()) for marker in photo.markers)) & enabled
         for scan in tied:
             if peers := tied - {scan}:
@@ -205,30 +211,23 @@ def _links(inputs) -> dict:
     return links
 
 
-def _photo_stickers(inputs) -> dict:
-    """scan -> how many of its stickers carry a photogrammetry point in use."""
-    photo = inputs.photogrammetry
-    if photo is None or inputs.markers is None:
+def _photo_sticker_counts(photogrammetry, sticker_groups) -> dict:
+    """Count stickers in each scan that are paired to a photogrammetry point in use."""
+    if photogrammetry is None:
         return {}
-    marks = set(photo.markers)
-    stickers: dict[str, set] = {}
-    representatives = inputs.scans.position_representatives()
-    for observation in inputs.markers.observations:
-        if (observation.use and observation.kind == STICKER_CLASS
-                and observation.marker in marks and observation.scan in representatives):
-            stickers.setdefault(representatives[observation.scan], set()).add(observation.marker)
-    return {scan: len(markers) for scan, markers in stickers.items()}
+    paired_markers = set(photogrammetry.markers)
+    counts = {}
+    for marker, member_scans in sticker_groups.items():
+        if marker in paired_markers:
+            for scan in member_scans:
+                counts[scan] = counts.get(scan, 0) + 1
+    return counts
 
 
-def _cones_of(inputs) -> dict:
-    """scan -> [(cone, the other enabled scans observing it)]."""
-    representatives = inputs.scans.position_representatives()
-    seen: dict[str, set] = {}
-    for observation in inputs.markers.observations if inputs.markers is not None else ():
-        if observation.use and observation.kind != STICKER_CLASS and observation.scan in representatives:
-            seen.setdefault(observation.marker, set()).add(representatives[observation.scan])
+def _shared_cones(cone_groups) -> dict:
+    """List each scan's cones together with the other scans observing them."""
     cones: dict[str, list] = {}
-    for name, scans in seen.items():
+    for name, scans in cone_groups.items():
         for scan in scans:
             if peers := scans - {scan}:
                 cones.setdefault(scan, []).append((name, sorted(peers, key=scan_order)))
@@ -272,10 +271,11 @@ def precheck(root: str | Path, params: RegistrationParams, *, exclude_edges=None
         inputs = adjustment_inputs(root, params, exclude_edges=exclude_edges, require_overlaps=True)
     except (OSError, ValueError) as error:
         return PreCheck(False, str(error))
-    links = _links(inputs)
-    photo_sticker_counts = _photo_stickers(inputs)
-    cones = _cones_of(inputs)
     representatives = inputs.scans.position_representatives()
+    marker_groups = _scan_groups_by_marker(inputs.markers, representatives)
+    links = _links(inputs, representatives, marker_groups)
+    photo_sticker_counts = _photo_sticker_counts(inputs.photogrammetry, marker_groups["stickers"])
+    cones = _shared_cones(marker_groups["cones"])
     used_overlaps, excluded_overlaps = _overlap_ties(inputs, representatives)
     photo_datum = inputs.photogrammetry_datum
     reference = ("photogrammetry (world)" if photo_datum
@@ -370,11 +370,13 @@ def changes(before: PreCheck | None, now: PreCheck) -> dict:
     not have (a scan gone is not a row of this one). What switching a use did to which scan, and how much."""
     if before is None or not before.ok or not now.ok:
         return {}
-    old = {r.scan: r.t_std_um for r in before.scans}
-    out = {}
-    for r in now.scans:
-        if r.scan not in old:
-            out[r.scan] = "new"
-        elif r.t_std_um is not None and old[r.scan] is not None and abs(r.t_std_um - old[r.scan]) >= 1.0:
-            out[r.scan] = f"{old[r.scan]:.0f} → {r.t_std_um:.0f}"
-    return out
+    previous_values = {entry.scan: entry.t_std_um for entry in before.scans}
+    descriptions = {}
+    for entry in now.scans:
+        if entry.scan not in previous_values:
+            descriptions[entry.scan] = "new"
+            continue
+        previous_value = previous_values[entry.scan]
+        if entry.t_std_um is not None and previous_value is not None and abs(entry.t_std_um - previous_value) >= 1.0:
+            descriptions[entry.scan] = f"{previous_value:.0f} → {entry.t_std_um:.0f}"
+    return descriptions
