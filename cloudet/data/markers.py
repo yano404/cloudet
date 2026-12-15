@@ -161,16 +161,17 @@ def _obs_from_json(payload: dict, index: int) -> Observation:
     normal = payload.get("normal")
     offset = payload.get("offset_mm")
     fit_sigma = payload.get("fit_sigma_mm")
-    face = payload.get("face_xyz")
-    n_dot = payload.get("offset_n")
-    h_sigma = payload.get("offset_sigma_mm")
-    sn, st = payload.get("sigma_n_mm"), payload.get("sigma_t_mm")
-    xd = payload.get("xyz_detect")
+    face_xyz = payload.get("face_xyz")
+    offset_count = payload.get("offset_n")
+    offset_sigma = payload.get("offset_sigma_mm")
+    normal_sigma = payload.get("sigma_n_mm")
+    tangent_sigma = payload.get("sigma_t_mm")
+    detected_xyz = payload.get("xyz_detect")
     if payload.get("class") == "sticker":
         # Stickers come only from the export, whose noise is a setting of the
         # adjustment; values here were written by an older export (its then
         # settings) and would silently override the current ones.
-        sn = st = None
+        normal_sigma = tangent_sigma = None
     try:
         return Observation(
             scan=str(payload["scan"]),
@@ -183,12 +184,12 @@ def _obs_from_json(payload: dict, index: int) -> Observation:
             normal=None if normal is None else tuple(normal),
             offset_mm=None if offset is None else float(offset),
             fit_sigma_mm=None if fit_sigma is None else float(fit_sigma),
-            face_xyz=None if face is None else tuple(face),
-            offset_n=None if n_dot is None else n_dot,
-            offset_sigma_mm=None if h_sigma is None else float(h_sigma),
-            sigma_n_mm=None if sn is None else float(sn),
-            sigma_t_mm=None if st is None else float(st),
-            xyz_detect=None if xd is None else tuple(xd),
+            face_xyz=None if face_xyz is None else tuple(face_xyz),
+            offset_n=None if offset_count is None else offset_count,
+            offset_sigma_mm=None if offset_sigma is None else float(offset_sigma),
+            sigma_n_mm=None if normal_sigma is None else float(normal_sigma),
+            sigma_t_mm=None if tangent_sigma is None else float(tangent_sigma),
+            xyz_detect=None if detected_xyz is None else tuple(detected_xyz),
             position=payload.get("position", ""),
             position_id=payload.get("position_id", ""),
             reading_id=payload.get("reading_id", ""),
@@ -196,16 +197,16 @@ def _obs_from_json(payload: dict, index: int) -> Observation:
             plane_id=payload.get("plane_id"),
             circle_index=payload.get("circle_index"),
         )
-    except (TypeError, ValueError) as e:
-        raise ValueError(f"observations[{index}]: {e}") from e
+    except (TypeError, ValueError) as error:
+        raise ValueError(f"observations[{index}]: {error}") from error
 
 
 def markers_doc(markers: MarkerSet) -> dict:
     """The JSON document ``markers.json`` holds for ``markers`` (ValueError for an observation it cannot hold)."""
-    for o in markers.observations:
-        err = o.dot_point_error()
-        if err:
-            raise ValueError(f"{o.scan}/{o.marker}: {err}")
+    for observation in markers.observations:
+        error = observation.dot_point_error()
+        if error:
+            raise ValueError(f"{observation.scan}/{observation.marker}: {error}")
     doc: dict = {"version": MARKERS_VERSION, "units": "mm"}
     if markers.sigma_mm is not None:
         doc["sigma_mm"] = float(markers.sigma_mm)
@@ -246,8 +247,7 @@ class ChangedMeanwhile(ValueError):
 
 
 def manual_digest(observations) -> str:
-    """The digest of hand-entered (non-sticker) observations as markers.json holds them (order kept: the file's):
-    the fingerprint a save compares with the file before writing (both windows use it)."""
+    """Fingerprint hand-entered observations in file order for save conflicts."""
     doc = markers_doc(MarkerSet(list(observations)))["observations"]
     for row in doc:
         row.pop("reading_id", None)
@@ -256,8 +256,10 @@ def manual_digest(observations) -> str:
 
 def manual_digest_now(project_dir: str | Path) -> str:
     """:func:`manual_digest` of the hand-entered observations markers.json holds now."""
-    ms = load_markers(project_dir)
-    return manual_digest([o for o in ms.observations if o.kind != "sticker"] if ms is not None else [])
+    markers = load_markers(project_dir)
+    observed = markers.observations if markers is not None else []
+    entered = [observation for observation in observed if observation.kind != "sticker"]
+    return manual_digest(entered)
 
 
 def load_markers(project_dir: str | Path, *, scans=None) -> MarkerSet | None:
@@ -287,11 +289,12 @@ def markers_from_payload(path: Path, doc: dict) -> MarkerSet:
     if not isinstance(raw, list):
         raise ValueError(f"{path}: 'observations' must be a list")
     sigma = doc.get("sigma_mm")
-    obs = [_sticker_without_dot_point_unused(_obs_from_json(d, i)) for i, d in enumerate(raw)]
+    observations = [_sticker_without_dot_point_unused(_obs_from_json(row, index))
+                    for index, row in enumerate(raw)]
     retired = doc.get("retired_stickers", [])
     if not isinstance(retired, list):
         raise ValueError(f"{path}: 'retired_stickers' must be a list")
-    return MarkerSet(obs, sigma_mm=None if sigma is None else float(sigma),
+    return MarkerSet(observations, sigma_mm=None if sigma is None else float(sigma),
                      retired_stickers=tuple(_obs_from_json(row, index) for index, row in enumerate(retired)))
 
 
@@ -299,11 +302,7 @@ UNUSED_STICKER_NOTE = "not used, export the stickers again"
 
 
 def _sticker_without_dot_point_unused(observation: Observation) -> Observation:
-    """A sticker without its silver-dot fields (or whose fields disagree with
-    its xyz) has no silver-dot point: whatever the file says, it is read as
-    not used. It is kept until a sticker export replaces it; the note is added
-    once (a sticker of an older version converted by ``cloudet migrate``
-    carries it already)."""
+    """Keep stickers with inconsistent or missing dot geometry out of the fit."""
     error = observation.dot_point_error()
     if observation.kind != "sticker" or (observation.has_dot_point() and not error):
         return observation

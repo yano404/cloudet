@@ -260,18 +260,20 @@ def incomplete_migration(project_with_unreadable_group, capsys):
 
 
 def test_migration_keeps_unreadable_file(incomplete_migration):
-    """Migrate keeps unreadable file with diagnostic."""
+    """An invalid Mark group is reported and its file is retained."""
     unreadable, _, output = incomplete_migration
-    assert str(unreadable) in output.err
+    assert unreadable.name in output.err
+    assert "Expecting property name" in output.err
     assert unreadable.read_text() == "{\n broken"
 
 
-def test_unreadable_file_does_not_stop_batch(incomplete_migration):
-    """Migrate updates readable files after error."""
+def test_invalid_group_stops_migration(incomplete_migration):
+    """Observation migration waits for conversion of the source Mark groups."""
     _, markers, output = incomplete_migration
-    assert "updated 2 file(s)" in output.out
-    document = read_project_json(markers)
-    assert document["version"] == 3 and document["observations"][0]["use"] is False
+    assert output.out == ""
+    document = json.loads(markers.read_text())
+    assert document["version"] == 2
+    assert "use" not in document["observations"][0]
 
 
 def test_invalid_marker_file_is_preserved(tmp_path):
