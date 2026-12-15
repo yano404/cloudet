@@ -24,6 +24,8 @@ __all__ = ["COLUMNS", "PointCheck", "TableChangedMeanwhile", "apply_photo_rows",
            "load_point_edits", "point_rows", "read_points_text", "save_imported_points", "save_point_table", "set_point_use"]
 
 COLUMNS = ("name", "x", "y", "z", "sx", "sy", "sz", "use", "note")
+IMPORT_PHOTOGRAMMETRY = "register.photo.import"
+EDIT_PHOTOGRAMMETRY = "register.photo.edit"
 
 
 @dataclass(frozen=True)
@@ -179,7 +181,7 @@ def save_imported_points(root, points, source, *, inputs=(), based_on=None):
         if based_on is not None and photogrammetry_digest(root) != based_on:
             raise TableChangedMeanwhile("registration/photogrammetry.json changed during confirmation. Read file… again.")
         previous = load_photogrammetry(root)
-        action = record_operation("register.photo.import", values={
+        action = record_operation(IMPORT_PHOTOGRAMMETRY, values={
             "file": Path(source).name, "inputs": inputs, "points": photogrammetry_payload(points),
         })
         with publish_project_actions(root, (action,), photogrammetry_update_paths(root)) as provenance:
@@ -198,8 +200,9 @@ def save_point_table(root: str | Path, points: PhotoSet, edits: list[dict], *, b
         recorded = load_point_edits(root) + list(edits)
         if not edits and load_photogrammetry(root) == points:
             return photogrammetry_path(root)
-        action = record_operation("register.photo.edit", targets=tuple(f"photo:{edit['target']}" for edit in edits),
-                                  values={"changes": edits})
+        action = record_operation(EDIT_PHOTOGRAMMETRY, targets=tuple(f"photo:{edit['target']}" for edit in edits),
+                                  values={"changes": edits, "order": [point.name for point in points.points],
+                                          "sigma_mm": points.sigma_mm})
         with publish_project_actions(root, (action,), photogrammetry_update_paths(root)) as provenance:
             return save_photogrammetry(root, points, edits=recorded, inputs=(provenance,))
 

@@ -154,6 +154,10 @@ class OperationHistory:
         return next((operation for operation in reversed(self.operations)
                      if not operation.suppressed and operation.identity not in self.undone_ids and predicate(operation)), None)
 
+    def latest_undo_candidate(self):
+        """Identify the last action before checking whether it supports Undo."""
+        return self.latest_action(lambda operation: operation.kind not in (PROJECT_SEED, UNDO_OPERATION))
+
     @property
     def history_version(self):
         """Identify the ordered history independently of the JSON file formatting."""

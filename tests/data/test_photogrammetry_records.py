@@ -6,13 +6,17 @@ import numpy as np
 import pytest
 from cloudet.cli import main
 from cloudet.data.formats import PHOTOGRAMMETRY, store_payload
-from cloudet.data.photo_edits import point_rows, validate_photo_rows
+from cloudet.data.operations.operation_history import read_operation_history
+from cloudet.data.photo_edits import (
+    apply_photo_rows, photogrammetry_digest, point_rows, save_imported_points, save_point_table, validate_photo_rows,
+)
 from cloudet.data.photo_tables import (
     describe_photogrammetry,
     parse_photogrammetry_text,
     photogrammetry_warnings,
     read_photogrammetry_csv,
 )
+from cloudet.register.photo_history import undo_photo_table_action
 from cloudet.data.photogrammetry import (
     PhotoPoint,
     PhotoSet,
@@ -21,6 +25,31 @@ from cloudet.data.photogrammetry import (
     save_photogrammetry,
 )
 from tests.support.project_records import read_project_json, write_project_record
+
+
+def test_first_import_can_be_reversed(tmp_path):
+    project = tmp_path
+    points = PhotoSet([PhotoPoint("P1", (1.0, 2.0, 3.0))])
+    save_imported_points(project, points, "survey.csv")
+    history = read_operation_history(project)
+
+    undo_photo_table_action(project, history.latest_undo_candidate().identity)
+
+    assert load_photogrammetry(project) is None
+
+
+def test_reimport_restores_both_ordered_points(tmp_path):
+    project = tmp_path
+    original = PhotoSet([PhotoPoint("P1", (1.0, 2.0, 3.0)), PhotoPoint("P2", (4.0, 5.0, 6.0))], sigma_mm=0.4)
+    save_imported_points(project, original, "initial.csv")
+    edited, changes = apply_photo_rows(original, [], [PhotoPoint("P2", (9.0, 5.0, 6.0)), original.points[0]])
+    save_point_table(project, edited, changes, based_on=photogrammetry_digest(project))
+    save_imported_points(project, PhotoSet([PhotoPoint("P3", (1.0, 2.0, 3.0))]), "revision.csv")
+    history = read_operation_history(project)
+
+    undo_photo_table_action(project, history.latest_undo_candidate().identity)
+
+    assert load_photogrammetry(project) == edited
 
 
 def test_points_file_round_trip(tmp_path):

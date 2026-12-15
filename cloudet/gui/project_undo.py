@@ -12,6 +12,7 @@ from cloudet.measure.survey_workflow import refit_after_edit, undo_build_action
 from cloudet.data.operations.find_history import FIND_LABEL, is_find_action
 from cloudet.measure.timeline_changes import undo_measure_action
 from cloudet.register.match_history import MatchingUndo, is_matching_edit
+from cloudet.register.photo_history import is_photo_table_action, photo_table_action_label, undo_photo_table_action
 from cloudet.register.photo_inclusion import PhotoExclusionUndo, is_photo_exclusion
 
 
@@ -20,6 +21,7 @@ def project_undo_actions(window):
     return ((is_catalogue_edit, window.catalogue_edits.saved_undo),
             (is_build_edit, partial(_build_edit, window)),
             (is_matching_edit, partial(_matching_edit, window)),
+            (is_photo_table_action, partial(_photo_table_edit, window)),
             (is_photo_exclusion, partial(_photo_exclusion, window)),
             (is_find_action, partial(_timeline_entry, window, FIND_LABEL)),
             (is_timeline_change, partial(_timeline_entry, window, "Timeline change")))
@@ -69,6 +71,17 @@ def _photo_exclusion(window, root, operation):
         )
 
     return UndoRecord("Photogrammetry exclusion", root, undo, adopt_restored_points)
+
+
+def _photo_table_edit(window, root, operation):
+    label = photo_table_action_label(operation)
+
+    def adopt(_points, _workspace):
+        window.register_panes.objects_tab.after_stickers_saved(
+            f"{label} undone.", include_precheck=True, records=("photo",),
+        )
+
+    return UndoRecord(label, root, lambda project: undo_photo_table_action(project, operation.identity), adopt)
 
 
 def _timeline_entry(window, label, root, operation):

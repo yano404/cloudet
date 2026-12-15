@@ -59,8 +59,8 @@ class EditHistory:
         self.refresh_undo()
 
     def undo(self) -> None:
-        """Reverse the most recent available edit."""
-        entry = self._current_entry()
+        """Reverse the most recent edit if it is available."""
+        entry, _ = self._undo_choice()
         if entry is None:
             return
         window = self.window
@@ -119,15 +119,17 @@ class EditHistory:
             root = self.window.project_state.view.root
             self.entries = [entry for entry in self.entries if entry.root == root]
             self._entry_heads = {entry: point for entry, point in self._entry_heads.items() if entry.root == root}
-        if fields.intersection(("project", "mark", "catalogue_objects", "catalogue_matches", "catalogue_photo")):
+        if fields.intersection(("project", "mark", "input_revision", "registration", "settings",
+                                "catalogue_objects", "catalogue_matches", "catalogue_photo")):
             self.refresh_undo()
 
     def refresh_undo(self):
         """Keep the menu and keyboard action synchronized with the stored edits."""
-        entry = self._current_entry()
+        entry, unavailable = self._undo_choice()
         self.action.setEnabled(entry is not None and not self.window.files.read_only)
         name = f"Undo {entry.label}" if entry is not None and entry.problem() is None else "Undo"
         self.action.setText(name)
+        self.action.setToolTip("The latest saved action cannot be undone." if unavailable else name)
 
     @staticmethod
     def _saved_history(root):
@@ -138,18 +140,17 @@ class EditHistory:
                 return None
         return None
 
-    def _current_entry(self):
+    def _undo_choice(self):
         root = self.window.project_state.view.root
         history = self._saved_history(root)
         memory = self.entries[-1] if self.entries else None
-        action = None if history is None else history.latest_action(
-            lambda operation: any(accepts(operation) for accepts, _ in self.saved_actions),
-        )
+        action = None if history is None else history.latest_undo_candidate()
         if action is None:
-            return memory
+            return memory, False
         if memory is not None:
             head = self._entry_heads.get(memory)
             sequence = {operation.identity: number for number, operation in enumerate(history.operations)}
             if sequence.get(head, -1) >= sequence[action.identity]:
-                return memory
-        return next(make_entry(root, action) for accepts, make_entry in self.saved_actions if accepts(action))
+                return memory, False
+        entry = next((make_entry(root, action) for accepts, make_entry in self.saved_actions if accepts(action)), None)
+        return entry, entry is None
