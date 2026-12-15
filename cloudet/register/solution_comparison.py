@@ -65,90 +65,115 @@ def _frame_text(doc: dict) -> str:
 # ---------------------------------------------------------------------- Compare solutions
 
 
-def _differs(da: dict, db: dict) -> list[tuple[str, str, str]]:
-    """(what, in a, in b) in the screen's words: the observations used, the overlaps and scans left out, the frame,
-    the σ held."""
-    pa, pb = da.get("params") or {}, db.get("params") or {}
-    out = []
-    n_edges = {k: sum(1 for e in d.get("edges", []) if e.get("used")) for k, d in (("a", da), ("b", db))}
+def _differs(first: dict, second: dict) -> list[tuple[str, str, str]]:
+    """Describe the recorded choices that differ between the two adjustments."""
+    first_params = first.get("params") or {}
+    second_params = second.get("params") or {}
+    differences = []
     for key, word in KIND_WORDS.items():
-        a, b = pa.get(key, True), pb.get(key, True)
-        if a != b:
+        first_uses = first_params.get(key, True)
+        second_uses = second_params.get(key, True)
+        if first_uses != second_uses:
             if key == "use_edges":
-                out.append((word, f"{n_edges['a']} used" if a else "none", f"{n_edges['b']} used" if b else "none"))
+                differences.append((word, _overlap_use(first, first_uses), _overlap_use(second, second_uses)))
             else:
-                out.append((word, "used" if a else "none", "used" if b else "none"))
-    la, lb = left_out_text(da), left_out_text(db)
-    if la != lb:
-        out.append(("left out", la, lb))
-    ua, ub = _used_markers(da), _used_markers(db)
+                differences.append((word, "used" if first_uses else "none", "used" if second_uses else "none"))
+    first_omitted, second_omitted = left_out_text(first), left_out_text(second)
+    if first_omitted != second_omitted:
+        differences.append(("left out", first_omitted, second_omitted))
+    first_markers, second_markers = _used_markers(first), _used_markers(second)
     for kind, word in (("cone", "cones"), ("sticker", "stickers")):
-        if (pa.get("use_cones" if kind == "cone" else "use_stickers", True) and
-                pb.get("use_cones" if kind == "cone" else "use_stickers", True)):
-            only_a = sorted(k for k, v in ua.items() if v == kind and k not in ub)
-            only_b = sorted(k for k, v in ub.items() if v == kind and k not in ua)
-            if only_a or only_b:
-                out.append((f"{word} used", f"{len([k for k, v in ua.items() if v == kind])}"
-                            + (f" (+ {', '.join(f'{m}@{s}' for s, m in only_a[:4])}{'…' if len(only_a) > 4 else ''})"
-                               if only_a else ""),
-                            f"{len([k for k, v in ub.items() if v == kind])}"
-                            + (f" (+ {', '.join(f'{m}@{s}' for s, m in only_b[:4])}{'…' if len(only_b) > 4 else ''})"
-                               if only_b else "")))
-    if _frame_text(da) != _frame_text(db):
-        out.append(("frame", _frame_text(da), _frame_text(db)))
-    ha = ", ".join(w for k, w in HOLD_WORDS.items() if pa.get(k)) or "none"
-    hb = ", ".join(w for k, w in HOLD_WORDS.items() if pb.get(k)) or "none"
-    if ha != hb:
-        out.append(("σ held", ha, hb))
-    if bool(pa.get("variance_components")) != bool(pb.get("variance_components")):
-        out.append(("weights", "estimated (VCE)" if pa.get("variance_components") else "as given",
-                    "estimated (VCE)" if pb.get("variance_components") else "as given"))
-    first_sigma = pa.get("icp_shared_sigma_mm")
-    second_sigma = pb.get("icp_shared_sigma_mm")
+        setting = "use_cones" if kind == "cone" else "use_stickers"
+        if first_params.get(setting, True) and second_params.get(setting, True):
+            first_kind = {key for key, value in first_markers.items() if value == kind}
+            second_kind = {key for key, value in second_markers.items() if value == kind}
+            only_first = first_kind - second_markers.keys()
+            only_second = second_kind - first_markers.keys()
+            if only_first or only_second:
+                differences.append((f"{word} used", _marker_use(first_kind, only_first),
+                                    _marker_use(second_kind, only_second)))
+    first_frame, second_frame = _frame_text(first), _frame_text(second)
+    if first_frame != second_frame:
+        differences.append(("frame", first_frame, second_frame))
+    first_held = _held_sigmas(first_params)
+    second_held = _held_sigmas(second_params)
+    if first_held != second_held:
+        differences.append(("σ held", first_held, second_held))
+    first_vce = bool(first_params.get("variance_components"))
+    second_vce = bool(second_params.get("variance_components"))
+    if first_vce != second_vce:
+        differences.append(("weights", "estimated (VCE)" if first_vce else "as given",
+                             "estimated (VCE)" if second_vce else "as given"))
+    first_sigma = first_params.get("icp_shared_sigma_mm")
+    second_sigma = second_params.get("icp_shared_sigma_mm")
     if first_sigma != second_sigma:
         before, after = ("not recorded" if sigma is None else f"{sigma} mm" for sigma in (first_sigma, second_sigma))
-        out.append(("shared ICP σ", before, after))
-    if not out and pa != pb:
-        out.append(("Registration settings", "", "differ"))
-    return out
+        differences.append(("shared ICP σ", before, after))
+    if not differences and first_params != second_params:
+        differences.append(("Registration settings", "", "differ"))
+    return differences
 
 
-def _sigmas(doc: dict) -> dict:
-    """class word -> its σ as weighted (the prior σ / √weight scale), or a text for those without one σ."""
-    p = doc.get("params") or {}
-    out = {}
-    for k, c in (doc.get("classes") or {}).items():
-        word, key = CLASS_SIGMA.get(k, (k, None))
-        w = float(c.get("weight_scale", 1.0))
+def _held_sigmas(params):
+    return ", ".join(word for key, word in HOLD_WORDS.items() if params.get(key)) or "none"
+
+
+def _overlap_use(document, enabled):
+    if not enabled:
+        return "none"
+    count = sum(1 for overlap in document.get("edges", []) if overlap.get("used"))
+    return f"{count} used"
+
+
+def _marker_use(markers, additional):
+    if not additional:
+        return str(len(markers))
+    names = ", ".join(f"{marker}@{scan}" for scan, marker in sorted(additional)[:4])
+    return f"{len(markers)} (+ {names}{'…' if len(additional) > 4 else ''})"
+
+
+def _sigmas(document: dict) -> dict:
+    """Describe each observation class's uncertainty after weighting."""
+    params = document.get("params") or {}
+    sigmas = {}
+    for kind, stats in (document.get("classes") or {}).items():
+        word, key = CLASS_SIGMA.get(kind, (kind, None))
+        weight = float(stats.get("weight_scale", 1.0))
         if key is not None:
-            out[word] = f"{float(p.get(key, 0.0)) * 1e3 / np.sqrt(w):.0f} µm"
-        elif k == "markers":
-            sig = [o.get("sigma_mm") for o in doc.get("observations", []) if o.get("kind") != "sticker"]
-            s0 = float(np.median(sig)) if sig else None
-            out[word] = f"{s0 * 1e3 / np.sqrt(w):.0f} µm" if s0 else f"weight scale {w:.3f}"
-        elif k == "photogrammetry" and p.get("hold_photogrammetry"):
-            out[word] = "held as given"
+            sigmas[word] = f"{float(params.get(key, 0.0)) * 1e3 / np.sqrt(weight):.0f} µm"
+        elif kind == "markers":
+            cone_sigmas = [row.get("sigma_mm") for row in document.get("observations", []) if row.get("kind") != "sticker"]
+            prior_sigma = float(np.median(cone_sigmas)) if cone_sigmas else None
+            sigmas[word] = (f"{prior_sigma * 1e3 / np.sqrt(weight):.0f} µm"
+                            if prior_sigma else f"weight scale {weight:.3f}")
+        elif kind == "photogrammetry" and params.get("hold_photogrammetry"):
+            sigmas[word] = "held as given"
         else:  # σ per point (photogrammetry) or an information (overlaps): the factor on them
-            out[word] = f"as given × {1 / np.sqrt(w):.2f}"
-    return out
+            sigmas[word] = f"as given × {1 / np.sqrt(weight):.2f}"
+    return sigmas
 
 
-def _what(pair) -> str:
-    a, b = (s.replace("scan_", "") for s in pair)
-    return f"overlap {a} ↔ {b}"
+def _overlap_label(pair) -> str:
+    source, target = (scan.replace("scan_", "") for scan in pair)
+    return f"overlap {source} ↔ {target}"
 
 
-def _omitted_observations(dk, dl):
-    used_k = {(e["source"], e["target"]) for e in dk.get("edges", []) if e.get("used")}
-    used_l = {(e["source"], e["target"]) for e in dl.get("edges", []) if e.get("used")}
-    pts_k = {p["name"] for p in (dk.get("photogrammetry") or {}).get("points", [])}
-    pts_l = {p["name"] for p in (dl.get("photogrammetry") or {}).get("points", [])}
-    edges, points = sorted(used_k - used_l), sorted(pts_k - pts_l)
-    uk, ul = _used_markers(dk), _used_markers(dl)
-    pl = dl.get("params") or {}
-    marks = sorted(k for k, v in uk.items() if k not in ul
-                   and pl.get("use_cones" if v == "cone" else "use_stickers", True))  # one left out by its use check
-    return edges, points, marks, uk
+def _used_overlaps(document):
+    return {(row["source"], row["target"]) for row in document.get("edges", []) if row.get("used")}
+
+
+def _used_photo_points(document):
+    return {row["name"] for row in (document.get("photogrammetry") or {}).get("points", [])}
+
+
+def _omitted_observations(keeping, leaving):
+    edges = sorted(_used_overlaps(keeping) - _used_overlaps(leaving))
+    points = sorted(_used_photo_points(keeping) - _used_photo_points(leaving))
+    kept_markers, used_markers = _used_markers(keeping), _used_markers(leaving)
+    params = leaving.get("params") or {}
+    marks = sorted(key for key, kind in kept_markers.items() if key not in used_markers
+                   and params.get("use_cones" if kind == "cone" else "use_stickers", True))
+    return edges, points, marks, kept_markers
 
 
 def _prediction_inputs(root, params, name, document):
@@ -159,71 +184,79 @@ def _prediction_inputs(root, params, name, document):
     return used, inputs
 
 
-def _predict_left_out(root, params, keeper: str, leaver: str, dk: dict, dl: dict, cancelled=None):
-    """The overlaps and photogrammetry points ``keeper`` uses and ``leaver`` leaves out, each against ``leaver``'s
-    prediction (``leaver`` adjusted again from its inputs and settings, as Check does). Returns (rows, note):
-    rows (what, test | None, why)."""
-    edges, points, marks, uk = _omitted_observations(dk, dl)
+def _predict_left_out(root, params, keeper: str, leaver: str, keeping: dict, leaving: dict, cancelled=None):
+    """Test the omitted observations against an adjustment reconstructed from the remaining ones."""
+    edges, points, marks, kinds = _omitted_observations(keeping, leaving)
     if not edges and not points and not marks:
         return [], ""
-    not_predicted = ([(_what(p), None, "not predicted") for p in edges]
-                     + [(f"photogrammetry {n}", None, "not predicted") for n in points]
-                     + [(f"{uk[k]} {k[1]} in {k[0]}", None, "not predicted") for k in marks])
+    not_predicted = ([(_overlap_label(pair), None, "not predicted") for pair in edges]
+                     + [(f"photogrammetry {name}", None, "not predicted") for name in points]
+                     + [(f"{kinds[(scan, marker)]} {marker} in {scan}", None, "not predicted") for scan, marker in marks])
     try:
-        lp, inp_l = _prediction_inputs(root, params, leaver, dl)
-        _kp, inp_k = _prediction_inputs(root, params, keeper, dk)
+        leaving_params, leaving_inputs = _prediction_inputs(root, params, leaver, leaving)
+        _, keeping_inputs = _prediction_inputs(root, params, keeper, keeping)
     except (ValueError, OSError) as error:
         return not_predicted, str(error)
-    wl = {k: float(c["weight_scale"]) for k, c in (dl.get("classes") or {}).items()}
-    b = inp_l.adjust(lp, options=replace(inp_l.options(lp), initial_weights=wl))
+    leaving_weights = {kind: float(stats["weight_scale"]) for kind, stats in (leaving.get("classes") or {}).items()}
+    options = replace(leaving_inputs.options(leaving_params), initial_weights=leaving_weights)
+    adjustment = leaving_inputs.adjust(leaving_params, options=options)
     if cancelled is not None and cancelled():
         return [], ""
-    weights = {kind: float(stats["weight_scale"]) for kind, stats in (dk.get("classes") or {}).items()}
-    prediction = ObservationPrediction(b, weights)
+    keeping_weights = {kind: float(stats["weight_scale"]) for kind, stats in (keeping.get("classes") or {}).items()}
+    prediction = ObservationPrediction(adjustment, keeping_weights)
     rows = []
-    by_obs = {(k.scan, k.marker): k for k in b.kinds if isinstance(k, MarkerObservation)}
+    adjusted_markers = {(kind.scan, kind.marker) for kind in adjustment.kinds if isinstance(kind, MarkerObservation)}
     for scan, marker in marks:  # a cone / sticker it left out: against its prediction (Check's test)
-        ob = next((o for o in (inp_k.markers.observations if inp_k.markers is not None else ())
-                   if (o.scan, o.marker) == (scan, marker)), None)
-        t = None
-        if ob is not None and (scan, marker) not in by_obs:
-            obs = marker_observations(replace(inp_k.markers, observations=[replace(ob, use=True)]),
-                                      {s.id for s in inp_k.scans.scans}, {s.id for s in inp_k.scans.enabled()}, None)
-            if obs:
-                try:
-                    t = prediction.marker_test(obs[0])
-                except (KeyError, ValueError):
-                    t = None
-        rows.append((f"{uk[(scan, marker)]} {marker} in {scan}", t, "" if t is not None else "not predicted"))
-    by_pair = {(e.source, e.target): e for e in inp_k.edges}
+        key = (scan, marker)
+        test = None if key in adjusted_markers else _test_omitted_marker(prediction, keeping_inputs, key)
+        rows.append((f"{kinds[key]} {marker} in {scan}", test, "" if test is not None else "not predicted"))
+    by_pair = {(edge.source, edge.target): edge for edge in keeping_inputs.edges}
     for pair in edges:
-        e = by_pair.get(pair)
-        t = prediction.overlap_test(e) if e else None
-        rows.append((_what(pair), t, "" if t is not None else "not predicted"))
-    photo = inp_k.photogrammetry
+        edge = by_pair.get(pair)
+        test = prediction.overlap_test(edge) if edge else None
+        rows.append((_overlap_label(pair), test, "" if test is not None else "not predicted"))
+    photo = keeping_inputs.photogrammetry
     for name in points:
-        t, why = None, "not predicted: no photogrammetry in it"
+        test, reason = None, "not predicted: no photogrammetry in it"
         if prediction.photogrammetry is not None and photo is not None and name in photo.names:
-            j = photo.names.index(name)
-            t = prediction.photo_test(photo.markers[j], photo, j)
-            why = "" if t is not None else "not predicted: its sticker is not in it"
-        rows.append((f"photogrammetry {name}", t, why))
+            index = photo.names.index(name)
+            test = prediction.photo_test(photo.markers[index], photo, index)
+            reason = "" if test is not None else "not predicted: its sticker is not in it"
+        rows.append((f"photogrammetry {name}", test, reason))
     return rows, ""
 
 
-def _alignment_inputs(root, da: dict, db: dict) -> dict:
-    """What :func:`cloudet.register.solution_align.aligned_moves` needs of two solutions' documents: their poses, the
-    scans' box points and centres, the scan "the fixed scan" aligns by (a's reference scan, else b's)."""
-    Ta = {s: np.asarray(T, float) for s, T in (da.get("transforms") or {}).items()}
-    Tb = {s: np.asarray(T, float) for s, T in (db.get("transforms") or {}).items()}
-    centres = {s: (da.get("scans") or {}).get(s, {}).get("center") or (db.get("scans") or {}).get(s, {}).get("center")
-               for s in set(Ta) | set(Tb)}
-    fixed = next((d.get("reference", {}).get("scan") for d in (da, db)
-                  if (d.get("reference") or {}).get("kind") == "scan"), None)
-    if fixed not in Ta or fixed not in Tb:
-        fixed = next((scan for document in (da, db) for scan, data in (document.get("scans") or {}).items()
-                      if data.get("fixed") and scan in Ta and scan in Tb), None)
-    return {"Ta": Ta, "Tb": Tb, "points": scan_box_points(root, sorted(set(Ta) | set(Tb)), centres),
+def _test_omitted_marker(prediction, inputs, key):
+    if inputs.markers is None:
+        return None
+    reading = next((row for row in inputs.markers.observations if (row.scan, row.marker) == key), None)
+    if reading is None:
+        return None
+    observations = replace(inputs.markers, observations=[replace(reading, use=True)])
+    scans, enabled = {scan.id for scan in inputs.scans.scans}, {scan.id for scan in inputs.scans.enabled()}
+    candidates = marker_observations(observations, scans, enabled, None)
+    if not candidates:
+        return None
+    try:
+        return prediction.marker_test(candidates[0])
+    except (KeyError, ValueError):
+        return None
+
+
+def _alignment_inputs(root, first: dict, second: dict) -> dict:
+    """Load the poses and scan bounds, and find a shared reference scan."""
+    first_poses = {scan: np.asarray(transform, float) for scan, transform in (first.get("transforms") or {}).items()}
+    second_poses = {scan: np.asarray(transform, float) for scan, transform in (second.get("transforms") or {}).items()}
+    scan_ids = set(first_poses) | set(second_poses)
+    first_scans, second_scans = first.get("scans") or {}, second.get("scans") or {}
+    centres = {scan: first_scans.get(scan, {}).get("center") or second_scans.get(scan, {}).get("center")
+               for scan in scan_ids}
+    fixed = next((document["reference"].get("scan") for document in (first, second)
+                  if (document.get("reference") or {}).get("kind") == "scan"), None)
+    if fixed not in first_poses or fixed not in second_poses:
+        fixed = next((scan for scans in (first_scans, second_scans) for scan, data in scans.items()
+                      if data.get("fixed") and scan in first_poses and scan in second_poses), None)
+    return {"Ta": first_poses, "Tb": second_poses, "points": scan_box_points(root, sorted(scan_ids), centres),
             "centres": centres, "fixed": fixed}
 
 
@@ -235,22 +268,30 @@ def compare_solutions(root: str | Path, params, a: str, b: str, *, cancelled=Non
     The observations one uses and the other leaves out are tested against the one that leaves them out (its
     prediction, Baarda), that solution adjusted again from its inputs and settings as Check does. The weights
     used for an overlap's prediction when the solution leaving them out uses none are the other's."""
-    sols = {r.id: r for r in load_solutions(root)}
-    da, db = solution_doc(root, a), solution_doc(root, b)
-    out: dict = {"a": a, "b": b, "differs": _differs(da, db), "left_out": []}
-    out["align"] = _alignment_inputs(root, da, db)
-    out["moves"] = aligned_moves(**out["align"])
-    ra, rb = sols.get(a), sols.get(b)
-    out["inputs"] = ([k for k in sorted(set(ra.inputs) | set(rb.inputs))
-                      if k not in ("settings", "edge_exclusions")
-                      and ra.inputs.get(k, {}).get("sha256") != rb.inputs.get(k, {}).get("sha256")]
-                     if ra is not None and rb is not None else [])
-    for keeper, leaver, dk, dl in ((a, b, da, db), (b, a, db, da)):
-        rows, note = _predict_left_out(root, params, keeper, leaver, dk, dl, cancelled)
+    solutions = {record.id: record for record in load_solutions(root)}
+    first, second = solution_doc(root, a), solution_doc(root, b)
+    report = {"a": a, "b": b, "differs": _differs(first, second), "left_out": []}
+    report["align"] = _alignment_inputs(root, first, second)
+    report["moves"] = aligned_moves(**report["align"])
+    first_record, second_record = solutions.get(a), solutions.get(b)
+    report["inputs"] = _compared_input_differences(first_record, second_record)
+    for keeper, leaver, keeping, leaving in ((a, b, first, second), (b, a, second, first)):
+        rows, note = _predict_left_out(root, params, keeper, leaver, keeping, leaving, cancelled)
         if not rows and not note:
             continue
-        rows.sort(key=lambda r: (r[1] is None, r[1].p if r[1] is not None else 1.0))
-        out["left_out"].append({"leaver": leaver, "keeper": keeper, "rows": rows, "note": note})
-    sa, sb = _sigmas(da), _sigmas(db)
-    out["sigmas"] = {k: (sa.get(k, "not used"), sb.get(k, "not used")) for k in dict.fromkeys(list(sa) + list(sb))}
-    return out
+        rows.sort(key=lambda row: (row[1] is None, row[1].p if row[1] is not None else 1.0))
+        report["left_out"].append({"leaver": leaver, "keeper": keeper, "rows": rows, "note": note})
+    first_sigmas, second_sigmas = _sigmas(first), _sigmas(second)
+    report["sigmas"] = {
+        kind: (first_sigmas.get(kind, "not used"), second_sigmas.get(kind, "not used"))
+        for kind in dict.fromkeys(list(first_sigmas) + list(second_sigmas))
+    }
+    return report
+
+
+def _compared_input_differences(first, second):
+    if first is None or second is None:
+        return []
+    return [key for key in sorted(set(first.inputs) | set(second.inputs))
+            if key not in ("settings", "edge_exclusions")
+            and first.inputs.get(key, {}).get("sha256") != second.inputs.get(key, {}).get("sha256")]
