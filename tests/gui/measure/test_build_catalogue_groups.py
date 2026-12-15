@@ -1,0 +1,38 @@
+"""Present measurements and constructed geometry in separate branches."""
+
+import pytest
+
+from cloudet.gui.measure.build_catalogue import BuildSection
+from cloudet.gui.measure.scene import SceneItem, SceneItemKind
+from cloudet.gui.project_selection import ConstructionKey
+from tests.gui.measure.test_measure_build_view import assembly
+
+
+pytestmark = pytest.mark.rendering
+
+
+@pytest.fixture
+def with_width(assembly, qtbot):
+    window, _ = assembly
+    page = window.measure_page
+    page.assembly.actions.commands["centre"].click()
+    page.viewport.choose_scene_item(SceneItem(SceneItemKind.FACE, "left"))
+    page.assembly.actions.apply_button.click()
+    qtbot.waitUntil(lambda: not window.job_queue.sequence.busy)
+    return page.browser
+
+
+def test_width_is_listed_under_dimensions(with_width):
+    dimension = with_width.catalogue_index(ConstructionKey("centre:housing:x:size"))
+    assert dimension.parent() == with_width.catalogue_index(BuildSection.DIMENSIONS)
+
+
+def test_omits_a_centre_without_faces(with_width):
+    branch = with_width.catalogue_index(BuildSection.CONSTRUCTION)
+    tree = with_width.proxy
+    names = [tree.index(row, 0, branch).data() for row in range(tree.rowCount(branch))]
+    assert all("Housing centre y" not in name and "Housing centre z" not in name for name in names)
+
+
+def test_explains_the_missing_centres(with_width):
+    assert with_width.construction_warning.text() == "Housing centre y, Housing centre z: no opposite faces"

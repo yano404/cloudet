@@ -65,11 +65,13 @@ class BuildFiles:
             hint = "Wait for the measurements to finish."
         elif not current:
             hint = "Measure the geometry to export it."
+        elif marked:
+            hint = f"{len(marked)} marked. Marked rows are written."
         else:
-            hint = "" if marked else "Nothing marked. Mark rows in Browser to export them."
+            hint = "Nothing marked. Mark rows in Browser to export them."
         self.export_hint.setText(hint)
         self.export_hint.setVisible(bool(hint))
-        self.export_button.setToolTip(hint or "Write the marked geometry.")
+        self.export_button.setToolTip("Write the marked geometry." if marked else hint)
 
     def export(self):
         """Choose where the shared exporter writes the marked quantities."""

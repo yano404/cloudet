@@ -18,6 +18,7 @@ from cloudet.gui.common.viewport import PointerRay
 from cloudet.gui.common.preferences import MacPreferences
 from cloudet.gui.measure import build_results_view
 from cloudet.gui.measure.build_actions import BuildActions
+from cloudet.gui.measure.build_catalogue import BuildSection
 from cloudet.gui.measure.construct_icons import construct_icon
 from cloudet.gui.measure.stages import MeasureStage
 from cloudet.measure.measure_records import load_active_survey
@@ -55,7 +56,8 @@ def _build(window, qtbot):
 
 
 def _result(page, identity, column=0):
-    return page.browser.catalogue_index(ConstructionKey(identity)).siblingAtColumn(column)
+    key = BuildSection.CONSTRUCTION if identity is None else ConstructionKey(identity)
+    return page.browser.catalogue_index(key).siblingAtColumn(column)
 
 
 def _click_tree(qtbot, page, index):
@@ -136,7 +138,8 @@ def test_dimensions_show_object_names(tmp_path, qtbot):
 
         _build(window, qtbot)
 
-        parent, model = _result(page, None), page.browser.proxy
+        parent = page.browser.catalogue_index(BuildSection.DIMENSIONS)
+        model = page.browser.proxy
         labels = [model.index(row, 0, parent).data() for row in range(model.rowCount(parent))]
         assert any(label.endswith("Housing width x") for label in labels)
 

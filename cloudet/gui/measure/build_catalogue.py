@@ -1,5 +1,7 @@
 """Present constructions and their export selections in the shared catalogue."""
 
+from enum import Enum
+
 from PySide6.QtCore import Qt
 
 from cloudet.gui.common.catalogue_rows import CatalogueCells
@@ -10,6 +12,13 @@ from cloudet.gui.project_selection import ConstructionKey, FaceKey
 _SHAPES = {"plane": "▱", "line": "―", "point": "•", "centre": "•", "distance": "↔", "angle": "∠"}
 _NUMERIC = Qt.AlignRight | Qt.AlignVCenter
 _UNIT_SPACE = "\u202f"  # Keep a value and its unit together in the compact columns.
+
+
+class BuildSection(Enum):
+    """The distinct branches of the saved Build outputs."""
+
+    CONSTRUCTION = "Construction"
+    DIMENSIONS = "Dimensions"
 
 
 def measurement_values(values):
@@ -40,14 +49,26 @@ def build_catalogue_rows(rows, choices, marked, requirements, *, retained, edita
     available = {row.identity for row in choices}
     measured = tuple(CatalogueCells(FaceKey(row.face_id), (None, None, None, _export_cell(row, marked, editable)))
                      for row in choices if row.face_id is not None)
-    built = []
+    sections = {section: [] for section in BuildSection}
     for row in rows:
+        if row.kind == "centre" and not row.values:
+            continue
         export = _export_cell(row, marked, editable) if row.identity in available else None
         note = requirements.get(row.identity, {})
-        built.append(_construction_cells(row, export, note, retained))
-    heading = CatalogueCells(ConstructionKey(None), (RecordCell("Construction", selectable=False), None, None, None),
-                             tuple(built))
-    return (*measured, heading)
+        section = BuildSection.DIMENSIONS if row.measurement else BuildSection.CONSTRUCTION
+        sections[section].append(_construction_cells(row, export, note, retained))
+    headings = tuple(CatalogueCells(section, (RecordCell(section.value, selectable=False), None, None, None), tuple(children))
+                     for section, children in sections.items() if children)
+    return (*measured, *headings)
+
+
+def missing_centre_note(rows):
+    """Report missing centres below the tree using the saved fit explanations."""
+    by_reason = {}
+    for row in rows:
+        if row.kind == "centre" and not row.values:
+            by_reason.setdefault(row.warning, []).append(row.name)
+    return " · ".join(f"{', '.join(names)}: {reason}" for reason, names in by_reason.items())
 
 
 def _export_cell(row, marked, editable):

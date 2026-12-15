@@ -70,10 +70,10 @@ class TimelineView(QWidget):
         self.current = QPushButton("Current state")
         self.current.setEnabled(False)
         self.current.clicked.connect(self._return_to_current)
+        heading.addWidget(self.page.assembly.file_operations.recipe_controls)
         heading.addWidget(self.current)
         grid.addLayout(heading)
         grid.addWidget(self.table)
-        grid.addWidget(self.page.assembly.file_operations.recipe_controls, alignment=Qt.AlignLeft)
         self.reads = self.window.job_queue.latest(
             "Measure history", _preview_work, self._present_preview,
             options=RequestOptions(access=JobAccess.PROJECT_RECORDS, current=self._accept_preview,

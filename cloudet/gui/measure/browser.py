@@ -134,7 +134,7 @@ class MeasureBrowser(QTabWidget):
         """Put the export actions directly below the tree that supplies its marks."""
         self.export_controls = controls
         controls.hide()
-        self.objects_layout.insertWidget(self.objects_layout.indexOf(self.tree) + 1, controls)
+        self.objects_layout.insertWidget(self.objects_layout.indexOf(self.actions), controls)
 
     def show_stage(self, stage):
         """Use the catalog in Faces and Build, and the issue list in Inspect."""
@@ -186,7 +186,7 @@ class MeasureBrowser(QTabWidget):
             header.resizeSection(column, header.sectionSize(column) - shrink)
             excess -= shrink
 
-    def show_constructions(self, rows, caption, warnings):
+    def show_constructions(self, rows, caption, warnings, *, centre_note=""):
         """Set the Build columns and their coordinate frame on the existing tree."""
         self.model.show_build_rows(rows)
         self.construction_note.setText(caption)
@@ -198,9 +198,9 @@ class MeasureBrowser(QTabWidget):
             warning = f"{len(warnings)} construction warnings (hover for details)"
         else:
             warning = next(iter(warnings), "")
-        self.construction_warning.set_notice(warning)
-        self.construction_warning.setToolTip("\n".join(warnings))
-        self.construction_warning.setVisible(build and bool(warning))
+        self.construction_warning.set_notice(" · ".join(filter(None, (centre_note, warning))))
+        self.construction_warning.setToolTip("\n".join(filter(None, (centre_note, *warnings))))
+        self.construction_warning.setVisible(build and bool(centre_note or warning))
 
     def refresh_catalogue(self):
         """Refresh the panels that describe the selected catalogue record."""
