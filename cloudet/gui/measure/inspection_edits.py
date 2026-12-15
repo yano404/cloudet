@@ -136,7 +136,7 @@ class InspectionEdits:
             edit.approval(saved_version)
         if result.requires_fit:
             self.page.faces.retain_for_refit()
-        self.page.apply_objects(result.objects)
+        self.page.catalogue.adopt_saved_objects(result.objects)
         if result.face_to_select is not None:
             self.page.browser.choose_face(result.face_to_select)
         if result.requires_fit:

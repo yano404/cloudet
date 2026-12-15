@@ -98,7 +98,7 @@ class FaceSearch(QObject):
         waiting = self.page.inspection.reads.worker is not None
         self.page.faces.retain_for_refit()
         view = self.window.project_state.view
-        request = self.window.project_state.request("Find faces", (view.root, object(), self.page.found_faces()))
+        request = self.window.project_state.request("Find faces", (view.root, object(), self.acquired_face_ids()))
         message = "Waiting for the inspection…" if waiting else "Finding faces from photogrammetry …"
         self.window.show_owned_status(request, message, workspace="measure", immediate=True)
         self.work.request(request)
@@ -151,7 +151,7 @@ class FaceSearch(QObject):
             return
         acquisition = worker.result
         self._guides = FaceGuides(self.guides.photos, self.guides.marks, acquisition)
-        found = self.page.found_faces()
+        found = self.acquired_face_ids()
         before = request.selection[2]
         summary = f"Found {len(found)} of {len(self.page.objects.faces())} faces ({len(found - before)} new)."
         if acquisition.notices:
@@ -167,6 +167,23 @@ class FaceSearch(QObject):
         if worker.error is not None:
             self.window.status(f"Could not read face guides: {worker.error}", workspace="measure")
         self.page.refresh_face_guides()
+
+    def acquired_face_ids(self):
+        """Return faces with a scan source in the state currently displayed."""
+        return frozenset(face.id for _, face in self.page.objects.faces() if self._has_scan_source(face))
+
+    def missing_face_count(self):
+        """Count the displayed faces that still lack a measured scan."""
+        return len(self.page.objects.faces()) - len(self.acquired_face_ids())
+
+    def _has_scan_source(self, face):
+        past = self.page.timeline.preview
+        if past is not None:
+            record = past.record
+            value = record.body["faces"].get(face.id, {}) if record is not None else {}
+            return any(source.get("scan") is not None for source in value.get("sources", ()))
+        acquired = self.result(face.id)
+        return bool(face.sources or (acquired is not None and acquired.sources))
 
     def result(self, identity):
         """Return the latest available found information for one object face."""

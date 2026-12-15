@@ -254,7 +254,7 @@ class InspectionView:
             elif self.issues:
                 text = "No finding selected."
             else:
-                remaining = self.page.unfound_faces()
+                remaining = self.page.face_search.missing_face_count()
                 text = f"{remaining} faces still not found." if remaining else "All measured faces checked."
                 done = True
         else:

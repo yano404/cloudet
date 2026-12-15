@@ -112,7 +112,7 @@ def test_depth_replaces_only_the_last_pick(projected_window, qtbot, monkeypatch)
 
     face.sources = [Source("pick", "first", region=np.array([1, 2]))]
     save_objects(root, origin)
-    page.apply_objects(origin)
+    page.catalogue.adopt_saved_objects(origin)
     page.browser.choose_face(face.id)
     real = pick_operations.collect_pick
     # The two fake ray hits use established, differently situated vertices.

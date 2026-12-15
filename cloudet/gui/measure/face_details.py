@@ -345,7 +345,7 @@ class FaceDetails:
         except (OSError, ValueError) as error:
             self.window.status(f"Could not save the assumption: {error}", workspace="measure")
             return
-        self.page.apply_objects(objects, refitting=True)
+        self.page.catalogue.adopt_saved_objects(objects, refitting=True)
         try:
             record = yield partial(refit_after_edit, root)
         except (OSError, ValueError) as error:

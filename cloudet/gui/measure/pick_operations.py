@@ -132,7 +132,7 @@ class PickOperations:
             self.window.status(f"{self.page.face_name(assignment.face_id)} · no new points", workspace="measure")
             return
         self.last_pick = (destination, assignment.edit) if assignment.edit is not None else None
-        self.page.apply_objects(assignment.objects, refitting=True)
+        self.page.catalogue.adopt_saved_objects(assignment.objects, refitting=True)
         self.page.browser.choose_face(assignment.face_id)
         title = self.page.face_name(assignment.face_id)
         self.window.status(f"Measuring {title} …", workspace="measure")

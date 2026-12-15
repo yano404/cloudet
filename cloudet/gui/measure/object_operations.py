@@ -254,7 +254,7 @@ class ObjectOperations:
         if notices and objects.saved_version == previous:
             self.window.status(" ".join(dict.fromkeys(notices)), workspace="measure")
             return
-        self.page.apply_objects(objects, refitting=refit)
+        self.page.catalogue.adopt_saved_objects(objects, refitting=refit)
         if route_to is not None:
             owner, name = route_to
             faces = objects.unassigned if owner is None else objects.object(owner).faces

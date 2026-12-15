@@ -284,7 +284,7 @@ def _revise_split_presentation(operation, role, destination):
 def catalogue_operand_edit(context, location, destination, *, inspection=None):
     """Apply the original decision to a replacement and validate its catalogue."""
     operation, document, base = context.action, context.document, context.base
-    objects = context.objects()
+    objects = context.objects_at_operation()
     selected = next((item for item in catalogue_operands(operation, objects) if item.location == location), None)
     if selected is None or (selected.text is None and all(choice.identity != destination for choice in selected.choices)):
         raise InvalidMeasurement("That target was not available at this point in the timeline.")

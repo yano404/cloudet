@@ -102,7 +102,7 @@ def retarget_region_split(context, destination):
     """Apply the saved division to another historical face that holds the selected points."""
     original = context.action
     receipt = original.values["receipt"]
-    if destination == receipt["target"] or destination not in {face.id for _, face in context.objects().faces()}:
+    if destination == receipt["target"] or destination not in {face.id for _, face in context.objects_at_operation().faces()}:
         raise InvalidMeasurement("Choose another face that existed when this split was made.")
     _, objects, owned = _inspection_face(context, destination)
     effective = restricted_face(context.root, owned)

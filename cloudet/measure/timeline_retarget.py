@@ -36,7 +36,7 @@ class _EditContext:
     base: object
     regions: dict
 
-    def objects(self):
+    def objects_at_operation(self):
         return objects_from_payload(self.document, self.base, listing=True, regions=self.regions)
 
     def build_geometry(self):
@@ -101,12 +101,12 @@ def timeline_replacements(root, version, identity):
             command = context.geometry_edit(recipe)
             if command is not None:
                 return geometry_edit_operands(recipe, command)
-            return build_operands(context.prefix, action, context.objects(), context.build_geometry())
+            return build_operands(context.prefix, action, context.objects_at_operation(), context.build_geometry())
         if is_catalogue_edit(action):
-            return catalogue_operands(action, context.objects())
+            return catalogue_operands(action, context.objects_at_operation())
         if is_find_action(action):
             choices = tuple(TargetChoice(face.id, f"{owner.name} › {face.name}" if owner else face.name)
-                            for owner, face in context.objects().faces())
+                            for owner, face in context.objects_at_operation().faces())
             return (TimelineOperand(("find",), "Faces to find", choices, selected=action.targets),) if choices else ()
         return ()
 
@@ -123,7 +123,7 @@ def prepare_timeline_replacement(root, history, action, location, destination):
             if command is None:
                 raise InvalidMeasurement("This operation does not rename or remove geometry.")
             return geometry_edit_values(recipe, action, command, destination), {}
-        values = build_operand_edit(context.prefix, action, context.objects(), context.build_geometry(), location, destination)
+        values = build_operand_edit(context.prefix, action, context.objects_at_operation(), context.build_geometry(), location, destination)
         return values, {}
     if is_catalogue_edit(action):
         if action.kind == REGION_SPLIT and is_catalogue_command(action) and location[0] == "faces":

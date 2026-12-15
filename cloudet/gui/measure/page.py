@@ -2,7 +2,6 @@
 
 from PySide6.QtWidgets import QPushButton, QVBoxLayout, QWidget
 
-from cloudet.data.objects import Objects
 from cloudet.gui.common.notices import ADD_SCANS_PROMPT, Notice
 from cloudet.gui.project_selection import ScanKey
 from cloudet.gui.measure.browser import MeasureBrowser
@@ -31,7 +30,7 @@ class MeasurePage(QWidget):
     def prepare_measure_panes(self, placed):
         """Build the panes before attaching the page to shared controls and state."""
         window = self.window
-        self.objects = Objects()
+        self.catalogue = MeasureCatalogue(self)
         self.viewport = MeasureViewport(self, placed)
         self.selection_view = MeasureSelectionView(self)
         self.previous_solution_name = None
@@ -61,7 +60,6 @@ class MeasurePage(QWidget):
         self.browser.mount_build_actions(self.assembly.actions)
         self.inspection = InspectionView(self)
         self.browser.mount_inspection(self.inspection.panel)
-        self.catalogue = MeasureCatalogue(window, self._show_objects, self.browser.show_notice, self.faces.reload)
         self.timeline = TimelineView(self)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -74,8 +72,8 @@ class MeasurePage(QWidget):
         """Connect the completed page to project changes and shared selection."""
         window = self.window
         self.edits.bind_face_visibility_key()
-        window.catalogue_edits.subscribe("measure", self._restore_catalogue, fitted=self.faces.show_record,
-                                         reload_fit=self._refresh_restored_findings)
+        window.catalogue_edits.subscribe("measure", self.catalogue.adopt_undo, fitted=self.faces.show_record,
+                                         reload_fit=self.catalogue.refresh_undo_fits)
         window.project_state.subscribe(self._shared_choice_changed)
 
     def _shared_choice_changed(self, parts):
@@ -207,28 +205,12 @@ class MeasurePage(QWidget):
         self.update_nominal()
         self.refresh_face_guides()
 
-    def unfound_faces(self):
-        """Count catalogued faces lacking any acquired or manually assigned scan."""
-        return len(self.objects.faces()) - len(self.found_faces())
-
-    def found_faces(self):
-        """Identify catalogued faces with a scan in the displayed acquisition."""
-        return frozenset(face.id for _, face in self.objects.faces() if self._face_has_scan(face))
-
-    def _face_has_scan(self, face):
-        if self.timeline.preview is not None:
-            record = self.timeline.preview.record
-            value = record.body["faces"].get(face.id, {}) if record is not None else {}
-            return any(source.get("scan") is not None for source in value.get("sources", ()))
-        acquired = self.face_search.result(face.id)
-        return bool(face.sources or (acquired is not None and acquired.sources))
-
     def update_face_stage(self):
         """Update guidance and counts from the current objects and saved inputs."""
         pairs = self.objects.faces()
         placed = bool(self.viewport.survey_poses())
         guide_status = self.face_search.guide_status if placed and self.timeline.preview is None else ""
-        found = len(self.found_faces())
+        found = len(self.face_search.acquired_face_ids())
         self.stages.show_counts(guide_status or found, len(pairs), len(self.inspection.issues),
                                 inspected=self.inspection.ready,
                                 updating=self.inspection.updating,
@@ -274,30 +256,10 @@ class MeasurePage(QWidget):
         self.window.status_now(status, workspace="measure")
         self.window.run_steps(status, steps, workspace="measure")
 
-    def apply_objects(self, objects, *, refitting=False):
-        """Refresh assignments and clear the displayed fit when these inputs will be refitted."""
-        if refitting:
-            self.faces.show_record(None)
-        self.window.project_state.publish_objects(objects)
-
-    def _restore_catalogue(self, restored, _message):
-        self.apply_objects(restored.objects, refitting=restored.refit is not None)
-        if restored.face is not None:
-            self.browser.choose_face(restored.face)
-
-    def _refresh_restored_findings(self, restored):
-        if restored.approval_version is not None and restored.face is not None:
-            updated = yield from self.inspection.refresh_reopened_approval(
-                restored.face, restored.approval_version, restored.objects.saved_version,
-            )
-            if updated:
-                return self.inspection.notice
-        self.faces.reload()
-
-    def _show_objects(self, objects):
-        self.objects = objects
-        self.browser.refresh_catalogue()
-        self.show_fit_usage(self.faces.record, retained=self.faces.retained)
+    @property
+    def objects(self):
+        """Return the catalogue that Measure is currently showing."""
+        return self.catalogue.displayed_catalogue
 
     def show_fit_usage(self, record, *, retained=None):
         """Mark the assigned sources represented in the current result."""
