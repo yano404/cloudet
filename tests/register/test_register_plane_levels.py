@@ -8,7 +8,6 @@ import pytest
 pytest.importorskip("PySide6")
 
 from cloudet.data.object_storage import load_objects, save_objects
-from cloudet.data.operations.operation_controls import SUPPRESS_OPERATION
 from cloudet.data.operations.operation_history import read_operation_history
 from cloudet.data.operations.catalogue_splits import record_level_split
 from cloudet.data.photogrammetry import PhotoPoint, PhotoSet, save_photogrammetry
@@ -16,7 +15,7 @@ from cloudet.surfaces import level_proposals
 from cloudet.surfaces.level_proposals import propose_levels
 from cloudet.gui.register.objects_ops import proposal_flag
 from cloudet.measure.history.rows import measure_timeline
-from cloudet.measure.history.changes import change_measure_action
+from cloudet.measure.history.changes import TimelineCommand, change_measure_action
 from cloudet.register.object_tree import proposal_words
 from cloudet.surfaces.catalogue_edits import edit_objects
 from tests.support.object_samples import named_photo_points, sample_objects
@@ -126,7 +125,7 @@ def test_restore_uses_replayed_face(levels_with_a_moved_photo_point, command, va
     history, rows = measure_timeline(project)
     edit, = rows
 
-    change_measure_action(project, history.history_version, edit.operation.identity, SUPPRESS_OPERATION, {"suppressed": True})
+    change_measure_action(project, history.history_version, edit.operation.identity, TimelineCommand.SUPPRESS, {"suppressed": True})
 
     restored = load_objects(project)
     assert restored.owner(prior.id).id == "BL1"

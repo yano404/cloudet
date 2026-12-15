@@ -13,7 +13,6 @@ from cloudet.data.object_storage import load_objects, save_objects
 from cloudet.data.objects import Objects
 from cloudet.measure.assembly_rows import assembly_rows
 from cloudet.data.survey.build_commands import build_command_revision, centre_command, read_build_command, result_command
-from cloudet.data.operations.operation_controls import DELETE_OPERATION, EDIT_OPERATION
 from cloudet.measure.build_geometry import construction_preview, match_measurement
 from cloudet.data.survey.centre_size_recipe import add_centre_sizes
 from cloudet.measure.centre_face_choices import opposite_face_pairs
@@ -23,7 +22,7 @@ from cloudet.data.survey.editable_recipe import (
 from cloudet.measure.export_selection import export_choices
 from cloudet.measure.measure_export import export_measure
 from cloudet.measure.measure_records import load_active_survey
-from cloudet.measure.history.changes import change_measure_action
+from cloudet.measure.history.changes import TimelineCommand, change_measure_action
 from cloudet.measure.history.rows import measure_timeline
 from cloudet.data.survey.recipe_checks import build_frame_spec
 from cloudet.measure.recipe_files import load_recipe, save_portable_recipe, scoped_face_recipe
@@ -62,7 +61,7 @@ def test_adjusting_values_keeps_one_step(fitted):
         current = read_build_command(row.operation)
         revised = replace(current, arguments={**current.arguments, "parameters": {"distance_mm": distance}})
         values = build_command_revision(row.operation, revised)
-        change_measure_action(root, history.history_version, identity, EDIT_OPERATION, values)
+        change_measure_action(root, history.history_version, identity, TimelineCommand.EDIT, values)
         history, (row,) = measure_timeline(root)
 
     assert row.operation.identity == identity
@@ -74,7 +73,7 @@ def test_undo_restores_the_deleted_step(fitted):
     command = result_command("offset", "Allowance", {"plane": faces["left"]}, {"distance_mm": 12})
     save_survey_build(root, record, command)
     history, (row,) = measure_timeline(root)
-    _, edit = recorded_edit(root, change_measure_action, history.history_version, row.operation.identity, DELETE_OPERATION)
+    _, edit = recorded_edit(root, change_measure_action, history.history_version, row.operation.identity, TimelineCommand.DELETE)
 
     edit.restore_records(undo=True)
 

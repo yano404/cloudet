@@ -10,7 +10,6 @@ from PySide6.QtWidgets import QAbstractItemView, QHBoxLayout, QHeaderView, QLabe
 
 from cloudet.data.solution_catalogue import solution_label, solution_names
 
-from cloudet.data.operations.operation_controls import DELETE_OPERATION, EDIT_OPERATION, SUPPRESS_OPERATION
 from cloudet.data.operations.find_history import FIND_SELECTION_CHANGED
 from cloudet.data.operations.operation_history import is_project_input
 from cloudet.data.operations.operation_replay import OperationStatus
@@ -24,7 +23,7 @@ from cloudet.data.survey.build_commands import BUILD_ACTION, read_build_command
 from cloudet.data.survey.recipe_operations import build_added_steps, is_build_edit, is_suppressed_source
 from cloudet.data.survey.editable_recipe import operation_identity
 from cloudet.measure.history.rows import measure_timeline, preview_measure_action
-from cloudet.measure.history.changes import change_measure_action, retarget_measure_action
+from cloudet.measure.history.changes import TimelineCommand, change_measure_action, retarget_measure_action
 from cloudet.measure.history.retarget import has_replaceable_targets, timeline_replacements
 from cloudet.gui.measure.stages import MeasureStage
 
@@ -260,8 +259,8 @@ class TimelineView(QWidget):
              if editable and has_replaceable_targets(row.operation) else None,
              "Choose a replacement for an operand of this operation."),
             ("Unsuppress" if suppressed else "Suppress",
-             command(SUPPRESS_OPERATION, {"suppressed": not suppressed}) if editable else None, ""),
-            ("Delete", command(DELETE_OPERATION) if editable else None, ""),
+             command(TimelineCommand.SUPPRESS, {"suppressed": not suppressed}) if editable else None, ""),
+            ("Delete", command(TimelineCommand.DELETE) if editable else None, ""),
         )
         action_menu(self.table, self.table.viewport().mapToGlobal(point), entries)
 
@@ -303,7 +302,7 @@ class TimelineView(QWidget):
         values = edit.edit_values(command)
         updated = yield CancellableStep(
             "Updating the Measure timeline",
-            lambda job: change_measure_action(edit.root, edit.version, edit.operation.identity, EDIT_OPERATION,
+            lambda job: change_measure_action(edit.root, edit.version, edit.operation.identity, TimelineCommand.EDIT,
                                               values, cancelled=job.cancelled),
             publishes_result=True,
         )
@@ -353,7 +352,7 @@ class TimelineView(QWidget):
         root = self.window.project_state.view.root
         version = self.history.history_version
         self.show_current_state(reload=False)
-        labels = {DELETE_OPERATION: "Delete operation", SUPPRESS_OPERATION: "Change suppression"}
+        labels = {TimelineCommand.DELETE: "Delete operation", TimelineCommand.SUPPRESS: "Change suppression"}
         self.page.run_edit("Updating the Measure timeline …", self._change_steps(root, version, row, kind, values),
                            label=labels.get(kind, "Edit operation"))
 

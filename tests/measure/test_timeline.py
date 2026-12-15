@@ -11,7 +11,6 @@ from cloudet.data.files import content_digest
 from cloudet.data.layout import scan_dir
 from cloudet.data.object_faces import Face, Source
 from cloudet.data.object_storage import load_objects, objects_version
-from cloudet.data.operations.operation_controls import DELETE_OPERATION, SUPPRESS_OPERATION
 from cloudet.data.operations.operation_history import operation_history_path, read_operation_history
 from cloudet.data.operations.operation_replay import OperationStatus
 from cloudet.data.survey.build_commands import geometry_command, result_command
@@ -23,7 +22,7 @@ from cloudet.measure.find_faces import find_faces
 from cloudet.measure.inspection_edits import accept_face, fit_in_region, move_measured_face_points, separate_face
 from cloudet.measure.measure_records import load_active_survey
 from cloudet.measure.history.rows import measure_timeline, preview_measure_action
-from cloudet.measure.history.changes import change_measure_action, retarget_measure_action
+from cloudet.measure.history.changes import TimelineCommand, change_measure_action, retarget_measure_action
 from cloudet.measure.history.retarget import timeline_replacements
 from cloudet.measure.survey_workflow import run_survey, save_survey_build
 from cloudet.register.results import use_in_measure
@@ -97,7 +96,7 @@ def test_skips_action_without_its_vertices(fitted, decision):
         edit_face(root, "left", record, lambda uv: np.arange(len(uv)) >= retained, expected_version=version)
     history, rows = measure_timeline(root)
 
-    change_measure_action(root, history.history_version, rows[0].operation.identity, SUPPRESS_OPERATION, {"suppressed": True})
+    change_measure_action(root, history.history_version, rows[0].operation.identity, TimelineCommand.SUPPRESS, {"suppressed": True})
 
     _, visible = measure_timeline(root)
     assert visible[-1].status is OperationStatus.UNAVAILABLE
@@ -146,7 +145,7 @@ def mark_scope_resaved(fitted_project):
     fit_in_region(root, "front", load_active_survey(root), lambda uv: uv[:, 0] < np.median(uv[:, 0]),
                   expected_version=objects_version(root))
     history, rows = measure_timeline(root)
-    change_measure_action(root, history.history_version, rows[0].operation.identity, SUPPRESS_OPERATION, {"suppressed": True})
+    change_measure_action(root, history.history_version, rows[0].operation.identity, TimelineCommand.SUPPRESS, {"suppressed": True})
     save_plane(folder, 1, "Renamed side", points[left], left, None, None, fit_summary=fit)
     return root
 
@@ -161,7 +160,7 @@ def test_unrelated_fit_survives_mark_resave(mark_scope_resaved):
 def test_delete_skips_only_its_dependants(fitted, first_face):
     root, history, rows = _build_chain(fitted, first_face)
 
-    updated = change_measure_action(root, history.history_version, rows[0].operation.identity, DELETE_OPERATION)
+    updated = change_measure_action(root, history.history_version, rows[0].operation.identity, TimelineCommand.DELETE)
 
     _, visible = measure_timeline(root)
     assert [row.status for row in visible] == [OperationStatus.UNAVAILABLE, OperationStatus.APPLIED]
@@ -194,7 +193,7 @@ def test_step_names_its_constructed_source(dependent_build):
 @pytest.mark.parametrize("first_face", ["left", "right"])
 def test_skipped_step_explains_suppression(fitted, first_face):
     root, history, rows = _build_chain(fitted, first_face)
-    change_measure_action(root, history.history_version, rows[0].operation.identity, SUPPRESS_OPERATION,
+    change_measure_action(root, history.history_version, rows[0].operation.identity, TimelineCommand.SUPPRESS,
                           {"suppressed": True})
 
     _, visible = measure_timeline(root)
@@ -216,7 +215,7 @@ def test_cancel_restores_published_records(dependent_build, monkeypatch):
         assert cancelled()
 
     monkeypatch.setattr(changes, "run_survey", stop_at_measure)
-    result = change_measure_action(root, history.history_version, rows[0].operation.identity, DELETE_OPERATION,
+    result = change_measure_action(root, history.history_version, rows[0].operation.identity, TimelineCommand.DELETE,
                                    cancelled=lambda: stopped)
 
     assert result is None
@@ -226,10 +225,10 @@ def test_cancel_restores_published_records(dependent_build, monkeypatch):
 def test_unsuppress_reapplies_dependants(dependent_build):
     root, history, rows = dependent_build
     identity = rows[0].operation.identity
-    change_measure_action(root, history.history_version, identity, SUPPRESS_OPERATION, {"suppressed": True})
+    change_measure_action(root, history.history_version, identity, TimelineCommand.SUPPRESS, {"suppressed": True})
     revised, _ = measure_timeline(root)
 
-    restored = change_measure_action(root, revised.history_version, identity, SUPPRESS_OPERATION, {"suppressed": False})
+    restored = change_measure_action(root, revised.history_version, identity, TimelineCommand.SUPPRESS, {"suppressed": False})
 
     assert "Allowance" in restored.record.body["assembly"]["planes"]
 

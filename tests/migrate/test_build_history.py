@@ -25,7 +25,7 @@ from cloudet.data.survey.editable_recipe import GeometryChoice, recipe_from_resu
 from cloudet.data.survey.paths import SURVEY_RECIPE
 from cloudet.data.survey.recipe_operations import replay_recipe
 from cloudet.data.survey.result_format import MEASURE_RESULTS
-from cloudet.measure.history.changes import change_measure_action
+from cloudet.measure.history.changes import TimelineCommand, change_measure_action
 from cloudet.measure.measure_records import load_active_survey
 from cloudet.measure.recipe_files import load_recipe, store_recipe_projection
 from cloudet.measure.survey_workflow import run_survey, save_survey_build
@@ -174,7 +174,12 @@ def _build_with_control(root, kind):
         values = build_command_revision(action, updated)
     elif kind == SUPPRESS_OPERATION:
         values = {"suppressed": True}
-    change_measure_action(root, history.history_version, action.identity, kind, values)
+    timeline_command = {
+        EDIT_OPERATION: TimelineCommand.EDIT,
+        SUPPRESS_OPERATION: TimelineCommand.SUPPRESS,
+        DELETE_OPERATION: TimelineCommand.DELETE,
+    }[kind]
+    change_measure_action(root, history.history_version, action.identity, timeline_command, values)
     changed = read_operation_history(root)
     control = record_operation(kind, targets=(action.identity,), values=values)
     earlier = history.appending((control,))

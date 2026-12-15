@@ -1,6 +1,7 @@
 """Publish edited timeline actions and their updated Measure records together."""
 
 from dataclasses import dataclass, replace
+from enum import Enum, auto
 from pathlib import Path
 
 from cloudet.data.face_acquisition import (
@@ -13,9 +14,6 @@ from cloudet.data.object_storage import (
 from cloudet.data.objects import Objects
 from cloudet.data.operations.catalogue_operations import replay_catalogue_operations
 from cloudet.data.operations.catalogue_records import projected_catalogue_regions, read_catalogue_projection
-from cloudet.data.operations.operation_controls import (
-    DELETE_OPERATION, EDIT_OPERATION, SUPPRESS_OPERATION,
-)
 from cloudet.data.operations.operation_replay import OperationStatus
 from cloudet.data.operations.operation_updates import publish_operations
 from cloudet.data.pose_files import active_adjustment_id
@@ -40,6 +38,14 @@ from cloudet.measure.history.retarget import (
 )
 
 
+class TimelineCommand(Enum):
+    """Changes that can be made to a step in the Measure timeline."""
+
+    EDIT = auto()
+    DELETE = auto()
+    SUPPRESS = auto()
+
+
 @dataclass(frozen=True)
 class TimelineChangeResult:
     """The active catalogue and fitness after a confirmed timeline change."""
@@ -55,27 +61,27 @@ class _TimelineProjection:
     recipe: dict
 
 
-def change_measure_action(root, version, identity, kind, values=None, *, cancelled=None):
+def change_measure_action(root, version, identity, command: TimelineCommand, values=None, *, cancelled=None):
     """Apply a confirmed timeline edit to the version the operator examined."""
     root = Path(root).resolve(strict=True)
     with project_writer(root):
         history, action = require_timeline_action(root, version, identity)
-        revised = _changed_step(history, action, kind, values)
+        revised = _changed_step(history, action, command, values)
         return _commit_if_running(root, history, revised, cancelled=cancelled)
 
 
-def _changed_step(history, action, kind, values):
+def _changed_step(history, action, command, values):
     bound = bind_unversioned_inspections(history)
     action = bound.through(action.identity).operations[-1]
-    if kind == DELETE_OPERATION:
+    if command is TimelineCommand.DELETE:
         replacement = None
-    elif kind == EDIT_OPERATION:
+    elif command is TimelineCommand.EDIT:
         replacement = replace(action, targets=values["targets"], values=values["values"])
         if is_find_action(action):
             replacement = pin_revised_find_scope(action, replacement)
         prefix = bound.timeline_prefix(action.identity, include_selected=False)
         replacement = record_inspection_point_steps(prefix, replacement)
-    elif kind == SUPPRESS_OPERATION and type(values.get("suppressed")) is bool:
+    elif command is TimelineCommand.SUPPRESS and type(values.get("suppressed")) is bool:
         replacement = replace(action, suppressed=values["suppressed"])
     else:
         raise InvalidMeasurement("Choose a timeline edit, suppression or deletion.")
@@ -113,7 +119,7 @@ def retarget_measure_action(root, version, identity, location, destination, *, c
             find.require_find_inputs()
             revised = find.operation
             values = {"targets": list(revised.targets), "values": revised.values}
-        updated = _changed_step(history, action, EDIT_OPERATION, values)
+        updated = _changed_step(history, action, TimelineCommand.EDIT, values)
         acquisition = None if find is None else find.acquisition
         return _commit_if_running(root, history, updated, acquisition=acquisition, regions=regions, cancelled=should_stop)
 
