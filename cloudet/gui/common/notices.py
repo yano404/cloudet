@@ -40,6 +40,7 @@ class PrerequisiteNotice(QFrame):
         layout.addWidget(self.detail)
         self.buttons = tuple(buttons)
         for button in self.buttons:
+            button.setMinimumSize(button.sizeHint())
             layout.addWidget(button, 0, Qt.AlignHCenter)
         layout.addStretch()
         self.hide()

@@ -178,7 +178,7 @@ class SummaryPanel:
         w = QWidget()
         w.setObjectName("settings")
         g = QGridLayout(w)
-        g.setContentsMargins(4, 4, 4, 4)
+        g.setContentsMargins(0, 4, 0, 4)
         g.setHorizontalSpacing(4)
         g.addWidget(QLabel("<b>SETTINGS OF THE NEXT ADJUST</b>"), 0, 0, 1, 3)
         self.boxes: dict[str, QCheckBox] = {}
