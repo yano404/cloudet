@@ -10,6 +10,11 @@ from cloudet.data.records import read_record
 from cloudet.data.survey.paths import FACE_RECIPE_EXPORT, SURVEY_RECIPE
 
 
+def recipe_geometry(recipe):
+    """Keep the geometric instructions, excluding saved viewing choices."""
+    return {key: value for key, value in recipe.items() if key != "export"}
+
+
 def catalogue_face_names(document):
     """Yield object and face names with their IDs from a recorded catalogue."""
     for owner in document.get("objects") or ():

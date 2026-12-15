@@ -126,6 +126,12 @@ def operation_dependents(recipe, identity):
         dependent.update(extra)
 
 
+def renamed_operation(recipe, identity, name):
+    """Return the recipe row ID for a renamed construction or measurement."""
+    measuring = any(step["id"] == identity for step in recipe.get("measures") or ())
+    return operation_identity(name, measurement=measuring)
+
+
 def change_operation(recipe, identity, *, rename=None, remove=()):
     """Change a geometry identifier while updating its recorded references."""
     keys = set(remove)
@@ -136,8 +142,7 @@ def change_operation(recipe, identity, *, rename=None, remove=()):
     if rename is not None:
         if not rename.strip():
             raise InvalidMeasurement("Enter a nonempty name.")
-        measuring = any(step["id"] == identity for step in recipe["measures"])
-        replacement = operation_identity(rename, measurement=measuring)
+        replacement = renamed_operation(recipe, identity, rename)
         if is_aligned_id(replacement) or (replacement != identity and replacement in _used_ids(recipe)):
             raise InvalidMeasurement(f"{rename} is already used.")
     for group in groups:
@@ -157,9 +162,6 @@ def change_operation(recipe, identity, *, rename=None, remove=()):
             recipe.pop("frame", None)
         elif replacement is not None and frame.get(key) == identity:
             frame[key] = replacement
-    if "export" in recipe:
-        recipe["export"] = [replacement if name == identity and replacement is not None else name
-                            for name in recipe["export"] if name not in keys]
     _edit_centre_references(recipe.get("centre_sizes", {}), identity, keys, replacement)
     for owner, names in recipe.get("automatic_dimensions", {}).items():
         recipe["automatic_dimensions"][owner] = [

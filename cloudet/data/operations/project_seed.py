@@ -25,7 +25,7 @@ from cloudet.data.references import references_path
 from cloudet.data.registration_files import load_registration
 from cloudet.data.scans import scans_path
 from cloudet.data.survey.paths import SURVEY_RECIPE, SURVEY_RESULTS
-from cloudet.data.survey.recipe_faces import saved_recipe_for_seed
+from cloudet.data.survey.recipe_faces import recipe_geometry, saved_recipe_for_seed
 from cloudet.data.survey.result_format import read_saved_measurement
 
 
@@ -75,7 +75,7 @@ def _project_seed(root, measured_recipe):
         if measured_recipe is None else (measured_recipe, {}, {})
     )
     values = {
-        "catalogue": catalogue, "catalogue_saved": projected is not None, "recipe": recipe,
+        "catalogue": catalogue, "catalogue_saved": projected is not None, "recipe": recipe_geometry(recipe),
         "acquisitions": _saved_find_results(root),
         "adjustment": adjustment, "survey_inputs": survey_inputs,
         "register": register_baseline(root),

@@ -6,19 +6,20 @@ from cloudet.data.operations.operation_history import PROJECT_INPUT, PROJECT_SEE
 from cloudet.data.operations.operation_controls import deleted_actions, effective_actions
 from cloudet.data.operations.operation_replay import OperationOutcome, OperationStatus, OperationUnavailable, replay_operations
 from cloudet.data.operations.operation_updates import record_operation
-from cloudet.data.survey.recipe_faces import bind_recipe_faces, catalogue_face_names
+from cloudet.data.survey.recipe_faces import bind_recipe_faces, catalogue_face_names, recipe_geometry
 from cloudet.data.survey.build_commands import BUILD_ACTION, read_build_command
 from cloudet.data.survey.editable_recipe import change_operation, operation_dependents, recipe_from_result
 from cloudet.data.survey.frame_ids import is_aligned_id
 from cloudet.data.survey.measurement_errors import InvalidMeasurement
 from cloudet.data.survey.ops import RECIPE_OPERAND_KEYS
 from cloudet.data.survey.recipe_checks import check_recipe, frame_ref_ids
+from cloudet.data.survey.recipe_sources import RecipeSources
 
 
 _LOAD = "measure.recipe.load"
 _ROW_SECTIONS = ("construct", "measures")
 _SECTIONS = ("faces", "centre_sizes", "automatic_dimensions", *_ROW_SECTIONS)
-_FIELDS_OUTSIDE_EDITS = {"version", *_SECTIONS}
+_FIELDS_OUTSIDE_EDITS = {"version", "export", *_SECTIONS}
 
 
 def _entries(recipe, section):
@@ -26,10 +27,9 @@ def _entries(recipe, section):
     return {row["id"]: row for row in values} if section in _ROW_SECTIONS else values
 
 
-def recipe_projection_differs(before, after, *, ignore_export=False):
+def recipe_projection_differs(before, after):
     """Check the saved fields and the order of the recipe's operations."""
-    ignored = _FIELDS_OUTSIDE_EDITS | {"export"} if ignore_export else _FIELDS_OUTSIDE_EDITS
-    fields = lambda recipe: {key: value for key, value in recipe.items() if key not in ignored}
+    fields = lambda recipe: {key: value for key, value in recipe.items() if key not in _FIELDS_OUTSIDE_EDITS}
     if fields(before) != fields(after):
         return True
     for section in _SECTIONS:
@@ -97,7 +97,7 @@ def _check_operands(step, available, frame, unavailable):
             raise OperationUnavailable(unavailable.get(operand, f"Build operand {operand!r} is unavailable."))
 
 
-def replay_recipe(history, available_faces):
+def replay_recipe(history, available_faces, *, sources=None):
     """Rebuild the recipe in this catalogue and report any skipped Build edit."""
     kinds = (PROJECT_SEED, BUILD_ACTION, _LOAD)
     recipe_history = history.for_replay(lambda operation: operation.kind in kinds or is_recipe_input(operation))
@@ -112,7 +112,10 @@ def replay_recipe(history, available_faces):
 
     def apply_edit(recipe, operation):
         if operation.kind == PROJECT_SEED or (is_recipe_input(operation) and "recipe" in operation.values):
-            return starting_recipe(operation, available_faces)
+            updated = starting_recipe(operation, available_faces)
+            if sources is not None:
+                sources.note_produced_rows(recipe, updated, operation)
+            return updated
         updated = deepcopy(operation.values["recipe"]) if is_recipe_load(operation) else _apply_build(recipe, operation)
         index = positions[operation.identity]
         unavailable = {**skipped, **{identity: reason for order, identity, reason in missing_steps if order < index}}
@@ -127,9 +130,20 @@ def replay_recipe(history, available_faces):
             raise OperationUnavailable(str(error)) from error
         for step in added:
             skipped.pop(step["id"], None)
+        if sources is not None:
+            sources.note_produced_rows(recipe, updated, operation)
         return updated
 
     return replay_operations({}, recipe_history, dict.fromkeys((*kinds, PROJECT_INPUT), apply_edit))
+
+
+def replayed_recipe_sources(history, available_faces, saved_recipe):
+    """Recover source identities for the rows present in a saved recipe."""
+    if history is None:
+        return {}
+    sources = RecipeSources()
+    replayed = replay_recipe(history, available_faces, sources=sources)
+    return sources.matching(replayed.state, saved_recipe)
 
 
 def build_added_steps(operation):
@@ -214,7 +228,7 @@ def _starting_recipe_notices(history, replayed):
 def recipe_load_action(previous, recipe, name):
     """Record an explicitly loaded recipe as one replacement."""
     targets = tuple(sorted({face["face_id"] for face in recipe.get("faces", {}).values()}))
-    values = {"recipe": recipe, "source": name, "adjustment": previous.solution.identity,
+    values = {"recipe": recipe_geometry(recipe), "source": name, "adjustment": previous.solution.identity,
               "survey_inputs": list(previous.inputs)}
     return record_operation(_LOAD, targets=targets, values=values)
 
@@ -227,7 +241,7 @@ def prepare_recipe_edit(previous, action, history, available_faces, *, source_na
     if not prefix or prefix[0].kind != PROJECT_SEED:
         raise InvalidMeasurement("The Build history needs a starting state. Run cloudet migrate.")
     before = replay_recipe(history, available_faces).state
-    if recipe_projection_differs(measured_recipe, before, ignore_export=True) and (source_name is not None or _needs_automatic_recipe(history, measured_recipe)):
+    if recipe_projection_differs(measured_recipe, before) and (source_name is not None or _needs_automatic_recipe(history, measured_recipe)):
         imported = recipe_load_action(previous, measured_recipe, source_name)
         values = {**imported.values, "automatic_recipe": source_name is None}
         operations = (*operations, record_operation(PROJECT_INPUT, targets=imported.targets, values=values))

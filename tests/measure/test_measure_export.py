@@ -12,8 +12,9 @@ from cloudet.core.calculation_errors import CalculationRefused
 from cloudet.data import exports
 from cloudet.data.formats import RECIPE, TRANSFORMS, store_payload
 from cloudet.data.object_storage import load_objects, save_objects
-from cloudet.data.operations.operation_history import read_operation_history
-from cloudet.data.survey.build_commands import geometry_command
+from cloudet.data.operations.operation_history import operation_history_path, read_operation_history
+from cloudet.data.survey.build_commands import geometry_command, result_command
+from cloudet.data.survey.export_preferences import export_preferences_path
 from cloudet.data.references import RefPoint, References, World, save_references
 from cloudet.data.registration_files import transforms_path
 from cloudet.data.solution_catalogue import (
@@ -26,7 +27,7 @@ from cloudet.data.survey.paths import SURVEY_RECIPE
 from cloudet.measure import survey_workflow
 from cloudet.data.survey.centre_size_recipe import OppositeFaces, add_centre_sizes
 from cloudet.data.survey.editable_recipe import add_operation, available_geometry, recipe_from_result
-from cloudet.measure.export_selection import displayed_assembly_rows, export_choices
+from cloudet.measure.export_selection import displayed_assembly_rows, export_choices, export_selection
 from cloudet.measure.measure_export import export_measure, measure_requirements
 from cloudet.measure.measure_records import load_active_survey, save_survey_export
 from cloudet.measure.survey_workflow import run_survey, save_survey_build, save_survey_recipe, undo_build_action
@@ -66,9 +67,6 @@ def dimensions(fitted_planes):
 def test_missing_marks_cover_visible_rows(dimensions):
     """Read a result without marks without rewriting it."""
     project, saved, destination = dimensions
-    raw = json.loads(saved.read_text())
-    raw["body"]["assembly"]["recipe"].pop("export")
-    saved.write_text(json.dumps(raw))
     before = saved.read_bytes()
     assert main(["measure", "export", str(project), str(destination)]) == 0
     document = json.loads(destination.read_text())
@@ -97,7 +95,7 @@ def test_recalculation_keeps_marks(dimensions):
 
     run_survey(project)
 
-    assert load_active_survey(project).body["assembly"]["recipe"]["export"] == ["raised"]
+    assert export_selection(load_active_survey(project)) == ("raised",)
 
 
 def test_cli_cannot_include_an_unmarked_row(dimensions, capsys):
@@ -129,7 +127,7 @@ def test_refitting_an_import_keeps_marks(dimensions):
 
     run_survey(project, recipe_path=path)
 
-    assert load_active_survey(project).body["assembly"]["recipe"]["export"] == ["face:left"]
+    assert export_selection(load_active_survey(project)) == ("face:left",)
 
 
 def test_undo_of_rename_keeps_marks(dimensions):
@@ -143,6 +141,74 @@ def test_undo_of_rename_keeps_marks(dimensions):
     export_measure(project, destination)
 
     assert set(json.loads(destination.read_text())["body"]["planes"]) == {"face:left"}
+
+
+def test_choices_leave_calculation_bytes(dimensions):
+    project, saved, _ = dimensions
+    history = operation_history_path(project)
+    before = saved.read_bytes(), history.read_bytes()
+
+    save_survey_export(project, load_active_survey(project), ())
+
+    assert (saved.read_bytes(), history.read_bytes()) == before
+
+
+def test_empty_checks_survive_open(dimensions):
+    project, saved, _ = dimensions
+    raw = json.loads(saved.read_text())
+    raw["body"]["assembly"]["recipe"]["export"] = []
+    saved.write_text(json.dumps(raw))
+
+    assert export_selection(load_active_survey(project)) == ()
+    assert not export_preferences_path(project).exists()
+
+
+def test_refit_remembers_saved_checks(dimensions):
+    project, saved, _ = dimensions
+    raw = json.loads(saved.read_text())
+    raw["body"]["assembly"]["recipe"]["export"] = ["face:left"]
+    saved.write_text(json.dumps(raw))
+
+    run_survey(project)
+
+    assert export_selection(load_active_survey(project)) == ("face:left",)
+
+
+def test_loading_recipe_excludes_checks(dimensions):
+    project, _, _ = dimensions
+    record = load_active_survey(project)
+    recipe = recipe_from_result(record)
+    recipe["export"] = []
+
+    save_survey_recipe(project, record, recipe)
+
+    assert "export" not in read_operation_history(project).operations[-1].values["recipe"]
+
+
+def test_undo_of_delete_keeps_unchecked(dimensions):
+    project, _, _ = dimensions
+    record = save_survey_export(project, load_active_survey(project), ("face:left",))
+    command = geometry_command(recipe_from_result(record), "raised")
+    save_survey_build(project, record, command)
+    action = read_operation_history(project).operations[-1]
+
+    restored = undo_build_action(project, action.identity)
+
+    assert "raised" in {row.identity for row in displayed_assembly_rows(restored)}
+    assert export_selection(restored) == ("face:left",)
+
+
+def test_reusing_name_defaults_to_checked(dimensions):
+    project, _, _ = dimensions
+    record = save_survey_export(project, load_active_survey(project), ("face:left",))
+    save_survey_build(project, record, geometry_command(recipe_from_result(record), "raised"))
+    current = load_active_survey(project)
+    left = next(choice for choice in available_geometry(current, {}) if choice.identity == "left")
+    command = result_command("offset", "raised", {"plane": left}, {"distance_mm": 3})
+
+    save_survey_build(project, current, command)
+
+    assert export_selection(load_active_survey(project)) == ("face:left", "raised")
 
 
 def test_saved_combination_matches_sigma(dimensions):
@@ -404,7 +470,7 @@ def test_recipe_survives_failed_publication(dimensions, monkeypatch):
     recipe = recipe_from_result(active)
     recipe["construct"] = [step for step in recipe["construct"] if step["id"] != "raised"]
 
-    def fail(*args):
+    def fail(*_args, **_kwargs):
         raise OSError("publication interrupted")
 
     monkeypatch.setattr(survey_workflow, "save_measure_results", fail)

@@ -1,6 +1,8 @@
-"""Identify and carry the export marks of an evaluated survey."""
+"""Select evaluated geometry using the current project export settings."""
 
+from cloudet.data.survey.export_preferences import ExportPreferences
 from cloudet.data.survey.measurement_errors import InvalidMeasurement
+from cloudet.data.survey.recipe_sources import recipe_row_source
 from cloudet.measure.assembly_rows import assembly_rows, measured_face_rows
 
 
@@ -11,25 +13,52 @@ def export_choices(record, *, include_helpers=False):
 
 
 def displayed_assembly_rows(record, *, solution_label=None):
-    """Present normal results and any formerly marked helper so it can be unchecked."""
+    """Include any marked helper so the operator can uncheck it."""
     shown = assembly_rows(record, solution_label=solution_label)
     if record is None or not record.is_current:
         return shown
-    marked = set(record.body["assembly"]["recipe"].get("export") or ())
-    extras = marked - {row.identity for row in shown}
-    if not extras:
+    helpers = export_preferences(record).included_helpers
+    if not helpers:
         return shown
-    return (*shown, *(row for row in assembly_rows(record, include_helpers=True) if row.identity in extras))
+    shown_ids = {row.identity for row in shown}
+    return (*shown, *(row for row in assembly_rows(record, include_helpers=True)
+                      if row.identity not in shown_ids and row_key(record, row) in helpers))
+
+
+def row_key(record, row):
+    """Identify a measured face or a result of a particular Build operation."""
+    if row.face_id is not None:
+        return "face", row.face_id
+    return record.row_sources.get(row.identity) or recipe_row_source(row.identity, record.recipe_selection)
+
+
+def export_preferences(record):
+    """Use settings, or interpret marks stored in an earlier result."""
+    if record.export_preferences is not None:
+        return record.export_preferences
+    marked = record.body["assembly"]["recipe"].get("export")
+    return ExportPreferences() if marked is None else revised_export_preferences(record, marked, ExportPreferences())
+
+
+def revised_export_preferences(record, marked, previous):
+    """Update visible choices while remembering those of currently absent rows."""
+    marked = set(marked)
+    visible = {row.identity: row_key(record, row)
+               for row in measured_face_rows(record) + assembly_rows(record) if row.values}
+    eligible = {row.identity: row_key(record, row) for row in export_choices(record, include_helpers=True)}
+    unchecked = (previous.unchecked - set(visible.values())) | {key for identity, key in visible.items() if identity not in marked}
+    helpers = (previous.included_helpers - set(eligible.values())) | {
+        eligible[identity] for identity in marked - visible.keys() if identity in eligible
+    }
+    return ExportPreferences(frozenset(unchecked), frozenset(helpers))
 
 
 def export_selection(record):
-    """Use the recorded marks or default to all visible evaluated quantities."""
+    """Return the checked rows in display order."""
     if record is None:
         return ()
-    marked = record.body["assembly"]["recipe"].get("export")
-    if marked is None:
-        return tuple(row.identity for row in export_choices(record))
-    return tuple(marked)
+    unchecked = export_preferences(record).unchecked
+    return tuple(row.identity for row in export_choices(record) if row_key(record, row) not in unchecked)
 
 
 def selected_export_rows(record, chosen=None):
@@ -53,24 +82,3 @@ def eligible_export_rows(record, chosen):
     if missing:
         raise InvalidMeasurement("No measured export item " + ", ".join(missing))
     return tuple(available[name] for name in dict.fromkeys(chosen))
-
-
-def _export_row_key(row):
-    return ("result", row.identity) if row.face_id is None else ("face", row.face_id)
-
-
-def carry_export_marks(previous, result, *, renamed=None):
-    """Keep choices for existing rows and check newly evaluated visible rows."""
-    saved = set(export_selection(previous))
-    prior_rows = export_choices(previous, include_helpers=True)
-    def previous_key(row):
-        kind, identity = _export_row_key(row)
-        if row.face_id is None and renamed is not None and identity == renamed[0]:
-            identity = renamed[1]
-        return kind, identity
-
-    available = {previous_key(row) for row in prior_rows}
-    marked = {previous_key(row) for row in prior_rows if row.identity in saved}
-    visible = {_export_row_key(row) for row in export_choices(result)}
-    return [row.identity for row in export_choices(result, include_helpers=True)
-            if (key := _export_row_key(row)) in marked or (key in visible and key not in available)]

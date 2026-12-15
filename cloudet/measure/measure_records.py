@@ -1,6 +1,6 @@
 """Store and compare the results indexed by their solved adjustment."""
 
-from dataclasses import asdict, dataclass, replace
+from dataclasses import asdict, dataclass, field, replace
 from os.path import abspath
 from pathlib import Path
 
@@ -22,9 +22,12 @@ from cloudet.data.registration_files import load_registration
 from cloudet.data.scans import load_scans
 from cloudet.measure.acquisition_scans import AcquisitionScans
 from cloudet.measure.acquisition_inputs import acquisition_find_selection_changed
-from cloudet.data.survey.recipe_operations import recipe_projection_differs, replay_recipe
+from cloudet.data.survey.export_preferences import (
+    ExportPreferences, decode_export_keys, read_export_preferences, write_export_preferences,
+)
+from cloudet.data.survey.recipe_operations import recipe_projection_differs, replay_recipe, replayed_recipe_sources
 from cloudet.core.block_plane_fit import FaceChart, MIN_NORMAL_PROJECTION
-from cloudet.measure.export_selection import eligible_export_rows
+from cloudet.measure.export_selection import eligible_export_rows, export_preferences, revised_export_preferences
 from cloudet.measure.face_selection_frame import FaceSelectionFrame
 from cloudet.data.survey.measurement_errors import InvalidMeasurement
 from cloudet.measure.face_covariance import covariance_parts_of_source, face_standard_errors
@@ -63,6 +66,14 @@ class RecordedSurvey:
     body: dict
     inputs: tuple[dict, ...]
     outdated_inputs: tuple[str, ...] = ()
+    row_sources: dict = field(default_factory=dict)
+    export_preferences: ExportPreferences | None = None
+
+    @property
+    def recipe_selection(self):
+        """Identify the originally selected recipe file."""
+        return next((entry["recipe_selection"] for entry in self.inputs if "recipe_selection" in entry),
+                    SURVEY_RECIPE.as_posix())
 
     @property
     def is_current(self):
@@ -120,31 +131,29 @@ def _face_record(face, owner, shared):
     return record
 
 
-def save_measure_results(project, solution, body, reads: SurveyReadSet):
+def save_measure_results(project, solution, body, reads: SurveyReadSet, *, sources):
     """Publish all outputs for one solution in a single record with the input bytes' digests."""
     path = result_path(project, solution.identity)
     validate_survey_record(body, solution.identity)
+    inputs = reads.measurement_inputs()
+    for entry in inputs:
+        if "recipe_selection" in entry:
+            entry["row_sources"] = {identity: list(source) for identity, source in sources.items()}
     with track_publications(lambda _staged, _destination: reads.require_current()):
-        return write_record(path, MEASURE_RESULTS, body, root=project, inputs=reads.measurement_inputs())
+        return write_record(path, MEASURE_RESULTS, body, root=project, inputs=inputs)
 
 
 def save_survey_export(project, expected, marked):
-    """Update only the active result's export choices and retain its provenance."""
+    """Save choices for the active result without rewriting the calculation."""
     with project_writer(project):
         current = load_active_survey(project)
         if current is None or not current.is_current or current != expected:
             raise InvalidMeasurement("The measured inputs changed. Open Build again before marking the result.")
-        marked = tuple(dict.fromkeys(marked))
         if marked:
             eligible_export_rows(current, marked)
-        assembly = current.body["assembly"]
-        recipe = {**assembly["recipe"], "export": list(marked)}
-        body = {**current.body, "assembly": {**assembly, "recipe": recipe}}
-        path = result_path(project, current.solution.identity)
-        document = read_record(path, MEASURE_RESULTS)
-        validate_survey_record(body, current.solution.identity)
-        write_record(path, MEASURE_RESULTS, body, root=project, created=document["created"], inputs=current.inputs)
-        return replace(current, body=body)
+        preferences = revised_export_preferences(current, marked, export_preferences(current))
+        write_export_preferences(project, current.solution.identity, preferences)
+        return replace(current, export_preferences=preferences)
 
 
 def survey_record_values(measured, comparisons, assembly):
@@ -207,7 +216,7 @@ def _check_survey(project, record):
             changed = ("Build steps changed",)
     except (OSError, InvalidRecord, OperationHistoryChanged):
         changed = (*changed, "Operation history could not be read.")
-    return RecordedSurvey(record.solution, record.body, record.inputs, changed)
+    return replace(record, outdated_inputs=changed)
 
 
 def _saved_build_recipe_changed(project, record, history):
@@ -225,7 +234,7 @@ def _saved_build_recipe_changed(project, record, history):
     if not replayed.outcomes or not replayed.state.get("faces"):
         return False
     previous = record.body["assembly"]["recipe"]
-    return recipe_projection_differs(previous, replayed.state, ignore_export=True)
+    return recipe_projection_differs(previous, replayed.state)
 
 
 def _saved_find_change(project, record, history, changed):
@@ -295,9 +304,29 @@ def _read_measure_record(project, solution):
         raise InvalidMeasurement(f"no Measure result for {solution.identity!r}; measure that solution first") from None
     try:
         body = validate_survey_record(document["body"], solution.identity)
-        return RecordedSurvey(solution, body, tuple(document["inputs"]))
+        record = RecordedSurvey(solution, body, tuple(document["inputs"]))
+        with capture_reads(isolated=True):
+            choices = read_export_preferences(project, solution.identity)
+            sources = _recorded_row_sources(project, record)
+        return replace(record, row_sources=sources, export_preferences=choices)
     except ValueError as error:
         raise InvalidMeasurement(str(error)) from error
+
+
+def _recorded_row_sources(project, record):
+    entry = next((entry for entry in record.inputs if "row_sources" in entry), None)
+    if entry is None:
+        if record.recipe_selection != SURVEY_RECIPE.as_posix():
+            return {}
+        try:
+            history = read_operation_history(project)
+        except (OSError, InvalidRecord, OperationHistoryChanged):
+            return {}
+        return replayed_recipe_sources(history, set(record.body["faces"]), record.body["assembly"]["recipe"])
+    sources = entry["row_sources"]
+    if not isinstance(sources, dict) or any(not key for key in sources):
+        raise InvalidRecord("Invalid geometry source identities.")
+    return dict(zip(sources, decode_export_keys(sources.values())))
 
 
 def _face_delta(before, after):

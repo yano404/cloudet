@@ -43,7 +43,7 @@ def visit_measure(qtbot, window):
     page.browser.setCurrentIndex(1)
     page.settings.defaults.click()
     page.settings.apply.click()
-    for name in ("measure_residuals", "measure_review", "measure_build"):
+    for name in ("measure_residuals", "measure_review", "measure_construct", "measure_timeline"):
         window.dockset.raise_(name)
     settle_window(qtbot, window)
     window.set_workspace("register")
