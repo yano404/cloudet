@@ -123,7 +123,10 @@ class PlacedScans:
         if self.is_visible():
             self.viewport.cancel_selection()
             self._set_caption()
-            self.viewport.restyle(self._scene_data())
+            data = self._scene_data()
+            displayed = self.viewport.restyle(data)
+            if displayed is not data.content:
+                self._set_caption(displayed)
 
     def _request_clouds(self):
         configuration = self._configuration()
@@ -189,11 +192,11 @@ class PlacedScans:
         """Stop reading hidden scans and keep the arrays already loaded."""
         self.reads.cancel(stop_running=True)
 
-    def _set_caption(self):
+    def _set_caption(self, displayed=None):
         if not self.state.view.scans:
             self.viewport.caption.setText("scans shown: 0")
             return
-        content = self.content
+        content = displayed if displayed is not None else self.content
         label = content.label if content is not None else ", ".join(self.scans_shown) or "select a row to see it here"
         prefix = REGISTERED_CAPTION_PREFIX if content is None else content.caption_prefix
         if prefix == REGISTERED_CAPTION_PREFIX and not self.state.view.transforms:
@@ -216,7 +219,9 @@ class PlacedScans:
         if self._fit_when_ready and self._ready_to_fit(data):
             data = replace(data, content=replace(data.content, fit=CameraFit.SCENE))
             self._fit_when_ready = False
-        self.viewport.draw(data, self.overlay_lines)
+        displayed = self.viewport.draw(data, self.overlay_lines)
+        if displayed is not data.content:
+            self._set_caption(displayed)
 
     def _ready_to_fit(self, data):
         failures = self._failed_clouds(self._configuration())

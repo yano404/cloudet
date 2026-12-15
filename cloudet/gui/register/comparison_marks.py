@@ -1,6 +1,7 @@
 """Place and scale the glyphs that show a scan's change of pose."""
 
 from dataclasses import dataclass, replace
+from functools import lru_cache
 
 import numpy as np
 
@@ -13,6 +14,12 @@ SELECTED_COLOUR = "#c45a12"
 # Widths of the selected scan's rotation strokes, in pixels.
 SELECTED_STROKE_WIDTHS = {"axis": 3.0, "needle": 1.75, "arc": 3.25}
 
+# Scale against the longest axis of the scans' extents in the displayed frame.
+ARROW_FRACTION = 0.15
+ARC_RADIUS_FRACTION = 0.025
+MINIMUM_MARK_EXTENT_MM = 100.0
+SINGLE_SCAN_FALLBACK_MM = 1000.0
+
 
 def _scale(raw: float) -> float:
     """The largest of 1, 2, 5 × 10ⁿ not above ``raw``."""
@@ -24,43 +31,46 @@ def _scale_up(raw: float) -> float:
     k = 10 ** np.floor(np.log10(raw))
     return float(min(m * k for m in (1, 2, 5, 10) if m * k >= raw * (1 - 1e-12)))
 
-def comparison_marks(result):
+def comparison_marks(result, *, cloud_extent_mm: float | None = None):
     """Each scan's marks: [(scan, centre, translation end, axis points, arc points, sizes)], the arrows' scale and
     the arcs' µrad per 90°."""
-    mv, al = result["moves"], result["align"]
-    rows = sorted((s_, d, r) for s_, d, r in mv.moves if d is not None)
+    moves, alignment = result["moves"], result["align"]
+    rows = sorted((scan, displacement, rotation) for scan, displacement, rotation in moves.moves
+                  if displacement is not None)
     if not rows:
         return [], 1.0, 1.0, 1.0
     starts = {}
-    for s_, _d, _r in rows:
-        T = al["Ta"][s_]
-        c = np.asarray(al["centres"].get(s_) if al["centres"].get(s_) is not None else np.zeros(3), float)
-        starts[s_] = transform_point(T, c)
-    P = np.array(list(starts.values()))
-    extent = max(float(np.max(np.ptp(P, axis=0))) if len(P) > 1 else 1000.0, 100.0)
-    t_big = max(float(np.linalg.norm(d)) * 1e-3 for _s, d, _r in rows) or 1e-6
-    k = _scale(0.15 * extent / t_big)
-    r_big = max(float(np.linalg.norm(r)) for _s, _d, r in rows) or 1e-6
-    per90 = _scale_up(r_big * 0.3)  # µrad drawn as 90°: the largest arc ≤ 300°
-    radius = 0.025 * extent
-    out = []
-    for s_, d, r in rows:
-        c = starts[s_]
-        end = c + k * d * 1e-3
-        rn = float(np.linalg.norm(r))
-        axis_pts, arc = [], np.zeros((0, 3))
-        if rn > 0:
-            a = r / rn
-            axis_pts = [(c + (-0.8 + 0.4 * i) * radius * a, c + (-0.6 + 0.4 * i) * radius * a)
-                        for i in range(4)]
-            u = np.cross(a, [1.0, 0.0, 0.0] if abs(a[0]) < 0.9 else [0.0, 1.0, 0.0])
+    for scan, _, _ in rows:
+        centre = alignment["centres"].get(scan)
+        starts[scan] = transform_point(alignment["Ta"][scan], np.asarray(centre, float)
+                                       if centre is not None else np.zeros(3))
+    centre_extent = float(np.max(np.ptp(list(starts.values()), axis=0)))
+    if len(starts) == 1 and cloud_extent_mm is None:
+        centre_extent = SINGLE_SCAN_FALLBACK_MM
+    extent = max(centre_extent, cloud_extent_mm or 0.0, MINIMUM_MARK_EXTENT_MM)
+    largest_move_mm = max(float(np.linalg.norm(displacement)) * 1e-3 for _, displacement, _ in rows) or 1e-6
+    translation_scale = _scale(ARROW_FRACTION * extent / largest_move_mm)
+    largest_rotation = max(float(np.linalg.norm(rotation)) for _, _, rotation in rows) or 1e-6
+    per90 = _scale_up(largest_rotation * 0.3)  # µrad drawn as 90°: the largest arc ≤ 300°
+    radius = ARC_RADIUS_FRACTION * extent
+    marks = []
+    for scan, displacement, rotation in rows:
+        centre = starts[scan]
+        end = centre + translation_scale * displacement * 1e-3
+        rotation_size = float(np.linalg.norm(rotation))
+        axis_dashes, arc = [], np.zeros((0, 3))
+        if rotation_size > 0:
+            axis = rotation / rotation_size
+            axis_dashes = [(centre + (-0.8 + 0.4 * i) * radius * axis, centre + (-0.6 + 0.4 * i) * radius * axis)
+                           for i in range(4)]
+            u = np.cross(axis, [1.0, 0.0, 0.0] if abs(axis[0]) < 0.9 else [0.0, 1.0, 0.0])
             u /= np.linalg.norm(u)
-            v = np.cross(a, u)
-            ang = np.radians(min(rn / per90 * 90.0, 359.0))
-            th = np.linspace(0.0, ang, max(8, int(ang / np.radians(5))))
-            arc = c + radius * (np.outer(np.cos(th), u) + np.outer(np.sin(th), v))  # right-handed about a
-        out.append((s_, c, end, axis_pts, arc, float(np.linalg.norm(d)), rn))
-    return out, k, per90, radius
+            v = np.cross(axis, u)
+            angle = np.radians(min(rotation_size / per90 * 90.0, 359.0))
+            angles = np.linspace(0.0, angle, max(8, int(angle / np.radians(5))))
+            arc = centre + radius * (np.outer(np.cos(angles), u) + np.outer(np.sin(angles), v))
+        marks.append((scan, centre, end, axis_dashes, arc, float(np.linalg.norm(displacement)), rotation_size))
+    return marks, translation_scale, per90, radius
 
 
 @dataclass(frozen=True)
@@ -86,8 +96,20 @@ class ComparisonGeometry:
 
 
 def comparison_geometry(result, labels, pick):
-    """Build the movement and pick geometry once for each alignment."""
-    marks, scale, per90, radius = comparison_marks(result)
+    """Build and reuse annotations for the displayed scan extent."""
+    @lru_cache(maxsize=1)
+    def at_extent(extent):
+        return _comparison_geometry(result, labels, pick, extent)
+
+    def annotations(content, extent):
+        return at_extent(extent).highlight(content.selected_scan, content.fit)
+
+    initial = at_extent(None)
+    return None if initial is None else replace(initial, scene=replace(initial.scene, scan_annotations=annotations))
+
+
+def _comparison_geometry(result, labels, pick, extent):
+    marks, scale, per90, radius = comparison_marks(result, cloud_extent_mm=extent)
     if not marks:
         return None
     arrows, strokes, tips, points, targets = [], [], [], [], []

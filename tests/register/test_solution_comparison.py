@@ -17,6 +17,7 @@ from cloudet.data.overlap_exclusions import add_edge_exclusion
 from cloudet.data.registration_files import ACTIVE_SOLUTION, load_registration, load_transforms, transforms_path
 from cloudet.data.settings import load_settings, save_settings
 from cloudet.data.solutions import load_solutions
+from cloudet.gui.register.comparison_marks import comparison_marks
 from cloudet.gui.register.solutions import INPUTS_MARK, NAME
 from cloudet.register.results import adjust_project, adjustment_with_inputs
 from cloudet.register.solution_align import aligned_moves
@@ -359,15 +360,16 @@ def _assert_comparison_table(cv):
 
 def _inspect_comparison_marks(window, qtbot, compare, table):
     # the 3D view: grey scans behind, an arrow per scan and its rotation's axis and arc, the scales written
-    scene = window.placed_view.content
+    viewport = window.view3d
+    scene = viewport.displayed_content
     assert scene.scan_opacity == 1.0 and scene.scan_stride == 4
     assert scene.uniform_scan_colour and scene.transforms and scene.arrows and scene.strokes
     assert "arrow: translation ×" in scene.label and "µrad = 90°" in scene.label and "axes of base" in scene.label
     assert {arrow.colour for arrow in scene.arrows} == {stroke.colour for stroke in scene.strokes} == {"#193b78"}
     assert {tip.colour for tip in scene.tips} == {"#193b78"}
-    from cloudet.gui.register.comparison_marks import comparison_marks
-
-    marks, _, _, _ = comparison_marks(compare.res)
+    bounds = np.array([viewport.scene.actors_for("scan", scan)[0].GetBounds() for scan in scene.scans])
+    cloud_extent = float(np.max(bounds[:, 1::2].max(axis=0) - bounds[:, ::2].min(axis=0)))
+    marks, _, _, _ = comparison_marks(compare.res, cloud_extent_mm=cloud_extent)
     for _, center, _, axis, arc, _, _ in marks:
         if len(arc):
             assert len(axis) == 4
@@ -375,8 +377,8 @@ def _inspect_comparison_marks(window, qtbot, compare, table):
     # a row chosen: its scan coloured, its marks thicker; a click on a scan in 3D chooses its row
     table.selectRow(0)
     sid0 = table.model().index(0, 0).data(Qt.UserRole)
-    assert window.placed_view.content.selected_scan == sid0 and any(arrow.width > 1.5 for arrow in window.placed_view.content.arrows)
-    focused = window.placed_view.content
+    focused = viewport.displayed_content
+    assert focused.selected_scan == sid0 and any(arrow.width > 1.5 for arrow in focused.arrows)
     assert {stroke.colour for stroke in focused.strokes} == {"#193b78", "#c45a12"}
     assert [point.colour for point in focused.points].count("#c45a12") == 1
     other_sid = table.model().index(1, 0).data(Qt.UserRole)

@@ -373,6 +373,20 @@ def test_glyph_scales_use_125_steps(raw, upper):
     assert translation <= raw and rotation == upper
 
 
+@pytest.mark.parametrize(("cloud_extent", "extent", "scale"), [(150.0, 200.0, 200.0), (500.0, 500.0, 500.0)])
+def test_larger_extent_scales_marks(cloud_extent, extent, scale):
+    displacement = np.array([100.0, 0., 0.])
+    rotation = np.array([0., 100.0, 0.])
+    poses = {name: np.eye(4) for name in ("first", "second")}
+    moves = SimpleNamespace(moves=tuple((name, displacement, rotation) for name in poses))
+    centres = {"first": (0., 0., 0.), "second": (200., 0., 0.)}
+    result = {"moves": moves, "align": {"Ta": poses, "centres": centres}}
+
+    _, arrow_scale, _, radius = comparison_marks(result, cloud_extent_mm=cloud_extent)
+
+    assert (arrow_scale, radius) == (scale, 0.025 * extent)
+
+
 def test_scan_column_sorts_numerically(qtbot):
     view = CompareView(SimpleNamespace(guard=lambda command: command()))
     qtbot.addWidget(view)

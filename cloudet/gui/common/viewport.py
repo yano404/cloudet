@@ -76,6 +76,11 @@ class View3D(QWidget):
         if self.plotter is None:
             self.axes = self.scene = self.selection = None
 
+    @property
+    def displayed_content(self):
+        """Return the geometry currently drawn and available to the picker."""
+        return self._displayed
+
     def _configure_plotter(self, plotter):
         self.plotter = plotter
         self._set_axes()
@@ -168,20 +173,21 @@ class View3D(QWidget):
         return point[:3] / point[3] if point[3] else point[:3]
 
     def draw(self, data, overlays=()):
-        """Draw the current scene, applying its requested camera fit."""
+        """Draw the scene at its requested fit and return the content shown."""
         if self.scene is not None:
-            self._displayed = data.content
             self.scene.highlight_marks((), "")
-            self.scene.draw(data, overlays)
+            self._displayed = self.scene.draw(data, overlays)
             self.render()
+            return self._displayed
 
     def restyle(self, data):
-        """Change the actors while retaining the camera."""
+        """Update the scene without moving the camera and return the content shown."""
         if self.scene is not None:
-            self._displayed = data.content
             cleared = self.scene.highlight_marks((), "")
-            if self.scene.restyle(data) or cleared:
+            self._displayed, changed = self.scene.restyle(data)
+            if changed or cleared:
                 self.render()
+            return self._displayed
 
     def focus_at(self, point, *, half_extent=None):
         """Fit the visible scene around an explicitly chosen feature."""
@@ -197,9 +203,8 @@ class View3D(QWidget):
         if self.scene is None:
             return
         if data is not None:
-            self._displayed = data.content
             self.scene.highlight_marks((), "")
-            self.scene.update(data)
+            self._displayed = self.scene.update(data)
         if isinstance(camera, ActorCameraFit):
             self._fit_actor(camera)
         elif camera is not None:

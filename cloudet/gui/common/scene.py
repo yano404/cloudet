@@ -53,25 +53,28 @@ class Scene:
         if data.content.fit is not CameraFit.KEEP and not data.content.retain_scans:
             for key in tuple(self._names):
                 self._remove(key)
-        self._draw(data)
-        self._fit_camera(data)
+        content = self._draw(data)
+        self._fit_camera(content, data.scans)
         self.foreground.reset_clipping()
         self.draw_overlay(overlay)
+        return content
 
     def restyle(self, data):
-        """Report whether the actors changed without moving the camera."""
+        """Return the scene as drawn and whether its actors changed."""
         previous = self._actor_revision
-        self._draw(data)
-        return self._actor_revision != previous
+        content = self._draw(data)
+        return content, self._actor_revision != previous
 
     def update(self, data):
         """Update the actors in place while keeping the existing camera."""
-        self._draw(data)
+        return self._draw(data)
 
     def _draw(self, data):
         expected = set()
         content = data.content
         self._draw_scans(data, expected)
+        if content.scan_annotations is not None:
+            content = content.scan_annotations(content, self._scan_extent(expected))
         self._draw_clouds(content.clouds, expected)
         self._draw_meshes(content.meshes, expected)
         self._draw_points(content.points, expected)
@@ -89,6 +92,14 @@ class Scene:
                     self._actor_revision += 1
             else:
                 self._remove(key)
+        return content
+
+    def _scan_extent(self, drawn_scans):
+        """Find the longest axis of the bounds of the scans just drawn."""
+        if not drawn_scans:
+            return None
+        bounds = np.array([self._actor(self._names[key][0]).GetBounds() for key in drawn_scans])
+        return float(np.max(bounds[:, 1::2].max(axis=0) - bounds[:, ::2].min(axis=0)))
 
     def _remove(self, key):
         names = self._names.pop(key, ())
@@ -356,15 +367,14 @@ class Scene:
             self.foreground.put(name, actor)
         return True
 
-    def _fit_camera(self, data):
-        content = data.content
+    def _fit_camera(self, content, scans):
         if content.focus_point is not None:
             self.focus_at(content.focus_point)
         elif content.fit is CameraFit.SCENE:
             self._fit_scene(content.points)
         elif content.fit is CameraFit.MARKS and content.points:
             self.focus_at(np.mean([np.asarray(point.position, float) for point in content.points], axis=0))
-        elif content.fit is CameraFit.SCANS or (content.fit is CameraFit.MARKS and data.scans):
+        elif content.fit is CameraFit.SCANS or (content.fit is CameraFit.MARKS and scans):
             self.plotter.reset_camera(render=False)
 
     def _fit_scene(self, marks):

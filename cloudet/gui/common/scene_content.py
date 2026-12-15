@@ -168,3 +168,5 @@ class SceneContent:
     caption_prefix: str = REGISTERED_CAPTION_PREFIX
     display_result: str | None = None
     retain_scans: frozenset[str] = frozenset()
+    # Resolve scale-dependent annotations using the longest axis of the displayed scans in mm.
+    scan_annotations: Callable[[SceneContent, float | None], SceneContent] | None = None
