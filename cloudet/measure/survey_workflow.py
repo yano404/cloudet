@@ -9,6 +9,7 @@ from cloudet.data.registration_files import ACTIVE_SOLUTION
 from cloudet.data.files import capture_reads, project_writer, read_bytes
 from cloudet.data.object_storage import load_objects
 from cloudet.data.operations.find_history import FIND_SELECTION_CHANGED
+from cloudet.data.operations.operation_controls import effective_actions
 from cloudet.data.operations.operation_history import OperationHistory, read_operation_history
 from cloudet.data.operations.operation_updates import publish_operations, undo_operation
 from cloudet.data.operations.project_seed import starting_operations
@@ -201,18 +202,19 @@ def _save_build_action(project, previous, action):
         )
         checked = check_recipe(deepcopy(recipe)) if recipe.get("faces") else None
         return _publish_recipe(root, _RecipePublication(recipe, checked), history, (*starting, *actions),
-                               loaded=is_recipe_load(action), renamed=_renamed_result(action, active))
+                               loaded=is_recipe_load(action), renamed=_renamed_result(action, recipe_from_result(active)))
 
 
-def _renamed_result(action, record):
+def _renamed_result(action, original_recipe, *, reverse=False):
     if action.kind != BUILD_ACTION:
         return None
     command = read_build_command(action)
     if command.kind != "geometry.rename":
         return None
-    measures = record.body["assembly"]["recipe"].get("measures") or ()
+    measures = original_recipe.get("measures") or ()
     is_measurement = any(step["id"] == command.target for step in measures)
-    return command.target, operation_identity(command.arguments["name"], measurement=is_measurement)
+    renamed = operation_identity(command.arguments["name"], measurement=is_measurement)
+    return (renamed, command.target) if reverse else (command.target, renamed)
 
 
 def undo_build_action(project, identity):
@@ -225,8 +227,10 @@ def undo_build_action(project, identity):
         revised = undo.revised
         after = replay_recipe(revised, available_faces)
         notices = tuple(unavailable_recipe_edits(revised, after))
+        action = effective_actions(undo.history)[identity]
+        renamed = _renamed_result(action, after.state, reverse=True)
         _publish_recipe(root, _RecipePublication(after.state, expected=before.state, notices=notices),
-                        undo.history, (undo.reversal,))
+                        undo.history, (undo.reversal,), renamed=renamed)
         return load_active_survey(root)
 
 

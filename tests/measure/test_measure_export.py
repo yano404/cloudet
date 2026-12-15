@@ -12,6 +12,8 @@ from cloudet.core.calculation_errors import CalculationRefused
 from cloudet.data import exports
 from cloudet.data.formats import RECIPE, TRANSFORMS, store_payload
 from cloudet.data.object_storage import load_objects, save_objects
+from cloudet.data.operations.operation_history import read_operation_history
+from cloudet.data.survey.build_commands import geometry_command
 from cloudet.data.references import RefPoint, References, World, save_references
 from cloudet.data.registration_files import transforms_path
 from cloudet.data.solution_catalogue import (
@@ -27,7 +29,7 @@ from cloudet.data.survey.editable_recipe import add_operation, available_geometr
 from cloudet.measure.export_selection import displayed_assembly_rows, export_choices
 from cloudet.measure.measure_export import export_measure, measure_requirements
 from cloudet.measure.measure_records import load_active_survey, save_survey_export
-from cloudet.measure.survey_workflow import run_survey, save_survey_recipe
+from cloudet.measure.survey_workflow import run_survey, save_survey_build, save_survey_recipe, undo_build_action
 
 from tests.support.project_records import write_project_record
 from tests.support.survey_testbed import (
@@ -128,6 +130,19 @@ def test_refitting_an_import_keeps_marks(dimensions):
     run_survey(project, recipe_path=path)
 
     assert load_active_survey(project).body["assembly"]["recipe"]["export"] == ["face:left"]
+
+
+def test_undo_of_rename_keeps_marks(dimensions):
+    project, _, destination = dimensions
+    record = save_survey_export(project, load_active_survey(project), ("face:left",))
+    rename = geometry_command(recipe_from_result(record), "raised", name="Renamed")
+    save_survey_build(project, record, rename)
+    action = read_operation_history(project).operations[-1]
+
+    undo_build_action(project, action.identity)
+    export_measure(project, destination)
+
+    assert set(json.loads(destination.read_text())["body"]["planes"]) == {"face:left"}
 
 
 def test_saved_combination_matches_sigma(dimensions):
