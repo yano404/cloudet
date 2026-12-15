@@ -257,7 +257,7 @@ def test_transforms_plane_dictionary():
 
 def test_rejects_plane_dictionary_without_normal_and_offset():
     frame = RigidFrame.align_z([0, 0, 1], [0, 0, 3])
-    with pytest.raises(ValueError, match="plane dictionary needs normal and d"):
+    with pytest.raises(ValueError, match="plane record needs"):
         transform_record("plane", {"abcd": [0, 0, 1, -5.0]}, frame)
 
 
