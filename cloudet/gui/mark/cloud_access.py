@@ -45,46 +45,47 @@ class _DisplayJob:
 
 def read_cloud_for_browser(source: Path, cache: Path, configuration: tuple, pick_radius: float) -> OpenCloud:
     """Read the cloud, its display and its cached index before showing the scan."""
-    captured = capture_cloud_source(source)
-    points = captured.read_points()
-    display = prepare_display_points(cache, captured, len(points), lambda: points, configuration).points
-    cell = VoxelHashGrid.cell_size_for_radius(pick_radius)
-    grid = load_voxel_grid(cache, points, captured, cell)
-    captured.require_same_cloud()
-    return OpenCloud(points, display, configuration, grid, captured)
+    cloud_source = capture_cloud_source(source)
+    points = cloud_source.read_points()
+    display = prepare_display_points(cache, cloud_source, len(points), lambda: points, configuration).points
+    cell_size = VoxelHashGrid.cell_size_for_radius(pick_radius)
+    grid = load_voxel_grid(cache, points, cloud_source, cell_size)
+    cloud_source.require_same_cloud()
+    return OpenCloud(points, display, configuration, grid, cloud_source)
 
 
 class _GridJob:
     """A spatial index wanted for one cloud array at one cell size."""
 
-    __slots__ = ("points", "cell", "source", "cache", "started")
+    __slots__ = ("points", "cell_size", "source", "cache", "started")
 
-    def __init__(self, points: np.ndarray, cell: float, source: CloudSource | None, cache: Path):
+    def __init__(self, points: np.ndarray, cell_size: float, source: CloudSource | None, cache: Path):
         self.points = points
-        self.cell = float(cell)
+        self.cell_size = float(cell_size)
         self.source = source
         self.cache = cache
         self.started = monotonic()
 
     def __eq__(self, other):
-        return (isinstance(other, _GridJob) and other.points is self.points and other.cell == self.cell
+        return (isinstance(other, _GridJob) and other.points is self.points and other.cell_size == self.cell_size
                 and other.source == self.source and other.cache == self.cache)
 
     def __hash__(self):
-        return hash((id(self.points), self.cell, self.source, self.cache))
+        return hash((id(self.points), self.cell_size, self.source, self.cache))
 
     def __repr__(self):
-        return f"_GridJob({len(self.points):,} pts, cell={self.cell:g})"
+        return f"_GridJob({len(self.points):,} pts, cell={self.cell_size:g})"
 
 
 def _build_index(job, cancelled):
+    """Read a matching index or build one for the captured cloud."""
     if job.source:
-        grid = load_voxel_grid(job.cache, job.points, job.source, job.cell, should_stop=cancelled)
+        grid = load_voxel_grid(job.cache, job.points, job.source, job.cell_size, should_stop=cancelled)
         if grid is not None:
             return grid, True
     if cancelled():
         raise InterruptedError("building the spatial index was stopped")
-    grid = VoxelHashGrid(job.points, cell_size=job.cell)
+    grid = VoxelHashGrid(job.points, cell_size=job.cell_size)
     if not cancelled():
         _save_index(job, grid, cancelled)
     return grid, False
@@ -144,6 +145,7 @@ class CloudAccess(QObject):
         return self._grid_ready(self._grid_job())
 
     def load_cloud(self, *, prepared: OpenCloud | Exception | None = None):
+        """Adopt the scan's points and show completion after the viewer has synced."""
         path = self.page.state.cloud_edit_path.strip()
         if not path:
             raise UserError("No scan cloud selected")
@@ -176,7 +178,7 @@ class CloudAccess(QObject):
         self.page.browser.sync_action_states()
 
     def finish_background(self) -> None:
-        """Release index requests when the project is closing."""
+        """Cancel requests for display points and the index as the project closes."""
         self._display_jobs.cancel()
         self.cancel_grid_build()
         for outcome in self._grid_results.values():
@@ -184,11 +186,7 @@ class CloudAccess(QObject):
         self._grid_results.clear()
 
     def cancel_grid_build(self) -> None:
-        """Stop wanting a spatial index (the cloud is going away).
-
-        A running build cannot be stopped: it finishes, its result is dropped,
-        and no other build starts before it ends.
-        """
+        """Cancel the index request so a result for the previous cloud is discarded."""
         self._grid_jobs.cancel()
 
     def _discard_grid(self, job):
@@ -198,11 +196,11 @@ class CloudAccess(QObject):
 
     def _grid_job(self) -> _GridJob:
         state = self.page.state
-        cell = VoxelHashGrid.cell_size_for_radius(state.settings.detection.local_radius_mm)
-        return _GridJob(state.full_points, cell, state.cloud_source, self.page.scans.scan_cache_dir())
+        cell_size = VoxelHashGrid.cell_size_for_radius(state.settings.detection.local_radius_mm)
+        return _GridJob(state.full_points, cell_size, state.cloud_source, self.page.scans.scan_cache_dir())
 
     def _grid_ready(self, job: _GridJob) -> bool:
-        return self.page.state.grid is not None and self.page.state.grid.cell_size == job.cell
+        return self.page.state.grid is not None and self.page.state.grid.cell_size == job.cell_size
 
     def schedule_grid_build(self) -> None:
         """Start a background spatial index after a cloud is opened (multi-scan)."""
@@ -216,7 +214,7 @@ class CloudAccess(QObject):
         self._request_grid(job)
         self.page.window().status(
             f"building spatial index in background "
-            f"({len(job.points):,} pts, cell={job.cell:.1f} mm) ...", workspace="mark", started=job.started
+            f"({len(job.points):,} pts, cell={job.cell_size:.1f} mm) ...", workspace="mark", started=job.started
         )
 
     def _request_grid(self, job) -> Future:
@@ -248,12 +246,13 @@ class CloudAccess(QObject):
             self.on_grid_cache_read()
         outcome = self._request_grid(job)
         self.page.window().status(
-            f"building spatial index ({len(job.points):,} pts, cell={job.cell:.1f} mm) — please wait ...",
+            f"building spatial index ({len(job.points):,} pts, cell={job.cell_size:.1f} mm) — please wait ...",
             workspace="mark"
         )
         return (yield outcome)
 
     def prepare_display_points(self) -> np.ndarray:
+        """Provide the current base display points, reading or decimating as needed."""
         if self.page.state.base_display_xyz is not None:
             return self.page.state.base_display_xyz
         state = self.page.state
