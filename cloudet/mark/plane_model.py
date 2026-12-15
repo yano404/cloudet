@@ -80,12 +80,12 @@ class ProjectModel:
 
     def __init__(self, repository: PlaneRepository):
         self._repository = repository
-        self._open: str | None = None
+        self._active_scan_id: str | None = None
         self._documents: dict[str, ScanDoc] = {}
         self._listeners: list[Listener] = []
-        self._notifying = False
-        self._tx_depth = 0
-        self._running = False  # a command body is executing
+        self._delivering_changes = False
+        self._transaction_depth = 0
+        self._command_running = False
         self._pending_kinds: set[str] = set()
         self._pending_scan_ids: set[str] = set()
 
@@ -101,11 +101,11 @@ class ProjectModel:
     @property
     def open_sid(self) -> str | None:
         """Return the scan currently open for editing."""
-        return self._open
+        return self._active_scan_id
 
     def doc(self, sid: str | None = None) -> ScanDoc | None:
         """Return the loaded document for the specified scan or the open scan."""
-        scan_id = self._open if sid is None else sid
+        scan_id = self._active_scan_id if sid is None else sid
         if scan_id is None:
             return None
         return self._documents.get(scan_id)
@@ -162,7 +162,7 @@ class ProjectModel:
         """Load a scan for editing and notify listeners after it is active."""
         with self._command():
             self._load_scan_document(sid)
-            self._open = sid
+            self._active_scan_id = sid
             self._note_change("opened", sid)
 
     def load_planes_for_edit(self, scan_id: str) -> tuple[PlaneRegion, ...]:
@@ -315,7 +315,7 @@ class ProjectModel:
 
     def save(self, sid: str | None = None) -> bool:
         """Write ``sid`` (default: open scan) if dirty. Returns whether it wrote."""
-        self._no_tx("save")
+        self._require_no_transaction("save")
         partial: PartialCommit | None = None
         with self._command():
             scan_id = self._resolve_scan_id(sid)
@@ -349,11 +349,11 @@ class ProjectModel:
 
     def discard(self, sid: str | None = None) -> None:
         """Drop edits of ``sid``. A closed scan becomes unread; the open scan reloads."""
-        self._no_tx("discard")
+        self._require_no_transaction("discard")
         with self._command():
             scan_id = self._resolve_scan_id(sid)
             discarded = self._documents.pop(scan_id, None)
-            if scan_id == self._open:
+            if scan_id == self._active_scan_id:
                 restored = self._load_scan_document(scan_id)
                 if discarded is not None:
                     self._documents[scan_id] = replace(restored, point_source=discarded.point_source)
@@ -369,14 +369,14 @@ class ProjectModel:
     @contextmanager
     def transaction(self) -> Iterator[None]:
         """Batch commands: one notification at the end; on error, roll everything back."""
-        with self._command(body=False):
+        with self._command(execute_body=False):
             yield
 
     # -- internals ----------------------------------------------------------
 
     @contextmanager
-    def _command(self, *, body: bool = True) -> Iterator[None]:
-        """Run one command (``body``) or a transaction's block.
+    def _command(self, *, execute_body: bool = True) -> Iterator[None]:
+        """Run one command or open a transaction that can contain commands.
 
         Commands run one at a time: a command issued while another command's
         body runs (e.g. from an event loop pumped while ``save`` reads a
@@ -384,51 +384,51 @@ class ProjectModel:
         result nor rolled back with it. Commands nest only directly inside
         :meth:`transaction`.
         """
-        if self._notifying:
+        if self._delivering_changes:
             raise RuntimeError("model command issued from a change notification")
-        if self._running:
+        if self._command_running:
             raise RuntimeError("model command issued while another command is running")
-        outer = self._tx_depth == 0
-        snapshot = (dict(self._documents), self._open) if outer else None
-        self._tx_depth += 1
-        self._running = body
+        starts_transaction = self._transaction_depth == 0
+        document_snapshot = (dict(self._documents), self._active_scan_id) if starts_transaction else None
+        self._transaction_depth += 1
+        self._command_running = execute_body
         try:
             yield
         except BaseException:
-            if outer:
-                self._documents, self._open = snapshot
+            if starts_transaction:
+                self._documents, self._active_scan_id = document_snapshot
                 self._pending_kinds.clear()
                 self._pending_scan_ids.clear()
             raise
         finally:
-            self._running = False
-            self._tx_depth -= 1
-        if outer:
-            self._flush()
+            self._command_running = False
+            self._transaction_depth -= 1
+        if starts_transaction:
+            self._notify_listeners()
 
-    def _no_tx(self, what: str) -> None:
-        if self._tx_depth:
-            raise RuntimeError(f"{what} writes to disk and cannot run inside a transaction")
+    def _require_no_transaction(self, operation: str) -> None:
+        if self._transaction_depth:
+            raise RuntimeError(f"{operation} writes to disk and cannot run inside a transaction")
 
-    def _flush(self) -> None:
+    def _notify_listeners(self) -> None:
         if not self._pending_kinds:
             return
         change = Change(frozenset(self._pending_kinds), frozenset(self._pending_scan_ids))
         self._pending_kinds.clear()
         self._pending_scan_ids.clear()
-        self._notifying = True
+        self._delivering_changes = True
         try:
             for listener in list(self._listeners):
                 listener(change)
         finally:
-            self._notifying = False
+            self._delivering_changes = False
 
     def _note_change(self, kind: str, scan_id: str) -> None:
         self._pending_kinds.add(kind)
         self._pending_scan_ids.add(scan_id)
 
     def _resolve_scan_id(self, scan_id: str | None) -> str:
-        scan_id = self._open if scan_id is None else scan_id
+        scan_id = self._active_scan_id if scan_id is None else scan_id
         if scan_id is None:
             raise RuntimeError("no scan is open")
         return scan_id
