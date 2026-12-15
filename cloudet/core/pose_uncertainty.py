@@ -1,18 +1,17 @@
-"""Propagate registration pose covariance into fitted planes (GUI-independent).
+"""Propagate registration pose covariance into fitted planes.
 
 Given planes fitted in each scan's exported frame, map them into the common
 registered frame and attach a posterior covariance that combines:
 
 * plane-fit uncertainty (surface error that does not shrink with N,
   plus an independent term that does), and
-* pose uncertainty from ``covariance.npz``, including **cross-blocks**
-  between scans (``scan_columns``). Dropping those cross-terms biases the
-  merged-plane and plane-pair uncertainties (see ``two-phase-design.md`` §5).
+* pose uncertainty, including cross-blocks between scans. Those terms
+  account for shared pose errors in merged-plane and plane-pair uncertainties.
 
 The relative gap between two planes is the signed distance of a point on A
 to plane B along ``n_B``: ``s = n_B · (c_A − c_B)``. When A and B share one
 scan, that quantity is SE(3)-invariant and the pose contribution cancels
-identically (marker-handoff §6e).
+identically.
 """
 
 from __future__ import annotations
@@ -23,8 +22,7 @@ from enum import Enum
 import numpy as np
 
 from cloudet.core.plane_uncertainty import DEFAULT_SURFACE_SIGMA_MM, plane_fit_variance
-from cloudet.core.se3 import apply, skew
-from cloudet.core.se3 import rotate_vector
+from cloudet.core.se3 import apply, rotate_vector, skew
 
 __all__ = [
     "DEFAULT_SURFACE_SIGMA_MM",
@@ -68,22 +66,22 @@ class PlaneObservation:
     fit_var_mm2: float | None = None
 
     def __post_init__(self) -> None:
-        n = np.asarray(self.normal, dtype=np.float64).reshape(3)
-        c = np.asarray(self.center, dtype=np.float64).reshape(3)
-        nn = float(np.linalg.norm(n))
-        if not np.isfinite(nn) or nn == 0.0:
+        normal = np.asarray(self.normal, dtype=np.float64).reshape(3)
+        center = np.asarray(self.center, dtype=np.float64).reshape(3)
+        norm = float(np.linalg.norm(normal))
+        if not np.isfinite(norm) or norm == 0.0:
             raise ValueError("plane normal must be finite and non-zero")
-        object.__setattr__(self, "normal", n / nn)
-        object.__setattr__(self, "center", c)
+        object.__setattr__(self, "normal", normal / norm)
+        object.__setattr__(self, "center", center)
         object.__setattr__(self, "n_points", int(self.n_points))
 
     def fit_variance(self) -> float:
         """Return the normal-direction fit variance in square millimetres."""
         if self.fit_var_mm2 is not None:
-            v = float(self.fit_var_mm2)
-            if not np.isfinite(v) or v < 0.0:
+            variance = float(self.fit_var_mm2)
+            if not np.isfinite(variance) or variance < 0.0:
                 raise ValueError("fit_var_mm2 must be a non-negative finite number")
-            return v
+            return variance
         return plane_fit_variance(
             self.n_points,
             face_sigma_mm=self.face_sigma_mm,
@@ -118,11 +116,11 @@ class PoseCovariance:
     def __post_init__(self) -> None:
         self.covariance = np.asarray(self.covariance, dtype=np.float64)
         self.origin = np.asarray(self.origin, dtype=np.float64).reshape(3)
-        self.scan_columns = {str(k): int(v) for k, v in self.scan_columns.items()}
+        self.scan_columns = {str(scan): int(column) for scan, column in self.scan_columns.items()}
         self.transforms = {
-            str(k): np.asarray(T, dtype=np.float64) for k, T in self.transforms.items()
+            str(scan): np.asarray(transform, dtype=np.float64)
+            for scan, transform in self.transforms.items()
         }
-
 
     def status(self, scan: str) -> PoseStatus:
         """Whether a pose is fixed, estimated, or missing its covariance."""
@@ -183,11 +181,11 @@ def scan_block(
             raise ValueError(f"{scan}: pose covariance is missing; Adjust again")
     if not include_cross and scan_a != scan_b:
         return np.zeros((6, 6))
-    ca = pose.scan_columns.get(scan_a)
-    cb = pose.scan_columns.get(scan_b)
-    if ca is None or cb is None:
+    column_a = pose.scan_columns.get(scan_a)
+    column_b = pose.scan_columns.get(scan_b)
+    if column_a is None or column_b is None:
         return np.zeros((6, 6))
-    return pose.covariance[ca : ca + 6, cb : cb + 6].copy()
+    return pose.covariance[column_a : column_a + 6, column_b : column_b + 6].copy()
 
 
 # ---------------------------------------------------------------------------
@@ -213,24 +211,24 @@ def register_plane(
     transform: np.ndarray | None = None,
 ) -> RegisteredPlane:
     """Map a scan-frame plane into the registered frame (nominal values only)."""
-    T = pose.transforms.get(obs.scan) if transform is None else transform
-    if T is None:
+    scan_transform = pose.transforms.get(obs.scan) if transform is None else transform
+    if scan_transform is None:
         raise KeyError(f"no transform for scan {obs.scan!r}")
-    T = np.asarray(T, dtype=np.float64)
-    n_w = rotate_vector(T, obs.normal)
-    n_w = n_w / np.linalg.norm(n_w)
-    c_w = apply(T, obs.center)
+    scan_transform = np.asarray(scan_transform, dtype=np.float64)
+    normal_world = rotate_vector(scan_transform, obs.normal)
+    normal_world = normal_world / np.linalg.norm(normal_world)
+    center_world = apply(scan_transform, obs.center)
     return RegisteredPlane(
         scan=obs.scan,
-        normal=n_w,
-        center=c_w,
+        normal=normal_world,
+        center=center_world,
         fit_var_mm2=obs.fit_variance(),
-        d=float(-n_w @ c_w),
+        d=float(-normal_world @ center_world),
     )
 
 
 # ---------------------------------------------------------------------------
-# Plane-pair gap (marker-handoff §6e)
+# Plane-pair gap
 # ---------------------------------------------------------------------------
 
 
@@ -267,23 +265,23 @@ def gap_pose_variance(
     Includes the first-order change of ``n_B`` under the twist of scan B, so
     the same-scan case cancels identically.
     """
-    ca = np.asarray(center_a, dtype=np.float64).reshape(3)
-    nb = np.asarray(normal_b, dtype=np.float64).reshape(3)
-    nb = nb / np.linalg.norm(nb)
-    o = pose.origin
+    center = np.asarray(center_a, dtype=np.float64).reshape(3)
+    unit_normal = np.asarray(normal_b, dtype=np.float64).reshape(3)
+    unit_normal = unit_normal / np.linalg.norm(unit_normal)
 
-    # Δs = [((c_A−o)×n_B)^T, n_B^T] ξ_A  −  [((c_A−o)×n_B)^T, n_B^T] ξ_B
-    # (see module docstring / SE(3) invariance when scan_a == scan_b).
-    j = np.concatenate([np.cross(ca - o, nb), nb]).reshape(1, 6)
-    Qa = scan_block(pose, scan_a, scan_a, include_cross=True)
-    Qb = scan_block(pose, scan_b, scan_b, include_cross=True)
-    Qab = scan_block(pose, scan_a, scan_b, include_cross=include_cross)
-    # Var = j Qa j^T + j Qb j^T − j Qab j^T − j Qba j^T.
-    Qba = Qab.T if include_cross else np.zeros((6, 6))
-    var = float(
-        (j @ Qa @ j.T + j @ Qb @ j.T - j @ Qab @ j.T - j @ Qba @ j.T).item()
-    )
-    return max(var, 0.0)
+    # Common twists cancel, so the same Jacobian multiplies both twists with opposite signs.
+    jacobian = np.concatenate([np.cross(center - pose.origin, unit_normal), unit_normal]).reshape(1, 6)
+    covariance_a = scan_block(pose, scan_a, scan_a, include_cross=True)
+    covariance_b = scan_block(pose, scan_b, scan_b, include_cross=True)
+    covariance_ab = scan_block(pose, scan_a, scan_b, include_cross=include_cross)
+    covariance_ba = covariance_ab.T if include_cross else np.zeros((6, 6))
+    variance = (
+        jacobian @ covariance_a @ jacobian.T
+        + jacobian @ covariance_b @ jacobian.T
+        - jacobian @ covariance_ab @ jacobian.T
+        - jacobian @ covariance_ba @ jacobian.T
+    ).item()
+    return max(float(variance), 0.0)
 
 
 def plane_pair_gap(
@@ -301,15 +299,15 @@ def plane_pair_gap(
 
     Fit contribution: ``(n_B·n_A)² var_fit_A + var_fit_B``.
     """
-    ca0, sa, fa, na = _as_registered_gap_side(plane_a, pose)
-    cb, sb, fb, nb = _as_registered_gap_side(plane_b, pose)
-    ca = np.asarray(point_a, dtype=np.float64).reshape(3) if point_a is not None else ca0
-    gap = float(nb @ (ca - cb))
+    center_a, scan_a, fit_a, normal_a = _as_registered_gap_side(plane_a, pose)
+    center_b, scan_b, fit_b, normal_b = _as_registered_gap_side(plane_b, pose)
+    sample_a = np.asarray(point_a, dtype=np.float64).reshape(3) if point_a is not None else center_a
+    gap = float(normal_b @ (sample_a - center_b))
     var_pose = gap_pose_variance(
-        ca, cb, nb, pose, sa, sb, include_cross=include_cross
+        sample_a, center_b, normal_b, pose, scan_a, scan_b, include_cross=include_cross
     )
-    cos = float(nb @ na)
-    var_fit = cos * cos * float(fa) + float(fb)
+    cosine = float(normal_b @ normal_a)
+    var_fit = cosine * cosine * float(fit_a) + float(fit_b)
     var = var_pose + var_fit
     return GapResult(
         gap_mm=gap,
@@ -319,11 +317,11 @@ def plane_pair_gap(
         var_mm2=float(var),
         var_pose_mm2=float(var_pose),
         var_fit_mm2=float(var_fit),
-        normal_b=nb,
-        point_a=ca.copy(),
-        point_b=cb.copy(),
-        scan_a=sa,
-        scan_b=sb,
+        normal_b=normal_b,
+        point_a=sample_a.copy(),
+        point_b=center_b.copy(),
+        scan_a=scan_a,
+        scan_b=scan_b,
     )
 
 
@@ -333,8 +331,8 @@ def _as_registered_gap_side(
 ) -> tuple[np.ndarray, str, float, np.ndarray]:
     """Return ``(center_world, scan_id, fit_var, normal_world)``."""
     if isinstance(plane, PlaneObservation):
-        r = register_plane(plane, pose)
-        return r.center, r.scan, r.fit_var_mm2, r.normal
+        registered = register_plane(plane, pose)
+        return registered.center, registered.scan, registered.fit_var_mm2, registered.normal
     if isinstance(plane, RegisteredPlane):
         return plane.center, plane.scan, plane.fit_var_mm2, plane.normal
     raise TypeError(f"unsupported plane type: {type(plane)!r}")
