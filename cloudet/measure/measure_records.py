@@ -14,7 +14,7 @@ from cloudet.data.survey.point_inputs import PROJECT_POINT_FILE_VERSION, point_f
 from cloudet.data.files import capture_reads, project_reader, track_publications
 from cloudet.data.input_versions import measurement_version_changes
 from cloudet.data.pose_files import lone_scan, read_project_pose_snapshot
-from cloudet.data.records import read_record, write_record
+from cloudet.data.records import InvalidRecord, read_record, write_record
 from cloudet.data.registration_files import load_registration
 from cloudet.data.scans import load_scans
 from cloudet.measure.acquisition_scans import AcquisitionScans
@@ -185,7 +185,11 @@ def _saved_find_selection_changed(project, record):
     path = face_acquisition_path(project, adjustment).relative_to(project).as_posix()
     if not any(entry.get("path") == path and entry.get("present", True) for entry in record.inputs):
         return False
-    index = read_acquisition_index(project, adjustment)
+    try:
+        index = read_acquisition_index(project, adjustment)
+    except (OSError, InvalidRecord):
+        # The saved provenance already marks an unreadable or changed acquisition.
+        return False
     return index is not None and acquisition_find_selection_changed(project, index.acquisition)
 
 

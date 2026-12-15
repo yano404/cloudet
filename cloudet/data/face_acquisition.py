@@ -8,7 +8,7 @@ from cloudet.data.survey.paths import SURVEY_RESULTS
 from cloudet.data.files import copy_atomic, json_digest, project_writer, write_npy_atomic
 from cloudet.data.object_face_records import source_from_record, source_to_record
 from cloudet.data.object_faces import Source
-from cloudet.data.records import RecordFormat, read_record, write_record
+from cloudet.data.records import InvalidRecord, RecordFormat, read_record, write_record
 
 
 FACE_ACQUISITION = RecordFormat("cloudet.face_acquisition", 1)
@@ -99,13 +99,15 @@ def read_acquisition_index(root, solution, *, result_key=None):
         body = read_record(path, FACE_ACQUISITION)["body"]
     except FileNotFoundError:
         return None
-    if body["solution"] != solution:
-        raise ValueError("face acquisition belongs to another adjustment")
+    if body.get("solution") != solution:
+        raise InvalidRecord("face acquisition belongs to another adjustment")
+    if not isinstance(body.get("faces"), dict) or not isinstance(body.get("notices"), list):
+        raise InvalidRecord("face acquisition must list its faces and notices")
     if result_key is not None and body.get("result_key") != result_key:
-        raise ValueError("face acquisition belongs to another search")
+        raise InvalidRecord("face acquisition belongs to another search")
     selection_version = body.get("derived_find_version")
     if selection_version is not None and (not isinstance(selection_version, str) or not RESULT_KEY.fullmatch(selection_version)):
-        raise ValueError("invalid Find selection version")
+        raise InvalidRecord("invalid Find selection version")
     acquisition = FaceAcquisition(solution, notices=tuple(body["notices"]), ownership_version=body.get("ownership_version"),
                                   result_key=body.get("result_key"), scan_input_version=body.get("scan_input_version"),
                                   mark_claims=body.get("mark_claims", {}),

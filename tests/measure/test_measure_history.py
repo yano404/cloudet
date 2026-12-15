@@ -124,6 +124,26 @@ def searched_project(tmp_path):
     return tmp_path
 
 
+@pytest.fixture
+def damaged_search_index(searched_project):
+    project = searched_project
+    saved = load_active_survey(project)
+    face_acquisition_path(project, saved.solution.identity).write_bytes(b"{")
+    return project, saved
+
+
+def test_saved_fit_survives_a_damaged_index(damaged_search_index):
+    project, saved = damaged_search_index
+
+    assert load_active_survey(project).body == saved.body
+
+
+def test_damaged_index_marks_saved_fit_stale(damaged_search_index):
+    project, _ = damaged_search_index
+
+    assert load_active_survey(project).outdated_inputs == ("face_acquisition.json",)
+
+
 def test_switch_reacquires_automatic_faces(searched_project):
     """Switching reacquires automatic faces under the new adjustment."""
     project = searched_project
