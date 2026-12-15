@@ -3,7 +3,9 @@
 from dataclasses import replace
 
 import pytest
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QEvent, QPoint, Qt
+from PySide6.QtGui import QHelpEvent
+from PySide6.QtWidgets import QApplication, QToolTip
 
 from cloudet.gui.measure.build_catalogue import BuildSection, centre_notices
 from cloudet.gui.measure.scene import SceneItem, SceneItemKind
@@ -78,10 +80,15 @@ def test_branch_name_has_a_tooltip(with_width):
     assert branch.data(Qt.ToolTipRole) == "Dimensions"
 
 
-def test_uncertainty_heading_names_the_frame(with_width):
-    header = with_width.proxy
-    assert header.headerData(2, Qt.Horizontal) == "uncertainty"
-    assert header.headerData(2, Qt.Horizontal, Qt.ToolTipRole) == "1σ standard uncertainty in the survey frame"
+def test_uncertainty_heading_names_the_frame(with_width, monkeypatch):
+    shown = []
+    monkeypatch.setattr(QToolTip, "showText", lambda _pos, message, *_: shown.append(message))
+    header = with_width.tree.header()
+    assert header.model().headerData(2, Qt.Horizontal) == "uncertainty"
+    viewport = header.viewport()
+    location = QPoint(header.sectionViewportPosition(2) + header.sectionSize(2) // 2, viewport.height() // 2)
+    QApplication.sendEvent(viewport, QHelpEvent(QEvent.ToolTip, location, viewport.mapToGlobal(location)))
+    assert shown == ["1σ standard uncertainty in the survey frame"]
 
 
 def test_omits_a_centre_without_faces(with_width):
