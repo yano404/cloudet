@@ -110,16 +110,15 @@ class MeasureViewport:
         """Dispatch a click to the action named by the clicked mark."""
         identity = item.identity
         if item.kind is SceneItemKind.FACE:
-            current = self.page.selected_face
             self.page.browser.choose_face(identity)
-            if current == identity:
-                self.page.assembly.choose_face(identity)
+            self.page.assembly.choose_face(identity)
         elif item.kind is SceneItemKind.PHOTO:
             face = self.page.objects.face_of_photo(identity)
             selected = selected_marks(self.photos, (identity,), modifiers)
             self.window.project_state.select_photo_points(selected, primary=identity)
             if not modifiers & Qt.ShiftModifier:
                 self.page.browser.choose_face(face.id)
+                self.page.assembly.choose_face(face.id)
             self.refresh_scene()
         elif item.kind is SceneItemKind.QUANTITY:
             self.page.assembly.choose_quantity(identity)

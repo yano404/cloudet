@@ -52,9 +52,8 @@ class MeasureSelectionView:
         title = "" if choice is None else choice.face_title
         construction = self.window.project_state.selection.first(ConstructionKey)
         if construction is not None and construction != previous_key and self.page.stage is MeasureStage.BUILD:
-            self.page.assembly.present_construction(construction.identity)
+            self.page.timeline.show_result_selection(construction.identity)
         if face is not None and (previous is None or face.id != previous.face_id):
-            self.page.assembly.choose_face(face.id)
             acquisition = self.page.face_search.result(face.id)
             if self.page.stage is MeasureStage.FACES and acquisition is not None and acquisition.sticker_names:
                 names = ", ".join(acquisition.sticker_names)

@@ -245,15 +245,7 @@ class BuildOperations:
 
     def choose_quantity(self, identity):
         """Choose a result from 3D through the shared catalogue selection."""
-        if identity == self.results.selected_result:
-            self.present_construction(identity)
-            self.page.refresh_face_guides()
-        else:
-            self.page.browser.choose_construction(identity)
-
-    def present_construction(self, identity):
-        """Highlight the producing step and supply a requested construction operand."""
-        self.page.timeline.show_result_selection(identity)
+        self.page.browser.choose_construction(identity)
         self.choose_construction_operand(identity)
 
     def choose_construction_operand(self, identity):

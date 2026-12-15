@@ -11,6 +11,7 @@ from PySide6.QtWidgets import QApplication, QToolButton
 from cloudet.cli import main
 from cloudet.data.formats import RECIPE, store_payload
 from cloudet.data.object_storage import load_objects, save_objects
+from cloudet.data.operations.operation_history import operation_history_path
 from cloudet.gui.measure.scene import SceneItem, SceneItemKind
 from cloudet.gui.common.viewport import PointerRay
 from cloudet.gui.common.preferences import MacPreferences
@@ -21,7 +22,7 @@ from cloudet.measure.measure_records import load_active_survey
 from cloudet.data.survey.editable_recipe import add_operation, available_geometry, recipe_from_result
 from cloudet.data.survey.ops import CONSTRUCTION_OPS
 from cloudet.measure.survey_workflow import run_survey
-from cloudet.gui.project_selection import ConstructionKey, ObjectKey
+from cloudet.gui.project_selection import ConstructionKey, FaceKey, ObjectKey
 from tests.support.register_testbed import open_window
 from tests.support.survey_testbed import opposing_faces_project
 
@@ -53,6 +54,13 @@ def _build(window, qtbot):
 
 def _result(page, identity, column=0):
     return page.browser.catalogue_index(ConstructionKey(identity)).siblingAtColumn(column)
+
+
+def _click_tree(qtbot, page, index):
+    assert index.isValid()
+    tree = page.browser.tree
+    tree.scrollTo(index)
+    qtbot.mouseClick(tree.viewport(), Qt.LeftButton, pos=tree.visualRect(index).center())
 
 
 def test_shortcut_builds_supported_axes(assembly, qtbot):
@@ -136,7 +144,7 @@ def test_preview_precedes_recipe_change(assembly, qtbot):
     window, root = assembly
     page = window.measure_page
     page.assembly.actions.constructions["offset"].click()
-    page.browser.choose_face("left")
+    _click_tree(qtbot, page, page.browser.catalogue_index(FaceKey("left")))
     page.assembly.actions.name.setText("Inspection limit")
     page.assembly.actions.parameters_by_key["distance_mm"].setValue(2.5)
 
@@ -152,8 +160,30 @@ def _align(window, qtbot):
     page = window.measure_page
     page.assembly.actions.commands["align"].click()
     page.viewport.choose_scene_item(SceneItem(SceneItemKind.QUANTITY, "centre:housing:x:axis"))
-    page.browser.tree.setCurrentIndex(_result(page, "centre:housing:x:centre"))
+    _click_tree(qtbot, page, _result(page, "centre:housing:x:centre"))
     qtbot.waitUntil(lambda: not window.job_queue.sequence.busy)
+
+
+def test_export_cell_keeps_align_pending(assembly, qtbot):
+    window, root = assembly
+    _build(window, qtbot)
+    page = window.measure_page
+    history_path = operation_history_path(root)
+    previous_history = history_path.read_bytes()
+    page.assembly.actions.commands["align"].click()
+    page.viewport.choose_scene_item(SceneItem(SceneItemKind.QUANTITY, "centre:housing:x:axis"))
+
+    export = _result(page, "centre:housing:x:centre", 3)
+    assert export.data(Qt.CheckStateRole) is not None
+    assert not export.flags() & Qt.ItemIsUserCheckable
+    _click_tree(qtbot, page, export)
+
+    assert not window.job_queue.sequence.busy
+    assert page.assembly.draft is not None
+    assert not page.assembly.draft.complete
+    assert history_path.read_bytes() == previous_history
+    assert load_active_survey(root).body["assembly"]["aligned"] is None
+
 
 def test_display_frame_keeps_distance(assembly, qtbot):
     """The display frame keeps the measured distance."""
@@ -331,10 +361,9 @@ def test_picks_an_already_selected_result(recorded_steps, qtbot):
     tree = page.browser.tree
     index = _result(page, "Clearance")
     tree.setCurrentIndex(index)
-    tree.scrollTo(index)
     page.assembly.actions.constructions["offset"].click()
 
-    qtbot.mouseClick(tree.viewport(), Qt.LeftButton, pos=tree.visualRect(index).center())
+    _click_tree(qtbot, page, index)
 
     assert page.assembly.actions.apply_button.isEnabled()
 
