@@ -13,7 +13,6 @@ from cloudet.gui.common.commands import command
 from cloudet.gui.common.errors import UserError
 from cloudet.gui.common.object_dialogs import ask_text
 from cloudet.gui.common.record_items import KEY_ROLE
-from cloudet.gui.measure.assembly_panes import BuildPane
 from cloudet.gui.measure.build_catalogue import build_catalogue_rows
 from cloudet.gui.measure.build_scene import BuildScene
 from cloudet.gui.measure.stages import MeasureStage
@@ -32,12 +31,10 @@ _EXPORT_COLUMN = 3  # Marks appear after the name, value and uncertainty.
 class BuildResultsView:
     """Present constructions and their shared selection in the catalogue and 3D."""
 
-    def __init__(self, page, save_recipe, present):
+    def __init__(self, page, save_recipe):
         self.page = page
         self.window = page.window
         self.save_recipe = save_recipe
-        self.present = present
-        self.panel = BuildPane()
         self.rows = ()
         self.shapes = {}
         self.hidden = set()

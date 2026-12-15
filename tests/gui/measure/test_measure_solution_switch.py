@@ -1,4 +1,4 @@
-"""Use a different active adjustment and compare with the kept measurement."""
+"""Keep and restore measured results when the active adjustment changes."""
 
 import json
 from threading import Event
@@ -8,14 +8,12 @@ from PySide6.QtCore import Qt
 
 from cloudet.core.calculation_errors import CalculationRefused
 from cloudet.gui.measure import face_details, inspection_view
-from cloudet.gui.measure.assembly_comparison import AssemblyComparisonTable
 from cloudet.gui.measure.stages import MeasureStage
 from cloudet.gui.project_selection import ConstructionKey
-from cloudet.measure.assembly_history import AssemblyComparison, AssemblyDelta, SavedAssembly
 from cloudet.measure.inspection import InspectionIssue, InspectionResult, IssueKind
 from cloudet.data.survey.centre_size_recipe import OppositeFaces, add_centre_sizes
 from cloudet.data.survey.editable_recipe import available_geometry, recipe_from_result
-from cloudet.measure.measure_records import incompatible_assemblies, load_active_survey
+from cloudet.measure.measure_records import load_active_survey
 from cloudet.measure.survey_workflow import run_survey, save_survey_recipe
 from cloudet.data.solution_catalogue import rename_solution
 from cloudet.register.results import use_in_measure
@@ -88,37 +86,6 @@ def test_switch_back_recovers_same_value(measured, qtbot):
     assert _width(load_active_survey(root)) == original
     assert measured[2].read_bytes() == data
     assert "Read saved results" in window.measure_page.solution_notice.text()
-
-
-def test_comparison_keeps_prior_result(measured, qtbot):
-    window, _, _ = measured
-    _select(window, qtbot, "s0002", "second")
-    window.measure_page.choose_stage(MeasureStage.BUILD)
-    comparison = window.measure_page.assembly.results.panel.comparison
-    qtbot.waitUntil(lambda: comparison.table.model().rowCount() > 1)
-
-    assert comparison.table.model().index(1, 3).data() == "+1000.0 µm"
-    assert "covariance" in comparison.notice.text()
-
-
-def test_current_value_without_delta(qtbot):
-    table = AssemblyComparisonTable()
-    qtbot.addWidget(table)
-    earlier = {"assembly": {"recipe": {"faces": {"before": {}}}}}
-    current = {"assembly": {"recipe": {"faces": {"after": {}}}}}
-    reason = incompatible_assemblies(earlier, current)
-    delta = AssemblyDelta("Width", (950.0,), (1271.25,), "mm", (), "µm", unavailable=reason)
-    table.present(AssemblyComparison(
-        SavedAssembly("earlier", "Reference"), SavedAssembly("current", "Revised"), (delta,), reason,
-    ))
-    model = table.table.model()
-
-    assert model.headerData(1, Qt.Horizontal) == "Current value"
-    assert model.index(0, 1).data() == "1,271.250 mm"
-    assert model.index(0, 3).data() == "—"
-    assert model.index(0, 3).data(Qt.ToolTipRole) == (
-        "The saved recipes differ.\nEarlier value: 950.000 mm"
-    )
 
 
 def test_entry_uses_new_solution(tmp_path, qtbot):
@@ -261,7 +228,8 @@ def test_new_findings_open_inspect(measured, qtbot, monkeypatch):
 
 def test_second_switch_uses_last_result(measured, qtbot, monkeypatch):
     """A second switch uses the last displayed result."""
-    window, _, _ = measured
+    window, root, _ = measured
+    original = _width(load_active_survey(root))
     page = window.measure_page
     started, release = Event(), Event()
     refit = face_details.refit_after_switch
@@ -284,21 +252,4 @@ def test_second_switch_uses_last_result(measured, qtbot, monkeypatch):
     qtbot.waitUntil(lambda: not window.job_queue.sequence.busy)
     window.set_workspace("measure")
     qtbot.waitUntil(lambda: page.faces.record is not None and page.faces.record.solution.identity == "third")
-    page.choose_stage(MeasureStage.BUILD)
-    comparison = page.assembly.results.panel.comparison
-    qtbot.waitUntil(lambda: comparison.table.model().rowCount() > 1)
-
-    assert comparison.table.model().index(1, 3).data() == "+2000.0 µm"
-
-
-def test_switch_shows_delta_in_faces(measured, qtbot):
-    window, _, _ = measured
-    _select(window, qtbot, "s0002", "second")
-    page = window.measure_page
-    comparison = page.assembly.results.panel.comparison
-    qtbot.waitUntil(lambda: comparison.table.model().rowCount() > 1)
-
-    assert page.stage is MeasureStage.FACES
-    assert window.dockset.docks["measure_build"].isVisible()
-    assert comparison.table.model().headerData(3, Qt.Horizontal) == "Δ from Reference"
-    assert "Current value minus" in comparison.table.model().headerData(3, Qt.Horizontal, Qt.ToolTipRole)
+    assert _width(load_active_survey(root)) == pytest.approx(original + 2, abs=1e-5)

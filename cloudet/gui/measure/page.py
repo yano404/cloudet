@@ -65,7 +65,6 @@ class MeasurePage(QWidget):
         layout.addWidget(self.browser)
         self._mount_cards()
         self._mount_panes()
-        self.assembly.results.panel.comparison_changed.connect(self.show_stage_panes)
 
     def attach_measure_state(self):
         """Connect the completed page to project changes and shared selection."""
@@ -109,7 +108,6 @@ class MeasurePage(QWidget):
             "measure_construct": self.assembly.actions,
             "measure_residuals": self.faces.residuals,
             "measure_review": self.faces.review,
-            "measure_build": self.assembly.results.panel,
             "measure_timeline": self.timeline,
         }
         for key, widget in panes.items():
@@ -135,7 +133,6 @@ class MeasurePage(QWidget):
         self.timeline.show_current_state(reload=False)
         self.viewport.placed.pause_loading()
         self.faces.cancel_pending_reads()
-        self.assembly.history.cancel()
 
     def _reflect_solution_notice(self):
         notice = self.window.project_state.view.measure_solution_notice
@@ -167,8 +164,6 @@ class MeasurePage(QWidget):
             return "measure_browser", *construct, *timeline
         if stage is MeasureStage.BUILD:
             return "measure_browser", *construct, *timeline
-        if stage is MeasureStage.FACES and self.previous_solution_name and self.assembly.results.panel.comparing:
-            return "measure_browser", "measure_build", *timeline
         if self.selected_face is not None and self.faces.record is not None:
             return "measure_browser", "measure_residuals", "measure_review", *timeline
         return "measure_browser", *timeline

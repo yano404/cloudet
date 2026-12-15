@@ -95,17 +95,16 @@ def test_floating_compare_stays_in_register(make_photo_window):
     assert compare.isHidden()
 
 
-def test_added_pane_keeps_saved_arrangement(qtbot, make_photo_window):
-    """Build preserves pane locations while using the Browser for results."""
+def test_keeps_layout_without_retired_pane(qtbot, make_photo_window):
+    """Build preserves pane locations from a layout with one extra pane."""
     names = {pane.name for pane in MEASURE_LAYOUT.panes}
-    missing = "measure_build"
+    removed = "measure_build"
     old = QMainWindow()
     qtbot.addWidget(old)
-    for name in names - {missing}:
-        pane = QDockWidget(old)
-        pane.setObjectName(f"n2_dock_{name}")
+    for name in names | {removed}:
+        pane = QDockWidget(old, objectName=f"n2_dock_{name}")
         old.addDockWidget(Qt.TopDockWidgetArea, pane)
-    saved = {"panes": sorted(names - {missing}), "state": old.saveState(MEASURE_LAYOUT.version)}
+    saved = {"panes": sorted(names | {removed}), "state": old.saveState(MEASURE_LAYOUT.version)}
     docks.layout_settings().setValue("layout/measure", saved)
 
     window = make_photo_window()
@@ -113,20 +112,17 @@ def test_added_pane_keeps_saved_arrangement(qtbot, make_photo_window):
     window.set_workspace("measure")
     window.measure_page.choose_stage(MeasureStage.BUILD)
 
-    for name in names - {missing}:
+    for name in names:
         assert window.dockWidgetArea(window.dockset.docks[name]) == Qt.TopDockWidgetArea
-    browser = window.dockset.docks["measure_browser"]
-    built = window.dockset.docks[missing]
-    assert window.dockWidgetArea(built) == Qt.BottomDockWidgetArea
-    assert window.measure_page.stages.selector.parentWidget() is window.toolbar.workspace_button.parentWidget()
-    assert browser.isVisible()
-    assert built.isHidden()
+    assert removed not in window.dockset.docks
+    assert window.dockset.docks["measure_browser"].isVisible()
 
 
 @pytest.mark.parametrize("version", [5, 6])
 def test_build_defaults_from_old_state(qtbot, make_photo_window, version):
     """Open Build using its default layout after an older arrangement."""
     names = [pane.name for pane in MEASURE_LAYOUT.panes if version == 6 or pane.name != "measure_construct"]
+    names.append("measure_build")
     old = QMainWindow()
     qtbot.addWidget(old)
     for name in names:
@@ -146,7 +142,7 @@ def test_build_defaults_from_old_state(qtbot, make_photo_window, version):
     assert window.dockWidgetArea(construct) == Qt.RightDockWidgetArea
     assert window.dockWidgetArea(panes["measure_browser"]) == Qt.LeftDockWidgetArea
     assert window.dockWidgetArea(panes["measure_timeline"]) == Qt.BottomDockWidgetArea
-    assert panes["measure_build"].isHidden()
+    assert "measure_build" not in panes
 
 
 def test_construct_uses_native_visibility(make_photo_window):

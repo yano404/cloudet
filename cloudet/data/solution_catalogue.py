@@ -31,7 +31,7 @@ from cloudet.data.operations.operation_updates import record_operation
 from cloudet.data.operations.project_seed import publish_project_actions
 from cloudet.data.formats import SOLUTION_NAMES, load_payload, store_payload
 
-__all__ = ["check_solution_name", "initialize_solution_name", "keep_in_use", "measure_solution", "next_solution_id",
+__all__ = ["adjustment_labels", "check_solution_name", "initialize_solution_name", "keep_in_use", "measure_solution", "next_solution_id",
            "rename_solution", "solution_doc", "solution_label", "solution_names", "solution_stale"]
 
 _ID = re.compile(r"^s(\d{4,})$")
@@ -53,6 +53,13 @@ def _load_names(root):
 
 def solution_names(root: str | Path) -> dict:
     return dict(_load_names(root).get("names") or {})
+
+
+def adjustment_labels(root):
+    """Resolve saved solution labels by adjustment ID."""
+    labels = solution_names(root)
+    return {solution.extra["adjustment_id"]: solution_label(solution.id, labels) for solution in load_solutions(root)
+            if solution.extra.get("adjustment_id") is not None}
 
 
 def check_solution_name(root: str | Path, name: str, sid: str | None = None) -> str:

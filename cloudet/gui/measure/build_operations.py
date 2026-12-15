@@ -10,7 +10,6 @@ from cloudet.gui.common.object_dialogs import face_options
 from cloudet.gui.measure.build_actions import BuildActions
 from cloudet.gui.measure.build_draft import BuildDraft
 from cloudet.gui.measure.build_files import BuildFiles
-from cloudet.gui.measure.build_history import BuildHistory
 from cloudet.gui.measure.build_results_view import BuildResultsView
 from cloudet.gui.measure.centre_size_dialog import CentreSizeDialog
 from cloudet.gui.measure.stages import MeasureStage
@@ -27,8 +26,7 @@ class BuildOperations:
         self.page = page
         self.window = page.window
         self.actions = BuildActions(self.window.preferences)
-        self.results = BuildResultsView(page, self._save, self._present)
-        self.history = BuildHistory(self.window, self.results.panel)
+        self.results = BuildResultsView(page, self._save)
         self.file_operations = BuildFiles(page, self._load_recipe)
         self.owner = None
         self.wants_display_axes = False
@@ -61,7 +59,6 @@ class BuildOperations:
         aligned = self.wants_display_axes and bool(record and record.body["assembly"].get("frame"))
         self.actions.show_aligned(aligned)
         self.page.viewport.show_display_axes(aligned)
-        self.history.read(record)
 
     def toggle_axes(self, enabled):
         """Use the chosen frame for the 3D scene and its pointer without changing measurements."""

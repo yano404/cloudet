@@ -4,13 +4,17 @@ from PySide6.QtCore import Qt
 
 from cloudet.gui.common.catalogue_rows import CatalogueCells
 from cloudet.gui.common.record_items import RecordCell
-from cloudet.gui.measure.assembly_comparison import measurement_values
 from cloudet.gui.project_selection import ConstructionKey, FaceKey
 
 
 _SHAPES = {"plane": "▱", "line": "―", "point": "•", "centre": "•", "distance": "↔", "angle": "∠"}
 _NUMERIC = Qt.AlignRight | Qt.AlignVCenter
 _UNIT_SPACE = "\u202f"  # Keep a value and its unit together in the compact columns.
+
+
+def measurement_values(values):
+    """Format the components of a measured result."""
+    return " / ".join(f"{value:,.3f}".replace("-", "−") for value in values)
 
 
 def standard_error_text(values, units):

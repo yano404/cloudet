@@ -15,7 +15,7 @@ from cloudet.gui.measure.inspection_view import InspectionTarget
 from cloudet.gui.measure.residual_view import ResidualView
 from cloudet.gui.measure.stages import MeasureStage
 from cloudet.gui.project_state import SolutionNotice
-from cloudet.measure.assembly_history import assembly_names
+from cloudet.data.solution_catalogue import adjustment_labels
 from cloudet.measure.assembly_rows import assembly_rows
 from cloudet.measure.review_projection import read_face_plots
 from cloudet.measure.measure_records import load_active_survey
@@ -211,7 +211,7 @@ class FaceDetails:
     def _measure_switch(self, identity, existing):
         root = self.project.view.root
         previous = self._switch_from
-        names = assembly_names(root)
+        names = adjustment_labels(root)
         before, current = names.get(previous, previous), names.get(identity, identity)
         change = f'Measure now uses "{current}". "{before}" was kept.'
         self.page.show_previous_solution(before)
@@ -221,7 +221,7 @@ class FaceDetails:
                 self.show_record(existing)
                 self._note_solution_change(change + "\nNo current results for this read-only project.")
                 return
-            self._adopt_switch(existing, previous, change, reused=True)
+            self._adopt_switch(existing, change, reused=True)
             return
         if existing is not None and existing.is_current:
             # The worker verifies that the saved recipe matches the one being switched from.
@@ -243,7 +243,7 @@ class FaceDetails:
             request.selection[1] == self.project.view.adjustment_id and request.selection[2] == self._switch_from)
 
     def _switched(self, request, worker):
-        _, _, previous, change, existing = request.selection
+        _, _, _, change, existing = request.selection
         if worker.error is not None:
             self.retained = None
             self.show_record(existing)
@@ -251,12 +251,11 @@ class FaceDetails:
             self._note_solution_change(f"{change}\n{message}", can_retry=True)
             self.window.status(message, workspace="measure")
         elif worker.result is not None:
-            self._adopt_switch(worker.result, previous, change, reused=worker.result == existing)
+            self._adopt_switch(worker.result, change, reused=worker.result == existing)
 
-    def _adopt_switch(self, record, previous, change, *, reused):
+    def _adopt_switch(self, record, change, *, reused):
         self._switch_from = None
         self.retained = None
-        self.page.assembly.history.prefer(previous)
         self.show_record(record)
         fitted = sum(face.get("plane") is not None for face in record.body["faces"].values())
         built = sum(bool(row.values) for row in assembly_rows(record))
