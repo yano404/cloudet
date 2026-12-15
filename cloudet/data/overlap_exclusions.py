@@ -49,6 +49,7 @@ class EdgeExclusion:
 
     @property
     def pair(self) -> frozenset:
+        """Identify the overlap independently of scan order."""
         return frozenset(self.scans)
 
     def why(self) -> str:
@@ -84,35 +85,40 @@ def overlap_exclusion(a: str, b: str, reason: str, date: str = "", temporary: bo
 
 
 def overlap_pair_label(pair) -> str:
-    a, b = sorted(pair)
-    return f"{a}–{b}"
+    """Show the scan names in their stable record order."""
+    first_scan, second_scan = sorted(pair)
+    return f"{first_scan}–{second_scan}"
 
 
 def exclusions_path(root: str | Path) -> Path:
+    """Locate the persistent decisions about which overlaps to leave out."""
     return registration_dir(root) / "excluded_edges.json"
 
 
 def exclusions_from_doc(items) -> list[EdgeExclusion]:
-    """The exclusions of a list as written (the file's, or a transforms.json's); one pair twice is refused."""
-    out, seen = [], set()
+    """Decode exclusions from project or solution records, rejecting repeated pairs."""
+    exclusions, seen_pairs = [], set()
     if not isinstance(items, list):
         raise ValueError("excluded edges: a list is expected")
-    for d in items:
-        if not isinstance(d, dict) or not isinstance(d.get("scans"), (list, tuple)) or len(d["scans"]) != 2:
-            raise ValueError(f"excluded edges: an entry needs its two scans: {d!r}")
-        if "reason" not in d:  # Keep an empty reason when the user supplied none.
-            raise ValueError(f"excluded edges: an entry needs its reason (may be empty): {d!r}")
-        e = overlap_exclusion(*d["scans"], d.get("reason", ""), d.get("date", ""), d.get("temporary", False),
-                  {k: v for k, v in d.items() if k not in _KEYS}, reason_required=False)
-        if e.pair in seen:
-            raise ValueError(f"excluded edges: {overlap_pair_label(e.pair)} is there twice")
-        seen.add(e.pair)
-        out.append(e)
-    return out
+    for entry in items:
+        if not isinstance(entry, dict) or not isinstance(entry.get("scans"), (list, tuple)) or len(entry["scans"]) != 2:
+            raise ValueError(f"excluded edges: an entry needs its two scans: {entry!r}")
+        if "reason" not in entry:  # Keep an empty reason when the user supplied none.
+            raise ValueError(f"excluded edges: an entry needs its reason (may be empty): {entry!r}")
+        exclusion = overlap_exclusion(
+            *entry["scans"], entry.get("reason", ""), entry.get("date", ""), entry.get("temporary", False),
+            {key: value for key, value in entry.items() if key not in _KEYS}, reason_required=False,
+        )
+        if exclusion.pair in seen_pairs:
+            raise ValueError(f"excluded edges: {overlap_pair_label(exclusion.pair)} is there twice")
+        seen_pairs.add(exclusion.pair)
+        exclusions.append(exclusion)
+    return exclusions
 
 
 def exclusions_doc(exclusions) -> list[dict]:
-    return [e.exclusion_payload() for e in exclusions]
+    """Encode overlap exclusions in the supplied order."""
+    return [exclusion.exclusion_payload() for exclusion in exclusions]
 
 
 def _read_doc(root) -> dict:
@@ -123,9 +129,9 @@ def _read_doc(root) -> dict:
         return {}
     if not isinstance(doc, dict):
         raise ValueError(f"{path}: not an excluded-edges file")
-    v = doc.get("version", EXCLUSIONS_VERSION)
-    if v != EXCLUSIONS_VERSION:
-        raise ValueError(f"{path}: version {v} is not known (this cloudet reads {EXCLUSIONS_VERSION})")
+    version = doc.get("version", EXCLUSIONS_VERSION)
+    if version != EXCLUSIONS_VERSION:
+        raise ValueError(f"{path}: version {version} is not known (this cloudet reads {EXCLUSIONS_VERSION})")
     if not isinstance(doc.get("removed", []), list):
         raise ValueError(f"{path}: \"removed\" is not a list")
     return doc
@@ -134,17 +140,17 @@ def _read_doc(root) -> dict:
 def load_edge_exclusions(root: str | Path) -> list[EdgeExclusion]:
     """The recorded exclusions ([] without the file). A file that cannot be read raises (an adjustment does not
     go on as if there were none)."""
-    out = exclusions_from_doc(_read_doc(root).get("excluded_edges") or [])
-    if any(e.temporary for e in out):
+    exclusions = exclusions_from_doc(_read_doc(root).get("excluded_edges") or [])
+    if any(exclusion.temporary for exclusion in exclusions):
         raise ValueError(f"{exclusions_path(root)}: a temporary exclusion is not kept in the file")
-    return out
+    return exclusions
 
 
 def save_edge_exclusions(root: str | Path, exclusions, *, removed=()) -> Path:
     """Write the record: ``exclusions``, and the decisions in ``removed`` added to those taken back. The file's
     other keys are kept."""
-    exclusions = [e for e in exclusions]
-    if any(e.temporary for e in exclusions):
+    exclusions = list(exclusions)
+    if any(exclusion.temporary for exclusion in exclusions):
         raise ValueError("a temporary exclusion is not kept in the file")
     exclusions_from_doc(exclusions_doc(exclusions))  # the same checks as reading it back
     doc = _read_doc(root)
@@ -159,25 +165,25 @@ def add_edge_exclusion(root: str | Path, a: str, b: str, reason: str, *, date: s
     """Record the overlap a–b as left out, with why (today's date unless ``date``). A pair already recorded is
     refused (remove it first to change its reason). ``reason_required=False``: the observation's use checkbox,
     where the reason is optional (the date is kept all the same)."""
-    e = overlap_exclusion(a, b, reason, date if date is not None else _date.today().isoformat(),
-              reason_required=reason_required)
-    cur = load_edge_exclusions(root)
-    if any(x.pair == e.pair for x in cur):
-        raise ValueError(f"the overlap {overlap_pair_label(e.pair)} is already recorded as left out")
-    save_edge_exclusions(root, [*cur, e])
-    return e
+    exclusion = overlap_exclusion(a, b, reason, date if date is not None else _date.today().isoformat(),
+                                  reason_required=reason_required)
+    current = load_edge_exclusions(root)
+    if any(entry.pair == exclusion.pair for entry in current):
+        raise ValueError(f"the overlap {overlap_pair_label(exclusion.pair)} is already recorded as left out")
+    save_edge_exclusions(root, [*current, exclusion])
+    return exclusion
 
 
 def remove_edge_exclusion(root: str | Path, a: str, b: str) -> EdgeExclusion:
     """Take the overlap a–b out of the record (Adjust uses it again); returns what was removed."""
     pair = frozenset((str(a).strip(), str(b).strip()))
-    cur = load_edge_exclusions(root)
-    gone = [x for x in cur if x.pair == pair]
-    if not gone:
+    current = load_edge_exclusions(root)
+    removed = [entry for entry in current if entry.pair == pair]
+    if not removed:
         raise ValueError(f"the overlap {overlap_pair_label(pair)} is not recorded as left out")
-    save_edge_exclusions(root, [x for x in cur if x.pair != pair],
-                         removed=[{**gone[0].exclusion_payload(), "removed": _date.today().isoformat()}])
-    return gone[0]
+    save_edge_exclusions(root, [entry for entry in current if entry.pair != pair],
+                         removed=[{**removed[0].exclusion_payload(), "removed": _date.today().isoformat()}])
+    return removed[0]
 
 
 def parse_pair(text: str, known=None) -> tuple[str, str]:
@@ -200,11 +206,11 @@ def parse_pair(text: str, known=None) -> tuple[str, str]:
 
 
 def temporary_exclusions(pairs) -> list[EdgeExclusion]:
-    """Exclusions for one run only (not recorded)."""
-    out, seen = [], set()
-    for a, b in pairs:
-        e = overlap_exclusion(a, b, TEMPORARY_REASON, temporary=True)
-        if e.pair not in seen:
-            seen.add(e.pair)
-            out.append(e)
-    return out
+    """Build exclusions for one adjustment without changing project decisions."""
+    exclusions, seen_pairs = [], set()
+    for first_scan, second_scan in pairs:
+        exclusion = overlap_exclusion(first_scan, second_scan, TEMPORARY_REASON, temporary=True)
+        if exclusion.pair not in seen_pairs:
+            seen_pairs.add(exclusion.pair)
+            exclusions.append(exclusion)
+    return exclusions

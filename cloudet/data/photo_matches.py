@@ -22,11 +22,13 @@ class Similarity:
     scale: float = 1.0
 
     def apply(self, x) -> np.ndarray:
+        """Transform photogrammetry coordinates into the common frame."""
         return transform_similarity_rows(self, x)
 
     def inverse(self) -> "Similarity":
-        Rt = self.rotation.T
-        return Similarity(Rt, -(Rt @ self.translation) / self.scale, 1.0 / self.scale)
+        """Return the transformation back into the photogrammetry frame."""
+        inverse_rotation = self.rotation.T
+        return Similarity(inverse_rotation, -(inverse_rotation @ self.translation) / self.scale, 1.0 / self.scale)
 
     def __eq__(self, other) -> bool:  # arrays: compare by value
         return (isinstance(other, Similarity) and np.array_equal(self.rotation, other.rotation)
@@ -58,6 +60,7 @@ class MatchPair:
 
     @property
     def state(self) -> str:
+        """Describe whether a pair is excluded, fixed by hand, or automatic."""
         return "excluded" if self.excluded else "fixed" if self.fixed else "auto"
 
 
@@ -82,28 +85,31 @@ class MatchResult:
 
     def __post_init__(self) -> None:
         """One point, one sticker: a result that breaks it is never made (nor written)."""
-        seen_p: set[str] = set()
-        seen_m: set[str] = set()
-        for p in self.used_pairs():
-            if p.photo in seen_p:
-                raise ValueError(f"point {p.photo} is paired twice")
-            if p.marker in seen_m:
-                raise ValueError(f"sticker {p.marker} is paired twice")
-            seen_p.add(p.photo)
-            seen_m.add(p.marker)
+        seen_points: set[str] = set()
+        seen_stickers: set[str] = set()
+        for pair in self.used_pairs():
+            if pair.photo in seen_points:
+                raise ValueError(f"point {pair.photo} is paired twice")
+            if pair.marker in seen_stickers:
+                raise ValueError(f"sticker {pair.marker} is paired twice")
+            seen_points.add(pair.photo)
+            seen_stickers.add(pair.marker)
 
     def used_pairs(self) -> list[MatchPair]:
-        return [p for p in self.pairs if not p.excluded]
+        """Return paired measurements that are in use."""
+        return [pair for pair in self.pairs if not pair.excluded]
 
     @property
     def rms_mm(self) -> float:
-        d = [p.distance_mm for p in self.used_pairs() if p.distance_mm is not None]
-        return float(np.sqrt(np.mean(np.square(d)))) if d else float("nan")
+        """Return the root mean square of the available pair distances."""
+        distances = [pair.distance_mm for pair in self.used_pairs() if pair.distance_mm is not None]
+        return float(np.sqrt(np.mean(np.square(distances)))) if distances else float("nan")
 
     @property
     def max_mm(self) -> float:
-        d = [p.distance_mm for p in self.used_pairs() if p.distance_mm is not None]
-        return float(max(d)) if d else float("nan")
+        """Return the largest available pair distance."""
+        distances = [pair.distance_mm for pair in self.used_pairs() if pair.distance_mm is not None]
+        return float(max(distances)) if distances else float("nan")
 
 
 def photo_coordinate_tuple(coordinates) -> tuple[float, float, float]:
@@ -117,8 +123,7 @@ def matches_path(root: str | Path) -> Path:
 
 
 def save_matches(root: str | Path, res: MatchResult, *, inputs=()) -> Path:
-    """Write ``registration/photogrammetry_matches.json`` (atomic). Edit a
-    pair's ``state`` by hand (``fixed`` / ``excluded``); matching again keeps it."""
+    """Publish the matching record while retaining its original pair version."""
     path = matches_path(root)
     with project_writer(root):
         document = match_document(res)
@@ -133,27 +138,28 @@ def save_matches(root: str | Path, res: MatchResult, *, inputs=()) -> Path:
 
 def match_document(res: MatchResult) -> dict:
     """Encode the pairs and their fitted placement using the saved record fields."""
-    S = res.similarity
+    similarity = res.similarity
     return {
         "version": MATCHES_VERSION,
         "units": "mm",
         "tolerance_mm": float(res.tolerance_mm),
         "fixed_scale": bool(res.fixed_scale),
-        "similarity": {"rotation": [[float(v) for v in row] for row in S.rotation],
-                       "translation": [float(v) for v in S.translation], "scale": float(S.scale)},
+        "similarity": {"rotation": [[float(value) for value in row] for row in similarity.rotation],
+                       "translation": [float(value) for value in similarity.translation],
+                       "scale": float(similarity.scale)},
         "matches": {"best": int(res.best_matches), "second": int(res.second_matches),
                     "rms_mm": None if not np.isfinite(res.rms_mm) else round(res.rms_mm, 6),
                     "max_mm": None if not np.isfinite(res.max_mm) else round(res.max_mm, 6)},
-        "pairs": [{"photo": p.photo, "marker": p.marker,
-                   **({"photo_xyz": list(p.photo_xyz)} if p.photo_xyz is not None else {}),
-                   **({"distance_mm": float(p.distance_mm)} if p.distance_mm is not None else {}),
-                   **({"fixed": True} if p.fixed else {}), **({"excluded": True} if p.excluded else {}),
-                   **({"note": p.note} if p.note else {})}
-                  for p in res.pairs],
+        "pairs": [{"photo": pair.photo, "marker": pair.marker,
+                   **({"photo_xyz": list(pair.photo_xyz)} if pair.photo_xyz is not None else {}),
+                   **({"distance_mm": float(pair.distance_mm)} if pair.distance_mm is not None else {}),
+                   **({"fixed": True} if pair.fixed else {}), **({"excluded": True} if pair.excluded else {}),
+                   **({"note": pair.note} if pair.note else {})}
+                  for pair in res.pairs],
         "unmatched_photo": list(res.unmatched_photo),
         "unmatched_markers": list(res.unmatched_markers),
         "warnings": list(res.warnings),
-        **({"edits": [dict(e) for e in res.edits]} if res.edits else {}),
+        **({"edits": [dict(edit) for edit in res.edits]} if res.edits else {}),
     }
 
 
@@ -170,22 +176,23 @@ def load_matches(root: str | Path) -> MatchResult | None:
     """Read ``registration/photogrammetry_matches.json``; ``None`` if absent."""
     path = matches_path(root)
     try:
-        doc = load_payload(path, MATCHES)
+        document = load_payload(path, MATCHES)
     except FileNotFoundError:
         return None
     try:
-        return matches_from_document(doc)
-    except (KeyError, TypeError, ValueError) as e:
-        raise ValueError(f"{path}: {e}") from None
+        return matches_from_document(document)
+    except (KeyError, TypeError, ValueError) as error:
+        raise ValueError(f"{path}: {error}") from None
 
 
 def matches_from_document(doc):
     """Decode the matching and its placement from saved fields."""
     if int(doc.get("version", 1)) > MATCHES_VERSION:
         raise ValueError(f"unsupported version {doc.get('version')}")
-    sim = doc["similarity"]
-    similarity = Similarity(np.asarray(sim["rotation"], dtype=np.float64), np.asarray(sim["translation"], dtype=np.float64),
-                            float(sim.get("scale", 1.0)))
+    placement = doc["similarity"]
+    similarity = Similarity(np.asarray(placement["rotation"], dtype=np.float64),
+                            np.asarray(placement["translation"], dtype=np.float64),
+                            float(placement.get("scale", 1.0)))
     pairs = [MatchPair(str(row["photo"]), str(row["marker"]),
                        None if row.get("photo_xyz") is None else photo_coordinate_tuple(row["photo_xyz"]),
                        row.get("distance_mm"), fixed=bool(row.get("fixed", False)),
