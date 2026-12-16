@@ -10,6 +10,7 @@ from cloudet.data.operations.operation_updates import record_operation
 
 APPROVAL = "catalogue.approval"
 SCOPE = "catalogue.fit_scope"
+FIT_SCOPE_LABEL = "Fit plane in region"
 EXCLUDE_SCAN = "catalogue.scan_exclusion"
 EXCLUDE_MARK = "catalogue.mark_exclusion"
 EXCLUDE_REGION = "catalogue.region_exclusion"

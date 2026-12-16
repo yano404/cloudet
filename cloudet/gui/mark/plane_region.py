@@ -174,4 +174,4 @@ class PlaneRegion:
                 pending.fit = fit
                 self.page.window().status("Fitting after the region points are ready …", workspace="mark")
             return
-        self.page.window().guard(lambda: self.face.execute_steps(fit()), workspace="mark")
+        self.page.window().guard(fit, workspace="mark")

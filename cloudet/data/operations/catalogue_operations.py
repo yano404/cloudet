@@ -6,7 +6,7 @@ from pathlib import Path, PurePosixPath
 
 from cloudet.data.operations.catalogue_changes import apply_catalogue_changes, catalogue_changes
 from cloudet.data.face_decision_records import decision_attachments
-from cloudet.data.operations.catalogue_inspection import INSPECTION_COMMANDS, apply_inspection_decision
+from cloudet.data.operations.catalogue_inspection import FIT_SCOPE_LABEL, INSPECTION_COMMANDS, SCOPE, apply_inspection_decision
 from cloudet.data.operations.catalogue_marks import MARK_COMMANDS, apply_mark_command, mark_link_from_values
 from cloudet.data.operations.catalogue_photos import APPLY_NAME_RULES, FACE_FROM_PHOTO, MOVE_PHOTO, apply_photo_move
 from cloudet.data.operations.catalogue_picks import PICK_COMMANDS, apply_measured_pick
@@ -43,7 +43,7 @@ _COMMANDS = {
 _CREATIONS = {"catalogue.create_object": "object", "catalogue.create_face": "face", FACE_FROM_PHOTO: "face"}
 _MEASUREMENT_LABELS = {
     "catalogue.pick": "Pick points", "catalogue.replace_pick": "Replace picked points", "catalogue.approval": "Looks right",
-    "catalogue.fit_scope": "Fit in region", "catalogue.scan_exclusion": "Exclude scan",
+    SCOPE: FIT_SCOPE_LABEL, "catalogue.scan_exclusion": "Exclude scan",
     "catalogue.mark_exclusion": "Exclude Mark plane", "catalogue.region_exclusion": "Exclude region",
     "catalogue.split": "Split face", "catalogue.move_measured_points": "Move points to",
     "catalogue.move_scan_sources": "Move scan sources",

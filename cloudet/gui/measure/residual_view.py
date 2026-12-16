@@ -9,7 +9,8 @@ from cloudet.core.constants import MICROMETRES_PER_MILLIMETRE
 from cloudet.core.residual_histogram import residual_histogram
 from cloudet.gui.common.commands import REGION_GESTURE
 from cloudet.gui.common.action_row import ActionRow
-from cloudet.gui.common.residual_plots import FIT_REGION_TEXT, REGION_TIP, RegionOverlay, ResidualPlots
+from cloudet.data.operations.catalogue_inspection import FIT_SCOPE_LABEL
+from cloudet.gui.common.residual_plots import REGION_TIP, RegionOverlay, ResidualPlots
 
 
 COLOUR_PERCENTILE = 95  # Keep a few extreme residuals from flattening the colour scale.
@@ -37,7 +38,7 @@ class ResidualView(QWidget):
         layout.addWidget(self.plot, 1)
 
         self.bounds = None
-        self.fit_region = QPushButton(FIT_REGION_TEXT)
+        self.fit_region = QPushButton(FIT_SCOPE_LABEL)
         self.fit_region.setToolTip(REGION_TIP)
         self.fit_region.clicked.connect(self._request_fit)
         self.clear_region = QPushButton("Clear region")

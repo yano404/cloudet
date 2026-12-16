@@ -3,6 +3,8 @@
 from PySide6.QtCore import QObject, Qt, Signal, Slot
 from PySide6.QtWidgets import QLabel
 
+from cloudet.data.operations.catalogue_inspection import FIT_SCOPE_LABEL
+
 from cloudet.gui.mark.plane_controls import PlaneControls, MapDisplay
 from cloudet.gui.mark.plane_edits import PlaneEdits
 from cloudet.gui.mark.plane_layout import PlanePane
@@ -208,8 +210,8 @@ class PlaneView(QObject):
 
     def fit_region_marker(self):
         """Fit a marker rim using the current region."""
-        self.region_selection.run_fit(self.edits.fit_region_marker)
+        self.region_selection.run_fit(lambda: self.execute_steps(self.edits.fit_region_marker()))
 
     def fit_region_plane(self):
-        """Add a plane fitted to the current region."""
-        self.region_selection.run_fit(self.edits.fit_region_plane)
+        """Replace the active plane's fit using the current region."""
+        self.region_selection.run_fit(lambda: self.execute_steps(self.edits.fit_region_plane(), title=FIT_SCOPE_LABEL))

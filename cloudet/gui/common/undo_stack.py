@@ -141,13 +141,13 @@ class WindowUndo(QObject):
             if edit is not None:
                 self._adopt_confirmed_edit(edit, request.label)
 
-    def mark_steps(self, steps):
+    def mark_steps(self, steps, *, title=None):
         """Group all in-memory plane edits of a single Mark operation."""
         before = self.project.mark.before()
         try:
             yield from steps
         finally:
-            self.project.mark.record_plane_edit(before)
+            self.project.mark.record_plane_edit(before, title=title)
 
     def record_memory(self, label, reverse, revisions):
         """Record one confirmed change of Mark's editable model."""

@@ -6,6 +6,7 @@ from time import perf_counter
 import numpy as np
 
 from cloudet.gui.common.errors import UserError
+from cloudet.gui.mark.entity_labels import fit_point_count
 from cloudet.mark.sticker_measurements import measure_scan_markers
 from cloudet.mark.face_fitting import (
     MIN_REGION_MARKER_POINTS, MIN_REGION_PLANE_POINTS, RegionFitRefusal,
@@ -177,7 +178,5 @@ class PlaneEdits:
                 page.edits.edit_entity(plane_id, "circle", index, **fields)
             model.select(plane_id)
         self.face.show_region(bounds)
-        page.window().status(
-            f"{name} refitted on {count:,} points · mad {entry['mad_sigma_mm'] * 1e3:.0f} µm",
-            workspace="mark",
-        )
+        points = fit_point_count(entry, entry["n_points"])
+        page.window().status(f"{name} refitted · {points} · MAD {entry['mad_sigma_mm'] * 1e3:.0f} µm", workspace="mark")

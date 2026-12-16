@@ -5,6 +5,7 @@ from time import monotonic
 
 from cloudet.gui.common.jobs import JobPurpose, RequestOptions
 from cloudet.gui.mark.edit_state import entity_signature
+from cloudet.gui.mark.entity_labels import fit_point_count
 from cloudet.gui.mark.plane_map_cache import (
     PlaneMapCache, PlaneMapRequest, NO_CLOUD, PLANE_NO_MAP, ResidualMapUnavailable,
 )
@@ -106,7 +107,8 @@ class PlaneResidualMap:
             count = uv["n_used"]
         fit = "region" if "selection_refit" in (geometry.get("reasons") or ()) else "base"
         mad = float(geometry["mad_sigma_mm"]) * 1e3
-        self.face.uv_meta_label.setText(f"{count:,} pts · {fit} MAD {mad:.0f} µm · {geometry.get('status', '')}")
+        points = fit_point_count(geometry, count)
+        self.face.uv_meta_label.setText(f"{points} · {fit} MAD {mad:.0f} µm · {geometry.get('status', '')}")
 
     def version(self, region, geometry):
         """Identify the selected plane geometry and its grid settings."""

@@ -11,7 +11,6 @@ from .commands import REGION_GESTURE
 from .uv_plot import UVSelectViewBox
 
 
-FIT_REGION_TEXT = "Fit plane in region"
 REGION_TIP = f"{REGION_GESTURE} on the map"
 STACKED_PLOT_HEIGHT_PX = 220  # Room for the two separately labelled plots.
 SIDE_BY_SIDE_HEIGHT_PX = 144  # Room for the plot axes in a short dock.

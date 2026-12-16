@@ -11,7 +11,7 @@ from PySide6.QtWidgets import (
 
 from cloudet.gui.common.action_row import ActionRow
 from cloudet.gui.common.cards import InformationCard
-from cloudet.gui.common.residual_plots import FIT_REGION_TEXT
+from cloudet.data.operations.catalogue_inspection import FIT_SCOPE_LABEL
 from cloudet.gui.common.plot_settings import PlotSettings
 from cloudet.gui.mark.plane_map_cache import PlaneMapSettings
 from cloudet.gui.mark.plane_markers import PlaneMarkers
@@ -55,7 +55,7 @@ class PlaneControls:
         self.fit_marker = _button("Fit marker", "Press, then click near a marker centre on the map. Esc cancels.",
                                   face.toggle_marker_fit)
         self.fit_marker.setCheckable(True)
-        self.fit_plane = _button(FIT_REGION_TEXT, "Replace the current fit with a fit of the points in the region.",
+        self.fit_plane = _button(FIT_SCOPE_LABEL, "Replace the current fit with a fit of the points in the region.",
                                  face.fit_region_plane)
         self.fit_region = _button("Fit marker in region", "Fit the marker rim using only points in the selected region.",
                                   face.fit_region_marker)
@@ -115,7 +115,7 @@ class PlaneControls:
         if selected:
             u0, u1, v0, v1 = region
             detail = ("calculation failed" if error is not None else
-                      "counting points …" if count is None else f"{count:,} points")
+                      "counting points …" if count is None else f"{count:,} selected points")
             self.region_hint.setText(f"region: {abs(u1-u0):.1f} × {abs(v1-v0):.1f} mm · {detail}")
         else:
             self.region_hint.setText(f"region: none · {REGION_GESTURE} on the map")

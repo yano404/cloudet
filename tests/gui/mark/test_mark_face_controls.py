@@ -10,7 +10,7 @@ from PySide6.QtGui import QMouseEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QLineEdit
 
-from cloudet.gui.project_selection import CircleKey
+from cloudet.gui.project_selection import CircleKey, PlaneKey
 from cloudet.gui.common.record_items import SORT_ROLE
 from cloudet.gui.mark.marker_view_glyphs import BANDS_ROLE
 from tests.support.mark_face_testbed import fitted_face
@@ -255,7 +255,7 @@ def test_region_enables_tools(face_with_selected_region):
     """Selecting a region enables its tools."""
     face = face_with_selected_region
     assert all(button.isVisible() and button.isEnabled() for button in _region_buttons(face))
-    assert face.controls.region_hint.text().endswith(" points")
+    assert face.controls.region_hint.text().endswith(" selected points")
 
 
 @pytest.fixture
@@ -283,11 +283,19 @@ def test_clear_keeps_undo_available(face_after_region_refit):
 
 
 @pytest.mark.rendering
+def test_refit_names_the_undo_action(face_after_region_refit):
+    face = face_after_region_refit
+    window = face.page.window()
+    assert window.edit_history.action.text() == f"Undo {face.uv_refit_btn.text()}"
+
+
+@pytest.mark.rendering
 def test_undo_restores_original_fit(qtbot, face_after_region_refit):
     face = face_after_region_refit
     face.uv_clear_rect_btn.click()
     undo = face.page.window().edit_history.action
     undo.trigger()
+    assert face.page.window().status_message(workspace="mark") == f"Undid {face.uv_refit_btn.text()}."
     assert "selection_refit" not in face.active_plane_entry().get("reasons", ())
     qtbot.waitUntil(lambda: face.has_current_map)
     fit = face.active_plane_entry()
@@ -420,9 +428,19 @@ def test_the_summary_uses_the_regional_fit(face_after_region_refit, qtbot):
     face = face_after_region_refit
     qtbot.waitUntil(lambda: face.has_current_map)
     fit = face.active_plane_entry()
-    count, mad = fit["n_points"], fit["mad_sigma_mm"] * 1000
+    count, selected, mad = fit["n_points"], fit["n_selected"], fit["mad_sigma_mm"] * 1000
+    assert count < selected
+    assert f"{count:,} of {selected:,} pts used · region MAD {mad:.0f} µm" in face.uv_meta_label.text()
 
-    assert f"{count:,} pts · region MAD {mad:.0f} µm" in face.uv_meta_label.text()
+
+@pytest.mark.rendering
+def test_browser_counts_all_members(face_after_region_refit):
+    page = face_after_region_refit.page
+    plane = page.edits.active_plane()
+    model = page.browser.tree.model()
+    index = model.index_for_branch(PlaneKey(page.state.open_scan, plane["id"]), 2)
+    assert model.headerData(index.column(), Qt.Horizontal) == "face points"
+    assert index.data() == f"{len(plane['indices']):,}"
 
 
 @pytest.mark.rendering

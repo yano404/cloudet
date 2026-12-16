@@ -24,7 +24,10 @@ class PlaneTree:
         self.tree = tree
         self.update_actions = update_actions
         self.edits = PlaneTreeEdits(page, self.selected_plane_ids, self.refresh_tree)
-        self.model = RecordTreeModel(("name", "fit", "points", "markers"), tree)
+        self.model = RecordTreeModel(
+            ("name", "fit", "face points", "markers"), tree,
+            header_help=("", "", "All points belonging to the face, including points outside a fitted region."),
+        )
         self.tree.setModel(self.model)
         self.model.edited.connect(self._edit_mark_row)
         self.tree.selectionModel().selectionChanged.connect(self._choose_mark_rows)
