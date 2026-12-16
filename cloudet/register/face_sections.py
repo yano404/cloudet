@@ -12,5 +12,5 @@ def face_gap_section(face, gaps, *, along, at_mm, band_mm=SECTION_BAND_MM, smoot
 def shown_points(gap):
     """What the zoomed view and the sections draw of a scan (u, v, h above P) and which points they are:
     a scan with its own pick of the face draws that pick's points, the points its plane was fitted to
-    ("pick"); another its points within ±3 mm of P passing the local plane test ("band")."""
+    ("pick"); another its points within the calculation band around P passing the local plane test ("band")."""
     return gap.uvh, ("pick" if gap.summary.get("points") == "pick" else "band")

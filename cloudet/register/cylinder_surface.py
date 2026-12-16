@@ -101,6 +101,7 @@ def cylinder_review(root, look, f, transforms, *, band_mm: float = REVIEW_BAND_M
         bin_mm=bin_mm, n_points=len(target_samples), mad_um=mad_um, beyond=False,
         bins_i=bins[:, 0], bins_j=bins[:, 1], h=np.full(len(bins), np.nan),
         uvh=target_samples, index=np.arange(len(target_samples)), surface="cylinder", radius_mm=radius,
+        band_mm=band_mm,
     )
     face, gaps = compare_scans(face, samples, pose=None)
     if not any(gap.has.any() for gap in gaps.values()):

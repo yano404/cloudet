@@ -124,6 +124,7 @@ class OverlapFaceSamples:
     surface: str = "plane"
     radius_mm: float = 0.0
     compute_backend: str | None = None
+    band_mm: float = BAND_MM
 
     def bin_of(self, u_mm: float, v_mm: float) -> tuple[int, int]:
         """Find the grid indices of a point in face coordinates."""

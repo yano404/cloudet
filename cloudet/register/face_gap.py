@@ -99,7 +99,8 @@ def _face_gap_once(root, seed, scans, *, options, cache, previous, placement, pr
     scan_order = [seed.scan, *(name for name in scans if name != seed.scan)]
     say("comparing the scans on the face ...")
     seen = _face_points(root, scan_order, collection, cache, transforms, regions)
-    compared, gaps = compare_scans(collection.face, seen, pose=placement.covariance,
+    sampled_face = replace(collection.face, band_mm=regions.band_mm)
+    compared, gaps = compare_scans(sampled_face, seen, pose=placement.covariance,
                                    face_gap_surface_sigma_mm=fit.surface_sigma_mm, face_gap_block_mm=fit.block_mm)
     gaps = _reported_gaps(compared, gaps, scan_order, collection)
     return compared, gaps, {

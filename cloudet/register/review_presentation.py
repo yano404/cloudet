@@ -65,11 +65,11 @@ def legend_entries(face: OverlapFaceSamples, gaps) -> tuple[list[ReviewLegendEnt
             point_source = (f"its own pick of the face ({region['bins']:,} bins, {summary['n_points']:,} points, mad "
                             f"{region['mad_um']:.0f} µm about its own plane)")
         elif is_cylinder:
-            point_source = (f"its {summary['n_points']:,} points within ±3 mm of the cylinder "
+            point_source = (f"its {summary['n_points']:,} points within ±{face.band_mm:g} mm of the cylinder "
                             "whose local surface faces out from its axis")
         else:
             note = f": {summary['region_note']}" if "region_note" in summary else ""
-            point_source = (f"its {summary['n_points']:,} points within ±3 mm of P passing the local plane test "
+            point_source = (f"its {summary['n_points']:,} points within ±{face.band_mm:g} mm of P passing the local plane test "
                             f"(no pick of its own{note})")
         uncertainty = (
             f" Predicted 1σ from the poses of {gap.scan} and the scans it is compared with: "

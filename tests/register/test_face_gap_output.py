@@ -8,10 +8,10 @@ import pytest
 
 from cloudet.core.surface_sections import PLANE_STEPS_UM, moving_median, plane_step_um, step_line, thin
 from cloudet.data.pose_files import project_pose
-from cloudet.register.face_gap import ReviewPlacement, face_gap_project
+from cloudet.register.face_gap import FaceGapOptions, ReviewPlacement, face_gap_project
 from cloudet.register.review_presentation import legend_entries
 from cloudet.register.face_sections import face_gap_section, shown_points
-from cloudet.surfaces.face_collection import FaceSeed
+from cloudet.surfaces.face_collection import FaceSeed, RegionOptions
 from tests.support.face_gap_testbed import DOWN, NORTH, sample_half_plane, compare_two_scans, sample_plane, write_placed_clouds, scene
 
 
@@ -128,7 +128,8 @@ def test_zoom_shows_each_scans_support(project_clouds):
     S = sample_half_plane(rng, 200_000, 50.0)
     write_clouds({"ref": S, "wide": sample_plane(rng, 200_000, z=0.1),
                   "far": sample_plane(rng, 40_000, z=0.2)})  # sparse: too few points for its own pick
-    face, gaps, info = face_gap_project(root, FaceSeed("ref", [0, 0, 0], DOWN, NORTH), ["wide", "far"])
+    face, gaps, info = face_gap_project(root, FaceSeed("ref", [0, 0, 0], DOWN, NORTH), ["wide", "far"],
+                                        options=FaceGapOptions(regions=RegionOptions(band_mm=1.25)))
     ref, wide, far = gaps["ref"], gaps["wide"], gaps["far"]
     assert shown_points(ref) == (ref.uvh, "pick") or shown_points(ref)[1] == "pick"
     assert len(ref.uvh) == face.n_points and shown_points(wide)[1] == "pick"
@@ -136,6 +137,8 @@ def test_zoom_shows_each_scans_support(project_clouds):
     rows, _ = legend_entries(face, gaps.values())
     detail = {entry.key: entry.detail for entry in rows}
     assert "its own pick of the face" in detail["ref"] and "passing the local plane test" in detail["far"]
+
+    assert "within ±1.25 mm of P" in detail["far"]
 
 
 def test_relative_placement_omits_pose_sigma(project_clouds, scene):

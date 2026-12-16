@@ -175,7 +175,7 @@ def cylinder_review_result(tmp_path_factory):
     assert surface.kind == "cylinder" and surface.radius_mm == pytest.approx(120.1, abs=0.2)
     look = OverlapLook("s", "t", np.eye(4), found)
     poses = {"s": np.eye(4), "t": np.eye(4)}
-    return surface, *cylinder_review(root, look, surface, poses)
+    return surface, *cylinder_review(root, look, surface, poses, band_mm=1.25)
 
 
 def test_cylinder_reports_radial_gap(cylinder_review_result):
@@ -201,6 +201,7 @@ def test_legend_names_radial_directions(cylinder_review_result):
     assert face.surface == "cylinder" and "the cylinder" in datum_words(face, short=True)
     rows, _ = legend_entries(face, list(gaps.values()))
     assert all("outside" in row.short or "inside" in row.short for row in rows)
+    assert rows and all("within ±1.25 mm of the cylinder" in row.detail for row in rows)
 
 
 @pytest.mark.rendering
