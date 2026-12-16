@@ -7,7 +7,7 @@ from cloudet.data.object_storage import load_objects, object_catalogue_payload, 
 from cloudet.data.object_faces import qualified_face_name
 from cloudet.data.objects import Objects
 from cloudet.data.operations.catalogue_operations import (
-    catalogue_seed_document, is_catalogue_command, is_catalogue_edit, replay_catalogue_operations,
+    catalogue_seed_document, is_catalogue_command, replay_catalogue_operations,
 )
 from cloudet.data.operations.operation_history import read_operation_history
 from cloudet.data.operations.catalogue_splits import REGION_SPLIT
@@ -20,7 +20,7 @@ from cloudet.measure.find_faces import revise_find
 from cloudet.data.operations.find_history import find_result_key, is_find_action
 from cloudet.measure.history.operands import TargetChoice, TimelineOperand
 from cloudet.measure.history.build_edit import build_operand_edit, build_operands
-from cloudet.measure.history.catalogue_edit import catalogue_operand_edit, catalogue_operands, picked_operand_edit
+from cloudet.measure.history.catalogue_edit import catalogue_operand_edit, catalogue_operands
 from cloudet.measure.history.inspection_edit import (
     inspection_replacement, require_timeline_point_versions, retarget_region_split,
 )
@@ -53,7 +53,7 @@ class _EditContext:
 def has_replaceable_targets(operation):
     """Recognize Measure's saved actions that have an Edit command."""
     return is_measure_action(operation) and not is_recipe_load(operation) and (
-        is_build_edit(operation) or is_catalogue_edit(operation) or is_find_action(operation)
+        is_build_edit(operation) or is_catalogue_command(operation) or is_find_action(operation)
     )
 
 
@@ -88,7 +88,7 @@ def timeline_replacements(root, version, identity):
         if is_build_edit(action):
             recipe = context.preceding_recipe()
             return tuple(build_operands(read_build_command(action), recipe, context.build_geometry()))
-        if is_catalogue_edit(action):
+        if is_catalogue_command(action):
             return catalogue_operands(action, context.objects_at_operation())
         if is_find_action(action):
             choices = tuple(TargetChoice(face.id, qualified_face_name(None if owner is None else owner.name, face.name))
@@ -105,14 +105,11 @@ def prepare_timeline_replacement(root, history, action, location, destination):
     if is_build_edit(action):
         values = build_operand_edit(action, context.preceding_recipe(), context.build_geometry(), location, destination)
         return values, {}
-    if is_catalogue_edit(action):
+    if is_catalogue_command(action):
         if action.kind == REGION_SPLIT and location[0] == "faces":
             return retarget_region_split(context, destination)
         if location[0] == "pick_destination":
             require_timeline_point_versions(context)
-            if not is_catalogue_command(action):
-                original = history.through(action.identity).operations[-1]
-                return picked_operand_edit(context, original, location, destination)
         inspection = inspection_replacement(context, location, destination)
         return catalogue_operand_edit(context, location, destination, inspection=inspection)
     raise InvalidMeasurement("This action has no replaceable operand.")

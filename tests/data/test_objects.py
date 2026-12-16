@@ -18,6 +18,7 @@ from cloudet.data.object_faces import Face, Source
 from cloudet.data.object_storage import load_object_listing, load_objects, object_catalogue_payload, objects_path, save_objects
 from cloudet.data.objects import Objects
 from cloudet.data.operations.catalogue_operations import record_catalogue_command
+from cloudet.data.operations.catalogue_picks import record_measured_pick
 from cloudet.data.operations.catalogue_splits import record_level_split
 from cloudet.data.operations.operation_history import operation_history_path, read_operation_history
 from cloudet.data.osfiles import glob_files
@@ -428,8 +429,11 @@ def test_undo_split_refuses_a_changed_pick(tmp_path):
     split, regions = _split_top(objects)
     save_objects(tmp_path, objects, action=split, additional_regions=regions)
     first, second = split.values["receipt"]["after"]["faces"]
-    objects.face(first).sources = [Source("pick", "scan", region=np.array([9, 10, 11]))]
-    save_objects(tmp_path, objects, action="fixture change pick")
+    face = objects.face(first)
+    previous = tuple(face.sources)
+    face.sources = [Source("pick", "scan", region=np.array([9, 10, 11]))]
+    pick, regions = record_measured_pick(face, previous, {"scan": 3}, None, created=False, replacing=True)
+    save_objects(tmp_path, objects, action=pick, additional_regions=regions)
     with pytest.raises(ValueError, match="sources changed"):
         edit_objects(tmp_path, "undo split", "top")
     assert [face.id for face in load_objects(tmp_path).unassigned] == [first, second]

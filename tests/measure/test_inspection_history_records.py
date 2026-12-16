@@ -13,7 +13,7 @@ from cloudet.data.object_face_records import source_to_record
 from cloudet.data.object_faces import Face, Source
 from cloudet.data.object_storage import load_objects, objects_path, objects_version, save_objects
 from cloudet.data.objects import Objects
-from cloudet.data.operations.catalogue_changes import catalogue_changes, catalogue_face_rows
+from cloudet.data.operations.catalogue_changes import catalogue_face_rows
 from cloudet.data.operations.catalogue_operations import is_catalogue_command, replay_catalogue_operations, retained_catalogue_regions
 from cloudet.data.operations.catalogue_records import object_catalogue_payload
 from cloudet.data.operations.catalogue_scan_moves import MOVE_SCAN_SOURCES
@@ -25,7 +25,7 @@ from cloudet.data.operations.inspection_commands import (
 )
 from cloudet.data.operations.inspection_evidence import point_steps_version
 from cloudet.data.operations.operation_history import (
-    FIND_ACTION, OPERATION_HISTORY, PROJECT_SEED, OperationHistory, history_from_values, operation_history_path,
+    FIND_ACTION, OPERATION_HISTORY, PROJECT_INPUT, PROJECT_SEED, OperationHistory, history_from_values, operation_history_path,
     read_operation_history, save_operation_history,
 )
 from cloudet.data.operations.operation_replay import OperationStatus
@@ -41,6 +41,7 @@ from cloudet.measure.inspection_edits import (
 from cloudet.measure.measure_records import load_active_survey
 from cloudet.measure.survey_workflow import run_survey
 from cloudet.surfaces.catalogue_edits import edit_objects
+from tests.support.catalogue_changes import catalogue_changes
 from tests.support.survey_testbed import attach_coincident_mark, picked_project
 
 
@@ -112,20 +113,21 @@ def test_noncurrent_inspection_forms_are_rejected_by_all_history_entry_points(tm
         values["decision"] = ["not a decision"]
     operation = replace(operation, values=values, suppressed=True)
     history = OperationHistory((operation,))
+    reason = "catalogue command cannot contain a catalogue face difference" if "faces" in values else "recorded Inspect decision"
 
-    with pytest.raises(InvalidRecord, match="recorded Inspect decision"):
+    with pytest.raises(InvalidRecord, match=reason):
         save_operation_history(root, history, expected_version=None)
     assert not operation_history_path(root).exists()
-    with pytest.raises(InvalidRecord, match="recorded Inspect decision"):
+    with pytest.raises(InvalidRecord, match=reason):
         replay_catalogue_operations(history)
     context = SimpleNamespace(action=operation)
-    with pytest.raises(InvalidRecord, match="recorded Inspect decision"):
+    with pytest.raises(InvalidRecord, match=reason):
         inspection_replacement(context, ("faces", "front"), "other")
     write_record(operation_history_path(root), OPERATION_HISTORY, history.record_values(), root=root)
     damaged = operation_history_path(root).read_bytes()
-    with pytest.raises(InvalidRecord, match="recorded Inspect decision"):
+    with pytest.raises(InvalidRecord, match=reason):
         read_operation_history(root)
-    with pytest.raises(InvalidRecord, match="recorded Inspect decision"):
+    with pytest.raises(InvalidRecord, match=reason):
         timeline_replacements(root, history.history_version, operation.identity)
     assert operation_history_path(root).read_bytes() == damaged and not objects_path(root).exists()
 
@@ -161,12 +163,12 @@ def test_existing_point_inspections_never_receive_an_inferred_ownership_version(
         history_from_values(history.record_values())
 
 
-def test_initial_empty_version_and_clear_decisions_are_valid_but_a_noninspect_difference_still_replays():
+def test_initial_empty_version_and_clear_decisions_allow_catalogue_input_differences():
     face = Face("front", "Front")
     before = object_catalogue_payload(Objects(unassigned=[face]))
     after = object_catalogue_payload(Objects(unassigned=[replace(face, name="Different")]))
     initial = record_operation(PROJECT_SEED, values={"catalogue": before})
-    diff = record_operation("catalogue.pick", targets=("face:front",), values=catalogue_changes(before, after))
+    diff = record_operation(PROJECT_INPUT, values={"catalogue_changes": catalogue_changes(before, after)})
     cleared = tuple(record_operation(kind, targets=("face:front",), values={"decision": {}, POINT_STEPS: ""})
                     for kind in (APPROVAL, SCOPE))
     history = OperationHistory((initial, diff, *cleared))
@@ -369,7 +371,7 @@ def test_point_edits_reject_catalogue_differences_before_replay(saved_vertex_edi
     values = {**selected.values, **difference} if form == "mixed" else difference
     altered = replace(selected, values=values, suppressed=suppressed)
     malformed = history.replacing(selected.identity, altered)
-    reason = "point edit cannot contain a catalogue face difference"
+    reason = "catalogue command cannot contain a catalogue face difference"
 
     assert is_catalogue_command(altered)
     with pytest.raises(InvalidRecord, match=reason):

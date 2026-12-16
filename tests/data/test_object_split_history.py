@@ -9,7 +9,6 @@ from cloudet.data.catalogue_record_rules import RESTORE_SPLIT
 from cloudet.data.object_faces import Face
 from cloudet.data.object_storage import load_object_listing, load_objects, objects_path
 from cloudet.data.objects import Objects
-from cloudet.data.operations.catalogue_changes import catalogue_changes
 from cloudet.data.operations.catalogue_operations import is_catalogue_command, replay_catalogue_operations
 from cloudet.data.operations.catalogue_records import object_catalogue_payload
 from cloudet.data.operations.operation_history import (
@@ -18,6 +17,7 @@ from cloudet.data.operations.operation_history import (
 )
 from cloudet.data.operations.operation_updates import record_operation
 from cloudet.data.records import UnsupportedRecord, edit_entry, write_record
+from tests.support.catalogue_changes import catalogue_changes
 
 
 def _require_rejection(root, history, reason):
@@ -65,4 +65,5 @@ def test_restore_rejects_alternate_history_and_missing_split_reference(tmp_path,
     action = record_operation(RESTORE_SPLIT, targets=("face:top",), values=values)
     assert is_catalogue_command(action)
     history = OperationHistory((replace(action, suppressed=suppressed),))
-    _require_rejection(tmp_path, history, "must refer to its original operation")
+    reason = "catalogue command cannot contain a catalogue face difference" if "faces" in values else "must refer to its original operation"
+    _require_rejection(tmp_path, history, reason)

@@ -239,8 +239,4 @@ def _face_names(operation, objects):
         identity = target.removeprefix("face:")
         if identity in faces:
             names.append(faces[identity])
-        elif identity != target:
-            saved = operation.values.get("faces", {}).get("before", {}).get(identity)
-            if saved is not None:
-                names.append(saved["face"]["name"])
     return tuple(dict.fromkeys(names))

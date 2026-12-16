@@ -4,8 +4,8 @@ from dataclasses import dataclass, replace
 from functools import partial
 from pathlib import Path, PurePosixPath
 
-from cloudet.data.catalogue_record_rules import RESTORE_SPLIT
-from cloudet.data.operations.catalogue_changes import apply_catalogue_changes, catalogue_changes
+from cloudet.data.catalogue_record_rules import require_catalogue_command_values
+from cloudet.data.operations.catalogue_changes import apply_catalogue_changes
 from cloudet.data.face_decision_records import decision_attachments
 from cloudet.data.operations.catalogue_inspection import FIT_SCOPE_LABEL, apply_inspection_decision
 from cloudet.data.operations.catalogue_marks import MARK_COMMANDS, apply_mark_command, mark_link_from_values
@@ -19,7 +19,7 @@ from cloudet.data.operations.catalogue_splits import (
     LEVEL_SPLIT, SPLIT_COMMANDS, apply_split_command, split_receipt_faces, track_replayed_split,
 )
 from cloudet.data.operations.inspection_commands import (
-    INSPECTION_COMMANDS, POINT_EDITS, REGION_SPLIT, SCOPE, require_inspection_commands, require_inspection_decision,
+    INSPECTION_COMMANDS, REGION_SPLIT, SCOPE, require_inspection_commands, require_inspection_decision,
 )
 from cloudet.data.operations.inspection_evidence import (
     inspection_replay_evidence, record_inspection_point_steps, verify_inspection_vertices,
@@ -30,8 +30,7 @@ from cloudet.data.object_faces import Face
 from cloudet.data.objects import Objects, assumed_face_error
 from cloudet.data.operations.catalogue_records import object_catalogue_payload, objects_from_payload
 from cloudet.data.operations.operation_history import (
-    CATALOGUE_START_RECORD, CATALOGUE_UPDATE_RECORD, PROJECT_SEED, Operation, is_project_input,
-    require_current_catalogue_history,
+    PROJECT_SEED, Operation, is_project_input, require_current_catalogue_history,
 )
 from cloudet.data.operations.operation_replay import OperationUnavailable, replay_operations
 from cloudet.data.operations.operation_updates import record_operation
@@ -75,11 +74,8 @@ def _command_kind(name):
 def is_catalogue_command(operation):
     """Recognize an action that is applied by the catalogue model."""
     kind = operation.kind
-    if kind in INSPECTION_COMMANDS or kind in POINT_EDITS or kind == RESTORE_SPLIT:
-        return True
-    return "faces" not in operation.values and (kind in _COMMANDS or kind in _CREATIONS
-                                                or kind in (*MARK_COMMANDS, *PICK_COMMANDS, *SCAN_MOVE_COMMANDS,
-                                                            *SPLIT_COMMANDS, MOVE_PHOTO, APPLY_NAME_RULES))
+    return (kind in _COMMANDS or kind in _CREATIONS or kind in INSPECTION_COMMANDS
+            or kind in (*MARK_COMMANDS, *PICK_COMMANDS, *SCAN_MOVE_COMMANDS, *SPLIT_COMMANDS, MOVE_PHOTO, APPLY_NAME_RULES))
 
 
 def record_catalogue_command(objects, name, identity, value, *, workspace=None, at=None):
@@ -192,6 +188,7 @@ def _apply_catalogue_command(objects, operation, *, base=None, regions=None, spl
 
 def replay_catalogue_command(document, operation, base, *, regions=None, split_receipts=None):
     """Apply a recorded command while retaining the saved Pick attachments."""
+    require_catalogue_command_values(operation.values)
     objects = objects_from_payload(document, base, listing=True, regions=regions)
     _apply_catalogue_command(objects, operation, base=base, regions=regions, split_receipts=split_receipts)
     projected = object_catalogue_payload(objects, regions, preserve_attachments=True)
@@ -212,7 +209,9 @@ def _apply_catalogue_operation(document, operation, *, base, regions, inspection
             updated = replay_catalogue_command(document, operation, base, regions=regions, split_receipts=split_receipts)
             track_replayed_split(split_receipts, operation, document, updated)
             return updated
-        return apply_catalogue_changes(document, _catalogue_delta(operation))
+        if is_catalogue_input(operation):
+            return apply_catalogue_changes(document, operation.values["catalogue_changes"])
+        raise ValueError(f"Unrecognized catalogue command: {operation.kind}.")
     except (KeyError, ValueError) as error:
         raise OperationUnavailable(str(error)) from error
 
@@ -228,15 +227,11 @@ def is_catalogue_input(operation):
     return is_project_input(operation) and bool({"catalogue", "catalogue_changes"} & operation.values.keys())
 
 
-def _catalogue_delta(operation):
-    return operation.values["catalogue_changes"] if is_project_input(operation) else operation.values
-
-
 def replay_catalogue_operations(history, *, base=None, regions=None, acquisitions=None, split_receipts=None):
     """Rebuild the catalogue at the history's current or selected version."""
     catalogue = catalogue_operation_history(history)
-    require_inspection_commands(catalogue.operations)
     require_current_catalogue_history(catalogue.operations)
+    require_inspection_commands(catalogue.operations)
     available = {} if regions is None else regions
     evidence = {} if base is None else inspection_replay_evidence(history, acquisitions or {})
     actions = dict.fromkeys((operation.kind for operation in catalogue.operations),
@@ -275,33 +270,13 @@ def catalogue_seed_document(history):
     return None
 
 
-def _catalogue_operation(kind, before, after, context=None):
-    changes = catalogue_changes(before, after)
-    if context:
-        changes.update(context)
-    targets, names = [], []
-    for section, singular in (("objects", "object"), ("faces", "face")):
-        rows = changes[section]
-        for identity, previous in rows["before"].items():
-            qualified = f"{singular}:{identity}"
-            if previous is not None:
-                targets.append(qualified)
-            elif rows["after"][identity] is not None:
-                names.append(qualified)
-    return record_operation(kind, targets=targets, values=changes, creates=names)
-
-
-def prepare_catalogue_operation(history, before, after, action, *, inputs):
+def prepare_catalogue_operation(history, before, after, action: Operation, *, inputs):
     """Capture the operator's change and derive its saveable catalogue."""
     regions = dict(inputs.regions)
     carried = replay_catalogue_operations(history, base=inputs.base, regions=regions)
     if json_digest(carried.state) != json_digest(before):
         raise ValueError("The catalogue has changes outside the saved actions.")
-    context = dict(inputs.versions)
-    if isinstance(action, Operation):
-        operation = replace(action, values={**context, **action.values})
-    else:
-        operation = _catalogue_operation(f"{_CATALOGUE_ACTION}{action}", before, after, context)
+    operation = replace(action, values={**inputs.versions, **action.values})
     operation = record_inspection_point_steps(history, operation)
     replayed = replay_catalogue_operations(history.appending((operation,)),
                                             base=inputs.base, regions=regions)
@@ -311,14 +286,10 @@ def prepare_catalogue_operation(history, before, after, action, *, inputs):
 
 
 def _historical_faces(operation):
-    if operation.kind == CATALOGUE_START_RECORD:
-        yield from stored_object_faces(operation.values["document"])
-    elif operation.kind == PROJECT_SEED or is_catalogue_input(operation) and "catalogue" in operation.values:
+    if operation.kind == PROJECT_SEED or is_catalogue_input(operation) and "catalogue" in operation.values:
         yield from stored_object_faces(operation.values["catalogue"])
-    elif operation.kind == CATALOGUE_UPDATE_RECORD:
-        yield from _historical_delta_faces(operation.values)
-    elif is_catalogue_input(operation) or operation.kind.startswith(_CATALOGUE_ACTION) and not is_catalogue_command(operation):
-        yield from _historical_delta_faces(_catalogue_delta(operation))
+    elif is_catalogue_input(operation):
+        yield from _historical_delta_faces(operation.values["catalogue_changes"])
 
 
 def _historical_delta_faces(changes):

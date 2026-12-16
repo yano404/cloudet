@@ -1,5 +1,6 @@
 """Validate the recorded decisions made from Measure's Inspect workspace."""
 
+from cloudet.data.catalogue_record_rules import require_catalogue_command_values
 from cloudet.data.files import is_sha256_digest
 from cloudet.data.records import InvalidRecord
 
@@ -78,8 +79,9 @@ def require_inspection_decision(operation):
     if not isinstance(target, str) or not target.startswith("face:") or not _text(target.removeprefix("face:")):
         raise InvalidRecord(f"{operation.kind}: the recorded Inspect decision must start with a face identity.")
     values = operation.values
+    require_catalogue_command_values(values)
     decision = values.get("decision")
-    if ("faces" in values or not isinstance(decision, dict) or not decision.keys() <= _DECISION_FIELDS[operation.kind]
+    if (not isinstance(decision, dict) or not decision.keys() <= _DECISION_FIELDS[operation.kind]
             or (operation.kind == SCOPE and bool(decision) and decision.keys() != _DECISION_FIELDS[SCOPE])):
         raise InvalidRecord(f"{operation.kind}: expected the recorded Inspect decision without a face difference.")
     if any(not _FIELD_CHECKS[field](value) for field, value in decision.items()):
@@ -145,8 +147,6 @@ def require_inspection_commands(operations):
         if operation.kind in INSPECTION_COMMANDS:
             require_inspection_decision(operation)
         elif operation.kind in POINT_EDITS:
-            if "faces" in operation.values:
-                raise InvalidRecord(f"{operation.kind}: a recorded point edit cannot contain a catalogue face difference.")
             _require_point_steps(operation)
             selected = operation.values.get("selected_vertices")
             if not isinstance(selected, list) or not all(map(_region, selected)):

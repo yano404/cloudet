@@ -12,6 +12,7 @@ from cloudet.data.files import content_digest
 from cloudet.data.layout import scan_dir
 from cloudet.data.object_faces import Face, Source
 from cloudet.data.object_storage import load_objects, objects_version
+from cloudet.data.operations.catalogue_picks import record_measured_pick
 from cloudet.data.operations.operation_history import operation_history_path, read_operation_history
 from cloudet.data.operations.operation_replay import OperationStatus
 from cloudet.data.survey.build_commands import geometry_command, result_command
@@ -87,8 +88,11 @@ def test_skips_action_without_its_vertices(fitted_survey, decision):
     retained = len(original.region) // 2
     face.sources = [replace(original, region=original.region[:retained], attachment=None)]
     object_storage.save_objects(root, objects)
+    previous = tuple(face.sources)
     face.sources = [original]
-    object_storage.save_objects(root, objects, action="pick")
+    pick, regions = record_measured_pick(face, previous, {original.scan: len(original.region) - retained}, None,
+                                        created=False, replacing=False)
+    object_storage.save_objects(root, objects, action=pick, additional_regions=regions)
     run_survey(root)
     record, version = load_active_survey(root), objects_version(root)
     if decision == "move":
@@ -141,8 +145,11 @@ def mark_scope_resaved(fitted_project):
     ]
     other = objects.add_face(Face("other", "Other", sources=[Source("pick", "scan", region=right[:1000])]))
     object_storage.save_objects(root, objects)
+    previous = tuple(other.sources)
     other.sources = [Source("pick", "scan", region=right)]
-    object_storage.save_objects(root, objects, action="pick")
+    pick, regions = record_measured_pick(other, previous, {"scan": len(right) - 1000}, None,
+                                        created=False, replacing=False)
+    object_storage.save_objects(root, objects, action=pick, additional_regions=regions)
     run_survey(root)
     fit_in_region(root, "front", load_active_survey(root), lambda uv: uv[:, 0] < np.median(uv[:, 0]),
                   expected_version=objects_version(root))

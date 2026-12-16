@@ -6,7 +6,10 @@ import math
 from pathlib import Path
 
 from cloudet.core.calculation_errors import CalculationRefused
-from cloudet.data.catalogue_record_rules import RESTORE_SPLIT, require_current_catalogue_edits, require_current_split_restore
+from cloudet.data.catalogue_record_rules import (
+    RESTORE_SPLIT, require_catalogue_command_values, require_current_catalogue_difference,
+    require_current_catalogue_edits, require_current_split_restore,
+)
 from cloudet.data.files import json_digest, project_reader, project_writer
 from cloudet.data.operations.inspection_commands import require_inspection_commands
 from cloudet.data.operations.photo_commands import require_photo_registration_operations
@@ -224,27 +227,26 @@ def require_current_catalogue_history(operations):
     """Check catalogue snapshots, differences and split restorations before replay."""
     for operation in operations:
         values = operation.values
-        if operation.kind == RESTORE_SPLIT:
-            require_current_split_restore(values)
-        if operation.kind in (PROJECT_SEED, PROJECT_INPUT):
-            catalogue = values.get("catalogue")
-            if isinstance(catalogue, dict):
-                require_current_catalogue_edits(catalogue.get("edits"))
-            changes = values.get("catalogue_changes")
-        else:
-            changes = values if operation.kind.startswith("catalogue.") else None
-        edits = changes.get("edits") if isinstance(changes, dict) else None
-        if isinstance(edits, dict):
-            for entries in edits.values():
-                require_current_catalogue_edits(entries)
+        if operation.kind.startswith("catalogue."):
+            require_current_catalogue_difference(values)
+            require_catalogue_command_values(values)
+            if operation.kind == RESTORE_SPLIT:
+                require_current_split_restore(values)
+            continue
+        if operation.kind not in (PROJECT_SEED, PROJECT_INPUT):
+            continue
+        catalogue = values.get("catalogue")
+        if isinstance(catalogue, dict):
+            require_current_catalogue_edits(catalogue.get("edits"))
+        require_current_catalogue_difference(values.get("catalogue_changes"))
 
 
 def _require_current_operations(operations):
     """Validate stored operations and return Finds whose point evidence was never recorded."""
     if any(operation.kind.startswith("history.") or operation_has_earlier_inputs(operation) for operation in operations):
         raise UnsupportedRecord("The operation history uses an unsupported format.")
-    require_inspection_commands(operations)
     require_current_catalogue_history(operations)
+    require_inspection_commands(operations)
     require_photo_registration_operations(operations)
     return [operation for operation in operations if operation.kind == FIND_ACTION
             and find_point_receipt(operation.values, allow_unrecorded=True) is None]

@@ -64,7 +64,9 @@ def photo_assignment_methods(history, outcomes):
 def _recorded_photo_edits(operation):
     if operation.kind == PROJECT_SEED or is_project_input(operation) and "catalogue" in operation.values:
         return operation.values["catalogue"]["edits"]
-    values = operation.values.get("catalogue_changes", operation.values).get("edits", {})
+    if not is_project_input(operation):
+        return ()
+    values = operation.values.get("catalogue_changes", {}).get("edits", {})
     return values.get("append", values.get("after", ()))
 
 

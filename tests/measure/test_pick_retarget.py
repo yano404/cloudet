@@ -76,18 +76,14 @@ def test_rolls_back_combined_region(recorded_addition, monkeypatch):
     assert read_operation_history(root).history_version == version
 
 
-@pytest.mark.parametrize("recorded", [False, True], ids=["before-state", "vertex-action"])
-def test_creation_can_use_an_existing_face(fitted_survey, recorded):
+def test_creation_can_use_an_existing_face(fitted_survey):
     root, _, _ = fitted_survey
     objects = load_objects(root)
     original = objects.face("right").sources[0].region
     points = objects.face("left").sources[0].region[:5]
     face = objects.add_face(Face("addition", "Picked", sources=[Source("pick", "scan", region=points)]))
-    if recorded:
-        operation, regions = record_measured_pick(face, (), {"scan": len(points)}, None, created=True, replacing=False)
-        save_objects(root, objects, action=operation, additional_regions=regions)
-    else:
-        save_objects(root, objects, action="pick")
+    operation, regions = record_measured_pick(face, (), {"scan": len(points)}, None, created=True, replacing=False)
+    save_objects(root, objects, action=operation, additional_regions=regions)
     history, rows = measure_timeline(root)
     request = root, history.history_version, rows[0].operation.identity
     operand = next(item for item in timeline_replacements(*request) if item.label == "Destination for the picked points")

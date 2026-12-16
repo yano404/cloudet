@@ -48,11 +48,13 @@ def require_saved_object_version(root, expected):
         raise ValueError("The object list changed. Read it again before editing.")
 
 
-def save_objects(root: str | Path, objs: Objects, *, action: str | Operation | None = None,
+def save_objects(root: str | Path, objs: Objects, *, action: Operation | None = None,
                  additional_regions=None) -> Path:
     """Write ``objects/objects.json``: the regions not there yet first (named by content, never overwritten),
     then the JSON, then remove regions no longer referenced. An authored action
     publishes the catalogue and its history together."""
+    if action is not None and not isinstance(action, Operation):
+        raise TypeError("A saved catalogue edit requires a recorded operation.")
     bad = objs.problems()
     if bad:
         raise ValueError("objects not saved: " + "; ".join(bad))
