@@ -4,21 +4,26 @@ from __future__ import annotations
 
 import importlib
 import json
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 
 import numpy as np
 import pytest
 
 import cloudet.register.adjustment_inputs as inputs_mod
+import cloudet.register.saved_plane_review as saved_review
 import cloudet.register.surface_error as faces_mod
 from cloudet.cli import main
 from cloudet.core.plane_uncertainty import delta_from_gaps, region_offsets
 from cloudet.core.se3 import apply, make_transform, so3_exp
+from cloudet.data.files import ProjectWriteBusy, content_digest, project_writer
 from cloudet.data.formats import MARK_PLANE, TRANSFORMS
 from cloudet.data.layout import scan_dir
 from cloudet.data.mark_planes.files import plane_files_for_id
 from cloudet.data.overlap_files import IcpResult
-from cloudet.data.registration_files import load_registration, load_transforms, transforms_path
+from cloudet.data.registration_files import (
+    load_registration, load_transforms, perfect_photogrammetry_path, transforms_path,
+)
 from cloudet.register.fitted_face_inputs import FacePlane, load_face_planes
 from cloudet.register.overlaps import EdgeRecord, EdgeSet
 from cloudet.register.photo_matching import match_project
@@ -129,6 +134,46 @@ def test_photo_share_of_connection_error(tmp_path):
     assert pair.photo_um is not None and 0 < pair.photo_um <= pair.pose_um + 1e-9
     no_photo = evaluate_faces(root, params=replace(PHOTO_SETTINGS, use_photogrammetry=False))
     assert all(r.photo_um is None for r in no_photo.pairs)
+
+
+
+def test_cli_evaluates_photo_faces_from_one_adjustment(tmp_path, monkeypatch):
+    root = write_fitted_face_project(tmp_path, photo=True)
+    output = tmp_path / "faces-with-photo.json"
+    snapshots = []
+    read_snapshot = saved_review.read_pose_snapshot
+    read_photo_covariance = saved_review.load_perfect_photogrammetry_pose
+
+    def try_project_write():
+        with project_writer(root, wait=False):
+            pass
+
+    with ThreadPoolExecutor(max_workers=1) as writer:
+        def read_locked_snapshot(project):
+            with pytest.raises(ProjectWriteBusy):
+                writer.submit(try_project_write).result(timeout=5)
+            snapshot = read_snapshot(project)
+            snapshots.append(snapshot)
+            return snapshot
+
+        def read_locked_photo_covariance(project, snapshot):
+            assert len(snapshots) == 1 and snapshot is snapshots[0]
+            with pytest.raises(ProjectWriteBusy):
+                writer.submit(try_project_write).result(timeout=5)
+            return read_photo_covariance(project, snapshot)
+
+        monkeypatch.setattr(saved_review, "read_pose_snapshot", read_locked_snapshot)
+        monkeypatch.setattr(saved_review, "load_perfect_photogrammetry_pose", read_locked_photo_covariance)
+
+        assert main(["evaluate-faces", str(root), "--json", str(output)]) == 0
+        writer.submit(try_project_write).result(timeout=5)
+
+    document = json.loads(output.read_bytes())
+    assert document["body"]["photogrammetry"]
+    assert len(snapshots) == 1
+    attachment = perfect_photogrammetry_path(root)
+    inputs = {entry["path"]: entry["digest"] for entry in document["inputs"]}
+    assert inputs[attachment.relative_to(root).as_posix()] == content_digest(attachment.read_bytes())
 
 
 def test_checks_json_coordinate_convention(tmp_path):

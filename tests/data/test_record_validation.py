@@ -108,11 +108,11 @@ def test_equal_adjustment_id_does_not_hide_an_origin_mismatch(tmp_path, offset):
     np.savez(perfect_file, **archive, origin=origin)
     snapshot = read_pose_snapshot(tmp_path)
     assert centre_sigmas(snapshot)["scan"] == pytest.approx(np.sqrt(1.01e-4))
-    perfect_pose, message = load_perfect_photogrammetry_pose(tmp_path, snapshot.registration, snapshot.pose)
+    perfect_pose, message = load_perfect_photogrammetry_pose(tmp_path, snapshot)
     assert perfect_pose is not None and message == ""
 
     np.savez(perfect_file, **archive, origin=[origin[0] + offset, 0., 0.])
-    perfect_pose, message = load_perfect_photogrammetry_pose(tmp_path, snapshot.registration, snapshot.pose)
+    perfect_pose, message = load_perfect_photogrammetry_pose(tmp_path, snapshot)
     assert perfect_pose is None and "origins differ" in message
 
     np.savez(covariance, **archive, origin=[origin[0] + offset, 0., 0.])

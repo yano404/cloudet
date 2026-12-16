@@ -24,12 +24,11 @@ from pathlib import Path
 
 import numpy as np
 
-from cloudet.data.settings import load_settings
-from cloudet.data.registration_files import transforms_path
-from cloudet.core.se3 import rotate_vector, transform_point
 from cloudet.core.pose_uncertainty import PlaneObservation, plane_pair_gap
-from cloudet.data.pose_files import load_pose_covariance
-from cloudet.data.formats import TRANSFORMS, load_payload
+from cloudet.core.se3 import rotate_vector, transform_point
+from cloudet.data.files import project_reader
+from cloudet.data.pose_files import read_pose_snapshot
+from cloudet.data.settings import load_settings
 
 from cloudet.register.fitted_face_inputs import FacePlane, load_face_planes
 from cloudet.register.photo_share import load_perfect_photogrammetry_pose
@@ -108,14 +107,16 @@ def evaluate_faces(
     params = params or load_settings(root).registration
     delta = float(params.face_sigma_mm if face_sigma_mm is None else face_sigma_mm)
     planes = load_face_planes(root)
-    pose = load_pose_covariance(root)
     notes = []
     perfect = None
-    reg = load_payload(transforms_path(root), TRANSFORMS)
-    if params.use_photogrammetry and (reg.get("photogrammetry") or {}).get("points"):
-        perfect, why = load_perfect_photogrammetry_pose(root, reg, pose)  # saved with the adjustment
-        if why:
-            notes.append(f"photogrammetry share not given: {why}")
+    with project_reader(root):
+        snapshot = read_pose_snapshot(root)
+        photo = snapshot.registration.get("photogrammetry") or {}
+        if params.use_photogrammetry and photo.get("points"):
+            perfect, why = load_perfect_photogrammetry_pose(root, snapshot)
+            if why:
+                notes.append(f"photogrammetry share not given: {why}")
+    pose = snapshot.pose
     observations = {
         (plane.scan, plane.plane_id): PlaneObservation(
             plane.scan, plane.normal, plane.center, n_points=plane.n_points,

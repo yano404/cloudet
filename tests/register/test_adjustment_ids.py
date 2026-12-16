@@ -257,12 +257,12 @@ def test_actual_adjustment_publishes_the_same_id_to_main_and_photo_archives(tmp_
             assert adjustment.shape == () and adjustment.dtype.kind == "U" and adjustment.item() == identity
     assert snapshot.matches(snapshot.registration)
     assert not snapshot.matches({**snapshot.registration, "adjustment_id": ""})
-    perfect, reason = load_perfect_photogrammetry_pose(root, snapshot.registration, snapshot.pose)
+    perfect, reason = load_perfect_photogrammetry_pose(root, snapshot)
     assert perfect is not None and not reason
 
     _replace_archive_id(auxiliary, [identity])
     before = auxiliary.read_bytes()
-    perfect, reason = load_perfect_photogrammetry_pose(root, snapshot.registration, snapshot.pose)
+    perfect, reason = load_perfect_photogrammetry_pose(root, snapshot)
 
     assert perfect is None and reason == "the saved covariance is of another registration (adjust again)"
     assert auxiliary.read_bytes() == before
@@ -284,10 +284,10 @@ def test_valid_id_does_not_hide_a_damaged_covariance_member(tmp_path, member):
     snapshot = read_pose_snapshot(root)
     current = snapshot.registration["adjustment_id"]
     auxiliary = perfect_photogrammetry_path(root)
-    assert load_perfect_photogrammetry_pose(root, snapshot.registration, snapshot.pose)[0] is not None
+    assert load_perfect_photogrammetry_pose(root, snapshot)[0] is not None
     _damage_zip_member(auxiliary, member)
     prior_auxiliary = auxiliary.read_bytes()
-    perfect, reason = load_perfect_photogrammetry_pose(root, snapshot.registration, snapshot.pose)
+    perfect, reason = load_perfect_photogrammetry_pose(root, snapshot)
     assert perfect is None and "cannot read the saved covariance" in reason and member in reason
     assert auxiliary.read_bytes() == prior_auxiliary
 

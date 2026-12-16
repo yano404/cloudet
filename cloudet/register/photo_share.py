@@ -13,12 +13,15 @@ again (no new solve, nothing re-estimated). Read only: GUI-independent.
 
 from __future__ import annotations
 
+from io import BytesIO
+
 import numpy as np
+
 from cloudet.core.se3 import skew
 from cloudet.data.adjustment_ids import CovarianceAdjustmentMismatch, open_covariance_archive
-from cloudet.data.pose_files import pose_from_covariance_archive
+from cloudet.data.files import read_bytes
+from cloudet.data.pose_files import PoseSnapshot, pose_from_covariance_archive
 from cloudet.data.registration_files import perfect_photogrammetry_path
-from pathlib import Path
 
 __all__ = ["load_perfect_photogrammetry_pose", "perfect_photogrammetry_covariance"]
 
@@ -51,16 +54,13 @@ def perfect_photogrammetry_covariance(adjustment) -> np.ndarray | None:
     return 0.5 * (out + out.T)
 
 
-def load_perfect_photogrammetry_pose(root, reg: dict, pose):
-    """The perfect-photogrammetry pose covariance saved with the registration ``reg`` (transforms.json's
-    document; ``pose``: its PoseCovariance, for the transforms), or ``(None, why)``. Nothing is adjusted."""
-
-
-    path = perfect_photogrammetry_path(Path(root))
+def load_perfect_photogrammetry_pose(root, snapshot: PoseSnapshot):
+    """Read the saved perfect-photogrammetry covariance for the supplied adjustment."""
+    path = perfect_photogrammetry_path(root, snapshot.name)
     try:
-        with open_covariance_archive(path, path.name) as archive:
-            perfect = pose_from_covariance_archive(reg, archive, path.name)
-            if perfect.scan_columns != pose.scan_columns:
+        with open_covariance_archive(BytesIO(read_bytes(path)), path.name) as archive:
+            perfect = pose_from_covariance_archive(snapshot.registration, archive, path.name)
+            if perfect.scan_columns != snapshot.pose.scan_columns:
                 raise ValueError("its scan columns differ from the adjustment")
             return perfect, ""
     except FileNotFoundError:
