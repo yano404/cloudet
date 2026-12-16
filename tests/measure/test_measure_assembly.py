@@ -12,7 +12,7 @@ from cloudet.data.operations.operation_history import (
 from cloudet.data.records import InvalidRecord
 from cloudet.data.operations.operation_replay import OperationStatus
 
-from cloudet.measure.assembly_rows import assembly_rows
+from cloudet.data.survey.assembly_rows import assembly_rows
 from cloudet.data.survey.build_commands import centre_command, result_command
 from cloudet.data.survey.centre_size_recipe import OppositeFaces
 from cloudet.data.survey.editable_recipe import add_operation, available_geometry, recipe_from_result

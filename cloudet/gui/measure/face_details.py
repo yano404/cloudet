@@ -16,7 +16,7 @@ from cloudet.gui.measure.residual_view import ResidualView
 from cloudet.gui.measure.stages import MeasureStage
 from cloudet.gui.project_state import SolutionNotice
 from cloudet.data.solution_catalogue import adjustment_labels
-from cloudet.measure.assembly_rows import assembly_rows
+from cloudet.data.survey.assembly_rows import assembly_rows
 from cloudet.measure.review_projection import read_face_plots
 from cloudet.measure.measure_records import load_active_survey
 from cloudet.measure.review_sources import review_sources

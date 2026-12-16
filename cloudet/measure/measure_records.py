@@ -24,11 +24,12 @@ from cloudet.data.scans import load_scans
 from cloudet.measure.acquisition_scans import AcquisitionScans
 from cloudet.measure.acquisition_inputs import acquisition_find_selection_changed
 from cloudet.data.survey.export_preferences import (
-    ExportPreferences, decode_export_keys, export_preferences_path, read_export_preferences, write_export_preferences,
+    ExportPreferences, export_preferences_path, read_export_preferences, revised_export_preferences, write_export_preferences,
 )
-from cloudet.data.survey.recipe_operations import recipe_projection_differs, replay_recipe, replayed_recipe_sources
+from cloudet.data.survey.recipe_operations import recipe_projection_differs, replay_recipe
+from cloudet.data.survey.result_sources import recorded_row_sources, selected_recipe_name
 from cloudet.core.block_plane_fit import FaceChart, MIN_NORMAL_PROJECTION
-from cloudet.measure.export_selection import eligible_export_rows, export_preferences, revised_export_preferences
+from cloudet.measure.export_selection import eligible_export_rows, export_preferences
 from cloudet.measure.face_selection_frame import FaceSelectionFrame
 from cloudet.data.survey.measurement_errors import InvalidMeasurement
 from cloudet.measure.face_covariance import covariance_parts_of_source, face_standard_errors
@@ -73,8 +74,7 @@ class RecordedSurvey:
     @property
     def recipe_selection(self):
         """Identify the originally selected recipe file."""
-        return next((entry["recipe_selection"] for entry in self.inputs if "recipe_selection" in entry),
-                    SURVEY_RECIPE.as_posix())
+        return selected_recipe_name(self.inputs)
 
     @property
     def is_current(self):
@@ -311,26 +311,10 @@ def _read_measure_record(project, solution):
         record = RecordedSurvey(solution, body, tuple(document["inputs"]))
         with capture_reads(isolated=True):
             choices = read_export_preferences(project, solution.identity)
-            sources = _recorded_row_sources(project, record)
+            sources = recorded_row_sources(project, record.body, record.inputs)
         return replace(record, row_sources=sources, export_preferences=choices)
     except ValueError as error:
         raise InvalidMeasurement(str(error)) from error
-
-
-def _recorded_row_sources(project, record):
-    entry = next((entry for entry in record.inputs if "row_sources" in entry), None)
-    if entry is None:
-        if record.recipe_selection != SURVEY_RECIPE.as_posix():
-            return {}
-        try:
-            history = read_operation_history(project)
-        except (OSError, InvalidRecord, OperationHistoryChanged):
-            return {}
-        return replayed_recipe_sources(history, set(record.body["faces"]), record.body["assembly"]["recipe"])
-    sources = entry["row_sources"]
-    if not isinstance(sources, dict) or any(not key for key in sources):
-        raise InvalidRecord("Invalid geometry source identities.")
-    return dict(zip(sources, decode_export_keys(sources.values())))
 
 
 def _face_delta(before, after):

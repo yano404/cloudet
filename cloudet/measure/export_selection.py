@@ -1,9 +1,8 @@
 """Select evaluated geometry using the current project export settings."""
 
-from cloudet.data.survey.export_preferences import ExportPreferences
+from cloudet.data.survey.export_preferences import ExportPreferences, revised_export_preferences, row_key
 from cloudet.data.survey.measurement_errors import InvalidMeasurement
-from cloudet.data.survey.recipe_sources import recipe_row_source
-from cloudet.measure.assembly_rows import assembly_rows, measured_face_rows
+from cloudet.data.survey.assembly_rows import assembly_rows, measured_face_rows
 
 
 def export_choices(record, *, include_helpers=False):
@@ -25,32 +24,12 @@ def displayed_assembly_rows(record, *, solution_label=None):
                       if row.identity not in shown_ids and row_key(record, row) in helpers))
 
 
-def row_key(record, row):
-    """Identify a measured face or a result of a particular Build operation."""
-    if row.face_id is not None:
-        return "face", row.face_id
-    return record.row_sources.get(row.identity) or recipe_row_source(row.identity, record.recipe_selection)
-
-
 def export_preferences(record):
     """Use settings, or interpret marks stored in an earlier result."""
     if record.export_preferences is not None:
         return record.export_preferences
     marked = record.body["assembly"]["recipe"].get("export")
     return ExportPreferences() if marked is None else revised_export_preferences(record, marked, ExportPreferences())
-
-
-def revised_export_preferences(record, marked, previous):
-    """Update visible choices while remembering those of currently absent rows."""
-    marked = set(marked)
-    visible = {row.identity: row_key(record, row)
-               for row in measured_face_rows(record) + assembly_rows(record) if row.values}
-    eligible = {row.identity: row_key(record, row) for row in export_choices(record, include_helpers=True)}
-    unchecked = (previous.unchecked - set(visible.values())) | {key for identity, key in visible.items() if identity not in marked}
-    helpers = (previous.included_helpers - set(eligible.values())) | {
-        eligible[identity] for identity in marked - visible.keys() if identity in eligible
-    }
-    return ExportPreferences(frozenset(unchecked), frozenset(helpers))
 
 
 def export_selection(record):

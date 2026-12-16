@@ -18,7 +18,7 @@ from cloudet.data.records import previous_record_path
 from cloudet.data.registration_files import load_registration
 from cloudet.data.survey.editable_recipe import recipe_from_result
 from cloudet.data.survey.export_preferences import (
-    export_preferences_path, read_export_preferences, write_export_preferences,
+    export_preferences_path, read_export_preferences,
 )
 from cloudet.data.survey.recipe_faces import recipe_geometry
 from cloudet.measure.recipe_files import (
@@ -114,8 +114,9 @@ def _save_calculation(root, calculation, records, location, *, previous):
         with capture_reads(isolated=True):
             history = read_operation_history(root)
             sources = replayed_recipe_sources(history, _catalogue_face_ids(root), assembly.recipe)
-    if previous is not None and previous.export_preferences is None:
-        _remember_earlier_marks(root, previous)
+    if (previous is not None and previous.export_preferences is None
+            and previous.body["assembly"]["recipe"].get("export") is not None):
+        raise InvalidMeasurement("Run cloudet migrate to preserve the saved export choices before measuring again.")
     initial_preferences = None
     if "export" in assembly.recipe:
         if previous is None and read_export_preferences(root, measured.solution.identity) is None:
@@ -128,11 +129,6 @@ def _save_calculation(root, calculation, records, location, *, previous):
     path = save_measure_results(root, measured.solution, body, reads, sources=sources,
                                 initial_preferences=initial_preferences)
     return SurveyRun(measured, calculation.comparisons, assembly, path, reads)
-
-
-def _remember_earlier_marks(root, record):
-    if "export" in record.body["assembly"]["recipe"]:
-        write_export_preferences(root, record.solution.identity, export_preferences(record))
 
 
 def refit_after_edit(project):

@@ -4,7 +4,7 @@ from dataclasses import dataclass
 
 from cloudet.data.files import project_reader
 from cloudet.data.object_storage import load_objects
-from cloudet.measure.assembly_rows import assembly_rows
+from cloudet.data.survey.assembly_rows import assembly_rows
 from cloudet.data.survey.build_commands import BuildCommand, BuildForm, build_command_revision, read_build_command
 from cloudet.data.survey.editable_recipe import operation_dependents
 from cloudet.measure.measure_records import load_active_survey

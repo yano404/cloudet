@@ -15,7 +15,7 @@ from cloudet.data.object_storage import load_objects, save_objects
 from cloudet.data.survey.build_commands import result_command
 from cloudet.data.survey.editable_recipe import available_geometry
 from cloudet.core.plyio import read_ply_xyz, write_ply_xyz
-from cloudet.measure.assembly_rows import assembly_rows
+from cloudet.data.survey.assembly_rows import assembly_rows
 from cloudet.measure.find_faces import find_faces
 from cloudet.measure.measure_records import compare_measure_results, load_active_survey
 from cloudet.measure.survey_calculation import SurveyPlan, calculate_survey

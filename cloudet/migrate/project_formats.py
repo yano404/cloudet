@@ -45,6 +45,7 @@ from cloudet.migrate.record_conversion import (
 )
 from cloudet.migrate.record_locations import project_records, scan_record_directories
 from cloudet.migrate.recipe_records import migrate_recipe
+from cloudet.migrate.export_choices import migrate_export_choices
 from cloudet.migrate.result_versions import migrate_result_versions
 from cloudet.migrate.solution_locations import migrate_solution_locations
 from cloudet.migrate.settings_records import migrate_adjustment_settings, migrate_settings
@@ -183,7 +184,8 @@ class _ProjectMigration:
         preview = self.preview if self.dry_run else None
         for operation in (partial(migrate_position_records, preview=preview), migrate_solution_locations,
                           migrate_check_locations, partial(migrate_overlap_generation, warn=self.warn),
-                          partial(migrate_previous_adjustment, preview=preview), partial(migrate_result_versions, preview=preview)):
+                          partial(migrate_previous_adjustment, preview=preview), partial(migrate_result_versions, preview=preview),
+                          partial(migrate_export_choices, preview=preview)):
             try:
                 paths = operation(self.root, dry_run=self.dry_run)
             except (OSError, ValueError, KeyError, TypeError) as error:

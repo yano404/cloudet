@@ -189,7 +189,7 @@ def assembly_rows(record, *, include_helpers=False, solution_label=None):
                 rows.append(replace(row, name=names[identity]) if identity in names else row)
     rows.extend(_measurement_row(value) for name, value in estimates.items() if name not in hidden)
     if not include_helpers:
-        rows.extend(_missing_steps(record, names, frame, hidden, solution_label or record.solution.identity))
+        rows.extend(_missing_steps(record, names, frame, hidden, solution_label or record.body["solution_id"]))
     return tuple(replace(row, sources=tuple(names.get(source, source) for source in row.sources)) for row in rows)
 
 

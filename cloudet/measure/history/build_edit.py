@@ -1,6 +1,6 @@
 """Offer the geometry available to a saved Build command."""
 
-from cloudet.measure.assembly_rows import assembly_geometry_labels
+from cloudet.data.survey.assembly_rows import assembly_geometry_labels
 from cloudet.data.survey.build_commands import build_command_revision, read_build_command
 from cloudet.data.survey.editable_recipe import GeometryChoice, available_geometry
 from cloudet.data.survey.measurement_errors import InvalidMeasurement

@@ -11,7 +11,7 @@ from cloudet.core.plyio import read_ply_xyz, write_ply_xyz
 from cloudet.data.object_faces import Face, Obj, Source
 from cloudet.data.object_storage import load_objects, save_objects
 from cloudet.data.objects import Objects
-from cloudet.measure.assembly_rows import assembly_rows
+from cloudet.data.survey.assembly_rows import assembly_rows
 from cloudet.data.survey.build_commands import build_command_revision, centre_command, read_build_command, result_command
 from cloudet.measure.build_geometry import construction_preview, match_measurement
 from cloudet.data.survey.centre_size_recipe import add_centre_sizes

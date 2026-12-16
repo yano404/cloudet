@@ -5,6 +5,8 @@ from pathlib import Path
 
 from cloudet.data.files import project_writer
 from cloudet.data.records import InvalidRecord, RecordFormat, read_record, write_record
+from cloudet.data.survey.assembly_rows import assembly_rows, measured_face_rows
+from cloudet.data.survey.recipe_sources import recipe_row_source
 
 
 _FORMAT = RecordFormat("cloudet.geometry_export_settings", 1)
@@ -63,3 +65,24 @@ def write_export_preferences(project, adjustment, preferences):
         if entry != body.get(adjustment):
             body[adjustment] = entry
             write_record(export_preferences_path(project), _FORMAT, body, root=project)
+
+
+def row_key(record, row):
+    """Identify a measured face or a result of a particular Build operation."""
+    if row.face_id is not None:
+        return "face", row.face_id
+    return record.row_sources.get(row.identity) or recipe_row_source(row.identity, record.recipe_selection)
+
+
+def revised_export_preferences(record, marked, previous):
+    """Update visible choices while remembering those of currently absent rows."""
+    marked = set(marked)
+    faces = measured_face_rows(record)
+    visible = {row.identity: row_key(record, row) for row in faces + assembly_rows(record) if row.values}
+    eligible = {row.identity: row_key(record, row)
+                for row in faces + assembly_rows(record, include_helpers=True) if row.values}
+    unchecked = (previous.unchecked - set(visible.values())) | {key for identity, key in visible.items() if identity not in marked}
+    helpers = (previous.included_helpers - set(eligible.values())) | {
+        eligible[identity] for identity in marked - visible.keys() if identity in eligible
+    }
+    return ExportPreferences(frozenset(unchecked), frozenset(helpers))
