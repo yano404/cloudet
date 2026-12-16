@@ -24,7 +24,7 @@ def _combined_pose_covariance(pose: PoseCovariance, scan_weights: dict) -> np.nd
     for scan, weight in scan_weights.items():
         for other_scan, other_weight in scan_weights.items():
             if weight and other_weight:
-                covariance += weight * other_weight * scan_block(pose, scan, other_scan, include_cross=True)
+                covariance += weight * other_weight * scan_block(pose, scan, other_scan)
     return covariance
 
 

@@ -75,14 +75,13 @@ def test_registered_plane_maps_its_geometry():
     assert registered.d == pytest.approx(-float(registered.normal @ registered.center))
 
 
-@pytest.mark.parametrize("include_cross", [True, False])
-def test_same_scan_pose_contribution_cancels(include_cross):
+def test_same_scan_pose_contribution_cancels():
     pose = _two_scan_pose(corr=0.5, sigma_t=0.2)
     # Two parallel planes in the same free scan, laterally offset.
     n = np.array([0.0, 0.0, 1.0])
     a = PlaneObservation("scan_1", n, [0.0, 0.0, 0.0], fit_var_mm2=0.0)
     b = PlaneObservation("scan_1", n, [100.0, 50.0, 2.0], fit_var_mm2=0.0)
-    gap = plane_pair_gap(a, b, pose, include_cross=include_cross)
+    gap = plane_pair_gap(a, b, pose)
     assert gap.var_pose_mm2 == pytest.approx(0.0, abs=1e-18)
     assert gap.sigma_pose_mm == pytest.approx(0.0, abs=1e-9)
     # Gap itself is the z difference in the registered frame (T is pure translation).
@@ -90,25 +89,23 @@ def test_same_scan_pose_contribution_cancels(include_cross):
     # Only fit terms remain when fit variance is restored.
     a2 = PlaneObservation("scan_1", n, [0.0, 0.0, 0.0], fit_var_mm2=0.01)
     b2 = PlaneObservation("scan_1", n, [100.0, 50.0, 2.0], fit_var_mm2=0.04)
-    gap2 = plane_pair_gap(a2, b2, pose, include_cross=include_cross)
+    gap2 = plane_pair_gap(a2, b2, pose)
     assert gap2.var_pose_mm2 == pytest.approx(0.0, abs=1e-18)
     assert gap2.var_fit_mm2 == pytest.approx(0.05)
     assert gap2.var_mm2 == pytest.approx(0.05)
 
 
-def test_cross_terms_change_uncertainty():
-    """Dropping cross terms changes uncertainty."""
-    pose = _two_scan_pose(corr=0.9, sigma_t=0.15)
-    n = np.array([0.0, 0.0, 1.0])
-    # Same physical plane seen in two scans (centers differ only by the known T).
-    # In exported frames: z=0 plane in both; after T they sit at different z.
-    a = PlaneObservation("scan_1", n, [0.0, 0.0, 0.0], fit_var_mm2=1e-8)
-    b = PlaneObservation("scan_2", n, [0.0, 0.0, 0.0], fit_var_mm2=1e-8)
-    with_cross = plane_pair_gap(a, b, pose, include_cross=True)
-    no_cross = plane_pair_gap(a, b, pose, include_cross=False)
-    assert with_cross.var_pose_mm2 != pytest.approx(no_cross.var_pose_mm2, rel=1e-6, abs=1e-12)
-    # High positive translation correlation along n reduces relative pose variance.
-    assert with_cross.var_pose_mm2 < no_cross.var_pose_mm2
+def test_positive_pose_correlation_reduces_gap_variance():
+    normal = [0.0, 0.0, 1.0]
+    first_plane = PlaneObservation("scan_1", normal, [0.0, 0.0, 0.0], fit_var_mm2=0.0)
+    second_plane = PlaneObservation("scan_2", normal, [0.0, 0.0, 0.0], fit_var_mm2=0.0)
+    correlated = _two_scan_pose(corr=0.9, sigma_t=0.15)
+    uncorrelated = _two_scan_pose(corr=0.0, sigma_t=0.15)
+
+    correlated_gap = plane_pair_gap(first_plane, second_plane, correlated)
+    uncorrelated_gap = plane_pair_gap(first_plane, second_plane, uncorrelated)
+
+    assert uncorrelated_gap.var_pose_mm2 - correlated_gap.var_pose_mm2 == pytest.approx(2 * 0.9 * 0.15**2)
 
 
 def test_gap_variance_matches_sampling():
@@ -186,13 +183,12 @@ def test_plane_pair_gap_monte_carlo_with_fit():
     assert pred.sigma_mm == pytest.approx(sigma_mc, rel=0.08)
 
 
-def test_scan_block_respects_include_cross():
+def test_scan_block_reads_cross_covariance():
     pose = _two_scan_pose(corr=0.7)
-    Q = scan_block(pose, "scan_1", "scan_2", include_cross=True)
-    assert np.linalg.norm(Q) > 0
-    assert np.allclose(scan_block(pose, "scan_1", "scan_2", include_cross=False), 0)
-    assert np.allclose(
-        scan_block(pose, "scan_1", "scan_1"),
-        pose.covariance[0:6, 0:6],
-    )
+    assert np.array_equal(scan_block(pose, "scan_1", "scan_2"), pose.covariance[:6, 6:])
+    assert np.array_equal(scan_block(pose, "scan_1", "scan_1"), pose.covariance[:6, :6])
+
+
+def test_fixed_scan_has_no_cross_covariance():
+    pose = _two_scan_pose(corr=0.7)
     assert np.allclose(scan_block(pose, "scan_0", "scan_1"), 0)

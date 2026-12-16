@@ -167,19 +167,14 @@ def scan_block(
     pose: PoseCovariance,
     scan_a: str,
     scan_b: str,
-    *,
-    include_cross: bool = True,
 ) -> np.ndarray:
     """6×6 block ``C[scan_a, scan_b]`` of the pose covariance.
 
-    Fixed scans yield zeros. With ``include_cross=False``, off-diagonal
-    blocks (``scan_a != scan_b``) are zeroed — useful for ablation tests.
+    Fixed scans yield zeros.
     """
     for scan in (scan_a, scan_b):
         if pose.status(scan) is PoseStatus.ABSENT:
             raise ValueError(f"{scan}: pose covariance is missing; Adjust again")
-    if not include_cross and scan_a != scan_b:
-        return np.zeros((6, 6))
     column_a = pose.scan_columns.get(scan_a)
     column_b = pose.scan_columns.get(scan_b)
     if column_a is None or column_b is None:
@@ -256,8 +251,6 @@ def gap_pose_variance(
     pose: PoseCovariance,
     scan_a: str,
     scan_b: str,
-    *,
-    include_cross: bool = True,
 ) -> float:
     """Pose-only variance of ``s = n_B · (c_A − c_B)``.
 
@@ -270,9 +263,9 @@ def gap_pose_variance(
 
     # Common twists cancel, so the same Jacobian multiplies both twists with opposite signs.
     jacobian = np.concatenate([np.cross(center - pose.origin, unit_normal), unit_normal]).reshape(1, 6)
-    covariance_a = scan_block(pose, scan_a, scan_a, include_cross=True)
-    covariance_b = scan_block(pose, scan_b, scan_b, include_cross=True)
-    covariance_ab = scan_block(pose, scan_a, scan_b, include_cross=include_cross)
+    covariance_a = scan_block(pose, scan_a, scan_a)
+    covariance_b = scan_block(pose, scan_b, scan_b)
+    covariance_ab = scan_block(pose, scan_a, scan_b)
     covariance_ba = covariance_ab.T
     variance = (
         jacobian @ covariance_a @ jacobian.T
@@ -288,7 +281,6 @@ def plane_pair_gap(
     plane_b: PlaneObservation | RegisteredPlane,
     pose: PoseCovariance,
     *,
-    include_cross: bool = True,
     point_a: np.ndarray | None = None,
 ) -> GapResult:
     """Signed distance of a point on A to plane B along ``n_B``, with 1σ.
@@ -302,9 +294,7 @@ def plane_pair_gap(
     center_b, scan_b, fit_b, normal_b = _as_registered_gap_side(plane_b, pose)
     sample_a = np.asarray(point_a, dtype=np.float64).reshape(3) if point_a is not None else center_a
     gap = float(normal_b @ (sample_a - center_b))
-    var_pose = gap_pose_variance(
-        sample_a, center_b, normal_b, pose, scan_a, scan_b, include_cross=include_cross
-    )
+    var_pose = gap_pose_variance(sample_a, center_b, normal_b, pose, scan_a, scan_b)
     cosine = float(normal_b @ normal_a)
     var_fit = cosine * cosine * float(fit_a) + float(fit_b)
     var = var_pose + var_fit
