@@ -1,7 +1,6 @@
 """Validate the recorded decisions made from Measure's Inspect workspace."""
 
-import re
-
+from cloudet.data.files import is_sha256_digest
 from cloudet.data.records import InvalidRecord
 
 
@@ -23,15 +22,10 @@ _DECISION_FIELDS = {
     EXCLUDE_REGION: {"excluded_regions"},
 }
 INSPECTION_COMMANDS = frozenset(_DECISION_FIELDS)
-_DIGEST = re.compile(r"[0-9a-f]{64}")
 
 
 def _text(value):
     return isinstance(value, str) and bool(value.strip())
-
-
-def _digest(value):
-    return isinstance(value, str) and _DIGEST.fullmatch(value) is not None
 
 
 def _region(value):
@@ -39,7 +33,7 @@ def _region(value):
         return False
     attachment = value.get("region")
     return (isinstance(attachment, dict) and _text(attachment.get("file"))
-            and type(attachment.get("n")) is int and attachment["n"] >= 0 and _digest(attachment.get("sha256")))
+            and type(attachment.get("n")) is int and attachment["n"] >= 0 and is_sha256_digest(attachment.get("sha256")))
 
 
 def _exclusion(value):
@@ -50,7 +44,7 @@ def _exclusion(value):
 
 def _approval(value):
     return (isinstance(value, dict) and value.keys() == {"adjustment", "point_digest"}
-            and _text(value.get("adjustment")) and _digest(value.get("point_digest")))
+            and _text(value.get("adjustment")) and is_sha256_digest(value.get("point_digest")))
 
 
 def _marks(value):
@@ -93,7 +87,7 @@ def require_inspection_decision(operation):
         _require_point_steps(operation)
     if "mark_support" in values:
         marks = values["mark_support"]
-        if not isinstance(marks, dict) or any(not _digest(key) or (item is not None and not _region(item))
+        if not isinstance(marks, dict) or any(not is_sha256_digest(key) or (item is not None and not _region(item))
                                                for key, item in marks.items()):
             raise InvalidRecord(f"{operation.kind}: the saved Mark vertices are invalid.")
     return decision
@@ -106,7 +100,7 @@ def uses_point_steps(operation):
 
 def _require_point_steps(operation):
     version = operation.values.get(POINT_STEPS)
-    if version != "" and not _digest(version):
+    if version != "" and not is_sha256_digest(version):
         raise InvalidRecord(f"{operation.kind}: the point ownership version was not recorded correctly.")
 
 

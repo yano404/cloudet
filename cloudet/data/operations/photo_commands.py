@@ -1,10 +1,10 @@
 """Validate the recorded inputs of photogrammetry correspondence actions."""
 
 from dataclasses import dataclass, fields
-from re import fullmatch
 from sys import float_info
 
 from cloudet.data.constants import PHOTO_MATCH_MM
+from cloudet.data.files import is_sha256_digest
 from cloudet.data.record_validation import require_photo_use_flags
 from cloudet.data.records import InvalidRecord
 
@@ -32,10 +32,6 @@ class PhotoMatchOptions:
 
 def _text(value):
     return isinstance(value, str) and bool(value.strip())
-
-
-def _digest(value):
-    return isinstance(value, str) and fullmatch(r"[0-9a-f]{64}", value) is not None
 
 
 def _number(value):
@@ -111,7 +107,7 @@ def _require_exclusion(operation):
         raise InvalidRecord(f"{operation.kind}: the targets differ from the recorded photo use flags.")
     order = values.get("previous_order")
     if (not isinstance(order, list) or not all(map(_text, order)) or len(order) != len(set(order))
-            or not _digest(values.get("previous_photo_version")) or not _text(values.get("day"))):
+            or not is_sha256_digest(values.get("previous_photo_version")) or not _text(values.get("day"))):
         raise InvalidRecord(f"{operation.kind}: invalid recorded photo exclusion.")
 
 
@@ -124,7 +120,7 @@ def require_photo_registration_operation(operation):
         raise InvalidRecord(f"{kind}: earlier matching snapshots and pair notes are unsupported.")
     version = values.get("matching_version")
     if ("matching_version" not in values or (version is None and kind in MATCH_EDITS)
-            or (version is not None and not _digest(version))):
+            or (version is not None and not is_sha256_digest(version))):
         raise InvalidRecord(f"{kind}: invalid or missing preceding matching version.")
     if kind == MATCH_COMPUTE:
         _require_calculation(values)

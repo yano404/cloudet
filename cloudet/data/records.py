@@ -10,7 +10,7 @@ import os
 from pathlib import Path, PurePosixPath, PureWindowsPath
 
 from cloudet.core.calculation_errors import CalculationRefused
-from cloudet.data.files import content_digest, copy_atomic, project_writer, read_bytes, write_json_atomic
+from cloudet.data.files import content_digest, copy_atomic, is_sha256_digest, project_writer, read_bytes, write_json_atomic
 
 
 class InvalidRecord(CalculationRefused):
@@ -105,8 +105,7 @@ def validate_envelope(kind: RecordFormat, doc: dict) -> dict:
         path = rec["path"]
         if PurePosixPath(path).is_absolute() or PureWindowsPath(path).drive or "\\" in path:
             raise InvalidRecord(f"{kind.name}: expected a project-relative input path")
-        if (rec["algorithm"] != "sha256" or len(rec["digest"]) != 64
-                or any(c not in "0123456789abcdef" for c in rec["digest"])):
+        if rec["algorithm"] != "sha256" or not is_sha256_digest(rec["digest"]):
             raise InvalidRecord(f"{kind.name}: invalid SHA-256 digest")
     return doc
 

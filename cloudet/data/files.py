@@ -9,6 +9,7 @@ from dataclasses import dataclass
 import hashlib
 import json
 import os
+import re
 import shutil
 from pathlib import Path
 from threading import local
@@ -86,6 +87,14 @@ def file_digest_if_present(path: Path) -> str | None:
 def content_digest(data: bytes, *, algorithm: str = "sha256") -> str:
     """Hash bytes already read from an input."""
     return hashlib.new(algorithm, data).hexdigest()
+
+
+_SHA256_DIGEST = re.compile(r"[0-9a-f]{64}")
+
+
+def is_sha256_digest(value: object) -> bool:
+    """Recognize a SHA-256 digest written as lowercase ASCII hexadecimal."""
+    return isinstance(value, str) and _SHA256_DIGEST.fullmatch(value) is not None
 
 
 def json_bytes(value: Any, *, separators=None, ensure_ascii: bool = True, default=None) -> bytes:
@@ -352,6 +361,35 @@ class InterruptedProjectUpdate(CalculationRefused):
     """The project has a partial update that must be recovered before use."""
 
 
+def _validate_project_update_manifest(manifest):
+    if not isinstance(manifest, dict) or manifest.keys() != {"records", "versions", "complete"}:
+        raise ValueError("expected only the current update manifest fields")
+    if type(manifest["complete"]) is not bool:
+        raise ValueError("expected a boolean completion flag")
+    records, versions = manifest.get("records"), manifest.get("versions")
+    if not isinstance(records, dict) or not isinstance(versions, dict) or records.keys() != versions.keys():
+        raise ValueError("expected matching record and version tables")
+    for target, backup in records.items():
+        if not target or (backup is not None and (not isinstance(backup, str) or not backup)):
+            raise ValueError("expected a target name and optional backup name")
+        digests = versions[target]
+        if (not isinstance(digests, list) or not digests
+                or any(digest is not None and not is_sha256_digest(digest) for digest in digests)):
+            raise ValueError(f"{target}: expected a nonempty list of recorded digests")
+        if (backup is None) != (digests[0] is None):
+            raise ValueError(f"{target}: backup and original digest disagree")
+
+
+def read_project_update_manifest(journal: Path) -> dict:
+    """Read and validate the published journal before deciding whether to recover."""
+    try:
+        manifest = read_json(journal / PROJECT_UPDATE_MANIFEST)
+        _validate_project_update_manifest(manifest)
+        return manifest
+    except (OSError, ValueError) as error:
+        raise InterruptedProjectUpdate("The pending project update cannot be read.") from error
+
+
 def require_committed_update(root: str | Path) -> None:
     """Refuse to read a project with an unfinished publication."""
     root = Path(root).resolve()
@@ -360,11 +398,7 @@ def require_committed_update(root: str | Path) -> None:
     journal = root / PROJECT_UPDATE_DIR
     if not journal.exists():
         return
-    try:
-        complete = read_json(journal / PROJECT_UPDATE_MANIFEST)["complete"] is True
-    except (OSError, ValueError, TypeError, KeyError) as error:
-        raise InterruptedProjectUpdate("The pending project update cannot be read.") from error
-    if not complete:
+    if not read_project_update_manifest(journal)["complete"]:
         raise InterruptedProjectUpdate("A project update was interrupted. Open the project for editing to recover it.")
 
 

@@ -2,11 +2,10 @@
 
 from dataclasses import asdict, dataclass
 from pathlib import Path
-from re import fullmatch
 
 from cloudet.data.cache_paths import scan_cache_dir
 from cloudet.data.cloud_identity import CloudSource, capture_cloud_source, prepare_cloud_identity
-from cloudet.data.files import capture_reads, json_digest
+from cloudet.data.files import capture_reads, is_sha256_digest, json_digest
 from cloudet.data.pose_files import active_adjustment_id, lone_scan
 from cloudet.data.records import InvalidRecord
 from cloudet.data.registration_files import load_registration
@@ -68,7 +67,7 @@ def survey_point_receipt(inputs, *, required=False):
         scans, version = entry["placed_scans"], entry["scan_input_version"]
         if not _valid_receipt_scans(scans):
             raise InvalidRecord("invalid list of source scans")
-        if not _valid_point_version(version):
+        if not is_sha256_digest(version):
             raise InvalidRecord("invalid source point content version")
         candidate = _content_receipt(scans, version)
         if receipt is not None and candidate != receipt:
@@ -82,10 +81,6 @@ def survey_point_receipt(inputs, *, required=False):
 def _valid_receipt_scans(scans):
     return (isinstance(scans, list) and all(isinstance(scan, str) and scan.strip() for scan in scans)
             and len(scans) == len(set(scans)))
-
-
-def _valid_point_version(version):
-    return isinstance(version, str) and fullmatch(r"[0-9a-f]{64}", version) is not None
 
 
 def point_placement(root, suffix, *, registration=None):
@@ -128,7 +123,7 @@ def find_point_receipt(values, *, allow_unrecorded=False):
     scans, version = values.get("scans"), values.get("scan_inputs")
     if not _valid_receipt_scans(scans):
         raise InvalidRecord("The Find operation has no valid ordered list of source scans.")
-    if not _valid_point_version(version):
+    if not is_sha256_digest(version):
         raise InvalidRecord("The Find operation has no valid source point content version.")
     receipt = _content_receipt(scans.copy(), version)
     if "survey_inputs" in values:

@@ -4,6 +4,7 @@ from dataclasses import dataclass
 
 from cloudet.data.survey.paths import RESULT_ID, result_path
 from cloudet.data.calculation_values import VALUE_VERSION, calculation_input_version
+from cloudet.data.files import is_sha256_digest
 from cloudet.data.input_versions import INPUTS
 from cloudet.data.photogrammetry import photogrammetry_path
 from cloudet.data.pose_files import active_adjustment_id
@@ -89,7 +90,7 @@ def recorded_photogrammetry_frame(record):
     if record.body["frame"] != "photogrammetry" or not isinstance(version, str) or not version.startswith(VALUE_VERSION):
         return None
     suffix = version.removeprefix(VALUE_VERSION)
-    if len(suffix) != 64 or any(character not in "0123456789abcdef" for character in suffix):
+    if not is_sha256_digest(suffix):
         return None
     receipts = [entry for entry in record.inputs if entry["path"] == INPUTS["photogrammetry"]]
     if len({entry["digest"] for entry in receipts}) != 1:

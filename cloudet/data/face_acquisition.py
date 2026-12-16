@@ -5,7 +5,9 @@ from pathlib import Path
 import re
 
 from cloudet.data.survey.paths import SURVEY_RESULTS
-from cloudet.data.files import capture_reads, copy_atomic, json_digest, project_reader, project_writer, write_npy_atomic
+from cloudet.data.files import (
+    capture_reads, copy_atomic, is_sha256_digest, json_digest, project_reader, project_writer, write_npy_atomic,
+)
 from cloudet.data.object_face_records import source_from_record, source_to_record
 from cloudet.data.object_faces import Source
 from cloudet.data.records import InvalidRecord, RecordFormat, read_record, write_record
@@ -13,7 +15,6 @@ from cloudet.data.records import InvalidRecord, RecordFormat, read_record, write
 
 FACE_ACQUISITION = RecordFormat("cloudet.face_acquisition", 1)
 ADJUSTMENT_ID = re.compile(r"[A-Za-z0-9_-]+")
-RESULT_KEY = re.compile(r"[0-9a-f]{64}")
 
 
 @dataclass(frozen=True)
@@ -67,7 +68,7 @@ def face_acquisition_path(root, solution):
 
 def cached_face_acquisition_path(root, solution, result_key):
     """Locate a retained result by its calculation key within an adjustment."""
-    if not isinstance(result_key, str) or RESULT_KEY.fullmatch(result_key) is None:
+    if not is_sha256_digest(result_key):
         raise ValueError("invalid face acquisition result key")
     return face_acquisition_path(root, solution).with_name(f"acquisition-{result_key}.json")
 
@@ -117,7 +118,7 @@ def _acquisition_index(path, body, solution, result_key=None, *, compare_to=None
     if body.get("solution") != solution:
         raise InvalidRecord("face acquisition belongs to another adjustment")
     saved_key = body.get("result_key")
-    if saved_key is not None and (not isinstance(saved_key, str) or not RESULT_KEY.fullmatch(saved_key)):
+    if saved_key is not None and not is_sha256_digest(saved_key):
         raise InvalidRecord("invalid Find result key")
     if result_key is not None and saved_key != result_key:
         raise InvalidRecord("face acquisition belongs to another search")
@@ -128,7 +129,7 @@ def _acquisition_index(path, body, solution, result_key=None, *, compare_to=None
             or not isinstance(body.get("notices"), (list, tuple))):
         raise InvalidRecord("face acquisition must list its faces and notices")
     selection_version = body.get("derived_find_version")
-    if selection_version is not None and (not isinstance(selection_version, str) or not RESULT_KEY.fullmatch(selection_version)):
+    if selection_version is not None and not is_sha256_digest(selection_version):
         raise InvalidRecord("invalid Find selection version")
     acquisition = FaceAcquisition(solution, notices=tuple(body["notices"]), ownership_version=body.get("ownership_version"),
                                   result_key=saved_key, scan_input_version=body.get("scan_input_version"),
