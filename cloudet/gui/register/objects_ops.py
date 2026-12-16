@@ -7,7 +7,6 @@ from dataclasses import dataclass
 
 from cloudet.data.catalogue_record_rules import require_current_level_proposal
 from cloudet.data.name_rules import NameMatch
-from cloudet.data.operations.catalogue_photos import methods_from_photo_edits
 from cloudet.data.operations.catalogue_splits import proposal_photo_groups
 from cloudet.surfaces.level_proposals import largest_level_angle
 
@@ -58,7 +57,6 @@ def name_rule_marker_rows(rules, names, objects):
     """Show current assignments and the rules' suggestions for empty rows."""
     assigned = {name: (obj, face) for obj, face in objects.faces() for name in face.photo}
     object_names = Counter(obj.name for obj in objects.objects)
-    provenance = {**methods_from_photo_edits(objects.edits), **objects.photo_assignment_methods}
     rows = []
     for name in dict.fromkeys(names):
         match, issue = rules.interpret(name)
@@ -67,7 +65,7 @@ def name_rule_marker_rows(rules, names, objects):
             obj, face = assigned[name]
             label = face.name
             object_name = obj.name if obj else "Unassigned"
-            source = provenance.get(name, "rule" if face.made.get("by") == "photo-names" else "hand")
+            source = objects.photo_assignment_methods.get(name, "rule" if face.made.get("by") == "photo-names" else "hand")
             note = issue
             conflicts = suggestion is not None and (suggestion.object_name, suggestion.face_name) != (object_name, label)
             if conflicts:

@@ -1,5 +1,7 @@
 """Stable positions and explicit project naming and suggestion rules."""
 
+from collections import Counter
+from copy import deepcopy
 from dataclasses import replace
 from types import SimpleNamespace
 
@@ -13,10 +15,12 @@ from cloudet.surfaces.catalogue_edits import edit_objects
 from cloudet.register.position_edits import edit_position, move_scans
 from cloudet.data.objects import Objects
 from cloudet.data.object_faces import Face
-from cloudet.data.object_storage import load_objects, save_objects
+from cloudet.data.object_storage import load_objects, object_catalogue_payload, objects_path, save_objects
+from cloudet.data.operations.operation_history import PROJECT_INPUT, operation_history_path, read_operation_history, save_operation_history
+from cloudet.data.operations.operation_updates import record_operation
 from cloudet.data.formats import SCANS, TRANSFORMS, store_payload
 from tests.support.project_records import sample_name_rules
-from cloudet.data.records import UnsupportedRecord, read_record
+from cloudet.data.records import UnsupportedRecord, edit_entry, read_record
 from cloudet.data.registration_files import load_registration, transforms_path
 from cloudet.measure.history.rows import measure_timeline
 from cloudet.measure.history.changes import TimelineCommand, change_measure_action
@@ -32,6 +36,7 @@ from cloudet.data.photo_edits import photogrammetry_digest
 from cloudet.data.photogrammetry import PhotoPoint, PhotoSet, load_photogrammetry, save_photogrammetry
 from cloudet.data.observation_ownership import resolve_position_cones
 from cloudet.data.scans import DevicePosition, Scan, ScanSet, load_scans, save_scans
+from tests.support.catalogue_changes import catalogue_changes
 from tests.support.project_records import write_project_record
 from tests.support.reference_testbed import HELD, saved_reference_project
 
@@ -262,6 +267,61 @@ def test_suppression_restores_rule_origin(marker_project, marker_preview):
 
     row, = name_rule_marker_rows(rules, [point], load_objects(project))
     assert row.source == "rule"
+
+
+@pytest.mark.parametrize("seeded", [False, True], ids=["catalogue", "seed"])
+def test_saved_notes_do_not_override_a_faces_creation_method(named_photogrammetry, seeded):
+    project, rules, names = named_photogrammetry
+    hand, ruled = names[0], names[2]
+    objects = Objects(unassigned=[Face("hand", "Hand", photo=(hand,)),
+                                  Face("rule", "Rule", photo=(ruled,), made={"by": "photo-names"})])
+    objects.edits = [edit_entry("assign photogrammetry by name rule", hand, None, "hand"),
+                     edit_entry("move photogrammetry point", ruled, None, "rule"),
+                     edit_entry("operator note", ruled, None, "Keep this note")]
+    path = save_objects(project, objects)
+    if seeded:
+        edit_objects(project, "rename face", "hand", "Hand reassessed", workspace="measure")
+        seed = read_operation_history(project).operations[0]
+        assert seed.values["catalogue"]["edits"] == objects.edits
+    paths = tuple(file for file in (path, operation_history_path(project)) if file.is_file())
+    saved = tuple(file.read_bytes() for file in paths)
+
+    reloaded = load_objects(project)
+    rows = name_rule_marker_rows(rules, (hand, ruled), reloaded)
+    assert [row.source for row in rows] == ["hand", "rule"]
+    assert Counter(row.source for row in rows) == {"hand": 1, "rule": 1}
+    assert (reloaded.face_of_photo(hand).id, reloaded.face_of_photo(ruled).id) == ("hand", "rule")
+    assert reloaded.edits == objects.edits
+    assert tuple(file.read_bytes() for file in paths) == saved
+
+
+@pytest.mark.parametrize("carrier", ["snapshot", "difference"])
+def test_input_notes_do_not_override_applied_photo_assignments(marker_project, marker_preview, carrier):
+    project, rules, names, faces = marker_project
+    rows, _ = marker_preview
+    apply_saved_rows(project, rows)
+    hand, ruled = names[0], names[2]
+    history = read_operation_history(project)
+    original = object_catalogue_payload(load_objects(project))
+    changed = deepcopy(original)
+    changed["edits"] = [edit_entry("assign photogrammetry by name rule", hand, None, faces["hand-picked"]),
+                        edit_entry("operator note", ruled, None, "Keep this note")]
+    values = {"catalogue": changed} if carrier == "snapshot" else {"catalogue_changes": catalogue_changes(original, changed)}
+    revised = history.appending((record_operation(PROJECT_INPUT, values=values),))
+    save_operation_history(project, revised, expected_version=history.history_version)
+    path = objects_path(project)
+    original_bytes = path.read_bytes()
+    projection = path.rename(project / "original-catalogue.json")
+    saved = operation_history_path(project).read_bytes()
+
+    reloaded = load_objects(project)
+    rows = name_rule_marker_rows(rules, (hand, ruled), reloaded)
+    assert [row.source for row in rows] == ["hand", "rule"]
+    assert Counter(row.source for row in rows) == {"hand": 1, "rule": 1}
+    assert (reloaded.face_of_photo(hand).id, reloaded.face_of_photo(ruled).id) == (faces["hand-picked"], faces["downstream"])
+    assert reloaded.edits == changed["edits"]
+    assert not path.exists() and projection.read_bytes() == original_bytes
+    assert operation_history_path(project).read_bytes() == saved
 
 
 @pytest.fixture
