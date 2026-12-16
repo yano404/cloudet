@@ -8,8 +8,9 @@ import numpy as np
 from scipy.spatial import cKDTree
 
 from cloudet.core.circle import Circle
-from cloudet.core.constants import ANNULUS_RADIAL_CELLS, ANNULUS_SECTORS, GAUSSIAN_MAD_SCALE
+from cloudet.core.constants import ANNULUS_RADIAL_CELLS, ANNULUS_SECTORS
 from cloudet.core.covariance_numerics import largest_covariance_sigma
+from cloudet.core.plane_geometry import mad_sigma_about
 
 
 SIGMA_FLOOR_MM = 0.01
@@ -163,13 +164,15 @@ def fit_ring_plane(uvh: np.ndarray, center, r_in: float, r_out: float):
         design = np.c_[ring[keep, 0], ring[keep, 1], np.ones(int(keep.sum()))]
         coefficients, *_ = np.linalg.lstsq(design, ring[keep, 2], rcond=None)
         residuals = ring[:, 2] - (coefficients[0] * ring[:, 0] + coefficients[1] * ring[:, 1] + coefficients[2])
-        mad = GAUSSIAN_MAD_SCALE * float(np.median(np.abs(residuals[keep] - np.median(residuals[keep]))))
+        kept_residuals = residuals[keep]
+        mad = mad_sigma_about(kept_residuals, np.median(kept_residuals))
         within_threshold = np.abs(residuals) <= max(4.0 * mad, 0.02)
         if within_threshold.sum() < 20 or np.array_equal(within_threshold, keep):
             break
         keep = within_threshold
     residuals = ring[:, 2] - (coefficients[0] * ring[:, 0] + coefficients[1] * ring[:, 1] + coefficients[2])
-    mad = GAUSSIAN_MAD_SCALE * float(np.median(np.abs(residuals[keep] - np.median(residuals[keep]))))
+    kept_residuals = residuals[keep]
+    mad = mad_sigma_about(kept_residuals, np.median(kept_residuals))
     return coefficients, ring, residuals, keep, mad
 
 

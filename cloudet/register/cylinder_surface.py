@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import numpy as np
 from cloudet.core.calculation_errors import CalculationRefused
-from cloudet.core.constants import GAUSSIAN_MAD_SCALE
+from cloudet.core.plane_geometry import median_and_mad_sigma
 from cloudet.core.voxel_index import group_surface_bins, surface_bin_coordinates
 from cloudet.data.constants import REVIEW_BAND_MM
 from cloudet.surfaces import face_crops
@@ -91,10 +91,8 @@ def cylinder_review(root, look, f, transforms, *, band_mm: float = REVIEW_BAND_M
     bins = _cylinder_bins((sample[0] for sample in samples.values()), bin_mm)
     target_samples = samples[look.target][0]
     target_heights = target_samples[:, 2]
-    mad_um = (
-        float(GAUSSIAN_MAD_SCALE * np.median(np.abs(target_heights - np.median(target_heights)))) * 1e3
-        if len(target_samples) else 0.0
-    )
+    spread_mm = median_and_mad_sigma(target_heights)[1] if len(target_samples) else 0.0
+    mad_um = spread_mm * 1e3
     face = OverlapFaceSamples(
         scan=look.target, seed=anchor, origin=anchor, n=radial_axis, u=tangent_axis, v=axis,
         bin_mm=bin_mm, n_points=len(target_samples), mad_um=mad_um, beyond=False,

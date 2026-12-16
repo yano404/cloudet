@@ -5,9 +5,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 import numpy as np
-from cloudet.core.constants import GAUSSIAN_MAD_SCALE
 from cloudet.core.plane import Plane
-from cloudet.core.plane_geometry import plane_uv_basis, project_plane_coordinates
+from cloudet.core.plane_geometry import mad_sigma_about, plane_uv_basis, project_plane_coordinates
 from cloudet.core.circle_refinement import (
     Circle,
     CircleFitResult,
@@ -161,7 +160,7 @@ def _fit_plane(points: np.ndarray, start_normal: np.ndarray, *, iterations: int 
 
     def kept(residuals):
         median = float(np.median(residuals))
-        mad = GAUSSIAN_MAD_SCALE * float(np.median(np.abs(residuals - median)))
+        mad = mad_sigma_about(residuals, median)
         return np.abs(residuals - median) <= max(3.0 * mad, 1e-6)
 
     keep = kept(points @ start_normal)

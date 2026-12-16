@@ -7,7 +7,7 @@ from dataclasses import dataclass, field, replace
 
 import numpy as np
 
-from cloudet.core.constants import GAUSSIAN_MAD_SCALE
+from cloudet.core.plane_geometry import mad_sigma_about
 from cloudet.core.plane_uncertainty import gap_height_sigmas
 from cloudet.core.pose_uncertainty import PoseCovariance, scan_pose_covariance
 from cloudet.core.surface_sections import bin_spread
@@ -61,7 +61,7 @@ def gap_summary(d: np.ndarray, grid: GapGrid, uncertainty: GapUncertainty, *,
         return summary
     offsets_mm = d[supported]
     median_mm = float(np.median(offsets_mm))
-    spread_mm = GAUSSIAN_MAD_SCALE * float(np.median(np.abs(offsets_mm - median_mm)))
+    spread_mm = mad_sigma_about(offsets_mm, median_mm)
     summary.update(median_um=median_mm * 1e3, spread_um=spread_mm * 1e3)
     centres_u = (grid.bins_i[supported] + 0.5) * grid.bin_mm
     centres_v = (grid.bins_j[supported] + 0.5) * grid.bin_mm

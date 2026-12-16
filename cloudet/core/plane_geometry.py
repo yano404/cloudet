@@ -147,7 +147,7 @@ def mad_sigma(
             indices = random.choice(int(residuals.size), size=int(max_samples), replace=False)
             residuals = residuals[indices]
         median = arrays.median(residuals)
-        return float(GAUSSIAN_MAD_SCALE * arrays.median(arrays.abs(residuals - median)))
+        return _mad_sigma_in_array_precision(residuals, median, arrays)
 
     residuals = np.asarray(signed_residuals, dtype=np.float64)
     if residuals.size == 0:
@@ -162,7 +162,20 @@ def mad_sigma(
 def median_and_mad_sigma(residuals: np.ndarray) -> tuple[float, float]:
     """Return the median and robust standard deviation of nonempty residuals."""
     median = np.median(residuals)
-    return float(median), float(GAUSSIAN_MAD_SCALE * np.median(np.abs(residuals - median)))
+    return float(median), _mad_sigma_in_array_precision(residuals, median, np)
+
+
+def mad_sigma_about(residuals: np.ndarray, median) -> float:
+    """Scale the median absolute deviation about a known median in Python float precision."""
+    return GAUSSIAN_MAD_SCALE * float(_median_absolute_deviation(residuals, median, np))
+
+
+def _mad_sigma_in_array_precision(residuals, median, arrays):
+    return float(GAUSSIAN_MAD_SCALE * _median_absolute_deviation(residuals, median, arrays))
+
+
+def _median_absolute_deviation(residuals, median, arrays):
+    return arrays.median(arrays.abs(residuals - median))
 
 
 def residual_stats(

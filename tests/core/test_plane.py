@@ -4,10 +4,13 @@ The tests use scanner-like conditions: coordinates in mm,
 point noise sigma = 0.03 mm, patch sizes of order 100 mm.
 """
 
+from types import SimpleNamespace
+
 import numpy as np
 import pytest
 
 from cloudet.core.array_backend import cupy_available, get_context
+from cloudet.core.constants import GAUSSIAN_MAD_SCALE
 from cloudet.core.plane import (
     PlaneFitOptions,
     Plane,
@@ -18,6 +21,7 @@ from cloudet.core.plane import (
     residual_stats,
     robust_fit_plane,
 )
+from cloudet.core.plane_geometry import mad_sigma_about, median_and_mad_sigma
 
 SIGMA = 0.03  # mm, simulated measurement noise
 
@@ -113,6 +117,23 @@ def test_mad_sigma_truncation_robust():
     r_trunc = r[np.abs(r) <= 2 * SIGMA]
     assert np.std(r_trunc) < 0.90 * SIGMA  # plain std is biased
     assert mad_sigma(r_trunc) == pytest.approx(SIGMA, rel=0.10)
+
+
+@pytest.mark.parametrize("dtype", [np.float32, np.float64])
+def test_mad_preserves_the_precision_used_to_scale_deviations(dtype):
+    residuals = np.array([-3., 0., .17, .72, 2.2], dtype=dtype)
+    median = np.median(residuals)
+    absolute_deviation = np.median(np.abs(residuals - median))
+    scaled_in_array = float(GAUSSIAN_MAD_SCALE * absolute_deviation)
+    scaled_in_python = GAUSSIAN_MAD_SCALE * float(absolute_deviation)
+    assert median_and_mad_sigma(residuals) == (float(median), scaled_in_array)
+    assert mad_sigma_about(residuals, median).hex() == scaled_in_python.hex()
+
+    device = SimpleNamespace(name="cupy", xp=np, to_device=lambda _: pytest.fail("device array was copied"))
+    positions = np.random.default_rng(1217).choice(residuals.size, size=3, replace=False)
+    sampled = residuals[positions]
+    expected = float(GAUSSIAN_MAD_SCALE * np.median(np.abs(sampled - np.median(sampled))))
+    assert mad_sigma(residuals, max_samples=3, seed=1217, ctx=device).hex() == expected.hex()
 
 
 def test_robust_fit_symmetric_outliers():

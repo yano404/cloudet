@@ -5,6 +5,7 @@ import tracemalloc
 import numpy as np
 import pytest
 
+from cloudet.core.constants import GAUSSIAN_MAD_SCALE, MICROMETRES_PER_MILLIMETRE
 from cloudet.core.picking import PickParams
 from cloudet.core.pose_uncertainty import PoseCovariance, scan_block
 from cloudet.core.surface_sections import bin_medians_dense
@@ -155,6 +156,22 @@ def test_too_small_a_pick_is_refused():
     rng = np.random.default_rng(13)
     with pytest.raises(ValueError, match="could not extract a face"):
         pick_face(sample_plane(rng, 300), np.arange(300), [0, 0, 0], DOWN, NORTH, PickParams(), scan="S")
+
+
+def test_gap_summary_preserves_single_precision_mad_scaling():
+    heights = np.array([-3., 0., .17, .72, 2.2, np.nan], dtype=np.float32)
+    bins = np.arange(heights.size)
+    u, v, normal = np.eye(3)
+    grid = GapGrid(bins, bins, 1., np.zeros(3), normal, u, v)
+    summary = gap_summary(heights, grid, GapUncertainty(None, 0., 1.),
+                          a="a", b="b", n_points_b=heights.size, include_tilt=False)
+
+    supported = heights[:-1]
+    median = float(np.median(supported))
+    spread = GAUSSIAN_MAD_SCALE * float(np.median(np.abs(supported - median)))
+    assert summary["median_um"] == median * MICROMETRES_PER_MILLIMETRE
+    assert summary["spread_um"].hex() == (spread * MICROMETRES_PER_MILLIMETRE).hex()
+    assert summary["n_bins"] == len(supported)
 
 
 def _pose_ab():
