@@ -76,13 +76,13 @@ class FindCalculation:
     key: str
 
     @classmethod
-    def capture_discovery(cls, solution, inputs, versions, *, derived_version=None, creates=()):
+    def capture_discovery(cls, solution, inputs, versions, *, compute_backend, derived_version=None, creates=()):
         """Capture the search settings and fixed face IDs in search order."""
         scans = [source.scan for source in inputs.scans.sources]
         rules = inputs.settings.rules
         assignments = inputs.search_ownership(versions.ownership)
         values = {"adjustment": solution, "assignments": assignments, "scans": scans, "scan_inputs": versions.scan_inputs,
-                  "detection": asdict(inputs.settings.detection),
+                  "detection": {**asdict(inputs.settings.detection), "compute_backend": compute_backend},
                   "limits": [rules.pick_same_face_mm, rules.pick_angle_mrad, rules.circle_plane_mm, rules.circle_plane_deg]}
         if derived_version is not None:
             values["derived_find_version"] = derived_version

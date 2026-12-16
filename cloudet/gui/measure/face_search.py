@@ -113,10 +113,12 @@ class FaceSearch(QObject):
         self.page.refresh_face_guides()
 
     def _search(self, request):
+        compute_backend = self.window.preferences.compute_backend
+
         def calculate(job):
             root = request.selection[0]
             acquisition = find_faces(root, cancelled=job.cancelled, progress=job.report_progress,
-                                     found=partial(self.found.emit, request))
+                                     found=partial(self.found.emit, request), compute_backend=compute_backend)
             if acquisition is not None and not job.cancelled():
                 run_survey(root, cancelled=job.cancelled, progress=partial(self.fitting.emit, request))
             return acquisition

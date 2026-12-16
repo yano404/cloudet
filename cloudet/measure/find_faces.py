@@ -1,6 +1,7 @@
 """Find the scan parts of named faces without editing their manual sources."""
 
 from dataclasses import dataclass, replace
+from functools import cache
 from pathlib import Path
 
 import numpy as np
@@ -16,6 +17,7 @@ from cloudet.data.pose_files import read_project_pose_snapshot
 from cloudet.data.scans import load_scans
 from cloudet.data.settings import load_settings
 from cloudet.measure.acquisition_inputs import AcquisitionInputs
+from cloudet.core.array_backend import COMPUTE_BACKENDS, resolve_compute_backend
 from cloudet.core.calculation_errors import SurfaceExtractionRefused
 from cloudet.core.plane_outline import outline
 from cloudet.core.plane_pick_candidates import PickParams
@@ -23,7 +25,7 @@ from cloudet.data.mark_assignment import mark_links
 from cloudet.surfaces.mark_guides import MAX_OUTLINE_SAMPLES
 from cloudet.data.survey.point_claims import FacePointClaims
 from cloudet.data.operations.find_history import (
-    automatic_find_block, FIND_CALCULATION_VERSION, derived_find_selection, edited_find_scope,
+    automatic_find_block, FIND_CALCULATION_VERSION, derived_find_selection, edited_find_scope, find_action_at,
 )
 from cloudet.measure.find_recording import FindCalculation
 from cloudet.data.survey.measurement_errors import InvalidMeasurement
@@ -67,7 +69,7 @@ def _mark_source(mark):
     return Source("mark", mark.scan, plane_id=mark.plane_id, plane=mark.plane, fingerprint=mark.fingerprint)
 
 
-def _find_points(inputs, seed, search, excluded_scans, cancelled, preview):
+def _find_points(inputs, seed, get_search, excluded_scans, cancelled, preview):
     rules = inputs.settings.rules
     collected, refusals, references = {}, {}, []
     pending = [scan for scan in inputs.scan_paths if scan not in excluded_scans]
@@ -79,7 +81,7 @@ def _find_points(inputs, seed, search, excluded_scans, cancelled, preview):
             if cancelled():
                 break
             try:
-                result = search.refine_surface(scan, seed, band_mm, angle_mrad, footprints)
+                result = get_search().refine_surface(scan, seed, band_mm, angle_mrad, footprints)
             except SurfaceExtractionRefused as error:
                 refusals[scan] = str(error)
                 missed.append(scan)
@@ -98,7 +100,7 @@ def _find_points(inputs, seed, search, excluded_scans, cancelled, preview):
         if cancelled():
             break
         try:
-            result = search.refine_local_photo(scan, seed, band_mm, angle_mrad)
+            result = get_search().refine_local_photo(scan, seed, band_mm, angle_mrad)
         except SurfaceExtractionRefused as error:
             refusals[scan] = str(error)
             continue
@@ -124,22 +126,25 @@ class _FaceSearch:
     blocked_scans: frozenset
 
 
-def _face_search(inputs, face, links, cloud_key):
+def _face_search(inputs, face, links, cloud_key, compute_backend):
     marks = tuple(_mark_source(link) for link in links)
     names = tuple(name for name in face.photo if name in inputs.acquisition.photos and name not in face.excluded_photo)
     stickers = tuple(sorted({name for mark in links for name in mark.photo if name in face.photo}))
     blocked = frozenset(source.scan for source in (*face.sources, *marks) if source.kind == "mark")
-    key = json_digest({"face_inputs": inputs.acquisition.for_face(face), "photo_order": names,
-                       "scan_inputs": cloud_key, "blocked": sorted(blocked), "version": FIND_CALCULATION_VERSION})
+    search_settings = {"face_inputs": inputs.acquisition.for_face(face), "photo_order": names,
+                       "scan_inputs": cloud_key, "blocked": sorted(blocked), "version": FIND_CALCULATION_VERSION}
+    if compute_backend != "auto":
+        search_settings["compute_backend"] = compute_backend
+    key = json_digest(search_settings)
     return _FaceSearch(marks, key, names, stickers, blocked)
 
 
-def _extract_candidates(inputs, intent, search, cancelled, preview):
+def _extract_candidates(inputs, intent, get_search, cancelled, preview):
     try:
         seed = photogrammetry_seed([inputs.acquisition.photos[name] for name in intent.placed_photos])
     except InvalidMeasurement as error:
         return FaceCandidates(intent.key, reason=str(error)), {}
-    regions, refusals = _find_points(inputs, seed, search, intent.blocked_scans, cancelled, preview)
+    regions, refusals = _find_points(inputs, seed, get_search, intent.blocked_scans, cancelled, preview)
     sources = tuple(Source("pick", scan, region=rows) for scan, (rows, _) in regions.items())
     detail = {scan: region for scan, (_, region) in regions.items() if region is not None}
     return FaceCandidates(intent.key, sources, next(iter(refusals), "not found in any scan")), detail
@@ -171,9 +176,10 @@ class _SearchPlan:
     pairs: tuple
     intents: dict
     mark_indices: dict
+    compute_backend: str
 
 
-def _plan_search(inputs, cloud_key, pairs):
+def _plan_search(inputs, cloud_key, pairs, compute_backend):
     links, notices = mark_links(inputs.objects, (surface.mark for surface in inputs.acquisition.surfaces.values()))
     mark_keys = {source.mark_key for _, face in inputs.objects.faces() for source in face.sources
                  if source.mark_key is not None and source.region is None and source.scan in inputs.scan_paths}
@@ -182,8 +188,8 @@ def _plan_search(inputs, cloud_key, pairs):
     if claims.unreadable:
         (scan, plane), reason = next(iter(claims.unreadable.items()))
         raise InvalidMeasurement(f"Cannot Find while scan {scan}, Mark plane {plane} holds unreadable points: {reason}.")
-    intents = {face.id: _face_search(inputs, face, links[face.id], cloud_key) for _, face in pairs}
-    return _SearchPlan(inputs, links, notices, tuple(pairs), intents, claims.rows)
+    intents = {face.id: _face_search(inputs, face, links[face.id], cloud_key, compute_backend) for _, face in pairs}
+    return _SearchPlan(inputs, links, notices, tuple(pairs), intents, claims.rows, compute_backend)
 
 
 def _calculate_regions(root, plan, previous, cancelled, progress, found):
@@ -196,7 +202,14 @@ def _calculate_regions(root, plan, previous, cancelled, progress, found):
     crops = surface_crops(cancelled)
     results = {}
     progress(0, len(pairs))
-    search = CoarseFaceSearch(root, inputs.scan_paths, inputs.transforms, inputs.settings.detection, crops)
+
+    @cache
+    def search():
+        detection = inputs.settings.detection
+        if plan.compute_backend != "auto":
+            detection = detection.on_device(resolve_compute_backend(plan.compute_backend))
+        return CoarseFaceSearch(root, inputs.scan_paths, inputs.transforms, detection, crops)
+
     for index, (_, face) in enumerate(pairs, 1):
         if cancelled():
             return None
@@ -225,16 +238,28 @@ def _acquisition_record(recording, results, notices):
                            derived_find_version=recording.values.get("derived_find_version"))
 
 
-def _find_scope(root, inputs, reuse):
+def _require_compute_backend(backend):
+    if not isinstance(backend, str) or backend not in COMPUTE_BACKENDS:
+        raise InvalidMeasurement(f"Unknown Find compute backend {backend!r}.")
+    return backend
+
+
+def _operation_compute_backend(action):
+    backend = "auto" if action is None else action.values["detection"].get("compute_backend", "auto")
+    return _require_compute_backend(backend)
+
+
+def _find_scope(root, inputs, reuse, compute_backend):
     if not reuse:
-        return None, None, ""
+        return None, None, "", compute_backend
     history = read_operation_history(root)
     saved = load_face_acquisition(root, inputs.solution, listing=True)
     block = "" if saved is None else automatic_find_block(history, inputs.solution, saved.result_key)
     derived = derived_find_selection(history, inputs.solution,
                                      previously_derived=saved is not None and saved.derived_find_version is not None)
     scope = derived.targets if derived is not None else edited_find_scope(history, inputs.solution)
-    return scope, derived, block
+    action = find_action_at(history, inputs.solution) if history is not None else None
+    return scope, derived, block, _operation_compute_backend(action)
 
 
 def _scoped_pairs(objects, scope):
@@ -245,16 +270,17 @@ def _scoped_pairs(objects, scope):
     return [by_id[identity] for identity in scope if identity in by_id]
 
 
-def find_faces(root, *, cancelled, progress, found=None, solution=None, reuse=False):
-    """Acquire all faces in the active adjustment and save one complete result."""
+def find_faces(root, *, cancelled, progress, found=None, solution=None, reuse=False, compute_backend="auto"):
+    """Acquire faces, using the recorded device on reuse or the current explicit request otherwise."""
     root = Path(root).resolve()
     if cancelled():
         return None
+    compute_backend = _require_compute_backend(compute_backend)
     with project_reader(root), capture_reads(include_missing=True) as records:
         inputs = _read_inputs(root)
         if solution is not None and solution != inputs.solution:
             raise InvalidMeasurement("The adjustment changed before acquiring faces.")
-        scope, derived, block = _find_scope(root, inputs, reuse)
+        scope, derived, block, compute_backend = _find_scope(root, inputs, reuse, compute_backend)
         if block:
             return None
         if scope == () and derived is None:
@@ -272,11 +298,11 @@ def find_faces(root, *, cancelled, progress, found=None, solution=None, reuse=Fa
                 return None
             raise
         versions = inputs.acquisition.acquisition_versions(inputs.objects, cloud_key, pairs=pairs)
+        plan = _plan_search(inputs, cloud_key, pairs, compute_backend)
         recording = FindCalculation.capture_discovery(
             inputs.solution, inputs.acquisition, versions,
-            derived_version=None if derived is None else derived.version,
+            compute_backend=plan.compute_backend, derived_version=None if derived is None else derived.version,
         )
-        plan = _plan_search(inputs, cloud_key, pairs)
         retained = None
         if reuse:
             existing = recording.reusable(root)
@@ -328,7 +354,8 @@ def _recorded_find_settings(root, action):
     distance, angle, circle_distance, circle_angle = action.values["limits"]
     rules = replace(settings.rules, pick_same_face_mm=distance, pick_angle_mrad=angle,
                     circle_plane_mm=circle_distance, circle_plane_deg=circle_angle)
-    return replace(settings, rules=rules, detection=PickParams(**action.values["detection"]))
+    geometry = {**action.values["detection"], "compute_backend": settings.detection.compute_backend}
+    return replace(settings, rules=rules, detection=PickParams(**geometry))
 
 
 def _find_input_evidence(acquisition):
@@ -364,6 +391,7 @@ def _require_find_evidence(root, action, inputs, pairs, recording, evidence_key,
 
 
 def _find_revision_inputs(root, action, objects, identities, records, options):
+    compute_backend = _operation_compute_backend(action)
     evidence_key, cancelled = options
     point_receipt = find_point_receipt(action.values)
     selection = resolve_survey_solution(root, action.values["adjustment"])
@@ -380,9 +408,10 @@ def _find_revision_inputs(root, action, objects, identities, records, options):
     scans = inputs.acquisition.scans
     key = scans.cloud_content_version(root, cancelled=cancelled, remember=True)
     versions = inputs.acquisition.acquisition_versions(objects, key, pairs=pairs)
-    recording = FindCalculation.capture_discovery(inputs.solution, inputs.acquisition, versions, creates=action.creates)
+    recording = FindCalculation.capture_discovery(inputs.solution, inputs.acquisition, versions,
+                                                  compute_backend=compute_backend, creates=action.creates)
     _require_find_evidence(root, action, inputs, pairs, recording, evidence_key, point_receipt)
-    return _plan_search(inputs, key, pairs), recording
+    return _plan_search(inputs, key, pairs, compute_backend), recording
 
 
 def revise_find(root, action, objects, identities, *, evidence_key, cancelled):
