@@ -58,17 +58,20 @@ def test_lists_the_omitted_repeat(saved_choices):
 def test_marks_unidentifiable_repeats(saved_choices, monkeypatch):
     root, params, both, one = saved_choices
     read = solution_comparison.solution_doc
+    removed = set()
 
-    def without_ids(project, name):
-        document = read(project, name)
+    def without_ids(project, name, *, solutions=None):
+        document = read(project, name, solutions=solutions)
         for row in document.get("observations", []):
             if (row["scan"], row["marker"]) == ("b", "T1"):
-                row.pop("reading_id", None)
+                if row.pop("reading_id", None) is not None:
+                    removed.add(name)
         return document
 
     monkeypatch.setattr(solution_comparison, "solution_doc", without_ids)
     report = solution_comparison.compare_solutions(root, params, both, one)
 
+    assert removed == {both, one}
     assert ("cone readings", "", "could not be compared by ID") in report["differs"]
     assert any("Repeated cone T1 in b could not be matched" in group["note"] for group in report["left_out"])
     assert not any(group["rows"] for group in report["left_out"])
