@@ -114,10 +114,6 @@ class Positions:
             return
         return self.window.guard(partial(self.selected, index))
 
-    def shown(self) -> None:
-        """Refresh visible records when the Positions tab is selected."""
-        self.refresh()
-
     def refresh(self) -> None:
         """Read saved positions and overlaps and restore the selection."""
         self.sync_compute_button()

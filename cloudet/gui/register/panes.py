@@ -296,11 +296,15 @@ class RegisterPanes:
             return
         with self.window.view3d.rendering_held(), self.window.placed_view.replacing_focus():
             self._prepare_tab()
-            page = self.tabs.currentWidget()
-            for tab in (self.objects_tab, self.scans_tab, self.solutions_tab, self.register_settings):
-                if tab.page is page:
-                    tab.shown()
-                    return
+            show = {
+                self.objects_tab.page: self.objects_tab.refresh,
+                self.scans_tab.page: self.scans_tab.refresh,
+                self.solutions_tab.page: self.solutions_tab.shown,
+                self.register_settings.page: self.register_settings.shown,
+            }.get(self.tabs.currentWidget())
+            if show is not None:
+                show()
+
 
     def _prepare_tab(self):
         self.review_left_behind()

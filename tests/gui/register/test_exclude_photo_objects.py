@@ -20,7 +20,7 @@ def test_settings_save_chosen_object_id(open_inputs, monkeypatch):
     window = open_inputs(lambda project: save_objects(project, objects))
     project = window.project_state.view.root
     settings = window.register_panes.register_settings
-    settings.load(load_settings(project))
+    settings.form.load(load_settings(project))
 
     def choose(dialog):
         assert dialog.windowTitle() == "Photogrammetry points left out of Adjust"
@@ -68,7 +68,7 @@ def test_removed_exclusion_waits_for_apply(window):
     saved = load_settings(project)
     save_settings(project, replace(saved, registration=replace(saved.registration, photogrammetry_exclude=("fixture",))))
     settings = window.register_panes.register_settings
-    settings.load(load_settings(project))
+    settings.form.load(load_settings(project))
 
     exclusions = settings.photo_exclusions
     exclusions.table.selectRow(0)

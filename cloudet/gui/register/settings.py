@@ -152,11 +152,7 @@ class RegisterSettings:
     def shown(self):
         """Bring a clean form up to date without replacing unsubmitted edits."""
         if not self.form.draft.changes(self._values()):
-            self.load(self.window.project_state.view.settings)
-
-    def load(self, settings):
-        """Present the saved values as the new form baseline."""
-        self.form.load(settings)
+            self.form.load(self.window.project_state.view.settings)
 
     def _write_values(self, settings):
         self.photo_exclusions.set_values(settings.registration.photogrammetry_exclude,
@@ -189,7 +185,7 @@ class RegisterSettings:
         current = load_settings(window.project_state.view.root, warn=partial(window.status, workspace="register"))
         applied = self.form.save(baseline=current, validate=_validate_pairing)
         saved, patch = applied.saved, applied.patch
-        self.load(saved)
+        self.form.load(saved)
         files.publish_settings(saved, SettingsRefresh.INPUTS)
         panes = window.register_panes
         rules = patch.sections["rules"]
