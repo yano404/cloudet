@@ -25,7 +25,7 @@ from cloudet.register.overlap_cache import read_overlap_points
 from cloudet.register.overlap_review import OverlapGeometry, shared_overlap_faces
 from cloudet.register.overlaps import compute_edges, load_edges
 from cloudet.data.registration_files import load_transforms, transforms_path
-from cloudet.data.formats import EDGES, store_cache, store_payload
+from cloudet.data.formats import EDGES, OverlapSourcesNeedConversion, store_cache, store_payload
 from cloudet.data.records import read_record
 from cloudet.migrate.project_formats import migrate_project
 from tests.support.project_records import read_project_json
@@ -169,7 +169,7 @@ def test_project_move_keeps_overlaps(project, tmp_path, monkeypatch):
 def test_absolute_paths_require_migration(project, tmp_path, monkeypatch):
     """Only explicit migration makes verified path-based overlaps reusable."""
     root, _ = project
-    copy = tmp_path / "legacy"
+    copy = tmp_path / "path_receipts"
     shutil.copytree(root, copy)  # mtimes kept: the clouds as they were when it was written
     index = copy / "registration" / "edges" / "index.json"
     doc = read_project_json(index)
@@ -180,17 +180,22 @@ def test_absolute_paths_require_migration(project, tmp_path, monkeypatch):
         ply = (copy / "ply" / f"{sid}.ply").resolve()
         doc["scans"][sid] = {"cloud": str(ply), "size": ply.stat().st_size, "mtime_ns": ply.stat().st_mtime_ns}
     write_project_record(index, EDGES, doc)
-    assert edge_freshness(copy, OVERLAP_SETTINGS).stale
+    original = index.read_bytes()
+    with pytest.raises(OverlapSourcesNeedConversion, match="cloudet migrate"):
+        edge_freshness(copy, OVERLAP_SETTINGS)
+    assert index.read_bytes() == original
     moved = tmp_path / "moved"
     shutil.copytree(copy, moved)  # the older records name clouds that are not these: unverifiable, not "changed"
-    f = edge_freshness(moved, OVERLAP_SETTINGS)
-    assert f.stale and f.cloud_location_unverified and sorted(f.stale_scans) == ["a", "b", "c"]
+    with pytest.raises(OverlapSourcesNeedConversion, match="cloudet migrate"):
+        load_edges(moved)
     assert str(index) in migrate_project(copy)
     assert not edge_freshness(copy, OVERLAP_SETTINGS).stale
     calls = []
     real = edges_mod.pair_icp
     monkeypatch.setattr(edges_mod, "pair_icp", lambda *a, **k: (calls.append(1), real(*a, **k))[1])
-    compute_edges(copy, OVERLAP_SETTINGS)
+    migrated = tmp_path / "converted"
+    shutil.copytree(copy, migrated)
+    compute_edges(migrated, OVERLAP_SETTINGS)
     assert calls == []
     a_ply = copy / "ply" / "a.ply"
     write_ply_xyz(a_ply, read_ply_xyz(a_ply) + 0.001)  # a cloud that did change (same size)

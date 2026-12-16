@@ -12,8 +12,10 @@ from cloudet.data.records import conversion_backup_path, conversion_origin, read
 from cloudet.data.registration_files import edges_dir, load_registration, transforms_path
 from cloudet.data.scans import Scan, ScanSet, save_scans
 from cloudet.migrate.project_formats import migrate_project
+from cloudet.migrate.record_conversion import load_conversion_payload
 from cloudet.register.overlaps import compute_edges, edge_freshness, overlap_conditions
 from cloudet.data.settings import RegistrationParams
+from tests.support.project_records import write_project_record
 
 
 @pytest.fixture(params=("content", "absolute-path", "linked-cloud"))
@@ -46,13 +48,13 @@ def saved_pair(project_root, request):
         "pairs": [{"source": "left", "target": "right", "status": "ok", "overlap_points": 3800,
                    "n_inliers": 3500, "n_blocks": 12, "rmse_mm": 0.02, "fitness": 0.8}],
     }
-    path = store_payload(folder / "index.json", EDGES, document, root=root)
+    path = write_project_record(folder / "index.json", EDGES, document)
     return root, path, result
 
 
 def test_retains_verified_pairs(saved_pair):
     root, index, _ = saved_pair
-    previous = load_payload(index, EDGES)
+    previous = load_conversion_payload(index, EDGES)
 
     migrate_project(root)
 
@@ -140,5 +142,5 @@ def test_keeps_a_changed_input_unverified(saved_observations):
     migrate_project(root)
 
     current = InputSnapshot(root, {path: path.read_bytes() for path in originals})
-    with pytest.raises(ValueError, match="saved overlaps"):
+    with pytest.raises(ValueError, match="saved overlaps|cloudet migrate"):
         current.require_observations(load_registration(root)["observation_versions"])

@@ -190,6 +190,8 @@ def _require_current_values(path, kind, payload):
         require_current_registration_fields(payload.get("params") or {})
     if kind is MARKERS and payload["version"] != MARKERS.version:
         raise UnsupportedRecord(f"{path.name}: convert the observation version with cloudet migrate.")
+    if kind is EDGES:
+        require_overlap_cloud_receipts(payload)
     if kind is SCANS:
         links = payload.get("scans", ())
     elif kind is MARKERS:
@@ -200,6 +202,17 @@ def _require_current_values(path, kind, payload):
         return
     if any(row.get("position", "") != "" for row in links):
         raise UnsupportedRecord(f"{path.name}: positions still use names. Run cloudet migrate to assign position IDs.")
+
+
+class OverlapSourcesNeedConversion(UnsupportedRecord):
+    """The saved overlap sources must be verified before reading the pairs."""
+
+
+def require_overlap_cloud_receipts(payload):
+    """Refuse overlap indices that identify their point files by path and time."""
+    sources = payload.get("scans", {})
+    if any(isinstance(source, dict) and "mtime_ns" in source for source in sources.values()):
+        raise OverlapSourcesNeedConversion("Run cloudet migrate to verify and convert the saved overlaps.")
 
 
 def payload_versions(kind: RecordFormat) -> tuple[int, ...]:

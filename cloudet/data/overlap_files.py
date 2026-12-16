@@ -11,7 +11,7 @@ import numpy as np
 from cloudet.core.calculation_errors import CalculationRefused
 from cloudet.core.plane_uncertainty import psd_pinv
 from cloudet.data.files import content_digest, json_digest, read_bytes, write_atomic
-from cloudet.data.formats import EDGES, store_payload, validate_payload
+from cloudet.data.formats import EDGES, require_overlap_cloud_receipts, store_payload, validate_payload
 from cloudet.data.records import read_record, record_inputs
 
 
@@ -126,6 +126,7 @@ def read_overlap_index(path, *, contents=None):
     """Read the pairs and the file digests in one index document."""
     record = read_record(path, EDGES, contents=contents)
     doc = validate_payload(path, EDGES, record["body"], units=record["units"], version=record["version"])
+    require_overlap_cloud_receipts(doc)
     return doc, overlap_attachment_versions(record)
 
 

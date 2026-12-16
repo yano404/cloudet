@@ -3,16 +3,17 @@
 from itertools import chain
 from zipfile import BadZipFile
 
-from cloudet.data.calculation_values import calculation_input_version
+from cloudet.data.calculation_values import calculation_input_version, calculation_payload_version
 from cloudet.data.files import capture_reads, content_digest, read_bytes
-from cloudet.data.formats import SETTINGS, SOLUTION
+from cloudet.data.formats import EDGES, SETTINGS, SOLUTION, validate_payload
 from cloudet.data.input_versions import INPUTS, input_versions, record_input_fingerprint
-from cloudet.data.overlap_files import previous_overlap_name_counts, read_indexed_overlap, read_overlap_index
+from cloudet.data.overlap_files import overlap_attachment_versions, previous_overlap_name_counts, read_indexed_overlap
 from cloudet.data.record_backups import converted_input_pairs
 from cloudet.data.solutions import solution_owned_inputs
 from cloudet.migrate.observation_versions import (
     converted_overlap_sources, migrate_observation_document, unverified_observation_version, verified_observation_version,
 )
+from cloudet.migrate.record_conversion import decode_conversion_record
 
 
 def migrate_solution_document(root, document, *, preview=None):
@@ -85,13 +86,16 @@ def _overlap_versions(root, relative, recorded, preview):
 
 
 def _saved_overlap_inputs(root, path, current):
-    index, attachments = read_overlap_index(path, contents=current)
+    document, _ = decode_conversion_record(EDGES, current, path)
+    index = validate_payload(path, EDGES, document["body"], units=document["units"], version=document["version"])
+    attachments = overlap_attachment_versions(document)
     rows = index["pairs"]
     counts = previous_overlap_name_counts(rows)
     with capture_reads() as reads:
         for row in rows:
             if row["status"] == "ok":
                 read_indexed_overlap(root, path.parent, row, counts, attachments)
-    reads[path.resolve()] = current
     inputs = {source.relative_to(root).as_posix(): contents for source, contents in reads.items()}
-    return {name: calculation_input_version(root, name, contents) for name, contents in inputs.items()}
+    relative = path.relative_to(root).as_posix()
+    return {relative: calculation_payload_version(relative, index),
+            **{name: calculation_input_version(root, name, contents) for name, contents in inputs.items()}}

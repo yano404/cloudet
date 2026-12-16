@@ -443,9 +443,6 @@ def _warn_stale_edges(project: Path, params) -> None:
     why = []
     if freshness.params_changed:
         why.append("the ICP settings changed since")
-    elif freshness.stale_scans and freshness.cloud_location_unverified:
-        why.append(f"the clouds of {', '.join(freshness.stale_scans)} cannot be checked: the edges were saved in the "
-                   "older form, by a path the clouds are not at now (the project was moved)")
     elif freshness.stale_scans:
         why.append(f"the clouds of {', '.join(freshness.stale_scans)} changed since")
     if freshness.missing_pairs:
