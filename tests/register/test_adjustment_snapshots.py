@@ -13,6 +13,8 @@ import pytest
 
 pytest.importorskip("open3d")
 
+from cloudet.cli.registration import build_register_parser, run_register
+from cloudet.core.calculation_errors import CalculationRefused
 from cloudet.data import records
 from cloudet.data.files import InterruptedProjectUpdate, track_publications
 from cloudet.data.formats import CHECK, TRANSFORMS, store_payload
@@ -20,6 +22,7 @@ from cloudet.data.pose_files import read_pose_snapshot
 from cloudet.data.registration_files import (
     covariance_path,
     load_registration,
+    pending_previous,
     perfect_photogrammetry_path,
     previous_dir,
     transforms_path,
@@ -44,6 +47,7 @@ from tests.support.overlap_testbed import (
     unadjusted_copy,
 )
 from tests.support.project_records import read_project_json, write_project_record
+from tests.support.survey_testbed import fixed_adjustment
 
 
 @pytest.fixture
@@ -137,6 +141,125 @@ def test_restore_recovers_covariance(two_adjustments):
     restore_previous(root)
     with np.load(root / "registration" / "covariance.npz") as covariance:
         assert str(covariance["adjustment_id"]) == first
+
+
+@pytest.mark.parametrize("fail_recovery", [False, True], ids=["one-failure", "two-failures"])
+@pytest.mark.parametrize("via_cli", [False, True], ids=["api", "cli"])
+def test_restore_reports_a_failed_recovery_separately(tmp_path, capsys, fail_recovery, via_cli):
+    root = tmp_path
+    fixed_adjustment(root, "earlier")
+    fixed_adjustment(root, "in-use", name="s0001", height=1.)
+    use_kept(root, "s0001")
+    transform, covariance = transforms_path(root), covariance_path(root)
+    before = transform.read_bytes(), covariance.read_bytes()
+    replaced = (previous_dir(root) / covariance.name).read_bytes()
+    primary = OSError("replacement stopped")
+    cause = RuntimeError("original replacement cause")
+    recovery = PermissionError("rollback write blocked")
+    failures = []
+
+    def before_publish(_source, target):
+        if target == transform and not failures:
+            failures.append(primary)
+            raise primary from cause
+        if target == covariance and fail_recovery and failures == [primary]:
+            failures.append(recovery)
+            raise recovery
+
+    with track_publications(before_publish):
+        if via_cli:
+            args = build_register_parser().parse_args([str(root), "--restore-previous"])
+            assert run_register(args) == 1
+            captured = capsys.readouterr()
+            assert not captured.out
+            expected = ["error: replacement stopped"]
+            if fail_recovery:
+                expected += ["error: immediate recovery also failed: rollback write blocked",
+                             "Open the project for editing to recover the interrupted restoration."]
+            assert captured.err.splitlines() == expected
+        else:
+            with pytest.raises(OSError) as caught:
+                restore_previous(root)
+            assert caught.value is primary
+            assert caught.value.__cause__ is cause
+            assert any(entry.name == "before_publish" for entry in caught.traceback)
+            assert getattr(caught.value, "restore_recovery_error", None) is (recovery if fail_recovery else None)
+
+    assert failures == ([primary, recovery] if fail_recovery else [primary])
+    if fail_recovery:
+        assert pending_previous(root)
+        assert (transform.read_bytes(), covariance.read_bytes()) == (before[0], replaced)
+        with pytest.raises(CalculationRefused, match="different adjustments"):
+            read_pose_snapshot(root)
+        with pytest.raises(InterruptedProjectUpdate, match="Open the project for editing to recover it"):
+            recover_registration_on_open(root, editable=False)
+        assert pending_previous(root)
+        assert (transform.read_bytes(), covariance.read_bytes()) == (before[0], replaced)
+    else:
+        assert (transform.read_bytes(), covariance.read_bytes()) == before
+    recover_registration_on_open(root, editable=True)
+    recover_registration_on_open(root, editable=False)
+    assert not pending_previous(root)
+    assert read_pose_snapshot(root).registration["adjustment_id"] == "in-use"
+    assert (transform.read_bytes(), covariance.read_bytes()) == before
+
+
+@pytest.mark.parametrize("control_type", [KeyboardInterrupt, SystemExit])
+@pytest.mark.parametrize("during_recovery", [False, True], ids=["replacement", "recovery"])
+def test_restore_propagates_control_exceptions(tmp_path, capsys, control_type, during_recovery):
+    fixed_adjustment(tmp_path, "earlier")
+    fixed_adjustment(tmp_path, "in-use", name="s0001", height=1.)
+    use_kept(tmp_path, "s0001")
+    transform, covariance = transforms_path(tmp_path), covariance_path(tmp_path)
+    before = transform.read_bytes(), covariance.read_bytes()
+    control = control_type(73)
+    replacement_failure = OSError("replacement stopped")
+    stopped = False
+    undo_attempted = False
+
+    def before_publish(_source, target):
+        nonlocal stopped, undo_attempted
+        if target == transform and not stopped:
+            stopped = True
+            if during_recovery:
+                raise replacement_failure
+            raise control
+        if target == covariance and stopped:
+            undo_attempted = True
+            if during_recovery:
+                raise control
+
+    args = build_register_parser().parse_args([str(tmp_path), "--restore-previous"])
+    with track_publications(before_publish), pytest.raises(control_type) as caught:
+        run_register(args)
+    assert undo_attempted and caught.value is control
+    assert caught.value.__context__ is (replacement_failure if during_recovery else None)
+    assert capsys.readouterr() == ("", "")
+    assert pending_previous(tmp_path) is during_recovery
+    recover_registration_on_open(tmp_path, editable=True)
+    assert (transform.read_bytes(), covariance.read_bytes()) == before
+
+
+@pytest.mark.parametrize("read_after_swap", [False, True], ids=["before-swap", "after-swap"])
+def test_restore_does_not_report_rollback_when_no_recovery_was_attempted(tmp_path, monkeypatch, read_after_swap):
+    fixed_adjustment(tmp_path, "earlier")
+    fixed_adjustment(tmp_path, "in-use", name="s0001", height=1.)
+    use_kept(tmp_path, "s0001")
+    error = OSError("could not read the active adjustment")
+
+    def refuse(_root):
+        raise error
+
+    with monkeypatch.context() as patch:
+        patch.setattr(register_results, "load_registration" if read_after_swap else "recover_previous", refuse)
+        with pytest.raises(OSError) as caught:
+            restore_previous(tmp_path)
+        assert caught.value is error
+        assert not hasattr(caught.value, "restore_recovery_error")
+
+    assert not pending_previous(tmp_path)
+    expected_id = "earlier" if read_after_swap else "in-use"
+    assert read_pose_snapshot(tmp_path).registration["adjustment_id"] == expected_id
 
 
 def test_restore_can_switch_back(two_adjustments):

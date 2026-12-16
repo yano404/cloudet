@@ -165,6 +165,10 @@ def _restore_registration(project, args):
         doc = restore_previous(project)
     except (OSError, ValueError) as e:
         print(f"error: {e}", file=sys.stderr)
+        recovery_error = getattr(e, "restore_recovery_error", None)
+        if recovery_error is not None:
+            print(f"error: immediate recovery also failed: {recovery_error}", file=sys.stderr)
+            print("Open the project for editing to recover the interrupted restoration.", file=sys.stderr)
         return 1
     print(f"restored the adjustment of {doc.get('created', '?')} "
           f"({kinds_text(doc)}); the one replaced is kept as previous")

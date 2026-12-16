@@ -408,12 +408,13 @@ def recover_registration_on_open(root: str | Path, *, editable: bool) -> None:
             recover_previous(root)
 
 
-def _undo(root: Path) -> None:
-    """After a failed keep / restore: back to a whole set at once (best effort; the next one retries)."""
+def _undo(root: Path) -> Exception | None:
+    """Attempt immediate recovery and retain a second failure for the caller."""
     try:
         recover_previous(root)
-    except Exception:  # noqa: BLE001 - the first error is the one raised
-        pass
+    except Exception as recovery_error:
+        return recovery_error
+    return None
 
 
 def restore_previous(root: str | Path) -> dict:
@@ -424,7 +425,7 @@ def restore_previous(root: str | Path) -> dict:
 
 def _restore_previous(root: str | Path) -> dict:
     """Swap the adjustment in use and the previous one (the one replaced is kept as previous).
-    Returns the restored document. A failure is undone at once."""
+    Returns the restored document. An interrupted swap attempts immediate recovery."""
     root = Path(root)
     reg = registration_dir(root)
     recover_previous(root)
@@ -444,7 +445,9 @@ def _restore_previous(root: str | Path) -> dict:
         else:
             retain_check(root, prev / CHECK_FILENAME)
             shutil.rmtree(prev, ignore_errors=True)
-    except BaseException:
-        _undo(root)
+    except BaseException as error:
+        recovery_error = _undo(root)
+        if recovery_error is not None:
+            error.restore_recovery_error = recovery_error
         raise
     return load_registration(root)
