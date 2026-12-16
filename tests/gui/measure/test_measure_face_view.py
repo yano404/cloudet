@@ -1,17 +1,19 @@
 """The Measure workspace presents the CLI fit and its original point residuals."""
 
 from threading import Event
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
-from PySide6.QtWidgets import QDialog
+from PySide6.QtWidgets import QDialog, QWidget
 from PySide6.QtCore import QPoint, Qt
 
 from tests.support.window_actions import choose_measure_stage, stage_caption
 from cloudet.cli import main
 from cloudet.data.object_faces import Face, Source, SourceIdentity
-from cloudet.data.object_storage import load_objects, save_objects
+from cloudet.data.object_storage import load_objects, objects_path, objects_version, save_objects
 from cloudet.data.objects import Objects
+from cloudet.data.operations.operation_history import operation_history_path, read_operation_history
 from cloudet.gui.measure.scene import SceneItem, SceneItemKind
 from cloudet.gui.measure import face_details, inspection_edits
 from cloudet.data.survey.editable_recipe import add_operation, available_geometry, recipe_from_result
@@ -257,6 +259,72 @@ def test_refuses_excessive_assumption(fitted, monkeypatch):
 
     assert load_objects(root).face("front").assumed_error_mm is None
     assert "0 to 100 mm" in window.status_message(workspace="measure")
+
+
+@pytest.mark.parametrize(("original", "entered", "accepted", "expected"), [
+    (.1999999, None, True, .1999999),
+    (.19999999999999998, None, True, .19999999999999998),
+    (.19999999999999998, ".2", True, .2),
+    (.1999999, "", True, None),
+    (.1999999, "0", True, None),
+    (.1999999, ".2", False, .1999999),
+], ids=["unchanged-small", "unchanged-adjacent", "explicitly-round", "clear-empty", "clear-zero", "cancel"])
+def test_assumption_editor_preserves_the_value_until_explicitly_changed(tmp_path, qapp, original, entered, accepted, expected):
+    root = tmp_path
+    picked_project(root)
+    edit_objects(root, "assume face error", "front", original, workspace="measure")
+    run_survey(root)
+    before_record = load_active_survey(root)
+    before_history = read_operation_history(root)
+    paths = (objects_path(root), operation_history_path(root), result_path(root, before_record.solution.identity))
+    before = tuple((path.read_bytes(), path.stat().st_mtime_ns) for path in paths)
+
+    shown = []
+    operations = []
+
+    def answer(dialog):
+        shown.append(dialog.textValue())
+        if entered is not None:
+            dialog.setTextValue(entered)
+        return QDialog.Accepted if accepted else QDialog.Rejected
+
+    def run_steps(_title, steps, **_options):
+        operation = next(steps)
+        while True:
+            operations.append(operation.func.__name__)
+            value = operation()
+            try:
+                operation = steps.send(value)
+            except StopIteration:
+                break
+
+    window = QWidget()
+    window.files = SimpleNamespace(require_editable=lambda: None)
+    window.dialogs = SimpleNamespace(run=answer)
+    window.edit_history = SimpleNamespace(start_edit_work=run_steps)
+    window.status_now = window.status = lambda *_args, **_kwargs: None
+    page = SimpleNamespace(catalogue_selection=SimpleNamespace(face=load_objects(root).face("front"), face_title="Front"),
+                           catalogue=SimpleNamespace(require_version=lambda: objects_version(root),
+                                                     adopt_saved_objects=lambda *_args, **_kwargs: None))
+    details = SimpleNamespace(window=window, page=page, project=SimpleNamespace(view=SimpleNamespace(root=root)),
+                              show_record=lambda _: None)
+    details._assume_and_refit = lambda *args: face_details.FaceDetails._assume_and_refit(details, *args)
+    try:
+        face_details.FaceDetails.assume_error(details)
+    finally:
+        window.close()
+
+    assert load_objects(root).face("front").assumed_error_mm == expected
+    if entered is None:
+        assert float(shown[0]) == original
+    saved = load_active_survey(root)
+    assert saved.is_current and saved.face("front").assumed_error_mm == expected
+    if expected == original:
+        assert not operations
+        assert tuple((path.read_bytes(), path.stat().st_mtime_ns) for path in paths) == before
+    else:
+        assert operations == ["edit_objects", "refit_after_edit"]
+        assert len(read_operation_history(root).operations) == len(before_history.operations) + 1
 
 
 def test_stale_fit_is_labelled(fitted, qtbot, monkeypatch):
