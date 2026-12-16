@@ -74,11 +74,11 @@ class InspectionPanel(QWidget):
         """Return a finding, or None for the list summary."""
         return item.data(Qt.UserRole) if item is not None else None
 
-    def show_issues(self, issues, face_name, *, checked=None):
+    def show_issues(self, issues, face_name, *, selected_face, checked=None):
         """Rebuild the findings while retaining the selection on the same identity."""
         current = self.issue(self.issues.currentItem())
         previous = current.key if current is not None else None
-        chosen, first = None, None
+        chosen, same_face = None, None
         with QSignalBlocker(self.issues):
             self.issues.clear()
             for issue in issues:
@@ -86,16 +86,16 @@ class InspectionPanel(QWidget):
                                       issue_label(issue, face_name))
                 row.setData(Qt.UserRole, issue)
                 self.issues.addItem(row)
-                if first is None:
-                    first = row
+                if same_face is None and issue.faces == (selected_face,):
+                    same_face = row
                 if previous == issue.key:
                     chosen = row
             if checked is not None:
-                if first is None:
+                if not issues:
                     self._summary_row("nothing left")
                 self._summary_row(f"all faces · {checked} ✓")
         if chosen is None and previous is not None:
-            chosen = first
+            chosen = same_face
         self.issues.setCurrentItem(chosen)
         return self.issue(chosen)
 

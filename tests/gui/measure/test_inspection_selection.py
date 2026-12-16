@@ -19,8 +19,9 @@ from cloudet.gui.measure.stages import MeasureStage
 from cloudet.measure.face_selection_frame import FaceSelectionFrame
 from cloudet.measure.inspection import FacePatch, InspectionIssue, InspectionResult, IssueKind, group_scan_issues
 from cloudet.measure.survey_workflow import run_survey
+from cloudet.register.results import use_in_measure
 from tests.support.register_testbed import open_window
-from tests.support.survey_testbed import opposing_faces_project
+from tests.support.survey_testbed import opposing_faces_project, opposing_scans_project
 from tests.support.window_actions import choose_measure_stage, stage_caption, wait_for_result
 
 
@@ -28,9 +29,14 @@ pytestmark = pytest.mark.rendering
 
 
 @pytest.fixture
-def findings(tmp_path, qtbot, monkeypatch, request):
+def measured_housing(tmp_path):
     opposing_faces_project(tmp_path)
     run_survey(tmp_path)
+    return tmp_path
+
+
+@pytest.fixture
+def findings(measured_housing, qtbot, monkeypatch, request):
     patch = FacePatch(np.ones((1, 1), dtype=bool), np.array([-200., 0.]), np.array([-200., 200.]),
                       .2, .5, opening=PlaneOpening(.2, .03))
     issues = (
@@ -48,12 +54,12 @@ def findings(tmp_path, qtbot, monkeypatch, request):
     else:
         result = InspectionResult(issues)
     monkeypatch.setattr(inspection_view, "inspect_faces", lambda *_, **__: result)
-    with open_window(qtbot, tmp_path) as window:
+    with open_window(qtbot, measured_housing) as window:
         window.set_workspace("measure")
         page = window.measure_page
         page.choose_stage(MeasureStage.INSPECT)
         qtbot.waitUntil(lambda: page.inspection.ready and _findings(page.inspection.panel) == len(result.issues))
-        yield page, tmp_path
+        yield page, measured_housing
 
 
 def _findings(panel):
@@ -172,9 +178,7 @@ def test_face_menu_omits_part_commands(findings):
     menu.close()
 
 
-def test_inspection_can_retry_a_failed_read(tmp_path, qtbot, monkeypatch):
-    opposing_faces_project(tmp_path)
-    run_survey(tmp_path)
+def test_inspection_can_retry_a_failed_read(measured_housing, qtbot, monkeypatch):
     original = inspection_view.inspect_faces
     unread = [True]
 
@@ -185,7 +189,7 @@ def test_inspection_can_retry_a_failed_read(tmp_path, qtbot, monkeypatch):
         return original(*args, **kwargs)
 
     monkeypatch.setattr(inspection_view, "inspect_faces", inspect)
-    with open_window(qtbot, tmp_path) as window:
+    with open_window(qtbot, measured_housing) as window:
         window.set_workspace("measure")
         page = window.measure_page
         page.choose_stage(MeasureStage.INSPECT)
@@ -252,6 +256,50 @@ def test_undo_on_the_new_part_joins_the_face(findings, qtbot):
     assert [face.id for _, face in load_objects(root).faces()] == ["left", "right"]
     qtbot.waitUntil(lambda: page.inspection.ready and not page.window.job_queue.active
                     and not page.window.job_queue.sequence.busy)
+
+
+@pytest.mark.parametrize("other_finding", (False, True))
+def test_undo_discards_the_refit_finding(tmp_path, qtbot, monkeypatch, other_finding):
+    opposing_scans_project(tmp_path)
+    use_in_measure(tmp_path, "s0001")
+    run_survey(tmp_path)
+    if other_finding:
+        original = inspection_view.inspect_faces
+
+        def inspect(*args, **kwargs):
+            result = original(*args, **kwargs)
+            other = InspectionIssue(IssueKind.SCAN, ("left",), "scan", .25, .001)
+            return replace(result, issues=(other, *result.issues))
+
+        monkeypatch.setattr(inspection_view, "inspect_faces", inspect)
+    with open_window(qtbot, tmp_path) as window:
+        window.set_workspace("measure")
+        page = window.measure_page
+        page.choose_stage(MeasureStage.INSPECT)
+        qtbot.waitUntil(lambda: page.faces.record is not None)
+        page.browser.choose_face("right")
+        view = page.inspection
+        qtbot.waitUntil(lambda: page.faces.map_target is not None and view.ready)
+        original_record = view.record
+        assert view.target.issue is None
+        field = page.faces.map
+        low, high = field.u_edges_mm[[0, -1]]
+        bottom, top = field.v_edges_mm[[0, -1]]
+        page.faces.residuals.select_region(low - .1, (low + high) / 2, bottom - .1, top + .1)
+        page.faces.residuals.fit_region.click()
+        approval = view.panel.buttons["Looks right"]
+        undo = window.edit_history.action
+        qtbot.waitUntil(lambda: undo.isEnabled() and approval.isEnabled() and view.ready)
+        assert view.target.issue.kind is IssueKind.PATCH
+
+        undo.trigger()
+        qtbot.waitUntil(lambda: view.ready and view.record == original_record
+                        and not window.job_queue.sequence.busy)
+
+        assert view.target.issue is None
+        assert not approval.isEnabled()
+        assert "from the fit" not in view.panel.details.text()
+        assert page.selected_face == "right"
 
 
 def test_approval_keeps_other_findings(findings, qtbot, monkeypatch):

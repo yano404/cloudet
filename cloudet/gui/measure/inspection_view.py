@@ -39,6 +39,10 @@ class _InspectionPhase(Enum):
     FAILED = auto()
 
 
+def _adopted_finding(issue, issues):
+    return issue is not None and any(candidate is issue for candidate in issues)
+
+
 class InspectionView:
     """Show the issue list and track the face or part selected for inspection."""
 
@@ -176,7 +180,8 @@ class InspectionView:
         flagged = {face for issue in issues for face in issue.faces}
         faces = self.record.body["faces"] if self.record is not None else {}
         checked = sum(details.get("plane") is not None and face not in flagged for face, details in faces.items())
-        return self.panel.show_issues(issues, self.page.face_name, checked=None if pending or not self.ready else checked)
+        return self.panel.show_issues(issues, self.page.face_name, selected_face=self.page.selected_face,
+                                      checked=None if pending or not self.ready else checked)
 
     def choose(self, issue):
         """Open a finding and synchronise its face with the residual panes."""
@@ -206,10 +211,10 @@ class InspectionView:
     def select_face(self, face):
         """Use the finding belonging to the newly selected face, if there is one."""
         current = self.target
-        if current.face == face and current.record is self.record and current.issue is not None:
+        issue = current.issue if _adopted_finding(current.issue, self.issues) else None
+        if current.face == face and current.record is self.record and issue is not None:
             self.show_actions()
             return
-        issue = current.issue
         if issue is None or issue.kind is not IssueKind.REPEATED or face not in issue.faces:
             issue = next((item for item in self.issues if item.faces == (face,)), None)
         self.target = InspectionTarget(face, self.record, issue)
@@ -233,10 +238,11 @@ class InspectionView:
 
     def require_target(self, target):
         """Check that an operation still refers to the measured face on display."""
-        if (target is None or (target.issue is not None and target is not self.target)
+        if (target is None
                 or target.record != self.record or target.record is None
                 or not target.record.is_current or target.face is None or target.face != self.page.selected_face
-                or (target.issue is not None and target.face not in target.issue.faces)):
+                or (target.issue is not None and (target is not self.target or not self.ready
+                    or not _adopted_finding(target.issue, self.issues) or target.face not in target.issue.faces))):
             raise UserError("The inspected face or its measured result has changed. Choose it again.")
         return target
 
