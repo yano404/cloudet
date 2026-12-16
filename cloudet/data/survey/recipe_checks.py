@@ -6,9 +6,9 @@ from dataclasses import dataclass
 from math import isfinite
 from cloudet.data.survey.frame_ids import is_aligned_id
 from cloudet.data.schema import (
-    MULTISCAN_RECIPE_VERSION,
     RECIPE_VERSION,
     recipe_needs_conversion,
+    require_recipe_version,
 )
 from cloudet.data.survey.measurement_errors import InvalidMeasurement, UnknownGeometry
 from cloudet.data.survey.ops import MEASURE_OPERAND_FIELDS, CONSTRUCTION_BY_OP
@@ -37,9 +37,10 @@ def check_recipe(recipe: dict) -> CheckedRecipe:
         raise InvalidMeasurement("recipe must be an object")
     if "faces" not in recipe and "planes" in recipe:
         raise InvalidMeasurement("this looks like geometry.json; load a recipe.json instead")
-    version = int(recipe.get("version", RECIPE_VERSION))
-    if version > MULTISCAN_RECIPE_VERSION:
-        raise InvalidMeasurement(f"unsupported recipe version {version}")
+    try:
+        version = require_recipe_version(recipe.get("version", RECIPE_VERSION))
+    except ValueError as error:
+        raise InvalidMeasurement(str(error)) from error
     if recipe_needs_conversion(recipe, default_version=RECIPE_VERSION):
         raise InvalidMeasurement("This recipe needs conversion. Run cloudet migrate with --recipe FILE.")
     recipe["version"] = version

@@ -9,7 +9,7 @@ from cloudet.data.formats import RECIPE, encode_payload, store_payload, validate
 from cloudet.data.object_storage import load_objects
 from cloudet.data.operations.operation_history import PROJECT_SEED, read_operation_history
 from cloudet.data.records import UnsupportedRecord, read_record
-from cloudet.data.schema import MULTISCAN_RECIPE_VERSION, RECIPE_VERSION, recipe_needs_conversion
+from cloudet.data.schema import RECIPE_VERSION, recipe_needs_conversion, require_recipe_version
 from cloudet.data.survey.paths import FACE_RECIPE_EXPORT
 from cloudet.data.survey.recipe_faces import bind_recipe_faces
 from cloudet.data.survey.measurement_errors import InvalidMeasurement
@@ -33,8 +33,7 @@ def load_recipe(path: str | Path) -> dict:
 
 
 def _checked_recipe_document(doc):
-    if int(doc.get("version", 1)) > MULTISCAN_RECIPE_VERSION:
-        raise ValueError(f"unsupported recipe version {doc.get('version')}")
+    require_recipe_version(doc.get("version", 1))
     if doc.get("units", "mm") != "mm":
         raise ValueError(f"recipe units must be mm, got {doc.get('units')!r}")
     if recipe_needs_conversion(doc):

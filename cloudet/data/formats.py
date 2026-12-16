@@ -11,6 +11,7 @@ from cloudet.data.record_validation import (
     require_current_registration_fields, require_current_setting_fields, validate_record_payload,
 )
 from cloudet.data.records import RecordFormat, UnsupportedRecord, read_record, write_record
+from cloudet.data.schema import require_recipe_version
 
 
 def _as_body(payload):
@@ -194,6 +195,11 @@ def _require_current_values(path, kind, payload):
         require_adjustment_id(payload.get("adjustment_id"), path.name)
     if kind is MARKERS and payload["version"] != MARKERS.version:
         raise UnsupportedRecord(f"{path.name}: convert the observation version with cloudet migrate.")
+    if kind is RECIPE:
+        try:
+            require_recipe_version(payload["version"])
+        except ValueError as error:
+            raise ValueError(f"{path}: {error}") from error
     if kind is EDGES:
         require_overlap_cloud_receipts(payload)
     if kind is SCANS:
@@ -227,7 +233,9 @@ def payload_versions(kind: RecordFormat) -> tuple[int, ...]:
 def encode_payload(kind: RecordFormat, doc: dict) -> dict:
     """Encode a payload's body using its coordinate convention and field names."""
     original_version = doc.get("version", kind.version)
-    if original_version not in payload_versions(kind):
+    if kind is RECIPE:
+        require_recipe_version(original_version)
+    elif original_version not in payload_versions(kind):
         raise ValueError(f"{kind.name}: unsupported payload version {original_version!r}")
     return _payload_body(kind.name, doc)
 

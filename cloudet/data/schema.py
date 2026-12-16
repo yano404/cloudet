@@ -25,6 +25,7 @@ __all__ = [
     "circle_from_json",
     "recipe_needs_conversion",
     "previous_operand_fields",
+    "require_recipe_version",
 ]
 
 RECIPE_VERSION = 2
@@ -99,6 +100,15 @@ def previous_operand_fields(section, operation):
     """Describe rejected older operand spellings for recipe detection and conversion."""
     fields = _CONSTRUCT_V1_KEYS if section == "construct" else _MEASURE_V1_KEYS
     return fields.get(operation, {})
+
+
+def require_recipe_version(value):
+    """Require a recognized integer recipe version without coercing the stored value."""
+    if type(value) is not int:
+        raise ValueError("recipe version must be an integer")
+    if not 1 <= value <= MULTISCAN_RECIPE_VERSION:
+        raise ValueError(f"unsupported recipe version {value}")
+    return value
 
 
 def recipe_needs_conversion(document, *, default_version=1):
