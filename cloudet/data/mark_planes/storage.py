@@ -10,7 +10,7 @@ import cloudet
 from cloudet.core.picking import PickParams
 from cloudet.core.plyio import vertex_row_indices, write_ply_xyz
 from cloudet.data.mark_planes.fit_records import fit_entries, fit_summary_record, source_inlier_rows
-from cloudet.data.mark_planes.files import PlaneFiles, PlaneWriter, scan_plane_files
+from cloudet.data.mark_planes.files import PlaneFiles, PlaneWriter, plane_files_for_id
 
 
 def stage_plane(
@@ -67,17 +67,6 @@ def stage_plane(
         "software": {"cloudet": cloudet.__version__},
         "created_utc": datetime.now(timezone.utc).isoformat(timespec="seconds"),
     })
-
-
-def plane_files_for_id(project_dir: str | Path, plane_id: int) -> PlaneFiles | None:
-    """The readable plane ``plane_id`` of ``project_dir`` (None: no such plane; raises when unreadable)."""
-    planes, bad = scan_plane_files(Path(project_dir))
-    for g in planes:
-        if g.plane_id == int(plane_id):
-            return g
-    if int(plane_id) in bad:
-        raise ValueError(bad[int(plane_id)])
-    return None
 
 
 def load_plane_indices(project_dir: str | Path, plane_id: int, files: PlaneFiles | None = None) -> np.ndarray | None:

@@ -10,6 +10,7 @@ from cloudet.data.mark_planes import files as plane_files
 from cloudet.data.mark_planes.fit_records import fit_summary_record
 from cloudet.data.mark_planes.fits import load_plane_fit
 from cloudet.data.mark_planes.storage import load_plane_indices
+from cloudet.data.osfiles import list_dir
 from tests.support.plane_storage_testbed import (
     PLANE_POINTS,
     assert_plane_complete,
@@ -84,7 +85,7 @@ def test_skips_interrupted_generations(tmp_path, monkeypatch):
 
 def test_unchanged_groups_keep_their_files(tmp_path):
     plane_directory = write_plane_records(tmp_path)
-    keep = {p.name: (p.stat().st_ino, p.read_bytes()) for p in plane_directory.iterdir() if plane_id_from_filename(p.name) != 1}
+    keep = {p.name: (p.stat().st_ino, p.read_bytes()) for p in list_dir(plane_directory) if plane_id_from_filename(p.name) != 1}
     m = open_saved_scan(tmp_path)
     m.update_plane(1, name="renamed")
     m.save()

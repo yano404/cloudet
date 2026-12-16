@@ -28,6 +28,7 @@ __all__ = [
     "commit_planes",
     "file_name",
     "parse_name",
+    "plane_files_for_id",
     "read_plane_record",
     "scan_plane_docs",
     "scan_plane_files",
@@ -100,6 +101,15 @@ class _Folder:
 def scan_plane_files(d: Path, *, editable: bool = False) -> tuple[list[PlaneFiles], dict[int, str]]:
     """Readable planes of scan folder ``d`` (its ``planes/``, by id), and the others (id -> reason)."""
     return scan_planes_folder(planes_dir(Path(d)), editable=editable)
+
+
+def plane_files_for_id(project_dir: str | Path, plane_id: int) -> PlaneFiles | None:
+    """Read one plane from a scan, distinguishing missing from unreadable."""
+    plane_id = int(plane_id)
+    planes, unreadable = scan_planes_folder(planes_dir(Path(project_dir)), plane_ids={plane_id})
+    if plane_id in unreadable:
+        raise ValueError(unreadable[plane_id])
+    return planes[0] if planes else None
 
 
 def scan_planes_folder(gdir: Path, *, editable: bool = False, plane_ids: set[int] | None = None) -> tuple[list[PlaneFiles], dict[int, str]]:

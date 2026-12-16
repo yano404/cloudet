@@ -108,9 +108,13 @@ def test_group_names_reject_appledouble(group_files_with_junk):
 
 def test_saving_a_group_ignores_os_junk(tmp_path, group_files_with_junk):
     group_dir, _, points = group_files_with_junk
-    junk = {path.name: path.read_bytes() for path in group_dir.iterdir() if is_os_junk(path)}
+    detached_sidecar = "._plane_001_s99_indices.npy"
+    (group_dir / detached_sidecar).write_bytes(APPLEDOUBLE)
+    junk = {name: (group_dir / name).read_bytes() for name in (detached_sidecar, ".DS_Store", "Thumbs.db")}
     save_plane(tmp_path, 1, "p1", points=points[:2], indices=np.arange(2), coarse_plane=None, clicked=None)
     np.testing.assert_array_equal(load_plane_indices(tmp_path, 1), np.arange(2))
+    (plane,), unreadable = scan_plane_files(tmp_path)
+    assert not unreadable and plane.gen == 2
     for name, data in junk.items():
         assert (group_dir / name).read_bytes() == data, name
 
