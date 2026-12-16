@@ -241,18 +241,10 @@ def json_file_bytes(doc: Any, *, indent: int | None = 2, ensure_ascii: bool = Fa
 
 
 def write_json_atomic(path: str | Path, doc: Any, *, indent: int | None = 2, ensure_ascii: bool = False,
-                      sync: bool = False, newline: bool = True, mkdir: bool = True, sort_keys: bool = False,
-                      preserve_metadata: bool = False) -> Path:
-    """Publish JSON, optionally carrying the existing file's metadata into the replacement."""
+                      sync: bool = False, newline: bool = True, mkdir: bool = True, sort_keys: bool = False) -> Path:
+    """Publish JSON as an atomic file replacement."""
     data = json_file_bytes(doc, indent=indent, ensure_ascii=ensure_ascii, newline=newline, sort_keys=sort_keys)
-
-    def write(handle):
-        handle.write(data)
-        if preserve_metadata:
-            handle.flush()
-            shutil.copystat(path, handle.name)
-
-    return write_atomic(path, write, sync=sync, mkdir=mkdir)
+    return write_atomic(path, lambda handle: handle.write(data), sync=sync, mkdir=mkdir)
 
 
 class FileLock:

@@ -158,13 +158,10 @@ def capture_point_files(root, scans, placed):
     return tuple(sources)
 
 
-def point_files_version(sources, *, project=None):
-    """Fingerprint point files, using project-relative paths when requested."""
-    root = Path(project).resolve() if project is not None else None
-    entries = []
-    for source in sources:
-        path = source.path.relative_to(root) if root is not None and source.path.is_relative_to(root) else source.path
-        entries.append((source.scan, str(path), asdict(source.version) if source.version else None))
+def point_files_version(sources):
+    """Fingerprint the ordered point-file paths and versions."""
+    entries = [(source.scan, str(source.path), asdict(source.version) if source.version else None)
+               for source in sources]
     return json_digest(entries)
 
 
