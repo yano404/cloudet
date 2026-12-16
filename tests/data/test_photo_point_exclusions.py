@@ -6,9 +6,12 @@ import numpy as np
 import pytest
 from cloudet.core.calculation_errors import CalculationRefused
 from cloudet.data.files import FileVersion
-from cloudet.data.operations.operation_history import read_operation_history
+from cloudet.data.operations.operation_history import (
+    OperationHistory, operation_history_path, read_operation_history, save_operation_history,
+)
+from cloudet.data.operations.operation_replay import OperationStatus
 from cloudet.data.markers import MarkerSet, Observation, load_markers, save_markers
-from cloudet.data.photo_matches import MatchPair, MatchResult, Similarity, load_matches, save_matches
+from cloudet.data.photo_matches import MatchPair, MatchResult, Similarity, load_matches, matches_path, save_matches
 from cloudet.data.photogrammetry import (
     PhotoPoint,
     PhotoSet,
@@ -16,10 +19,12 @@ from cloudet.data.photogrammetry import (
     photogrammetry_path,
     save_photogrammetry,
 )
+from cloudet.data.records import InvalidRecord
 from cloudet.data.settings import RegistrationParams
 from cloudet.register.adjustment_inputs import photogrammetry_observations
 from cloudet.register.object_tree import load_objects_browser, require_browser_inputs
-from cloudet.register.photo_history import exclude_points_and_pairs
+from cloudet.register.photo_history import EXCLUDE_PHOTOGRAMMETRY, exclude_points_and_pairs
+from tests.support.photo_replay import replay_photo_registration
 from tests.support.edit_testbed import recorded_edit
 
 
@@ -93,6 +98,36 @@ def test_exclude_keeps_other_observation(paired_photo_points):
 
     observations = photogrammetry_observations(root, RegistrationParams(use_photogrammetry=True), load_markers(root))
     assert observations.names == ("B",)
+
+
+@pytest.mark.parametrize("value", ["false", 0, 1, False, True])
+def test_replay_photo_exclusion_keeps_boolean_flags(paired_photo_points, value):
+    root = paired_photo_points
+    _exclude_point(root, "A")
+    history = read_operation_history(root)
+    prefix, exclusion = history.operations[:-1], history.operations[-1]
+    assert exclusion.kind == EXCLUDE_PHOTOGRAMMETRY
+    operation = replace(exclusion, values={**exclusion.values, "use": {"A": value}})
+    candidate = OperationHistory((*prefix, operation))
+    records = (photogrammetry_path(root), matches_path(root), operation_history_path(root))
+    expected = replay_photo_registration(OperationHistory(prefix))
+    if type(value) is not bool:
+        old = tuple(record.read_bytes() for record in records)
+        with pytest.raises(InvalidRecord, match="use.A: expected true or false"):
+            save_operation_history(root, candidate, expected_version=history.history_version)
+        replayed = replay_photo_registration(candidate)
+        assert replayed.state.table == expected.state.table
+        assert {pair.photo for pair in replayed.state.matches.used_pairs()} == {"A", "B"}
+        assert replayed.outcomes[-1].status is OperationStatus.UNAVAILABLE
+        assert replayed.outcomes[-1].reason == "use.A: expected true or false"
+    else:
+        save_operation_history(root, candidate, expected_version=history.history_version)
+        old = tuple(record.read_bytes() for record in records)
+        replayed = replay_photo_registration(read_operation_history(root))
+        assert replayed.outcomes[-1].status is OperationStatus.APPLIED
+        assert replayed.state.table["points"][0].get("use", True) is value
+        assert {pair.photo for pair in replayed.state.matches.used_pairs()} == {"B"}
+    assert tuple(record.read_bytes() for record in records) == old
 
 
 def test_undo_restores_pairs_in_reverse(paired_photo_points):

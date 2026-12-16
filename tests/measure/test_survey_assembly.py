@@ -15,28 +15,134 @@ from cloudet.data.object_storage import save_objects
 from cloudet.data.scans import Scan, ScanSet, save_scans
 from cloudet.core.plyio import write_ply_xyz
 from cloudet.core.block_plane_fit import FaceChart
-from cloudet.measure.face_covariance import FaceSourceEstimate, SharedFaceErrors, combine_face
+from cloudet.core.pose_uncertainty import PoseCovariance
+from cloudet.measure.face_covariance import (
+    FaceSourceEstimate, SharedFaceErrors, combine_face, project_shared_errors, shared_face_errors,
+)
 from cloudet.measure.construction_geometry import ConstructionGeometry
 from cloudet.measure import survey_assembly
 from cloudet.data.survey.measurement_errors import InvalidMeasurement
 from cloudet.data.survey.recipe_checks import check_recipe
+from cloudet.data.survey.result_format import read_saved_measurement
+from cloudet.measure.measure_records import save_measure_results, survey_record_values
+from cloudet.measure.source_comparison import compare_survey
 from cloudet.measure.survey_assembly import build_survey
+from cloudet.measure.survey_reads import SurveyReadSet
+from cloudet.measure.survey_solution import SurveySolution
 
 
-def _measured(normals, shared_covariance=None):
+def _measured(normals, shared_covariance=None, *, independent=False):
     covariance = np.zeros((0, 0)) if shared_covariance is None else shared_covariance
-    shared = SharedFaceErrors(covariance, np.zeros_like(covariance), {}, {})
+    shared = SharedFaceErrors(covariance, np.zeros((0, 0)), np.zeros((len(covariance), 0)), {}, {})
     fit = np.diag([0.01, 1e-6, 2e-6])
     faces = []
-    for name, normal, center in normals:
+    for index, (name, normal, center) in enumerate(normals):
         normal = np.asarray(normal, dtype=float)
         chart = FaceChart.at(np.asarray(center, dtype=float), normal / np.linalg.norm(normal))
         derivative = np.zeros((3, shared.size))
         if shared.size:
-            derivative[0, 0] = 1
+            derivative[0, index if independent else 0] = 1
         source = FaceSourceEstimate(name, "scan", np.array([0.02, 0.001, -0.003]), derivative, fit, np.zeros((3, 3)))
         faces.append(combine_face(Face(name, name), chart, [source], (), shared))
     return SimpleNamespace(faces=tuple(faces), frame="photogrammetry", shared=shared, owners={})
+
+
+@pytest.fixture(params=["connection", "photogrammetry"])
+def near_cancelling_face(request):
+    correlated = np.array([[1.0, 3.0], [3.0, 9.0]])
+    parts = {name: correlated if name == request.param else np.zeros_like(correlated)
+             for name in ("connection", "photogrammetry")}
+    shared = SharedFaceErrors(parts["connection"], parts["photogrammetry"], np.zeros((2, 2)), {}, {})
+    chart = FaceChart.at(np.zeros(3), np.array([0., 0., 1.]))
+    gradient = [-3.0 - 2.0 ** -51, 1.0]
+    derivative = np.array([gradient * 2, [0.] * 4, [0.] * 4])
+    source = FaceSourceEstimate("Scan", "scan", np.zeros(3), derivative, np.eye(3), np.zeros((3, 3)))
+    face = combine_face(Face("front", "Front"), chart, [source], (), shared)
+    measured = SimpleNamespace(solution_id="synthetic", faces=(face,), frame="photogrammetry", shared=shared,
+                               owners={"front": None}, warnings=(), point_samples=(), photo_frame_version=None)
+    return measured, request.param
+
+
+def test_shared_face_variance_reaches_build(near_cancelling_face):
+    measured, component = near_cancelling_face
+    recipe = {"faces": {"front": {"face_id": "front"}},
+              "construct": [{"op": "offset", "id": "raised", "plane": "front", "distance_mm": 10.0}]}
+
+    assembly = build_survey(measured, recipe)
+
+    assert assembly.planes["raised"]["uncertainty"][component]["covariance"][3][3] == 2.0 ** -102
+
+
+def test_source_variance_survives_save(tmp_path, near_cancelling_face):
+    measured, component = near_cancelling_face
+    empty_assembly = build_survey(measured, {"faces": {"other": {"face_id": "other"}}})
+    comparisons = compare_survey(measured)
+    body = survey_record_values(measured, comparisons, empty_assembly)
+    solution = SurveySolution(measured.solution_id, None)
+
+    save_measure_results(tmp_path, solution, body, SurveyReadSet(tmp_path, {}), sources={})
+
+    record = read_saved_measurement(tmp_path, solution.identity)
+    source = record["body"]["faces"]["front"]["sources"][0]
+    assert source["covariance"][component][0][0] == 2.0 ** -102
+
+
+@pytest.mark.parametrize("components", [
+    ("connection",),
+    ("photogrammetry",),
+    ("connection", "photogrammetry"),
+])
+def test_face_fit_keeps_near_shared_errors(components):
+    rank_one = 2.0 ** 60 * np.array([[1., 3.], [3., 9.]])
+    contributions = {name: rank_one if name in components else np.zeros_like(rank_one)
+                     for name in ("connection", "photogrammetry")}
+    shared = SharedFaceErrors(contributions["connection"], contributions["photogrammetry"], np.zeros((2, 2)), {}, {})
+    chart = FaceChart.at(np.zeros(3), np.array([0., 0., 1.]))
+    gradient = [-3.0 - 2.0 ** -51, 1.0]
+    derivative = np.array([gradient * 2, [0.] * 4, [0.] * 4])
+    source = FaceSourceEstimate("Scan", "scan", np.zeros(3), derivative, np.eye(3), np.zeros((3, 3)))
+
+    face = combine_face(Face("front", "Front"), chart, [source], (), shared)
+
+    assert face.warnings == ()
+    np.testing.assert_array_equal(face.value, source.value)
+    expected = 1.0 + len(components) * 2.0 ** -42
+    assert face.source_joint_covariance[0, 0] == expected
+    assert face.covariance["combined"][0, 0] == pytest.approx(expected, rel=1e-15)
+    for name in components:
+        assert face.covariance[name][0, 0] == pytest.approx(2.0 ** -42, rel=1e-15, abs=0.0)
+
+
+def test_photo_response_keeps_original_coordinates_and_correlations():
+    photo = np.array([[4., 1., 0.], [1., 2., 0.], [0., 0., 1.]])
+    response = np.zeros((6, 3))
+    response[0, :2] = [1., 2.]
+    cross = response @ photo
+    conditional = 2 * np.eye(6)
+    pose = PoseCovariance(conditional + cross @ response.T, np.zeros(3), {"scan": 0}, {})
+    shared = shared_face_errors(pose, photo, cross, {"point": 0})
+    derivative = np.zeros((2, shared.size))
+    # The second photo coordinate has no direct derivative for either row.
+    derivative[0, [0, 6]] = [1., -1.]
+    derivative[1, 0] = 1.
+
+    connection, photogrammetry = project_shared_errors(derivative, shared, "face")
+    diagonal = project_shared_errors(derivative, shared, "points", per_row=True)
+
+    np.testing.assert_allclose(connection, [[2., 2.], [2., 2.]])
+    np.testing.assert_allclose(photogrammetry, [[8., 10.], [10., 16.]])
+    np.testing.assert_allclose(diagonal, [[2., 2.], [8., 16.]])
+
+
+def test_photo_response_keeps_small_effect_after_direct_cancellation():
+    large = 2.0 ** 27
+    shared = SharedFaceErrors(np.eye(1), np.eye(1), np.array([[large - 1.]]), {}, {})
+    derivative = np.array([[large + 1., -large ** 2]])
+    _, photo = project_shared_errors(derivative, shared, "face")
+    _, diagonal = project_shared_errors(derivative, shared, "points", per_row=True)
+
+    np.testing.assert_array_equal(photo, [[1.]])
+    np.testing.assert_array_equal(diagonal, [1.])
 
 
 def _step(op, name, **kwargs):
@@ -139,12 +245,15 @@ def test_covariance_matches_differences():
         np.testing.assert_allclose(propagated, reference, rtol=1e-6, atol=1e-9, err_msg=name)
 
 
-def test_shared_translation_cancels_distance():
-    """Shared translation cancels in a distance."""
+@pytest.mark.parametrize(("independent", "pose_covariance", "distance_variance"), [
+    (False, [[4.0]], 0.0),
+    (True, [[4.0, 0.0], [0.0, 4.0]], 8.0),
+])
+def test_only_shared_translation_cancels(independent, pose_covariance, distance_variance):
     measured = _measured([
         ("left", [1., 0., 0.], [5., 0., 0.]),
         ("right", [1., 0., 0.], [25., 0., 0.]),
-    ], shared_covariance=np.array([[4.0]]))
+    ], shared_covariance=np.array(pose_covariance), independent=independent)
     recipe = {
         "faces": {name: {"face_id": name} for name in ("left", "right")},
         "construct": [_step("intersect_normal_plane", "hit", source_plane="left", destination_plane="right",
@@ -153,8 +262,65 @@ def test_shared_translation_cancels_distance():
     }
     assembled = build_survey(measured, recipe)
     measured_distance, = assembled.measurements
-    assert assembled.points["hit"]["uncertainty"]["connection"]["sigma"][0] > 1.9
-    assert measured_distance["uncertainty"]["connection"]["sigma"][0] < 1e-10
+    position = assembled.points["hit"]["uncertainty"]["connection"]["covariance"][0][0]
+    distance = measured_distance["uncertainty"]["connection"]["covariance"][0][0]
+    assert position == pytest.approx(4.0, rel=1e-4)
+    assert distance == pytest.approx(distance_variance, rel=1e-4, abs=1e-20)
+
+
+def test_assembly_keeps_independent_photo_noise_after_shared_translation_cancels():
+    shared = SharedFaceErrors(np.zeros((0, 0)), np.array([[4.]]), np.zeros((0, 1)), {}, {})
+    derivative = np.array([[1.], [0.], [0.]])
+    faces = []
+    for name, position in (("left", 5.), ("right", 25.)):
+        chart = FaceChart.at(np.array([position, 0., 0.]), np.array([1., 0., 0.]))
+        source = FaceSourceEstimate("photo", None, np.zeros(3), derivative, np.zeros((3, 3)),
+                                    np.diag([.0004, 0., 0.]))
+        faces.append(combine_face(Face(name, name), chart, [source], (), shared))
+    measured = SimpleNamespace(faces=tuple(faces), frame="photogrammetry", shared=shared, owners={})
+    recipe = {
+        "faces": {name: {"face_id": name} for name in ("left", "right")},
+        "construct": [_step("intersect_normal_plane", "hit", source_plane="left", destination_plane="right",
+                            through=[0., 0., 0.])],
+        "measures": [_step("distance_point_plane", "gap", point="hit", plane="left")],
+    }
+
+    measurement, = build_survey(measured, recipe).measurements
+
+    assert measurement["uncertainty"]["connection"]["covariance"] == [[0.]]
+    assert measurement["uncertainty"]["photogrammetry"]["covariance"] == [[.0008]]
+    assert measurement["uncertainty"]["combined"]["covariance"] == [[.0008]]
+
+
+def _alias_gap(tilted, *, use_alias):
+    measured = _measured([("wall", [1., 0., 0.], [5., 0., 0.])], shared_covariance=np.array([[4.]]))
+    if not tilted:
+        measured.faces = (replace(measured.faces[0], value=np.zeros(3)),)
+    offset_face = "right" if use_alias else "left"
+    recipe = {
+        "faces": {name: {"face_id": "wall"} for name in (("left", "right") if use_alias else ("left",))},
+        "construct": [_step("offset", "raised", plane=offset_face, distance_mm=25.),
+                      _step("intersect_normal_plane", "hit", source_plane="left", destination_plane="raised")],
+        "measures": [_step("distance_point_plane", "gap", point="hit", plane="left")],
+    }
+    measurement, = build_survey(measured, recipe).measurements
+    return measurement
+
+
+@pytest.mark.parametrize("tilted", [False, True])
+def test_assembly_reuses_one_face_across_aliases(tilted):
+    aliased = _alias_gap(tilted, use_alias=True)
+    single = _alias_gap(tilted, use_alias=False)
+
+    assert aliased == single
+    assert aliased["value"] == pytest.approx(25.)
+    if not tilted:
+        assert aliased["uncertainty"]["combined"]["covariance"] == [[0.]]
+
+
+@pytest.mark.xfail(strict=True, reason="The tilted plane's constant gap still has a rounded geometric derivative.")
+def test_tilted_plane_offset_has_exactly_constant_distance():
+    assert _alias_gap(tilted=True, use_alias=False)["uncertainty"]["combined"]["covariance"] == [[0.]]
 
 
 def test_build_names_missing_opposite_faces(tmp_path, capsys):

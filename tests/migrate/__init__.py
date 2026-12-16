@@ -1,1 +1,0 @@
-"""Cloudet tests."""

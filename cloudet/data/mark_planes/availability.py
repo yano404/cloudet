@@ -1,4 +1,4 @@
-"""Guard plane and object readers when their Mark records need conversion."""
+"""Guard plane and object readers against the previous Mark record layout."""
 
 import re
 from pathlib import Path
@@ -8,10 +8,10 @@ from cloudet.data.layout import SCANS_SUBDIR
 from cloudet.data.object_face_records import face_source_records, stored_object_faces
 from cloudet.data.operations.catalogue_records import objects_path
 from cloudet.data.osfiles import glob_files, list_dir
+from cloudet.data.records import UnsupportedRecord
 
 
 _RECORD = re.compile(r"group_(\d{3,})\.json")
-CONVERSION_REQUIRED = "Run cloudet migrate on this project to open its saved Mark planes."
 
 
 def previous_mark_record_number(path):
@@ -30,10 +30,6 @@ def previous_mark_folders(scan):
     """Find the active group folders, including files left by an interrupted save."""
     return tuple(folder for name in ("groups", ".groups-old")
                  if next(previous_group_record_paths(folder := Path(scan) / name), None) is not None)
-
-
-class MarkConversionRequired(ValueError):
-    """The requested Mark record still uses the previous file layout."""
 
 
 def old_mark_work(root, *, scan=None):
@@ -59,11 +55,8 @@ def _has_previous_object_sources(root):
 
 
 def require_mark_planes(root, *, scan=None):
-    """Distinguish a project needing conversion from one with no marked planes."""
+    """Refuse old Mark records instead of reporting an empty plane catalogue."""
     if old_mark_work(root, scan=scan):
-        raise MarkConversionRequired(CONVERSION_REQUIRED)
+        raise UnsupportedRecord("The saved Mark groups use an unsupported layout.")
     if scan is None and _has_previous_object_sources(root):
-        raise MarkConversionRequired(
-            "The object assignments refer to old Groups. Restore the Objects file that matches these planes, "
-            "or run cloudet migrate on the original project with its Groups."
-        )
+        raise UnsupportedRecord("The object assignments refer to the unsupported Mark group layout.")

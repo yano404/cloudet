@@ -49,7 +49,7 @@ def _load_names(root):
     if path.is_file():
         return load_payload(path, SOLUTION_NAMES)
     if (Path(root) / "objects" / "run_names.json").is_file():
-        raise UnsupportedRecord("Solution names need conversion. Run cloudet migrate before opening them.")
+        raise UnsupportedRecord("The saved solution names use an unsupported layout.")
     return {"version": 1, "names": {}, "edits": []}
 
 

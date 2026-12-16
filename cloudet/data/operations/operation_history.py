@@ -7,7 +7,10 @@ from pathlib import Path
 
 from cloudet.core.calculation_errors import CalculationRefused
 from cloudet.data.files import json_digest, project_reader, project_writer
+from cloudet.data.operations.inspection_commands import require_inspection_commands
+from cloudet.data.operations.photo_commands import require_photo_registration_operations
 from cloudet.data.records import InvalidRecord, RecordFormat, UnsupportedRecord, read_record, write_record
+from cloudet.data.survey.point_inputs import find_point_receipt
 
 
 OPERATION_HISTORY = RecordFormat("cloudet.operations", 1)
@@ -217,8 +220,13 @@ def operation_has_earlier_inputs(operation):
 
 
 def _require_current_operations(operations):
+    """Validate stored operations and return Finds whose point evidence was never recorded."""
     if any(operation.kind.startswith("history.") or operation_has_earlier_inputs(operation) for operation in operations):
-        raise UnsupportedRecord("The operation history needs conversion. Run cloudet migrate.")
+        raise UnsupportedRecord("The operation history uses an unsupported format.")
+    require_inspection_commands(operations)
+    require_photo_registration_operations(operations)
+    return [operation for operation in operations if operation.kind == FIND_ACTION
+            and find_point_receipt(operation.values, allow_unrecorded=True) is None]
 
 
 def read_operation_history(root) -> OperationHistory | None:
@@ -233,11 +241,18 @@ def read_operation_history(root) -> OperationHistory | None:
 
 def save_operation_history(root, history: OperationHistory, *, expected_version: str | None) -> Path:
     """Publish the history under the writer lock after checking the saved version."""
-    _require_current_operations(history.operations)
+    unrecorded = _require_current_operations(history.operations)
     path = operation_history_path(root)
     with project_writer(root):
         previous = read_operation_history(root)
         actual_version = previous.history_version if previous is not None else None
         if actual_version != expected_version:
             raise OperationHistoryChanged("The operation history changed. Read it before saving again.")
+        if unrecorded:
+            earlier = {operation.identity: operation for operation in (() if previous is None else previous.operations)}
+            for operation in unrecorded:
+                original = earlier.get(operation.identity)
+                if (original is None or original.created != operation.created
+                        or json_digest(original.calculation_values()) != json_digest(operation.calculation_values())):
+                    raise InvalidRecord("The Find operation does not record the source scans and point content version.")
         return write_record(path, OPERATION_HISTORY, history.record_values(), root=root)

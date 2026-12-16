@@ -19,7 +19,7 @@ from cloudet.data.survey.assembly_rows import assembly_rows
 from cloudet.measure.find_faces import find_faces
 from cloudet.measure.measure_records import compare_measure_results, load_active_survey
 from cloudet.measure.survey_calculation import SurveyPlan, calculate_survey
-from cloudet.measure.survey_workflow import refit_after_switch, run_survey, save_survey_build
+from cloudet.measure.survey_workflow import refit_switched_survey, run_survey, save_survey_build
 from cloudet.register.results import use_in_measure
 from tests.support.survey_testbed import fixed_adjustment, opposing_scans_project, photogrammetry_search_project, picked_project
 
@@ -54,13 +54,16 @@ def test_switch_back_reuses_recipe(opposing_project):
     original = run_survey(project, recipe_path=recipe).assembly.measurements
 
     use_in_measure(project, "s0002")
-    second = refit_after_switch(project, "second", "first")
-    assert second.body["assembly"]["measurements"][0]["id"] == "clearance"
+    second = refit_switched_survey(project, "second", "first")
+    assert not second.refit_block and second.record.is_current
+    assert second.record.body["assembly"]["measurements"][0]["id"] == "clearance"
     use_in_measure(project, "s0001")
-    restored = refit_after_switch(project, "first")
+    restored = refit_switched_survey(project, "first")
 
-    assert restored.body["assembly"]["measurements"] == list(original)
-    assert next(entry["recipe_selection"] for entry in restored.inputs if "recipe_selection" in entry) == "../inspection.json"
+    assert not restored.refit_block and restored.record.is_current
+    assert restored.record.body["assembly"]["measurements"] == list(original)
+    assert next(entry["recipe_selection"] for entry in restored.record.inputs
+                if "recipe_selection" in entry) == "../inspection.json"
 
 
 def _measure_in_photo_frame(root, suffix, name, height, point_height, *, versioned=True):
@@ -198,9 +201,10 @@ def test_switch_reacquires_automatic_faces(searched_project):
     store_payload(transforms_path(project, "s0001"), TRANSFORMS, second, root=project)
 
     use_in_measure(project, "s0001")
-    result = refit_after_switch(project, "second", "placed")
+    state = refit_switched_survey(project, "second", "placed")
 
-    assert result.solution.identity == "second"
+    assert not state.refit_block and state.record.is_current
+    assert state.record.solution.identity == "second"
     assert load_face_acquisition(project, "second").faces["top"].scans == ("first", "second")
     assert face_acquisition_path(project, "placed").read_bytes() == before
 

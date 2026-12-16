@@ -15,6 +15,7 @@ from cloudet.data.calculation_values import FITTED_PHOTO_INPUT_VERSION
 from cloudet.core.pose_uncertainty import symmetric_covariance
 from cloudet.data.files import publish_generation, remove_file
 from cloudet.data.overlap_exclusions import exclusions_doc
+from cloudet.data.record_validation import require_shared_device_poses
 from cloudet.data.registration_files import (
     ACTIVE_SOLUTION,
     covariance_path,
@@ -169,6 +170,7 @@ def save_registration(root: str | Path, res: RegistrationResult, *, name: str = 
     root = Path(root)
     a = res.adjustment
     doc = registration_doc(res)
+    require_shared_device_poses(doc["transforms"], a.device_positions)
     # The covariance files first, transforms.json last: it commits them (one adjustment id in all;
     # readers across files refuse a mix left by a save cut short).
     require_current_record(transforms_path(root, name), TRANSFORMS)

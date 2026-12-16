@@ -20,11 +20,11 @@ def _fields(document, names):
 
 def _scans(document):
     return [(scan["id"], scan["cloud"], scan.get("enabled", True), scan.get("fixed", False),
-             scan.get("position_id") or scan.get("position", "")) for scan in document.get("scans", ())]
+             scan.get("position_id", "")) for scan in document.get("scans", ())]
 
 
 def _markers(document, *, measurement=False):
-    fields = ("scan", "marker", "xyz", "sigma_mm", "covariance", "position", "position_id", "normal",
+    fields = ("scan", "marker", "xyz", "sigma_mm", "covariance", "position_id", "normal",
               "offset_mm", "face_xyz", "sigma_n_mm", "sigma_t_mm")
     if measurement:
         fields += ("plane_id", "circle_index")
@@ -69,22 +69,6 @@ def matching_pair_values(document, *, measurement=False):
     return [_fields(row, fields) for row in sorted(pairs, key=lambda row: row["photo"])]
 
 
-def matching_pair_version(pairs):
-    """Identify the used photo and sticker correspondences by their coordinates."""
-    return _digest_values(pairs)
-
-
-def solved_matching_frame(registration, pairs, original_version):
-    """Check that the solved frame used the same correspondences as the original matching."""
-    photo = (registration or {}).get("photogrammetry") or {}
-    if not original_version or not photo.get("similarity") or registration.get("converged") is False:
-        return False
-    observed = {(point["name"], point["marker"]) for point in photo.get("points", ())
-                if "name" in point and "marker" in point}
-    return (bool(observed) and {(pair["photo"], pair["marker"]) for pair in pairs} == observed
-            and matching_pair_version(pairs) == original_version)
-
-
 def _matches(document, *, measurement):
     values = {"pairs": matching_pair_values(document, measurement=measurement)}
     if not measurement:
@@ -93,7 +77,7 @@ def _matches(document, *, measurement):
 
 
 def _references(document):
-    fields = ("scan", "xyz", "covariance", "kind", "position", "position_id")
+    fields = ("scan", "xyz", "covariance", "kind", "position_id")
     return [
         {
             **_fields(point, ("name", "world")),
@@ -182,12 +166,6 @@ def calculation_input_version(root, relative, data, *, measurement=False, byte_d
     kind, projection = record
     path = Path(root) / relative
     document = load_payload(path, kind, contents=data)
-    return _projected_input_version(relative, document, projection)
-
-
-def calculation_payload_version(relative, document, *, measurement=False, acquisition=False):
-    """Fingerprint decoded observation values, including values supplied during explicit conversion."""
-    _, projection = _calculation_record(relative, measurement, acquisition)
     return _projected_input_version(relative, document, projection)
 
 

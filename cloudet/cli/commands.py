@@ -26,7 +26,6 @@ def build_app_parser() -> argparse.ArgumentParser:
             "  cloudet register ~/surveys/run1\n"
             "  cloudet measure faces ~/surveys/run1\n"
             "  cloudet measure build ~/surveys/run1 --recipe recipe.json\n"
-            "  cloudet migrate ~/surveys/run1 --dry-run\n"
             "  cloudet convert scan_1.txt scan_2.txt -o ply/\n"
             "  cloudet version\n"
         ),
@@ -71,17 +70,8 @@ PROJECT_COMMANDS = {
     "objects": (review.build_objects_parser, review.run_objects),
     "photogrammetry": (photogrammetry.build_photogrammetry_parser, photogrammetry.run_photogrammetry),
     "face-gap": (review.build_face_gap_parser, review.run_face_gap),
-    "migrate": (storage.build_migrate_parser, storage.run_migrate),
     "convert": (storage.build_convert_parser, storage.run_convert),
     "cache": (storage.build_cache_parser, storage.run_cache),
-}
-
-
-# subcommands that are gone, with what replaces them (never read as a project folder to open)
-REMOVED_COMMANDS = {
-    "pair-diff": "use the Review dock in Register (the gap between scans at a picked face)",
-    "reduce": "use 'cloudet measure build' with a recipe that binds object face IDs",
-    "faces": "assign Mark planes to object faces in Register; use 'cloudet measure faces' to measure them",
 }
 
 
@@ -101,8 +91,15 @@ def main(argv=None) -> int:
         parser, run = PROJECT_COMMANDS[argv[0]]
         return run_project_command(argv[0], parser().parse_args(argv[1:]), run)
 
-    if argv and argv[0] in REMOVED_COMMANDS:
-        print(f"error: 'cloudet {argv[0]}' was removed: {REMOVED_COMMANDS[argv[0]]}", file=sys.stderr)
+    retired = {
+        "migrate": "open a project that uses the current record format",
+        "convert-project": "open a project that uses the current record format",
+        "pair-diff": "use the Review dock in Register (the gap between scans at a picked face)",
+        "reduce": "use 'cloudet measure build' with a recipe that binds object face IDs",
+        "faces": "assign Mark planes to object faces in Register; use 'cloudet measure faces' to measure them",
+    }
+    if argv and argv[0] in retired:
+        print(f"error: 'cloudet {argv[0]}' was removed: {retired[argv[0]]}", file=sys.stderr)
         return 2
 
     args = build_app_parser().parse_args(argv)

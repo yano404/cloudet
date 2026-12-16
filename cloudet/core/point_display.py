@@ -5,6 +5,7 @@ from __future__ import annotations
 import numpy as np
 from cloudet.core.array_backend import cupy_available, get_context
 from cloudet.core.open3d_backend import load_open3d
+from cloudet.core.voxel_index import group_voxels, pack_voxel_coordinates, packed_voxel_strides, voxel_coordinates
 
 
 _DISPLAY_WORK_CAP = 8_000_000  # Limit the number of points considered for display.
@@ -23,15 +24,17 @@ def _precap_points(points: np.ndarray, cap: int) -> np.ndarray:
     return points[indices]
 
 
-def _display_voxel_keys(points, voxel_size, backend):
-    cells = backend.floor((points - points.min(axis=0)) / voxel_size).astype(backend.int64)
-    dimensions = cells.max(axis=0) + 1
-    return (cells[:, 0] * dimensions[1] + cells[:, 1]) * dimensions[2] + cells[:, 2]
-
-
-def _first_points_in_voxels(keys):
+def _display_voxel_indices(points, voxel_size, backend, as_numpy):
     """Select the first point in each voxel, preserving source point order."""
-    _, first_indices = np.unique(keys, return_index=True)
+    cells = voxel_coordinates(points, voxel_size, origin=points.min(axis=0), backend=backend)
+    dimensions = [int(coordinate) + 1 for coordinate in cells.max(axis=0).tolist()]
+    strides = packed_voxel_strides(dimensions)
+    if strides is None:
+        first_indices = group_voxels(as_numpy(cells)).first_rows
+    else:
+        keys = pack_voxel_coordinates(cells.T, strides)
+        del cells
+        _, first_indices = np.unique(as_numpy(keys), return_index=True)
     return np.sort(first_indices)
 
 
@@ -43,17 +46,16 @@ def voxel_downsample_indices(
 ) -> np.ndarray:
     """Indices of one representative point per occupied voxel."""
     points = np.asarray(points, dtype=np.float64)
-    if voxel_size <= 0:
+    if voxel_size <= 0 or not len(points):
         return np.arange(len(points))
     context = get_context(compute_backend, n_points=len(points))
     if context.name == "cupy":
         try:
-            device_keys = _display_voxel_keys(context.to_device(points), voxel_size, context.xp)
-            return _first_points_in_voxels(context.asnumpy(device_keys))
+            return _display_voxel_indices(context.to_device(points), voxel_size, context.xp, context.asnumpy)
         except RuntimeError:
             # Display can still load if the device cannot allocate or run the reduction.
             pass
-    return _first_points_in_voxels(_display_voxel_keys(points, voxel_size, np))
+    return _display_voxel_indices(points, voxel_size, np, np.asarray)
 
 
 def display_indices(

@@ -132,7 +132,7 @@ def test_close_waits_for_workers(qapp, tmp_path, qtbot):
 
 @pytest.mark.rendering
 def test_refused_open_keeps_records(qapp, tmp_path):
-    """A project that needs conversion stays closed and keeps its records."""
+    """An unsupported scan catalog stays closed and keeps its records."""
     project = tmp_path / "project"
     project.mkdir()
     write_ply_xyz(project / "a.ply", project_walls(40, 5.0))
@@ -149,10 +149,9 @@ def test_refused_open_keeps_records(qapp, tmp_path):
     window = ProjectWindow(project)
     try:
         assert window.project_state.view.root is None
-        assert "cloudet migrate" in window.statusBar().currentMessage()
-        command, *details = window.statusBar().toolTip().splitlines()
-        assert command == f"cloudet migrate {project}"
-        assert {line for line in details if line} == {"scans.json", "settings.json"}
+        assert "scans.json" in window.statusBar().currentMessage()
+        assert "unsupported scans version or format" in window.statusBar().toolTip()
+        assert "migrate" not in window.statusBar().toolTip()
         assert not window.actions.errors
     finally:
         window.close()

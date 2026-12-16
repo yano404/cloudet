@@ -9,8 +9,8 @@
 Blocks are cubes of ``block_mm`` (250 mm) in the cloud's own (exported) frame. The grid uses zero
 as its origin when the cell numbers fit and can shift by whole cells for distant coordinates.
 The header records the origin, size, and each block's key, first row and number of points.
-The points of a block are contiguous, in vertex order. Earlier caches
-store float32 relative to the block corner and support the approximate reader.
+The points of a block are contiguous, in vertex order. The display reader
+can return float32 offsets without changing the stored source coordinates.
 
 The cache belongs to one cloud: the header records its identity (size and SHA-1 of the whole file,
 :func:`cloudet.data.cloud_identity.cloud_identity`, with its 2 s rule); another cloud (rewritten,
@@ -28,7 +28,6 @@ import secrets
 import threading
 from contextlib import nullcontext
 from dataclasses import dataclass
-from enum import Enum
 from math import prod
 from pathlib import Path
 from shutil import disk_usage
@@ -38,12 +37,12 @@ import numpy as np
 
 from cloudet.core import plyio
 from cloudet.data.block_keys import (
-    block_grid_origin, block_query_limits, pack_block_cells, saved_block_range_is_valid, unpack_block_cells,
+    block_grid_origin, block_query_limits, pack_block_cells, unpack_block_cells,
 )
 from cloudet.data.cache_paths import scan_cache_dir
 from cloudet.data.cloud_identity import cloud_identity, memoized_cloud_identity, prepare_cloud_identity
 from cloudet.data.constants import BLOCK_MM
-from cloudet.data.files import FileLock, FileVersion, project_writer, publish_generation
+from cloudet.data.files import FileLock, project_writer, publish_generation
 from cloudet.data.formats import cache_document, load_cache
 from cloudet.data.osfiles import list_dir
 
@@ -64,12 +63,6 @@ def _identity(root: str | Path, scan_id: str, path: Path, *, write_memo: bool = 
                           should_stop=should_stop)
 
 
-class _BlockCoordinates(Enum):
-    RELATIVE = "relative to each block"
-    SOURCE_WITH_ROUNDED_CROPS = "source with rounded crop boundaries"
-    SOURCE = "source"
-
-
 @dataclass
 class Blocks:
     """One scan's block cache (memory-mapped)."""
@@ -82,17 +75,6 @@ class Blocks:
     counts: np.ndarray
     xyz: np.ndarray  # memmap (N, 3)
     index: np.ndarray  # memmap (N,)
-    coordinates: _BlockCoordinates
-
-    @property
-    def has_source_coordinates(self) -> bool:
-        """Whether the arrays retain the original coordinates."""
-        return self.coordinates is not _BlockCoordinates.RELATIVE
-
-    @property
-    def uses_source_crops(self) -> bool:
-        """Whether Review admits points by their original coordinates."""
-        return self.coordinates is _BlockCoordinates.SOURCE
 
     @property
     def n_points(self) -> int:
@@ -131,47 +113,39 @@ class Blocks:
             corner = self.corner(position)
             source = slice(start, start + count)
             destination = slice(written, written + count)
-            local = self.xyz[source]
-            if self.has_source_coordinates:
-                local = (local - corner).astype(np.float32)
+            local = (self.xyz[source] - corner).astype(np.float32)
             np.add(local, corner - offset, out=points[destination], dtype=np.float64)
             vertex_numbers[destination] = self.index[source]
             written += count
         return points, vertex_numbers
 
-    def source_points(self, positions, keep, offset, *, chunk, interior=()):
+    def source_points(self, positions, keep, *, chunk):
         """Filter nearby original vertices and return the selected rows in acquisition order."""
-        if not self.has_source_coordinates:
-            raise ValueError("exact source points need an updated block cache")
-        points, indices = [], []
-        interior = set(interior)
+        selected_positions, indices = [], []
         for position in positions:
             start = int(self.starts[position])
             stop = start + int(self.counts[position])
             for begin in range(start, stop, chunk):
                 end = min(begin + chunk, stop)
-                vertices = self.xyz[begin:end]
-                rows = self.index[begin:end]
-                if position not in interior:
-                    selected = keep(vertices)
-                    if not selected.any():
-                        continue
-                    vertices, rows = vertices[selected], rows[selected]
-                points.append((vertices - offset).astype(np.float32))
-                indices.append(rows)
+                selected = np.flatnonzero(keep(self.xyz[begin:end])) + begin
+                if selected.size:
+                    selected_positions.append(selected)
+                    indices.append(self.index[selected])
         if not indices:
-            return np.empty((0, 3), dtype=np.float32), np.empty(0, dtype=self.index.dtype)
+            return np.empty((0, 3), dtype=np.float64), np.empty(0, dtype=self.index.dtype)
         if len(indices) == 1:
-            return points[0], np.asarray(indices[0])
+            return self.xyz[selected_positions[0]], indices[0]
         if sum(map(len, indices)) == self.n_points:
-            ordered = np.empty((self.n_points, 3), dtype=np.float32)
-            for rows, vertices in zip(indices, points):
-                ordered[rows] = vertices
+            ordered = np.empty((self.n_points, 3), dtype=np.float64)
+            for rows, selected in zip(indices, selected_positions):
+                ordered[rows] = self.xyz[selected]
             return ordered, np.arange(self.n_points, dtype=self.index.dtype)
         rows = np.concatenate(indices)
-        xyz = np.concatenate(points)
+        positions = np.concatenate(selected_positions)
+        del indices, selected_positions
         order = np.argsort(rows, kind="stable")
-        return xyz[order], rows[order]
+        positions, rows = positions[order], rows[order]
+        return self.xyz[positions], rows
 
     def read(self, lo, hi, offset) -> tuple[np.ndarray, np.ndarray]:
         """Every point of the blocks meeting the box [lo, hi] (the cloud's frame): (xyz float32
@@ -189,19 +163,19 @@ class Blocks:
 
 
 def _load_header(path):
-    try:
-        return load_cache(path, "scan_blocks", VERSION)
-    except ValueError:
-        return load_cache(path, "scan_blocks", 1)
+    header = load_cache(path, "scan_blocks", VERSION)
+    if (header.get("version") != VERSION or header.get("verified_cell_range") is not True
+            or header.get("source_crops", True) is not True):
+        raise ValueError("Unsupported scan block cache")
+    return header
 
 
-def has_source_blocks(root: str | Path, scan_id: str, *, exact: bool = True) -> bool:
+def has_source_blocks(root: str | Path, scan_id: str) -> bool:
     """Look for block files without opening or hashing the point cloud."""
     directory = blocks_dir(root, scan_id)
     try:
         header = _load_header(directory / HEADER)
-        versions = (VERSION,) if exact else (1, VERSION)
-        return header.get("version") in versions and all(
+        return all(
             (directory / header["files"][kind]).is_file() for kind in ("xyz", "index")
         )
     except (OSError, ValueError, KeyError, TypeError):
@@ -209,12 +183,11 @@ def has_source_blocks(root: str | Path, scan_id: str, *, exact: bool = True) -> 
 
 
 def load_blocks(root: str | Path, scan_id: str, path: str | Path, *, write_memo: bool = False,
-                exact: bool = False, hash_source: bool = True) -> Blocks | None:
+                hash_source: bool = True) -> Blocks | None:
     """The scan's block cache when it exists and was made from the cloud at ``path`` as it is now;
     else None. Without a header nothing is read or hashed (no file is written); with
     ``write_memo=False`` nothing is written at all (the hash memo is only read).
-    Older indices are usable only if the original coordinates fit their recorded grid.
-    With ``exact=True`` only caches preserving the original coordinates are accepted. With
+    Only caches preserving the original coordinates are accepted. With
     ``hash_source=False`` an existing, still-current memo is required."""
     cache_folder = blocks_dir(root, scan_id)
     head = cache_folder / HEADER
@@ -222,9 +195,6 @@ def load_blocks(root: str | Path, scan_id: str, path: str | Path, *, write_memo:
         return None
     try:
         header = _load_header(head)
-        version = int(header.get("version", 0))
-        if version not in (1, VERSION) or (exact and version != VERSION):
-            return None
         identity = (_identity(root, scan_id, Path(path), write_memo=write_memo) if hash_source
                     else memoized_cloud_identity(path, memo_dir=cache_folder.parent))
         if identity is None or header.get("source") != identity:
@@ -233,42 +203,26 @@ def load_blocks(root: str | Path, scan_id: str, path: str | Path, *, write_memo:
         xyz = np.load(xyz_path, mmap_mode="r")
         index = np.load(cache_folder / header["files"]["index"], mmap_mode="r")
         point_count = int(header["n_points"])
-        if xyz.shape != (point_count, 3) or index.shape != (point_count,) or xyz.dtype != (np.float64 if version == VERSION else np.float32):
+        if xyz.shape != (point_count, 3) or index.shape != (point_count,) or xyz.dtype != np.float64:
             return None
         origin = np.asarray(header["origin"], dtype=np.float64)
         block_mm = float(header["block_mm"])
         if origin.shape != (3,) or not np.all(np.isfinite(origin)) or not np.isfinite(block_mm) or block_mm <= 0:
             return None
-        if version != VERSION or header.get("verified_cell_range") is not True:
-            source_ply = version != VERSION
-            checked_path = Path(path) if source_ply else xyz_path
-            checked_version = FileVersion.at_path(checked_path)
-            if checked_version is None or not saved_block_range_is_valid(
-                checked_path, checked_version, tuple(origin), block_mm, source_ply=source_ply,
-            ):
-                return None
-        if version != VERSION:
-            coordinates = _BlockCoordinates.RELATIVE
-        elif header.get("source_crops", True):
-            coordinates = _BlockCoordinates.SOURCE
-        else:
-            coordinates = _BlockCoordinates.SOURCE_WITH_ROUNDED_CROPS
         return Blocks(cache_folder, block_mm, origin,
                       np.asarray(header["keys"], dtype=np.int64), np.asarray(header["starts"], dtype=np.int64),
-                      np.asarray(header["counts"], dtype=np.int64), xyz, index, coordinates)
+                      np.asarray(header["counts"], dtype=np.int64), xyz, index)
     except (OSError, ValueError, KeyError, TypeError):
         return None
 
 
 def _sweep(cache_folder: Path) -> None:
-    """Remove everything in the cache folder its header does not name: data and temporary files of
-    earlier, stopped or crashed builds (there is one build at a time; the OS's ._ files are not ours)."""
-    keep = {HEADER}
+    """Remove old cache files after the new header can be read."""
     try:
         header = _load_header(cache_folder / HEADER)
-        keep |= set(header.get("files", {}).values())
-    except (OSError, ValueError, AttributeError):
-        pass
+        keep = {HEADER, header["files"]["xyz"], header["files"]["index"]}
+    except (OSError, ValueError, KeyError, TypeError):
+        return
     for f in list_dir(cache_folder):
         if f.is_file() and f.name not in keep and (f.name.endswith(".writing") or f.name.endswith(".npy")):
             try:
@@ -323,7 +277,7 @@ def prepare_source_blocks(root, scan_id, path, *, hash_source=True, cancelled=No
     """Prepare original point blocks, raising on cancellation instead of reporting a cache miss."""
     stop = cancelled or (lambda: False)
     if not stop():
-        blocks = load_blocks(root, scan_id, path, exact=True, hash_source=hash_source)
+        blocks = load_blocks(root, scan_id, path, hash_source=hash_source)
         if blocks is None:
             blocks = build_blocks(root, scan_id, path, should_stop=stop, reuse_source_read=True)
         if not stop():
@@ -333,7 +287,6 @@ def prepare_source_blocks(root, scan_id, path, *, hash_source=True, cancelled=No
 
 def _build_blocks(root, scan_id, path, n_points, block_mm, chunk, should_stop, source_copy):
     folder = blocks_dir(root, scan_id)
-    _sweep(folder)
     stop = should_stop or (lambda: False)
     origin = np.zeros(3)
 
@@ -362,18 +315,19 @@ def _build_blocks(root, scan_id, path, n_points, block_mm, chunk, should_stop, s
 
     try:
         prepared = prepare_cloud_identity(path, memo_dir=folder.parent, should_stop=stop)
-        previous = load_blocks(root, scan_id, path)
-        source_crops = previous is None or previous.uses_source_crops
         rows = _count_blocks(source(), keys_of, stop)
         counted_points = int(rows.counts.sum())
         if counted_points != n_points:
             raise ValueError(f"{path}: counted {counted_points} points, the header says {n_points}")
         header = {"version": VERSION, "block_mm": float(block_mm), "origin": origin.tolist(), "n_points": n_points,
-                  "source": prepared.identity, "source_crops": source_crops, "verified_cell_range": True}
+                  "source": prepared.identity, "verified_cell_range": True}
         _stage_blocks(root, folder, placement_chunks(), keys_of, rows, stop, header, prepared)
     except (InterruptedError, Stopped):
         return None
-    return load_blocks(root, scan_id, path)
+    loaded = load_blocks(root, scan_id, path)
+    if loaded is not None:
+        _sweep(folder)
+    return loaded
 
 
 @dataclass(frozen=True)
@@ -443,6 +397,7 @@ def _stage_blocks(root, folder, chunks, keys_of, rows, stop, header, prepared):
     token = secrets.token_hex(6)
     names = {"xyz": f"xyz.{token}.npy", "index": f"index.{token}.npy"}
     temporary = {key: folder / f"{name}.{os.getpid()}.{threading.get_ident()}.writing" for key, name in names.items()}
+    header_path = folder / f"{HEADER}.{os.getpid()}.{threading.get_ident()}.writing"
     try:
         with temporary["xyz"].open("w+b") as xyz_file, temporary["index"].open("w+b") as index_file:
             xyz_out = _ArrayOutput(xyz_file, (n_points, 3), np.float64)
@@ -453,7 +408,6 @@ def _stage_blocks(root, folder, chunks, keys_of, rows, stop, header, prepared):
                 os.fsync(handle.fileno())
         document = {**header, "files": names, "keys": rows.keys.tolist(), "starts": rows.starts.tolist(),
                     "counts": rows.counts.tolist()}
-        header_path = folder / f"{HEADER}.{os.getpid()}.{threading.get_ident()}.writing"
         header_path.write_text(json.dumps(cache_document("scan_blocks", VERSION, document)), encoding="utf-8")
         with project_writer(root, wait=False):
             if stop():
@@ -464,4 +418,12 @@ def _stage_blocks(root, folder, chunks, keys_of, rows, stop, header, prepared):
                                index=(header_path, folder / HEADER))
             prepared.remember()
     finally:
-        _sweep(folder)  # keep only the last complete generation
+        # If the staged header still exists, its new arrays were never published by a header.
+        staged = (*temporary.values(), header_path)
+        if header_path.is_file():
+            staged += tuple(folder / name for name in names.values())
+        for path in staged:
+            try:
+                path.unlink(missing_ok=True)
+            except OSError:
+                pass

@@ -5,11 +5,13 @@ from dataclasses import dataclass, replace
 from cloudet.data.files import json_digest
 from cloudet.data.operations.operation_history import FIND_ACTION, PROJECT_SEED, is_acquisition_input
 from cloudet.data.operations.operation_results import operation_result_key
+from cloudet.data.survey.point_inputs import find_point_receipt
 
 
 FIND_CALCULATION_VERSION = 2
 FIND_LABEL = "Find faces from photogrammetry"
 FIND_SELECTION_CHANGED = "the faces chosen for Find changed"
+FIND_POINTS_UNRECORDED = "Find source cloud versions were not recorded"
 _LIMIT_TARGETS = "limit_to_targets"
 
 
@@ -48,13 +50,37 @@ def _find_actions(operations, adjustment):
     return tuple(action for action in operations if is_find_action(action) and action.values.get("adjustment") == adjustment)
 
 
-def _effective_find(history, adjustment):
+def find_action_at(history, adjustment):
+    """Return the latest applicable Find for this adjustment and history prefix."""
     return history.latest_action(lambda action: is_find_action(action) and action.values.get("adjustment") == adjustment)
+
+
+def find_inputs_at(history, adjustment):
+    """Get the active Find's verified receipt before using its source points."""
+    action = find_action_at(history, adjustment)
+    return None if action is None else find_point_receipt(action.values)
+
+
+def unrecorded_find_key(history, adjustment):
+    """Identify a selected saved Find whose points cannot be reused for a fit."""
+    if history is None:
+        return None
+    action = find_action_at(history, adjustment)
+    if action is not None and find_point_receipt(action.values, allow_unrecorded=True) is None:
+        return find_result_key(action)
+    return None
+
+
+def automatic_find_block(history, adjustment, result_key):
+    """Explain when an actual acquisition key cannot be used for automatic Measure."""
+    if result_key is not None and result_key == unrecorded_find_key(history, adjustment):
+        return FIND_POINTS_UNRECORDED
+    return ""
 
 
 def timeline_find_key(history, adjustment):
     """Identify the applicable Find or the result saved before the first Find."""
-    action = _effective_find(history, adjustment)
+    action = find_action_at(history, adjustment)
     if action is not None:
         return find_result_key(action)
     return starting_find_key(history, adjustment)
@@ -89,7 +115,7 @@ def edited_find_scope(history, adjustment):
     originals = _find_actions(history.operations, adjustment)
     if not originals:
         return None
-    action = _effective_find(history, adjustment)
+    action = find_action_at(history, adjustment)
     if action is None:
         return ()
     return _explicit_targets(action)

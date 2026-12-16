@@ -5,20 +5,19 @@ from __future__ import annotations
 from pathlib import Path
 
 from cloudet.data.adjustment_ids import require_adjustment_id
-
 from cloudet.data.files import read_json, write_json_atomic
 from cloudet.data.record_validation import (
-    require_current_registration_fields, require_current_setting_fields, validate_record_payload,
+    require_current_registration_fields, require_current_setting_fields, require_marker_value_types,
+    require_photo_record_fields, require_photo_value_types, validate_record_payload,
 )
-from cloudet.data.records import RecordFormat, UnsupportedRecord, read_record, write_record
-from cloudet.data.schema import require_recipe_version
+from cloudet.data.records import InvalidRecord, RecordFormat, UnsupportedRecord, read_record, write_record
+from cloudet.data.schema import (
+    MULTISCAN_RECIPE_VERSION, RECIPE_VERSION, require_current_recipe_fields, require_recipe_version,
+)
 
 
 def _as_body(payload):
-    body = {key: value for key, value in payload.items() if key not in ("version", "units")}
-    if "units" in payload and payload["units"] != "mm":
-        body["legacy_units"] = payload["units"]
-    return body
+    return {key: value for key, value in payload.items() if key not in ("version", "units")}
 
 
 _COORDINATES = {"xyz": "xyz_mm", "face_xyz": "face_xyz_mm", "xyz_detect": "detect_xyz_mm",
@@ -33,6 +32,19 @@ def _named_fields(row, keys, reverse):
 
 def _coordinate_row(row, *, reverse):
     return _named_fields(row, _COORDINATES, reverse)
+
+
+def _require_distinct_marker_coordinates(path, payload):
+    for name in ("observations", "retired_stickers"):
+        rows = payload.get(name, ())
+        if not isinstance(rows, (list, tuple)):
+            continue  # The record validator reports the malformed collection.
+        for index, row in enumerate(rows):
+            if not isinstance(row, dict):
+                continue  # The record validator reports the malformed reading.
+            for domain, stored in _COORDINATES.items():
+                if domain in row and stored in row:
+                    raise UnsupportedRecord(f"{path}: {name}[{index}] contains both {domain!r} and {stored!r}")
 
 
 _PRIMITIVE_FIELDS = {"normal": "normal_xyz", "d": "offset_mm", "point": "point_xyz_mm",
@@ -67,7 +79,6 @@ def _geometry_coordinates(payload, reverse):
 
 _AXES = {
     "cloudet.markers": "scan_export_xyz",
-    "cloudet.mark_group": "scan_export_xyz_planes_normal_xyz_offset_mm",
     "cloudet.mark_plane": "scan_export_xyz_plane_normal_xyz_offset_mm",
     "cloudet.geometry": "survey_xyz_and_aligned_xyz_in_aligned_section",
     "cloudet.overlap_index": "scan_export_xyz",
@@ -80,7 +91,7 @@ _AXES = {
 
 def _coordinates(payload, name, *, reverse=False):
     result = dict(payload)
-    if name in ("cloudet.mark_group", "cloudet.mark_plane"):
+    if name == "cloudet.mark_plane":
         result = _mark_geometry(result, reverse)
     elif name == "cloudet.geometry":
         result = _geometry_coordinates(result, reverse)
@@ -107,32 +118,24 @@ def _coordinates(payload, name, *, reverse=False):
     return result
 
 
-_PAYLOAD_VERSIONS: dict[str, tuple[int, ...]] = {}
-
-
 def _payload_body(name, payload):
     body = _as_body(payload)
     if name == "cloudet.recipe":
-        body["recipe_version"] = payload.get("version", 2)
+        body["recipe_version"] = payload.get("version", RECIPE_VERSION)
     elif name == "cloudet.markers":
         body["observation_version"] = payload.get("version", MARKERS.version)
     return _coordinates(body, name)
 
 
-def _schema(name, version, versions=None):
-    name = f"cloudet.{name}"
-    accepted = versions or (version,)
-    _PAYLOAD_VERSIONS[name] = accepted
-    return RecordFormat(name, version)
+def _schema(name, version):
+    return RecordFormat(f"cloudet.{name}", version, header_metadata_only=True)
 
 
 SETTINGS = _schema("settings", 1)
 MANIFEST = _schema("scan_manifest", 1)
 SCANS = _schema("scans", 1)
-GROUP = _schema("mark_group", 2, (1, 2))
 MARK_PLANE = _schema("mark_plane", 1)
-MARK_PLANE_CONVERSION = _schema("mark_plane_conversion", 1)
-MARKERS = _schema("markers", 3, (1, 2, 3))
+MARKERS = _schema("markers", 3)
 PHOTOGRAMMETRY = _schema("photogrammetry", 1)
 MATCHES = _schema("photogrammetry_matches", 1)
 TRANSFORMS = _schema("transforms", 1)
@@ -143,8 +146,7 @@ REFERENCES = _schema("reference_points", 1)
 OBJECTS = _schema("objects", 1)
 SOLUTION = _schema("solution", 1)
 SOLUTION_NAMES = _schema("solution_names", 1)
-RECIPE = _schema("recipe", 3, (1, 2, 3))
-GEOMETRY = _schema("geometry", 2, (1, 2))
+RECIPE = _schema("recipe", MULTISCAN_RECIPE_VERSION)
 EXPORT_PENDING = _schema("sticker_export_pending", 1)
 PRESENCE = _schema("project_presence", 1)
 COMPLETE = _schema("registration_previous", 1)
@@ -155,24 +157,41 @@ _UNITLESS = {EXCLUSIONS.name, CHECK.name, SOLUTION.name, SOLUTION_NAMES.name,
              COMPLETE.name, PRESENCE.name, EXPORT_PENDING.name}
 
 
-def validate_payload(path: Path, kind: RecordFormat, contents: dict, *, units: str = "mm", version: int | None = None) -> dict:
+def _require_current_marker_version(path, version):
+    if type(version) is not int:
+        raise InvalidRecord(f"{path.name}: expected an integer observation version.")
+    if version != MARKERS.version:
+        raise UnsupportedRecord(f"{path.name}: unsupported marker observation version.")
+
+
+def _validate_payload(path: Path, kind: RecordFormat, contents: dict) -> dict:
     """Decode and validate canonical values before use or publication."""
     body = dict(contents)
-    version = kind.version if version is None else version
+    version = kind.version
     if kind is RECIPE:
-        version = body.pop("recipe_version", version)
+        if "recipe_version" not in body:
+            raise UnsupportedRecord(f"{path.name}: the saved recipe has no recipe_version.")
+        version = body.pop("recipe_version")
     elif kind is MARKERS:
-        version = body.pop("observation_version", version)
+        _require_current_marker_version(path, body.pop("observation_version", version))
     if kind not in (COMPLETE, EXPORT_PENDING, PRESENCE):
         body["version"] = version
     if kind.name not in _UNITLESS:
-        body["units"] = body.pop("legacy_units", units)
+        body["units"] = "mm"
     expected = _AXES.get(kind.name)
     if expected is not None and body.get("coordinate_convention") != expected:
         raise ValueError(f"{path}: unsupported coordinate convention (expected {expected})")
+    if kind is MARKERS:
+        _require_distinct_marker_coordinates(path, body)
     payload = _coordinates(body, kind.name, reverse=True)
     try:
+        if kind is MARKERS:
+            require_marker_value_types(payload)
+        elif kind is PHOTOGRAMMETRY:
+            require_photo_value_types(payload)
         validate_record_payload(kind.name, payload)
+    except UnsupportedRecord as error:
+        raise UnsupportedRecord(f"{path}: {error}") from error
     except (TypeError, ValueError) as error:
         raise ValueError(f"{path}: {error}") from error
     return payload
@@ -180,8 +199,14 @@ def validate_payload(path: Path, kind: RecordFormat, contents: dict, *, units: s
 
 def load_payload(path: Path, kind: RecordFormat, *, contents: bytes | None = None) -> dict:
     """Read a project record and check its domain values."""
-    document = read_record(path, kind, contents=contents)
-    payload = validate_payload(path, kind, document["body"], units=document["units"], version=document["version"])
+    return validate_current_payload(path, kind, read_record(path, kind, contents=contents))
+
+
+def validate_current_payload(path: Path, kind: RecordFormat, document: dict) -> dict:
+    """Decode current domain values from a record whose envelope has been checked."""
+    if kind is PHOTOGRAMMETRY:
+        require_photo_record_fields(path, document["body"], stored=True)
+    payload = _validate_payload(path, kind, document["body"])
     _require_current_values(path, kind, payload)
     return payload
 
@@ -193,28 +218,17 @@ def _require_current_values(path, kind, payload):
         require_current_registration_fields(payload.get("params") or {})
     if kind in (TRANSFORMS, SOLUTION):
         require_adjustment_id(payload.get("adjustment_id"), path.name)
-    if kind is MARKERS and payload["version"] != MARKERS.version:
-        raise UnsupportedRecord(f"{path.name}: convert the observation version with cloudet migrate.")
     if kind is RECIPE:
         try:
             require_recipe_version(payload["version"])
         except ValueError as error:
             raise ValueError(f"{path}: {error}") from error
+        require_current_recipe_fields(payload)
     if kind is EDGES:
         require_overlap_cloud_receipts(payload)
-    if kind is SCANS:
-        links = payload.get("scans", ())
-    elif kind is MARKERS:
-        links = payload.get("observations", ())
-    elif kind is REFERENCES:
-        links = (row for point in payload.get("points", ()) for row in point.get("observations", ()))
-    else:
-        return
-    if any(row.get("position", "") != "" for row in links):
-        raise UnsupportedRecord(f"{path.name}: positions still use names. Run cloudet migrate to assign position IDs.")
 
 
-class OverlapSourcesNeedConversion(UnsupportedRecord):
+class UnsupportedOverlapSources(UnsupportedRecord):
     """The saved overlap sources must be verified before reading the pairs."""
 
 
@@ -222,20 +236,22 @@ def require_overlap_cloud_receipts(payload):
     """Refuse overlap indices that identify their point files by path and time."""
     sources = payload.get("scans", {})
     if any(isinstance(source, dict) and "mtime_ns" in source for source in sources.values()):
-        raise OverlapSourcesNeedConversion("Run cloudet migrate to verify and convert the saved overlaps.")
+        raise UnsupportedOverlapSources("The saved overlaps use an unsupported source format.")
 
 
 def payload_versions(kind: RecordFormat) -> tuple[int, ...]:
     """Return the domain payload versions represented by this record format."""
-    return _PAYLOAD_VERSIONS.get(kind.name, ())
+    return (RECIPE_VERSION, MULTISCAN_RECIPE_VERSION) if kind is RECIPE else (kind.version,)
 
 
 def encode_payload(kind: RecordFormat, doc: dict) -> dict:
     """Encode a payload's body using its coordinate convention and field names."""
+    if doc.get("units", "mm") != "mm" or "legacy_units" in doc:
+        raise UnsupportedRecord(f"{kind.name}: project records require mm units in the record header.")
     original_version = doc.get("version", kind.version)
     if kind is RECIPE:
         require_recipe_version(original_version)
-    elif original_version not in payload_versions(kind):
+    elif type(original_version) is not int or original_version not in payload_versions(kind):
         raise ValueError(f"{kind.name}: unsupported payload version {original_version!r}")
     return _payload_body(kind.name, doc)
 
@@ -243,8 +259,16 @@ def encode_payload(kind: RecordFormat, doc: dict) -> dict:
 def store_payload(path: Path, kind: RecordFormat, doc: dict, *, root=None, inputs=(),
                   backup_previous=False) -> Path:
     """Validate a payload and publish its record under the project writer lock."""
+    if kind is PHOTOGRAMMETRY:
+        require_photo_record_fields(path, doc, stored=False)
+    if kind is MARKERS:
+        _require_current_marker_version(path, doc.get("version", MARKERS.version))
+        _require_current_marker_version(path, doc.get("observation_version", MARKERS.version))
+        _require_distinct_marker_coordinates(path, doc)
+        doc = {**doc, "version": MARKERS.version}
+        doc.pop("observation_version", None)
     body = encode_payload(kind, doc)
-    payload = validate_payload(path, kind, body)
+    payload = _validate_payload(path, kind, body)
     _require_current_values(path, kind, payload)
     return write_record(path, kind, body, root=root, inputs=inputs, backup_previous=backup_previous)
 
@@ -267,9 +291,9 @@ def load_cache(path: Path, name: str, version: int) -> dict:
     data = read_json(path)
     if not isinstance(data, dict):
         raise ValueError(f"{path.name}: invalid cache")
-    if "format" not in data:
-        return data  # interpreted and checked by the existing fingerprint validator
-    if (data["format"] != f"cloudet.cache.{name}" or data.get("version") != version
-            or not all(isinstance(data.get(key), dict) for key in ("source", "conditions"))):
+    source, conditions = data.get("source"), data.get("conditions")
+    saved_version = data.get("version")
+    if (data.get("format") != f"cloudet.cache.{name}" or type(saved_version) is not int or saved_version != version
+            or not isinstance(source, dict) or not isinstance(conditions, dict) or source.keys() & conditions.keys()):
         raise ValueError(f"{path.name}: cache version is unsupported")
-    return {**data["source"], **data["conditions"]}
+    return {**source, **conditions}

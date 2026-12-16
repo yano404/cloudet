@@ -48,7 +48,7 @@ class PositionAssignments:
     @classmethod
     def read_assignments(cls, values):
         """Read a confirmed starting state from the recorded action."""
-        return cls(values["exists"], tuple(DevicePosition(**entry) for entry in values["positions"]),
+        return cls(values["exists"], tuple(DevicePosition.from_values(entry) for entry in values["positions"]),
                    dict(values["memberships"]))
 
     def assignment_values(self):
@@ -118,7 +118,7 @@ def _apply_scan_membership(assignment, action):
 
 def _apply_cone_import(assignment, action):
     values = action.values
-    new_positions = tuple(DevicePosition(**entry) for entry in values["new_positions"])
+    new_positions = tuple(DevicePosition.from_values(entry) for entry in values["new_positions"])
     if {position.id for position in assignment.positions} & {position.id for position in new_positions}:
         raise OperationUnavailable("A position from the import already exists.")
     events = values["position_events"]

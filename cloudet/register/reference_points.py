@@ -134,14 +134,14 @@ def reference_state_from_records(ms, saved, digest=None):
         extra_rows = extras.get((marker.scan, marker.marker), [])
         ex = _take_reference_detail(extra_rows, marker)
         if ex is not None and _same_marker_reading(ex, marker):
-            obs = replace(ex, note=marker.note, position=marker.position, position_id=marker.position_id,
+            obs = replace(ex, note=marker.note, position_id=marker.position_id,
                           source=marker.source or ex.source, reading_id=marker.reading_id)
         else:
             if ex is not None:
                 notes.append(f"{marker.marker} in {marker.scan}: changed in markers.json after references.json was saved "
                              "taken from markers.json")
             obs = RefObservation(marker.scan, marker.xyz, _cov_of_sigma(marker.sigma_mm), marker.use, marker.note,
-                                 marker.source or "markers.json", marker.kind, marker.position, marker.position_id, marker.reading_id)
+                                 marker.source or "markers.json", marker.kind, marker.position_id, marker.reading_id)
         point(marker.marker).observations.append(obs)
     for (scan, name), remaining in sorted(extras.items()):
         if remaining:
@@ -385,7 +385,7 @@ def _edit_probe_reading(name, reading, location, before, edits, at):
         return before
     keeping_position = before is not None and before.scan == reading.scan and reading.kind == "cone"
     if keeping_position and not explicit_position:
-        reading = replace(reading, position=before.position, position_id=before.position_id)
+        reading = replace(reading, position_id=before.position_id)
     identity = before.reading_id if before is not None and before.reading_id else reading.reading_id
     after = replace(reading, reading_id=identity or uuid4().hex)
     edits.append(edit_entry("set observation", f"{name}@{after.scan}", None if before is None else
@@ -418,12 +418,12 @@ def import_world(refs: References, parsed: References, *, at: str | None = None)
 def apply_polyworks_cones(base: References, imported, scans, *, probe_edits=None) -> References:
     """Update the reference table and its edit history from a position-based import."""
     existing = [Observation(row.scan, point.name, row.xyz, use=row.use, sigma_mm=_sigma_of(row.covariance),
-                            note=row.note, kind=row.kind, position=row.position, position_id=row.position_id,
+                            note=row.note, kind=row.kind, position_id=row.position_id,
                             source=row.source, reading_id=row.reading_id)
                 for point in base.points for row in point.observations]
     merged = merge_polyworks_cones(existing, imported, scans)
     desired = [(row.marker, RefObservation(row.scan, row.xyz, _cov_of_sigma(row.sigma_mm), row.use, row.note,
-                                          row.source, row.kind, row.position, row.position_id, row.reading_id))
+                                          row.source, row.kind, row.position_id, row.reading_id))
                for row in merged]
     return _apply_probe_readings(base, desired, remove_missing=True, probe_edits=probe_edits)
 
@@ -440,7 +440,7 @@ def _manual_markers(root, references):
             source = row.source if row.position_key or (row.source and " (" in row.source) else ""
             observations.append(Observation(
                 row.scan, point.name, tuple(row.xyz), use=row.use, sigma_mm=sigma,
-                note=row.note, kind=row.kind, position=row.position, position_id=row.position_id, source=source,
+                note=row.note, kind=row.kind, position_id=row.position_id, source=source,
                 reading_id=row.reading_id,
             ))
     invalid, _ = check_manual_markers(root, observations)

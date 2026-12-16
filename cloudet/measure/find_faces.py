@@ -22,9 +22,12 @@ from cloudet.core.plane_pick_candidates import PickParams
 from cloudet.data.mark_assignment import mark_links
 from cloudet.surfaces.mark_guides import MAX_OUTLINE_SAMPLES
 from cloudet.data.survey.point_claims import FacePointClaims
-from cloudet.data.operations.find_history import FIND_CALCULATION_VERSION, derived_find_selection, edited_find_scope
+from cloudet.data.operations.find_history import (
+    automatic_find_block, FIND_CALCULATION_VERSION, derived_find_selection, edited_find_scope,
+)
 from cloudet.measure.find_recording import FindCalculation
 from cloudet.data.survey.measurement_errors import InvalidMeasurement
+from cloudet.data.survey.point_inputs import find_point_receipt
 from cloudet.core.block_plane_fit import MIN_SURFACE_POINTS
 from cloudet.measure.photogrammetry_seed import photogrammetry_seed
 from cloudet.measure.pick_surface import surface_crops
@@ -224,12 +227,14 @@ def _acquisition_record(recording, results, notices):
 
 def _find_scope(root, inputs, reuse):
     if not reuse:
-        return None, None
+        return None, None, ""
     history = read_operation_history(root)
     saved = load_face_acquisition(root, inputs.solution, listing=True)
+    block = "" if saved is None else automatic_find_block(history, inputs.solution, saved.result_key)
     derived = derived_find_selection(history, inputs.solution,
                                      previously_derived=saved is not None and saved.derived_find_version is not None)
-    return (derived.targets, derived) if derived is not None else (edited_find_scope(history, inputs.solution), None)
+    scope = derived.targets if derived is not None else edited_find_scope(history, inputs.solution)
+    return scope, derived, block
 
 
 def _scoped_pairs(objects, scope):
@@ -249,7 +254,9 @@ def find_faces(root, *, cancelled, progress, found=None, solution=None, reuse=Fa
         inputs = _read_inputs(root)
         if solution is not None and solution != inputs.solution:
             raise InvalidMeasurement("The adjustment changed before acquiring faces.")
-        scope, derived = _find_scope(root, inputs, reuse)
+        scope, derived, block = _find_scope(root, inputs, reuse)
+        if block:
+            return None
         if scope == () and derived is None:
             return load_face_acquisition(root, inputs.solution, listing=True)
         if derived is not None and derived.prior_result_key is not None:
@@ -332,10 +339,10 @@ def _find_input_evidence(acquisition):
     return photos, marks
 
 
-def _require_find_evidence(root, action, inputs, pairs, recording, evidence_key):
+def _require_find_evidence(root, action, inputs, pairs, recording, evidence_key, point_receipt):
     scans = inputs.acquisition.scans
-    if (recording.versions.scan_inputs != action.values["scan_inputs"] or
-            [source.scan for source in scans.sources] != action.values["scans"]):
+    if (recording.versions.scan_inputs != point_receipt["scan_input_version"] or
+            [source.scan for source in scans.sources] != point_receipt["placed_scans"]):
         raise InvalidMeasurement("The source clouds changed since this Find was recorded.")
     saved = load_face_acquisition(root, inputs.solution, listing=True, result_key=evidence_key)
     if saved is None:
@@ -358,6 +365,7 @@ def _require_find_evidence(root, action, inputs, pairs, recording, evidence_key)
 
 def _find_revision_inputs(root, action, objects, identities, records, options):
     evidence_key, cancelled = options
+    point_receipt = find_point_receipt(action.values)
     selection = resolve_survey_solution(root, action.values["adjustment"])
     if selection.suffix is None:
         raise InvalidMeasurement("The adjustment used by this Find is no longer saved.")
@@ -373,7 +381,7 @@ def _find_revision_inputs(root, action, objects, identities, records, options):
     key = scans.cloud_content_version(root, cancelled=cancelled, remember=True)
     versions = inputs.acquisition.acquisition_versions(objects, key, pairs=pairs)
     recording = FindCalculation.capture_discovery(inputs.solution, inputs.acquisition, versions, creates=action.creates)
-    _require_find_evidence(root, action, inputs, pairs, recording, evidence_key)
+    _require_find_evidence(root, action, inputs, pairs, recording, evidence_key, point_receipt)
     return _plan_search(inputs, key, pairs), recording
 
 

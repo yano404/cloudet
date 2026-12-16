@@ -104,7 +104,7 @@ def _sticker_names(project, face, poses, scans, tolerance):
             continue
         point = transform_rows(poses[scan], np.asarray(observation.xyz).reshape(1, 3))[0] - face.origin
         if abs(point @ face.n) <= tolerance:
-            cell = tuple(np.floor(np.array([point @ face.u, point @ face.v]) / face.bin_mm).astype(int))
+            cell = face.bin_of(point @ face.u, point @ face.v)
             if cell in bins:
                 found.add(names[observation.marker])
     return tuple(sorted(found))

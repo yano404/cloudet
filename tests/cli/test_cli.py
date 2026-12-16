@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 import numpy as np
 import pytest
 
@@ -17,7 +18,7 @@ from cloudet.data.cloud_identity import CloudSource
 from cloudet.data.layout import scan_dir
 from cloudet.data.markers import MarkerSet, Observation, save_markers
 from cloudet.data.registration_files import transforms_path
-from cloudet.data.scans import Scan, ScanSet, resolve_cloud_path, save_scans
+from cloudet.data.scans import Scan, ScanSet, load_scans, resolve_cloud_path, save_scans
 from cloudet.data.settings import ViewSettings, load_settings
 from cloudet.data.spatial_cache import load_display_xyz, load_voxel_grid
 
@@ -135,10 +136,28 @@ def test_cache_prepares_what_the_app_loads(project_directory, capsys, monkeypatc
     assert "could not write the display points" in capsys.readouterr().err
 
 
-@pytest.mark.parametrize("command", ["pair-diff", "reduce", "faces"])
+@pytest.mark.parametrize("command", ["pair-diff", "reduce", "faces", "migrate", "convert-project"])
 def test_removed_command_refuses_project(tmp_path, monkeypatch, capsys, command):
     """Removed command refuses to open project."""
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(cli, "_run_app", lambda args: pytest.fail("the GUI was started"))
     assert cli.main([command]) == 2
     assert "was removed" in capsys.readouterr().err and not (tmp_path / command).exists()
+
+
+
+@pytest.mark.parametrize("name", ["migrate", "convert-project"])
+def test_explicit_path_opens_a_project_named_like_a_removed_command(tmp_path, monkeypatch, name):
+    monkeypatch.chdir(tmp_path)
+    project = tmp_path / name
+    save_scans(project, ScanSet([Scan("a", "a.ply")]))
+    opened = []
+
+    def run(args):
+        root = Path(args.project_dir)
+        opened.append(load_scans(root))
+        return 0
+
+    monkeypatch.setattr(cli, "_run_app", run)
+    assert cli.main([f"./{name}"]) == 0
+    assert [scan.id for scan in opened[0]] == ["a"]

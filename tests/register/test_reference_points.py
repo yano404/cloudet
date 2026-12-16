@@ -9,7 +9,8 @@ import numpy as np
 import pytest
 
 from cloudet.data.device_positions import position_update_paths
-from cloudet.data.formats import REFERENCES, store_payload
+from cloudet.data.files import capture_reads
+from cloudet.data.formats import REFERENCES, load_payload, store_payload
 from cloudet.data.markers import (
     ChangedMeanwhile,
     MarkerSet,
@@ -24,6 +25,7 @@ from cloudet.data.photo_matches import MatchPair, MatchResult, Similarity
 from cloudet.data.photogrammetry import PhotoPoint, PhotoSet
 from cloudet.data.project_updates import project_update, recover_project_update
 from cloudet.data.reference_tables import import_table
+from cloudet.data.records import previous_record_path, record_input
 from cloudet.data.references import (
     RefObservation,
     RefPoint,
@@ -405,14 +407,40 @@ def test_interrupted_save_reads_prior_cones(tmp_path):
     assert target.read_bytes() == original
 
 
-def test_interrupted_save_reads_valid_backup(tmp_path):
-    """An older interrupted save uses the verified reference backup."""
+@pytest.mark.parametrize("legacy_copy", ["absent", "invalid", "different", "wrong-current-backup"])
+def test_interrupted_save_uses_only_current_backup(tmp_path, legacy_copy):
     root = probe_project(tmp_path, CONES)
-    _interrupted_references(root, keep_before=True)
+    target = _interrupted_references(root, keep_before=True)
+    backup = previous_record_path(target)
+    former = backup.parent / ".converted-inputs" / backup.name
+    if legacy_copy != "absent":
+        former.parent.mkdir()
+        if legacy_copy == "invalid":
+            former.write_bytes(b"invalid")
+        else:
+            changed = load_payload(backup, REFERENCES)
+            changed["points"][0]["world"] = {"xyz": [99.0, 99.0, 99.0], "use": "none"}
+            store_payload(former, REFERENCES, changed, root=root,
+                          inputs=(record_input("archived_input", backup.name, backup.read_bytes()),))
+    if legacy_copy == "wrong-current-backup":
+        changed = load_payload(backup, REFERENCES)
+        changed["sync"]["after"] = "wrong version"
+        store_payload(backup, REFERENCES, changed, root=root)
+    records = (target, backup, *((former,) if former.is_file() else ()))
+    before = [file.read_bytes() for file in records]
 
-    restored = load_reference_points(root)
+    with capture_reads() as reads:
+        restored = load_reference_points(root)
 
-    assert restored.references.point("T1").world.xyz == (6., 7., 8.)
+    point = restored.references.point("T1")
+    assert point.observations[0].xyz == (1.0, 2.0, 3.0)
+    if legacy_copy == "wrong-current-backup":
+        assert point.world is None
+        assert "former reference details were not recorded" in restored.notes[0]
+    else:
+        assert point.world.xyz == (6., 7., 8.)
+    assert former.resolve() not in reads
+    assert [file.read_bytes() for file in records] == before
 
 
 def test_save_keeps_interrupted_reference(tmp_path):

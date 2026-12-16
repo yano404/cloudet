@@ -21,11 +21,6 @@ __all__ = [
 _PROBE = re.compile(r"P\d+-(T\d+)", re.IGNORECASE)
 
 
-def _scans_at(scans, position):
-    alias = next((entry.id for entry in scans.positions if entry.legacy_name == position), position)
-    return scans.members(alias)
-
-
 @dataclass(frozen=True)
 class PolyWorksMapping:
     path: Path
@@ -53,7 +48,7 @@ def propose_polyworks_mappings(paths, scans, observations=()) -> list[PolyWorksM
         )
         if position_id:
             position = positions_by_id[position_id].name
-        members = _scans_at(scans, position_id or position)
+        members = scans.members(position_id)
         if not members:
             pattern = rf"scan_{number}[a-z]*"
             members = [scan for scan in scans if not scan.position_key and re.fullmatch(pattern, scan.id)]
@@ -100,8 +95,8 @@ def apply_mappings(scans, mappings, *, decisions=None):
                 raise ValueError(f"{scan_id}: selected for two different positions")
         confirmed.append(replace(mapping, position_id=position_id))
     updated_scans = replace(scans, positions=tuple(positions_by_id.values()), scans=[
-        replace(scan, position="", position_id=placements[scan.id]) if scan.id in placements
-        else replace(scan, position="", position_id="") if scan.position_key in members_by_position else scan
+        replace(scan, position_id=placements[scan.id]) if scan.id in placements
+        else replace(scan, position_id="") if scan.position_key in members_by_position else scan
         for scan in scans
     ])
     return updated_scans, confirmed

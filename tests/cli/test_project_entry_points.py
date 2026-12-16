@@ -1,8 +1,5 @@
 """Open saved projects from startup, Welcome, and Recent Projects."""
 
-import os
-from shlex import split
-
 import pytest
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QApplication, QLabel, QLineEdit, QMenuBar, QMessageBox, QPushButton, QTreeView, QWidget
@@ -198,21 +195,13 @@ def sample_project(tmp_path):
     return project
 
 
-def assert_conversion_command(line, action, project):
-    """Check that the suggested command includes the selected project."""
-    if os.name == "nt":
-        escaped = str(project.resolve()).replace("'", "''")
-        assert line == f"cloudet {action} '{escaped}'"
-    else:
-        assert split(line) == ["cloudet", action, str(project.resolve())]
-
-
 @pytest.mark.parametrize("entry_point", ["startup", "menu"])
-def test_warns_before_unconverted_mark(windows, sample_project, monkeypatch, entry_point):
-    """Opening unconverted mark shows a warning."""
+def test_refuses_unsupported_mark_layout(windows, sample_project, monkeypatch, entry_point):
     groups = scan_dir(sample_project, "sample") / "groups"
     groups.mkdir(parents=True)
-    (groups / "group_000.json").write_text('{"group_id": 0}')
+    record = groups / "group_000.json"
+    before = b'{"group_id": 0}'
+    record.write_bytes(before)
 
     if entry_point == "startup":
         windows.start(sample_project)
@@ -221,33 +210,6 @@ def test_warns_before_unconverted_mark(windows, sample_project, monkeypatch, ent
         choose(windows, sample_project, monkeypatch, "Open Project…")
 
     warning = windows.current.findChild(QMessageBox)
-    assert warning.isVisible()
-    assert "Run cloudet migrate" in warning.text()
-    command, _, _ = warning.detailedText().partition("\n")
-    assert_conversion_command(command, "migrate", sample_project)
-
-
-@pytest.mark.parametrize("entry,mark_groups", [("startup", False), ("menu", True)])
-def test_lists_all_records_to_convert(windows, sample_project, monkeypatch, entry, mark_groups):
-    records = {"settings.json": '{"version": 1}', "registration/transforms.json": '{"transforms": {}}',
-               "scans/sample/manifest.json": '{"version": 1}',
-               "objects/runs/s0001.json": '{"id": "s0001", "inputs": {}}'}
-    if mark_groups:
-        records["scans/sample/groups/group_000.json"] = '{"group_id": 0}'
-    for filename, contents in records.items():
-        path = sample_project / filename
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(contents)
-    if entry == "startup":
-        windows.start(sample_project)
-    else:
-        windows.start(None)
-        choose(windows, sample_project, monkeypatch, "Open Project…")
-
+    assert "unsupported layout" in warning.text()
     assert windows.current.project_state.view.root is None
-    warning = windows.current.findChild(QMessageBox)
-    assert "Run cloudet migrate" in warning.text()
-    commands, _, files = warning.detailedText().partition("\n\n")
-    command, = commands.splitlines()
-    assert_conversion_command(command, "migrate", sample_project)
-    assert set(files.splitlines()) == set(records)
+    assert record.read_bytes() == before

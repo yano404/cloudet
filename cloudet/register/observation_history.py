@@ -10,6 +10,7 @@ from cloudet.data.operations.operation_updates import record_operation
 from cloudet.data.operations.register_inputs import (
     RegisterInput, recorded_observation_key, register_input_action, register_input_values,
 )
+from cloudet.data.record_validation import require_marker_value_types
 
 
 @dataclass(frozen=True)
@@ -50,8 +51,15 @@ def record_observation_choice(history, key, field, before, after, *, source_vers
             values["extra"] = after.extra
         targets = tuple(f"scan:{scan}" for scan in key[1:])
     else:
-        values.update({"key": key, "source_version": source_version})
-        targets = (f"cone:{key[-1]}",) if kind == "cone" else (f"sticker:{key[1]}:{key[2]}",)
+        values["source_version"] = source_version
+        if kind == "cone":
+            values["key"] = key
+            targets = (f"cone:{key[-1]}",)
+        else:
+            targets = (f"sticker:{key[1]}:{key[2]}",)
+            if ":" in key[1]:
+                # The target syntax splits at the first colon after "sticker:".
+                values["key"] = key
     change = record_operation(f"register.{kind}.{field}", targets=targets, values=values)
     return (*register_input_action(records), change)
 
@@ -96,6 +104,7 @@ def _seed_choice(history, key):
     markers = inputs.get(MARKERS.name)
     if markers is None:
         return None
+    require_marker_value_types(markers)
     observations = markers_from_payload("The starting observations", markers).observations
     matching = [row for row in observations if row.kind == kind and (row.scan, row.marker) == key[1:3]]
     if kind == "cone":

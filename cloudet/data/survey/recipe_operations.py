@@ -240,7 +240,7 @@ def prepare_recipe_edit(previous, action, history, available_faces, *, source_na
     prefix = history.operations
     operations = ()
     if not prefix or prefix[0].kind != PROJECT_SEED:
-        raise InvalidMeasurement("The Build history needs a starting state. Run cloudet migrate.")
+        raise InvalidMeasurement("The Build history has no starting state.")
     before = replay_recipe(history, available_faces).state
     if recipe_projection_differs(measured_recipe, before) and (source_name is not None or _needs_automatic_recipe(history, measured_recipe)):
         imported = recipe_load_action(previous, measured_recipe, source_name)

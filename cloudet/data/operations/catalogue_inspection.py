@@ -5,16 +5,13 @@ from functools import partial
 
 from cloudet.data.face_decision_records import decision_attachments, read_decisions
 from cloudet.data.object_face_records import saved_face_decision_values, source_from_record
+from cloudet.data.operations.inspection_commands import (
+    APPROVAL, EXCLUDE_MARK, EXCLUDE_REGION, EXCLUDE_SCAN, SCOPE,
+)
 from cloudet.data.operations.operation_updates import record_operation
 
 
-APPROVAL = "catalogue.approval"
-SCOPE = "catalogue.fit_scope"
 FIT_SCOPE_LABEL = "Fit plane in region"
-EXCLUDE_SCAN = "catalogue.scan_exclusion"
-EXCLUDE_MARK = "catalogue.mark_exclusion"
-EXCLUDE_REGION = "catalogue.region_exclusion"
-INSPECTION_COMMANDS = frozenset((APPROVAL, SCOPE, EXCLUDE_SCAN, EXCLUDE_MARK, EXCLUDE_REGION))
 
 
 def record_inspection_decision(face, name, revised, *, mark_support=None):
@@ -49,12 +46,11 @@ def _inspection_selection(kind, previous, selected):
     return {"excluded_regions": selected["excluded_regions"][count:]}
 
 
-def apply_inspection_decision(face, operation, base, regions):
+def apply_inspection_decision(face, kind, decision, base, regions):
     """Change only the recorded decision, keeping independent choices on the face."""
     read_source = partial(source_from_record, base=base, where=face.name, regions=regions, listing=True)
-    selected = read_decisions(operation.values["decision"], read_source)
+    selected = read_decisions(decision, read_source)
     previous = face.decisions
-    kind = operation.kind
     values = {"approved": selected.approved}
     if kind == SCOPE:
         values.update(scope=selected.scope, scope_photo=selected.scope_photo)

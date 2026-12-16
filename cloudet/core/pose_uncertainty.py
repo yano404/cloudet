@@ -16,11 +16,14 @@ identically.
 
 from __future__ import annotations
 
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from enum import Enum
+from math import fsum
 
 import numpy as np
 
+from cloudet.core.covariance_numerics import propagate_covariance
 from cloudet.core.plane_geometry import unit_direction_and_norm
 from cloudet.core.plane_uncertainty import DEFAULT_SURFACE_SIGMA_MM, plane_fit_variance
 from cloudet.core.se3 import apply, rotate_vector, skew
@@ -36,8 +39,10 @@ __all__ = [
     "plane_fit_variance",
     "plane_pair_gap",
     "point_covariance",
+    "relative_pose_covariance",
     "register_plane",
     "scan_block",
+    "scan_pose_covariance",
     "symmetric_covariance",
     "twist_jacobian_point",
 ]
@@ -182,6 +187,48 @@ def scan_block(
     return pose.covariance[column_a : column_a + 6, column_b : column_b + 6].copy()
 
 
+def scan_pose_covariance(
+    pose: PoseCovariance,
+    terms: Mapping[str, np.ndarray],
+    *,
+    linearize: Callable[[np.ndarray], np.ndarray] | None = None,
+) -> np.ndarray:
+    """Combine the terms of each pose before linearizing and propagating their correlations."""
+    by_column = {}
+    for scan, term in terms.items():
+        if pose.status(scan) is PoseStatus.ABSENT:
+            raise ValueError(f"{scan}: pose covariance is missing; Adjust again")
+        column = pose.scan_columns.get(scan)
+        if column is not None and np.any(term):
+            by_column.setdefault(column, []).append(term)
+    if not by_column:
+        term = next(iter(terms.values()))
+        size = len(linearize(term) if linearize is not None else term)
+        return np.zeros((size, size))
+
+    columns = sorted(by_column)
+    gradients = []
+    for column in columns:
+        blocks = by_column[column]
+        if len(blocks) == 1:
+            combined = blocks[0]
+        else:
+            entries = np.vstack([block.ravel() for block in blocks])
+            summed = np.array([fsum(values) for values in entries.T])
+            combined = summed.reshape(blocks[0].shape)
+        gradients.append(linearize(combined) if linearize is not None else combined)
+    indices = (np.asarray(columns)[:, None] + np.arange(6)).ravel()
+    joint = pose.covariance[np.ix_(indices, indices)]
+    return propagate_covariance(np.concatenate(gradients, axis=1), joint, "scan pose covariance")
+
+
+def relative_pose_covariance(jacobian: np.ndarray, pose: PoseCovariance, scan_a: str, scan_b: str) -> np.ndarray:
+    """Propagate the difference of two registered poses through one or more derivatives."""
+    if scan_a == scan_b:
+        return scan_pose_covariance(pose, {scan_a: np.zeros_like(jacobian)})
+    return scan_pose_covariance(pose, {scan_a: jacobian, scan_b: -jacobian})
+
+
 # ---------------------------------------------------------------------------
 # Register one plane
 # ---------------------------------------------------------------------------
@@ -263,17 +310,7 @@ def gap_pose_variance(
 
     # Common twists cancel, so the same Jacobian multiplies both twists with opposite signs.
     jacobian = np.concatenate([np.cross(center - pose.origin, unit_normal), unit_normal]).reshape(1, 6)
-    covariance_a = scan_block(pose, scan_a, scan_a)
-    covariance_b = scan_block(pose, scan_b, scan_b)
-    covariance_ab = scan_block(pose, scan_a, scan_b)
-    covariance_ba = covariance_ab.T
-    variance = (
-        jacobian @ covariance_a @ jacobian.T
-        + jacobian @ covariance_b @ jacobian.T
-        - jacobian @ covariance_ab @ jacobian.T
-        - jacobian @ covariance_ba @ jacobian.T
-    ).item()
-    return max(float(variance), 0.0)
+    return relative_pose_covariance(jacobian, pose, scan_a, scan_b).item()
 
 
 def plane_pair_gap(

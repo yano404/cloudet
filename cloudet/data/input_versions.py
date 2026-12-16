@@ -12,10 +12,13 @@ from cloudet.data.photo_exclusions import photo_objects_from_document
 from cloudet.core.calculation_errors import CalculationRefused
 from cloudet.data.calculation_values import calculation_input_version, fitted_photo_input_version, registration_settings_values
 from cloudet.data.files import content_digest, json_bytes, json_digest, read_bytes
-from cloudet.data.formats import EDGES
+from cloudet.data.formats import (
+    EXCLUSIONS, MARKERS, MATCHES, OBJECTS, PHOTOGRAMMETRY, REFERENCES, SCANS, SETTINGS, validate_current_payload,
+)
 from cloudet.data.osfiles import glob_files
-from cloudet.data.photogrammetry import load_photogrammetry, photogrammetry_path
-from cloudet.data.records import InvalidRecord, UnsupportedRecord, record_inputs, record_json
+from cloudet.data.overlap_files import read_overlap_index
+from cloudet.data.photogrammetry import load_photogrammetry, photogrammetry_from_payload, photogrammetry_path
+from cloudet.data.records import UnsupportedRecord, read_record, record_inputs
 
 
 # input -> the file (or folder) it is read from
@@ -31,33 +34,43 @@ INPUTS = {
     "edge_exclusions": "registration/excluded_edges.json",
 }
 
+_VALUE_FINGERPRINT_FORMATS = {"scans": SCANS, "photo_objects": OBJECTS, "settings": SETTINGS}
+_FINGERPRINT_FORMATS = {
+    **_VALUE_FINGERPRINT_FORMATS,
+    "markers": MARKERS,
+    "photogrammetry": PHOTOGRAMMETRY,
+    "photogrammetry_matches": MATCHES,
+    "references": REFERENCES,
+    "edge_exclusions": EXCLUSIONS,
+}
 
-def _semantic_payload(document):
-    if isinstance(document, dict) and "format" in document:
-        return {**document["body"], "version": document["version"], "units": document["units"]}
-    return document
+
+def overlap_folder_fingerprint(folder: Path, captured) -> str:
+    """Identify the overlap files by name and bytes, using any captured contents."""
+    digest = hashlib.sha256()
+    folder = folder.resolve()
+    captured_files = {entry for entry, data in captured.items() if data is not None and entry.parent == folder}
+    disk_files = {entry.resolve() for entry in glob_files(folder, "*")}
+    for entry in sorted(captured_files | disk_files):
+        if not entry.name.endswith(".bak.json"):
+            data = captured.get(entry)
+            if data is not None or (entry not in captured and entry.is_file()):
+                digest.update(entry.name.encode("utf-8") + b"\0" + bytes.fromhex(
+                    content_digest(data if data is not None else entry.read_bytes())))
+    return digest.hexdigest()
 
 
-def _digest(path: Path, kind: str, recorded=None) -> str:
-    captured = {} if recorded is None else recorded
-    if path.is_dir():
-        digest = hashlib.sha256()
-        captured_files = {
-            entry for entry, data in captured.items()
-            if data is not None and entry.parent == path.resolve()
-        }
-        disk_files = {entry.resolve() for entry in glob_files(path, "*")}
-        files = sorted(captured_files | disk_files)
-        for entry in files:
-            if not entry.name.endswith(".bak.json"):
-                data = captured.get(entry)
-                if data is not None or (entry not in captured and entry.is_file()):
-                    digest.update(entry.name.encode("utf-8") + b"\0" + bytes.fromhex(
-                        content_digest(data if data is not None else entry.read_bytes())))
-        return digest.hexdigest()
+def _digest(path: Path, kind: str, captured) -> str:
     record_path = path.resolve()
     data = captured[record_path] if record_path in captured else path.read_bytes()
-    return record_input_fingerprint(data, kind)
+    record_format = _FINGERPRINT_FORMATS.get(kind)
+    if record_format is None:
+        return content_digest(data)
+    document = read_record(path, record_format, contents=data)
+    payload = validate_current_payload(path, record_format, document)
+    if kind == "photogrammetry":
+        photogrammetry_from_payload(path, payload)
+    return _record_input_fingerprint(data, kind, {**document["body"], "version": document["version"], "units": document["units"]})
 
 
 def file_states_version(files):
@@ -65,10 +78,8 @@ def file_states_version(files):
     return json_digest([(str(path), None if version is None else asdict(version)) for path, version in files])
 
 
-def record_input_fingerprint(data: bytes, kind: str) -> str:
-    """Identify the content of a record in the file versions kept with a solution."""
+def _record_input_fingerprint(data, kind, document):
     if kind == "scans":
-        document = _semantic_payload(json.loads(data))
         if "positions" in document:
             document["positions"] = sorted(
                 position["id"] for position in document["positions"]
@@ -76,11 +87,11 @@ def record_input_fingerprint(data: bytes, kind: str) -> str:
             )
             data = json_bytes(document, separators=(",", ":"), ensure_ascii=False)
     if kind == "photo_objects":
-        objects = photo_objects_from_document(_semantic_payload(json.loads(data)))
+        objects = photo_objects_from_document(document)
         assignments = sorted((object_group.id, sorted(object_group.points)) for object_group in objects)
         data = json_bytes(assignments, separators=(",", ":"), ensure_ascii=False)
     if kind == "settings":
-        document = registration_settings_values(_semantic_payload(json.loads(data.decode("utf-8"))))
+        document = registration_settings_values(document)
         data = json_bytes(document, separators=(",", ":"), ensure_ascii=False)
     return content_digest(data)
 
@@ -109,22 +120,19 @@ def input_versions(root: str | Path, *, recorded=None, index_only: bool = False,
                 record_path = index_path.resolve()
                 if (record_path in recorded and recorded[record_path] is not None) or (record_path not in recorded and index_path.is_file()):
                     data = recorded[record_path] if record_path in recorded else read_bytes(index_path)
-                    document = record_json(EDGES, data, index_path)
-                    body = document.get("body", document)
-                    if not isinstance(body, dict):
-                        raise InvalidRecord(f"{index_path.name}: body must be an object")
-                    generation = body.get("generation")
+                    index, _ = read_overlap_index(index_path, contents=data)
+                    generation = index.get("generation")
                     if index_only:
                         versions[kind] = {"path": relative_path, "sha256": content_digest(data)}
                         continue
-                elif index_only:
+                else:
                     versions[kind] = {"path": None}
                     continue
-                else:
-                    generation = None
+                fingerprint = overlap_folder_fingerprint(input_path, recorded)
             else:
                 generation = None
-            versions[kind] = {"path": relative_path, "sha256": _digest(input_path, kind, recorded)}
+                fingerprint = _digest(input_path, kind, recorded)
+            versions[kind] = {"path": relative_path, "sha256": fingerprint}
             if generation is not None:
                 versions[kind]["generation"] = generation
         except (OSError, ValueError) as error:
@@ -198,7 +206,7 @@ def require_measurement_value_versions(provenance):
     """Refuse saved measurements that still describe inputs only by their file bytes."""
     for entry in provenance:
         if entry.get("present", True) and not isinstance(entry.get("values"), str):
-            raise UnsupportedRecord("Run cloudet migrate to convert the saved measurement's input versions.")
+            raise UnsupportedRecord("The saved measurement's input versions are unavailable.")
 
 
 class AdjustmentInputsUnavailable(CalculationRefused):
@@ -238,7 +246,7 @@ class InputSnapshot:
         """Verify the observation versions needed to reproduce an adjustment."""
         if not expected:
             raise AdjustmentInputsUnavailable("The solution's observation versions are unavailable. "
-                                              "Run cloudet migrate or Adjust again.")
+                                              "Run Adjust again.")
         actual = self.observation_versions()
         for relative in sorted(expected.keys() | actual.keys()):
             if actual.get(relative) != expected.get(relative):

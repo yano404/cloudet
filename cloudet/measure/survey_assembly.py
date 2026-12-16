@@ -6,14 +6,16 @@ from dataclasses import dataclass
 import numpy as np
 
 from cloudet.core.calculation_errors import CalculationRefused
+from cloudet.core.covariance_numerics import compose_derivatives, propagate_covariance, require_positive_covariance
 from cloudet.data.survey.measurement_errors import InvalidMeasurement, UndefinedDerivative
 from cloudet.measure.aligned_derivatives import aligned_derivatives
+from cloudet.measure.assembly_covariance import assembly_covariance_parts
 from cloudet.measure.construct_steps import construction_anchor_parent, construction_derivative
 from cloudet.measure.construction_geometry import ConstructionGeometry
 from cloudet.measure.construction_derivatives import PlaneDerivative, measurement_derivative
 from cloudet.measure.differential import Differential, vector_dot, vector_length
 from cloudet.data.survey.dimension_recipe import dimension_recipe
-from cloudet.measure.face_covariance import assembly_covariance_parts
+from cloudet.measure.face_covariance import project_selected_covariance
 from cloudet.measure.frame import transform_record
 from cloudet.data.survey.frame_ids import is_aligned_id
 from cloudet.measure.measurement_values import evaluate_measurement
@@ -48,10 +50,30 @@ def _input_plane(face, column, width):
 
 def _propagate(gradient, parts):
     gradient = np.atleast_2d(gradient)
-    covariance = {name: gradient @ source @ gradient.T for name, source in parts.items()}
+    connection = _propagate_shared(gradient, parts.connection, "assembly connection")
+    photo = _propagate_shared(gradient, parts.photogrammetry, "assembly photogrammetry")
+    fit = np.zeros_like(connection)
+    for index, source in enumerate(parts.independent):
+        face_derivative = gradient[:, 3 * index:3 * index + 3]
+        if np.any(face_derivative):
+            source_response = compose_derivatives(face_derivative, source.gain, "assembly independent errors")
+            fit += propagate_covariance(source_response, source.fit, "assembly fit")
+            photo += propagate_covariance(source_response, source.photo, "assembly independent photo")
+    covariance = {"connection": connection, "fit": fit, "photogrammetry": photo}
+    if parts.assumed is not None:
+        covariance["assumed_error"] = propagate_covariance(gradient[:, ::3], parts.assumed, "assembly assumed error")
     covariance["combined"] = sum(covariance.values())
-    return {name: {"covariance": matrix.tolist(), "sigma": np.sqrt(np.maximum(np.diag(matrix), 0)).tolist()}
-            for name, matrix in covariance.items()}
+    for name, matrix in covariance.items():
+        require_positive_covariance(matrix, name)
+    return {name: {"covariance": matrix.tolist()} for name, matrix in covariance.items()}
+
+
+def _propagate_shared(gradient, source, location):
+    if source.composition is None:
+        response = compose_derivatives(gradient, source.derivative, location)
+    else:
+        response = source.composition.compose(gradient, location)
+    return project_selected_covariance(response, source.covariance, location)
 
 
 def _remember_anchor(step, entity_id, geometry, values, anchors, get):
@@ -103,9 +125,10 @@ def _measurements(geometry, checked, original, get, parts, warnings):
         measurement["label"] = source.get("label", source["id"])
         try:
             derivative = measurement_derivative(measurement, get, measurement["value"])
-            measurement["uncertainty"] = _propagate(derivative.jacobian, parts)
         except CalculationRefused as error:
             warnings.append(f"{spec['id']}: uncertainty unavailable ({error})")
+        else:
+            measurement["uncertainty"] = _propagate(derivative.jacobian, parts)
         yield measurement
 
 
@@ -171,6 +194,7 @@ def build_survey(result, recipe=None):
     if not values:
         return SurveyAssembly({}, {}, {}, (), None, None, tuple(warnings), recipe)
     parts = assembly_covariance_parts(faces, result.shared)
+    parts.validate()
 
     def get(entity_id):
         try:

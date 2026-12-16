@@ -15,7 +15,6 @@ from cloudet.data.records import previous_record_path, read_record, write_record
 from cloudet.data.registration_files import transforms_path
 from cloudet.measure.measure_survey import measure_survey
 from cloudet.data.survey.measurement_errors import InvalidMeasurement
-from cloudet.migrate.project_formats import migrate_project
 from cloudet.register.results import adjust_project
 from tests.support.reference_testbed import HELD, saved_reference_project
 
@@ -51,17 +50,14 @@ def test_added_photo_keeps_fitted_points(adjusted_photo_survey):
     np.testing.assert_array_equal(current.value, previous.value)
 
 
-def test_conversion_restores_photo_evidence(adjusted_photo_survey):
+def test_missing_fitted_photo_evidence_is_refused(adjusted_photo_survey):
     survey = adjusted_photo_survey
-    previous, = measure_survey(survey).faces
     path = transforms_path(survey)
     saved = read_record(path, TRANSFORMS)
     saved["body"].pop(FITTED_PHOTO_INPUT_VERSION)
     write_record(path, TRANSFORMS, saved["body"], root=survey, created=saved["created"], inputs=saved["inputs"])
 
-    with pytest.raises(InvalidMeasurement, match="Run cloudet migrate"):
+    before = path.read_bytes()
+    with pytest.raises(InvalidMeasurement, match="fitted photo inputs are unavailable"):
         measure_survey(survey)
-    migrate_project(survey)
-
-    current, = measure_survey(survey).faces
-    np.testing.assert_array_equal(current.value, previous.value)
+    assert path.read_bytes() == before

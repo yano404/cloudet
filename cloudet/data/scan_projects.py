@@ -182,7 +182,7 @@ def build_scan_caches(root: str | Path, scan: Scan, *, settings=None, force: boo
 
     The first switch to a scan then only loads them (``cloudet cache``). The
     cloud is read only if something is missing (or ``force``). Returns
-    ``{"display": "cached" | "built", "grid": "cached" | "built", "n_points": n}``.
+    ``{"display": "cached" | "built", "grid": "cached" | "built" | "uncached", "n_points": n}``.
     """
     settings = settings if settings is not None else load_settings(root, warn=lambda *_: None)
     cell = VoxelHashGrid.cell_size_for_radius(settings.detection.local_radius_mm)
@@ -205,9 +205,13 @@ def build_scan_caches(root: str | Path, scan: Scan, *, settings=None, force: boo
             raise OSError(f"{scan.id}: could not write the display points under {scan_folder}")
         out["display"] = "built"
     if force or not voxel_grid_cache_fresh(scan_folder, source, point_count, cell):
-        if save_voxel_grid(scan_folder, VoxelHashGrid(load_full(), cell_size=cell), source) is None:
+        grid = VoxelHashGrid(load_full(), cell_size=cell)
+        if not grid.cacheable:
+            out["grid"] = "uncached"
+        elif save_voxel_grid(scan_folder, grid, source) is None:
             raise OSError(f"{scan.id}: could not write the pick index under {scan_folder}")
-        out["grid"] = "built"
+        else:
+            out["grid"] = "built"
     if full is not None:
         out["n_points"] = int(len(full))
     return out

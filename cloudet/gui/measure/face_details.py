@@ -6,6 +6,7 @@ from PySide6.QtWidgets import QDialog, QInputDialog
 
 from cloudet.data.constants import MAX_ASSUMED_FACE_ERROR_MM
 from cloudet.data.objects import assumed_face_error
+from cloudet.data.operations.find_history import FIND_POINTS_UNRECORDED
 from cloudet.gui.common.errors import UserError
 from cloudet.gui.common.jobs import JobAccess, JobPurpose, RequestOptions
 from cloudet.gui.measure.browser import displayed_scan_sources, face_sources_text
@@ -18,9 +19,9 @@ from cloudet.gui.project_state import SolutionNotice
 from cloudet.data.solution_catalogue import adjustment_labels
 from cloudet.data.survey.assembly_rows import assembly_rows
 from cloudet.measure.review_projection import read_face_plots
-from cloudet.measure.measure_records import load_active_survey
+from cloudet.measure.measure_records import read_active_survey
 from cloudet.measure.review_sources import review_sources
-from cloudet.measure.survey_workflow import refit_after_edit, refit_after_switch, refit_stale
+from cloudet.measure.survey_workflow import refit_after_edit, refit_stale_survey, refit_switched_survey
 from cloudet.surfaces.catalogue_edits import edit_objects
 
 
@@ -46,7 +47,7 @@ class FaceDetails:
             lambda bounds: window.guard(lambda: self.page.inspection.edits.fit_region(self.map_target, bounds), workspace="measure"))
         queue = window.job_queue
         self.record_reads = queue.latest(
-            JobPurpose.REQUEST, lambda request: lambda _job: load_active_survey(request.selection[0]),
+            JobPurpose.REQUEST, lambda request: lambda _job: read_active_survey(request.selection[0]),
             self._record_done, options=RequestOptions(
                 access=JobAccess.PROJECT_RECORDS,
                 current=self._record_current,
@@ -194,8 +195,12 @@ class FaceDetails:
                 self._note_solution_change(message, can_retry=True)
             self.window.status(message, workspace="measure")
             return
-        record = worker.result
+        state = worker.result
+        record = state.record
         if record is not None and record.solution.identity != request.selection[1]:
+            return
+        if state.refit_block:
+            self._show_refit_block(state)
             return
         if self._switch_from is not None and self.page.objects.faces():
             self._measure_switch(request.selection[1], record)
@@ -235,8 +240,8 @@ class FaceDetails:
 
     def _recalculate(self, request):
         root, identity, previous, _, _ = request.selection
-        return lambda job: refit_after_switch(root, identity, previous, cancelled=job.cancelled,
-                                              progress=job.report_progress)
+        return lambda job: refit_switched_survey(root, identity, previous, cancelled=job.cancelled,
+                                                progress=job.report_progress)
 
     def _switch_current(self, request):
         return self.project.accepts(request) and self.window.workspace == "measure" and (
@@ -250,8 +255,21 @@ class FaceDetails:
             message = f"Measure could not finish: {worker.error}"
             self._note_solution_change(f"{change}\n{message}", can_retry=True)
             self.window.status(message, workspace="measure")
-        elif worker.result is not None:
-            self._adopt_switch(worker.result, change, reused=worker.result == existing)
+        elif (state := worker.result) is not None:
+            if state.refit_block:
+                self._show_refit_block(state)
+            elif state.record is not None:
+                self._adopt_switch(state.record, change, reused=state.record == existing)
+
+    def _show_refit_block(self, state):
+        self._switch_from = None
+        self.retained = None
+        self.show_record(state.record)
+        self._note_solution_change("")
+        message = state.refit_block.rstrip(".") + "."
+        if state.refit_block == FIND_POINTS_UNRECORDED and not self.window.files.read_only:
+            message += " Run Find again before recalculating."
+        self.window.status(message, workspace="measure")
 
     def _adopt_switch(self, record, change, *, reused):
         self._switch_from = None
@@ -267,10 +285,16 @@ class FaceDetails:
 
     def _refit_stale_steps(self, root, identity):
         try:
-            record = yield partial(refit_stale, root, identity)
+            state = yield partial(refit_stale_survey, root, identity)
         except (OSError, ValueError) as error:
             self.window.status(f"Measure could not recalculate: {error}", workspace="measure")
             return
+        if state is None or (state.record is not None and state.record.solution.identity != identity):
+            return
+        if state.refit_block:
+            self._show_refit_block(state)
+            return
+        record = state.record
         self.show_record(record)
         if record is not None and record.is_current:
             self.window.status("Measure recalculated for the current inputs.", workspace="measure")

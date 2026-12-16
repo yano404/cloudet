@@ -4,8 +4,8 @@ from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
+from functools import partial
 from pathlib import Path
-from time import perf_counter
 
 import numpy as np
 
@@ -14,7 +14,9 @@ from cloudet.core.pose_uncertainty import PoseCovariance
 from cloudet.data.pose_files import project_pose
 from cloudet.data.settings import load_settings
 from cloudet.surfaces.constants import GAP_MAX_CUBE_MM as MAX_CUBE_MM
-from cloudet.surfaces.face_collection import FaceCollection, FaceSeed, RegionOptions, WORKERS, collect_face_regions, time_call
+from cloudet.surfaces.face_collection import (
+    FaceCollection, FaceSeed, RegionOptions, WORKERS, collect_face_regions, ordered_scan_results, time_call,
+)
 from cloudet.register.face_comparison import Gap, compare_scans
 from cloudet.surfaces.face_crops import CropCache
 from cloudet.surfaces.face_sampling import OverlapFaceSamples, band_points
@@ -89,7 +91,7 @@ def _face_gap_once(root, seed, scans, *, options, cache, previous, placement, pr
     fit = options.fit
     regions = options.regions
     seed = replace(seed, point=np.asarray(seed.point, dtype=np.float64))
-    cache = CropCache() if cache is None else cache
+    cache = CropCache(exact_blocks=True) if cache is None else cache
     cache.begin()
     say = progress or (lambda _text: None)
     collection = collect_face_regions(
@@ -118,22 +120,24 @@ def _face_points(root, scan_order, collection: FaceCollection, cache, transforms
     base = face.base if face.base is not None else face
     seed_scan, *others = scan_order
     seen = {seed_scan: (face.uvh, np.asarray(base.index), "pick", base.mad_um)}
-    bands = {}
+    band_scans = []
+    for name in others:
+        if name in face.regions:
+            region = face.regions[name]
+            seen[name] = (region.uvh, np.asarray(region.index), "pick", region.mad_um)
+        elif name in collection.examined:
+            band_scans.append(name)
+
+    def prepare_band(name):
+        transform = transforms[name]
+        crop = time_call(collection.timings, f"read {name} (face)", cache.get_face, root, name, transform, face,
+                         options.cube_mm, band_mm=options.band_mm)
+        collection.readings.setdefault(name, crop.via)
+        return partial(time_call, collection.timings, f"points {name}", _face_band, face, crop, transform, options.band_mm)
+
     with ThreadPoolExecutor(max_workers=WORKERS) as pool:
-        for name in others:
-            if name in face.regions:
-                region = face.regions[name]
-                seen[name] = (region.uvh, np.asarray(region.index), "pick", region.mad_um)
-            elif name in collection.examined:
-                started = perf_counter()
-                transform = transforms[name]
-                crop = cache.get_face(root, name, transform, face, options.cube_mm, band_mm=options.band_mm)
-                collection.readings.setdefault(name, crop.via)
-                collection.timings[f"read {name} (face)"] = perf_counter() - started
-                bands[name] = pool.submit(time_call, collection.timings, f"points {name}", _face_band,
-                                          face, crop, transform, options.band_mm)
-        for name, task in bands.items():
-            uvh, indices = task.result()
+        bands = ordered_scan_results(pool, band_scans, prepare_band)
+        for name, (uvh, indices) in zip(band_scans, bands):
             seen[name] = (uvh, indices, "band", None)
     return {name: seen[name] for name in scan_order if name in seen}
 

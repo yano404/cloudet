@@ -1,25 +1,37 @@
 """Measure saves one Pick's original rows from its visible scans."""
 
 from dataclasses import replace
+import os
 from time import time_ns
 from types import SimpleNamespace
 
 import numpy as np
 import pytest
 
+from cloudet.core.calculation_errors import SurfaceExtractionRefused
+from cloudet.core.depth_pick import depth_search_radius, pick_depth_layers
 from cloudet.core.plyio import write_ply_xyz
+from cloudet.core.se3 import transform_rows
 from cloudet.data import cloud_identity
+from cloudet.data.block_cache import prepare_source_blocks
 from cloudet.data.mark_planes.catalogue import register_planes
 from cloudet.data.mark_planes.files import plane_files_for_id
+from cloudet.data.markers import MarkerSet, Observation, save_markers
 from cloudet.data.object_faces import Face
 from cloudet.data.object_storage import load_objects, save_objects
 from cloudet.data.objects import Objects
+from cloudet.data.photo_matches import MatchPair, MatchResult, Similarity, save_matches
+from cloudet.data.photogrammetry import PhotoPoint, PhotoSet, save_photogrammetry
+from cloudet.data.scans import Scan, ScanSet, save_scans
+from cloudet.data.settings import load_settings
 from cloudet.measure import pick_assignment
+from cloudet.measure.face_source_points import read_source_points
 from cloudet.data.survey.measurement_errors import InvalidMeasurement
 from cloudet.measure.pick_assignment import save_pick
 from cloudet.measure.pick_surface import RaySurface, collect_pick, find_ray_surfaces
 from cloudet.measure.survey_workflow import run_survey
 from cloudet.measure.history.rows import measure_timeline, preview_measure_action
+from cloudet.surfaces.face_sampling import RegionRefused, pick_face, scan_region
 
 from tests.support.project_records import save_plane
 from tests.support.survey_testbed import fixed_adjustment, placed_scan_project
@@ -44,6 +56,94 @@ def test_one_pick_keeps_both_scans(two_scans):
     assignment = save_pick(project, _pick(project, display))
 
     assert {source.scan for source in assignment.objects.face(assignment.face_id).sources} == {"first", "second"}
+
+
+def _grid_at_pick_threshold():
+    return np.array([(i, j, 0.) for i in range(-7, 8) for j in range(-7, 8)])[:200]
+
+
+@pytest.mark.parametrize("offset", [0., 83886080.])
+def test_pick_seed_and_saved_rows_survive_a_large_common_translation(tmp_path, offset):
+    origin = np.array([offset, -offset, offset])
+    patch = _grid_at_pick_threshold()
+    display = {"first": patch[::-1].copy(), "second": patch}
+    scans = ScanSet([Scan(name, f"{name}.ply", fixed=True, n_points=len(points)) for name, points in display.items()])
+    for scan in scans:
+        write_ply_xyz(tmp_path / scan.cloud, display[scan.id])
+    save_scans(tmp_path, scans)
+    fixed_adjustment(tmp_path, "placed", translations={name: origin for name in display})
+
+    picked = collect_pick(tmp_path, RaySurface("first", origin), tuple(display), display,
+                          np.array([0., 0., -1.]), np.array([0., 1., 0.]), cancelled=lambda: False)
+    saved = save_pick(tmp_path, picked)
+
+    np.testing.assert_array_equal(picked.face.seed, origin)
+    np.testing.assert_allclose(picked.face.n, [0., 0., 1.], rtol=0., atol=1e-15)
+    assert picked.face.regions["second"].angle_deg == pytest.approx(0.)
+    assert saved.counts == {"first": 200, "second": 200}
+    sources = load_objects(tmp_path).face(saved.face_id).picks()
+    assert [source.scan for source in sources] == ["first", "second"]
+    for source in sources:
+        np.testing.assert_array_equal(np.sort(source.region), np.arange(200))
+
+
+@pytest.mark.parametrize("use_blocks", [False, True], ids=["initial-block-build", "existing-blocks"])
+@pytest.mark.parametrize("outside", [False, True], ids=["on-radius", "one-ulp-outside"])
+def test_pick_counts_original_points_before_saving(tmp_path, use_blocks, outside):
+    origin = np.array([83886080., -83886080., 83886080.])
+    points = _grid_at_pick_threshold() + origin
+    points[-1] = origin + [-6., -8., 0.]
+    if outside:
+        points[-1, 1] = np.nextafter(points[-1, 1], -np.inf)
+    cloud = tmp_path / "scan.ply"
+    write_ply_xyz(cloud, points)
+    save_scans(tmp_path, ScanSet([Scan("scan", cloud.name, fixed=True, n_points=len(points))]))
+    fixed_adjustment(tmp_path, "placed")
+    if use_blocks:
+        os.utime(cloud, ns=(1_000_000_000, 1_000_000_000))
+        assert prepare_source_blocks(tmp_path, "scan", cloud) is not None
+
+    def collect():
+        return collect_pick(tmp_path, RaySurface("scan", origin), ("scan",), {"scan": points},
+                            [0., 0., -1.], [0., 1., 0.], cancelled=lambda: False)
+
+    if outside:
+        with pytest.raises(SurfaceExtractionRefused, match="199 points near the pick, fewer than 200"):
+            collect()
+        assert load_objects(tmp_path) is None
+    else:
+        saved = save_pick(tmp_path, collect())
+        source, = load_objects(tmp_path).face(saved.face_id).picks()
+        np.testing.assert_array_equal(np.sort(source.region), np.arange(200))
+        np.testing.assert_array_equal(read_source_points(tmp_path, source, {"scan": cloud}, {}), points[source.region])
+
+
+def test_other_scan_does_not_count_distant_points_towards_pick_minimum(tmp_path):
+    origin = np.array([85899345920., -85899345920., 85899345920.])
+    points = _grid_at_pick_threshold() + origin
+    detection = load_settings(tmp_path).detection
+    reference = pick_face(points, np.arange(len(points)), origin, [0., 0., -1.], [0., 1., 0.], detection, scan="first")
+    other_scan = np.vstack((points[1:], origin + [8., 8., 0.]))
+
+    with pytest.raises(RegionRefused, match="too few points at the pick.*199, fewer than 200"):
+        scan_region(reference, other_scan, np.arange(len(other_scan)), origin, detection, scan="second")
+
+
+def test_stickers_use_the_same_signed_face_bins_as_the_pick(tmp_path):
+    points = _grid_at_pick_threshold()
+    face = pick_face(points, np.arange(len(points)), np.zeros(3), [0., 0., -1.], [0., 1., 0.],
+                     load_settings(tmp_path).detection, scan="scan")
+    face = replace(face, bins_i=np.array([1, -1]), bins_j=np.array([0, -1]))
+    positions = {"edge": (5., 0., 0.), "before": (np.nextafter(5., 0.), 0., 0.),
+                 "negative": (-.1, -.1, 0.), "hole": (0., 0., 0.), "off_plane": (5., 0., 1.)}
+    save_markers(tmp_path, MarkerSet([Observation("scan", name, xyz, kind="sticker", face_xyz=xyz,
+                                                 normal=(0., 0., 1.), offset_mm=0.)
+                                      for name, xyz in positions.items()]))
+    save_photogrammetry(tmp_path, PhotoSet([PhotoPoint(name, xyz) for name, xyz in positions.items()]))
+    save_matches(tmp_path, MatchResult(Similarity(np.eye(3), np.zeros(3)),
+                                       [MatchPair(name, name) for name in positions], 2.))
+
+    assert pick_assignment._sticker_names(tmp_path, face, {"scan": np.eye(4)}, {"scan"}, .5) == ("edge", "negative")
 
 
 def test_replacement_orders_primary_first(two_scans):
@@ -224,6 +324,54 @@ def test_surfaces_are_ordered_on_the_ray():
     surfaces = find_ray_surfaces(clouds, transforms, np.array([0., 0., 20.]), np.array([0., 0., -1.]), 10.)
 
     assert [surface.scan for surface in surfaces] == ["front", "behind"]
+
+
+@pytest.mark.parametrize("depth", [100., 83886080.])
+def test_measure_ray_keeps_the_same_boundary_points_at_great_depth(depth):
+    radius = depth_search_radius(11.)
+    origin = np.zeros(3)
+    direction = np.array([0., 0., 1.])
+    far_edge = np.c_[np.full(8, radius), np.zeros(8), depth + np.arange(8)]
+    outside = np.c_[np.full(8, np.nextafter(radius, np.inf)), np.zeros(8), depth + 25. + np.arange(8)]
+    beneath = np.c_[np.full(8, 26.395), np.zeros(8), depth + 50. + np.arange(8)]
+    clouds = {"outside": outside, "beneath": beneath, "edge": far_edge, "backward": -far_edge}
+    transforms = {name: np.eye(4) for name in clouds}
+
+    surfaces = find_ray_surfaces(clouds, transforms, origin, direction, 11.)
+    layers = pick_depth_layers(np.concatenate(list(clouds.values())), None, origin, direction, 11.)
+
+    assert [surface.scan for surface in surfaces] == ["edge", "beneath"]
+    assert [layer.n_points for layer in layers] == [8, 8]
+    for surface, layer in zip(surfaces, layers):
+        np.testing.assert_array_equal(surface.seed, layer.seed)
+
+
+def test_ray_candidates_share_display_frame_for_rotated_and_translated_scans():
+    origin = np.array([13., -17., 32.])
+    forward = np.array([.6, 0., .8])
+    angle = np.deg2rad(35.)
+    c, s = np.cos(angle), np.sin(angle)
+    rotated = np.eye(4)
+    rotated[:3, :3] = np.round([[c, -s, 0.], [s, c, 0.], [0., 0., 1.]], 9)
+    rotated[:3, 3] = [-31., 12., 6.]
+    translated = np.eye(4)
+    translated[:3, 3] = [51., 3., -12.]
+
+    def local_cloud(pose, depth):
+        world = origin + (depth + np.arange(8))[:, None] * forward + [0., 26.395, 0.]
+        return (world - pose[:3, 3]) @ np.linalg.inv(pose[:3, :3]).T
+
+    transforms = {"deeper": translated, "front": rotated}
+    clouds = {name: local_cloud(transforms[name], 83886080. + (40. if name == "deeper" else 0.)) for name in transforms}
+    world = np.concatenate([transform_rows(transforms[name], cloud) for name, cloud in clouds.items()])
+
+    surfaces = find_ray_surfaces(clouds, transforms, origin, 2. * forward, 11.)
+    layers = pick_depth_layers(world, None, origin, 2. * forward, 11.)
+
+    assert [surface.scan for surface in surfaces] == ["front", "deeper"]
+    assert [layer.n_points for layer in layers] == [8, 8]
+    for surface, layer in zip(surfaces, layers):
+        np.testing.assert_array_equal(surface.seed, layer.seed)
 
 
 def test_refuses_rows_on_multiple_faces(two_scans):

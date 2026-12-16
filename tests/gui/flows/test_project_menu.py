@@ -199,7 +199,7 @@ def test_reopening_preserves_the_record(windows, empty_catalogue, monkeypatch):
 
 
 @pytest.mark.parametrize("record", [
-    "scans.json", "settings.json", "registration/markers.json", "objects/references.json",
+    "settings.json", "registration/markers.json", "objects/references.json",
     "registration/photogrammetry.json", "registration/photogrammetry_matches.json",
     "registration/transforms.json", "registration/edges/index.json", "objects/objects.json",
 ])
@@ -224,15 +224,15 @@ def test_launch_reports_unreadable_record(windows, tmp_path, qtbot, record):
     assert path.read_bytes() == damaged
 
 
-def test_open_allows_damaged_catalogue(windows, tmp_path, monkeypatch):
-    """Open project accepts a damaged scan catalog."""
+def test_open_refuses_damaged_scan_catalogue(windows, tmp_path, monkeypatch):
     windows.start(None)
     (tmp_path / "scans.json").write_text("{")
 
     choose(windows, tmp_path, monkeypatch, "Open Project…")
 
-    assert windows.current.project_state.view.root == tmp_path.resolve()
-    assert any("scans.json" in label.text() for label in windows.current.statusBar().findChildren(QLabel))
+    assert windows.current.project_state.view.root is None
+    assert "scans.json" in windows.current.findChild(QMessageBox).text()
+    assert (tmp_path / "scans.json").read_text() == "{"
 
 
 def test_open_requires_catalogue(windows, tmp_path, monkeypatch):

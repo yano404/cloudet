@@ -11,6 +11,7 @@ from typing import Mapping
 import numpy as np
 
 from cloudet.data.files import json_digest
+from cloudet.data.record_validation import require_marker_reading_types, require_observation_sigma
 from cloudet.data.scans import PositionMembership
 
 
@@ -74,7 +75,6 @@ class Observation(PositionMembership, CircleReference):
     sigma_n_mm: float | None = None
     sigma_t_mm: float | None = None
     xyz_detect: tuple[float, float, float] | None = None
-    position: str = ""
     source: str = ""
     position_id: str = ""
     plane_id: int | None = None
@@ -86,8 +86,10 @@ class Observation(PositionMembership, CircleReference):
             raise ValueError("observation needs a non-empty scan id")
         if not isinstance(self.marker, str) or not self.marker.strip():
             raise ValueError(f"scan {self.scan!r}: observation needs a marker name")
+        where = f"{self.scan}/{self.marker}"
+        self.require_value_types(where)
         if len(self.xyz) != 3:
-            raise ValueError(f"{self.scan}/{self.marker}: xyz must have 3 values")
+            raise ValueError(f"{where}: xyz must have 3 values")
         coordinates = tuple(float(component) for component in self.xyz)
         if not all(math.isfinite(component) for component in coordinates):
             raise ValueError(f"{self.scan}/{self.marker}: non-finite coordinate {coordinates}")
@@ -97,11 +99,8 @@ class Observation(PositionMembership, CircleReference):
                 raise ValueError(
                     f"{self.scan}/{self.marker}: sigma_mm must be a positive number"
                 )
-        where = f"{self.scan}/{self.marker}"
         if not isinstance(self.kind, str) or not _CLASS_RE.match(self.kind):
             raise ValueError(f"{where}: class must be a short lowercase name (got {self.kind!r})")
-        if not isinstance(self.position, str) or not isinstance(self.source, str):
-            raise ValueError(f"{where}: position and source must be strings")
         if self.position_key and self.kind != DEFAULT_CLASS:
             raise ValueError(f"{where}: only cones can belong to a position")
         if self.normal is not None:
@@ -137,6 +136,10 @@ class Observation(PositionMembership, CircleReference):
         if not isinstance(self.reading_id, str) or (self.reading_id and self.kind == STICKER_CLASS):
             raise ValueError(f"{where}: only a cone observation can have a reading ID")
         self._check_directional_sigma(where)
+
+    def require_value_types(self, where):
+        """Check these values before construction or serialization can coerce them."""
+        require_marker_reading_types({**vars(self), "class": self.kind}, where)
 
     def _check_directional_sigma(self, where):
         """Validate the pair of uncertainty values in the fitted surface's directions."""
@@ -194,6 +197,7 @@ class MarkerSet:
     retired_stickers: tuple[Observation, ...] = ()
 
     def __post_init__(self) -> None:
+        require_observation_sigma(self.sigma_mm, "markers.sigma_mm")
         if self.sigma_mm is not None and not (
             math.isfinite(self.sigma_mm) and self.sigma_mm > 0
         ):

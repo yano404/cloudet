@@ -5,7 +5,6 @@ from pathlib import Path
 import re
 
 
-PLANE_CONVERSION_ORIGIN = "plane_before_conversion"  # Origin of a plane whose attachments did not change.
 _RECORD = re.compile(r"plane_(?P<id>\d{3,})\.json")
 _ATTACHMENT = re.compile(r"plane_(?P<id>\d{3,})_s(?P<gen>[1-9]\d*)"
                          r"(?P<suffix>\.ply|_indices\.npy|_plane_indices\.npy|_cir(?P<circle>\d+)_indices\.npy"

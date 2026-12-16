@@ -2,12 +2,13 @@
 
 from dataclasses import dataclass, field, replace
 
-from cloudet.data.face_acquisition import cached_face_acquisition_path, face_acquisition_path, load_face_acquisition
+from cloudet.data.face_acquisition import AcquisitionIndex, cached_face_acquisition_path, face_acquisition_path, load_face_acquisition
 from cloudet.data.objects import Objects
 from cloudet.data.pose_files import read_project_pose_snapshot
 from cloudet.data.survey.point_claims import FacePointClaims, merge_found_face_sources
 from cloudet.measure.acquisition_inputs import AcquisitionInputs, load_current_acquisition
 from cloudet.data.survey.face_scope import restricted_face
+from cloudet.data.survey.measurement_errors import InvalidMeasurement
 from cloudet.data.survey.source_vertices import FaceSourceUnavailable
 
 
@@ -21,11 +22,24 @@ class FaceInputAudit:
 
 
 @dataclass(frozen=True)
+class FindPreview:
+    """The stored acquisition chosen for a read-only history preview."""
+
+    index: AcquisitionIndex
+    from_active: bool = False
+
+
+class FindPreviewUnavailable(InvalidMeasurement):
+    """The historical acquisition cannot supply the original selected points."""
+
+
+@dataclass(frozen=True)
 class FitCatalogue:
     """Read faces with a chosen historical Find result, if one existed."""
 
     objects: Objects
     result_key: str | None
+    preview_find: FindPreview | None = None
 
 
 def measured_faces(root, solution, objects, *, only=None, snapshot=None, audit=None):
@@ -52,12 +66,14 @@ def owned_faces(root, solution, objects, *, only=None, snapshot=None, audit=None
     if captured is not None and captured.result_key is None:
         return pairs
     result_key = None if captured is None else captured.result_key
-    path = (face_acquisition_path(root, solution) if result_key is None else
-            cached_face_acquisition_path(root, solution, result_key))
-    if not path.is_file():
-        # Capture absence too, so a later acquisition makes this result stale.
-        load_face_acquisition(root, solution, result_key=result_key)
-        return pairs
+    preview_find = None if captured is None else captured.preview_find
+    if preview_find is None:
+        path = (face_acquisition_path(root, solution) if result_key is None else
+                cached_face_acquisition_path(root, solution, result_key))
+        if not path.is_file():
+            # Capture absence too, so a later acquisition makes this result stale.
+            load_face_acquisition(root, solution, result_key=result_key)
+            return pairs
     pose = snapshot if snapshot is not None else read_project_pose_snapshot(root)
     inputs = AcquisitionInputs.read(root, pose, objects)
     manual_marks = [source for _, face in all_faces for source in face.sources if source.kind == "mark"]
@@ -66,9 +82,21 @@ def owned_faces(root, solution, objects, *, only=None, snapshot=None, audit=None
     blocked = mark_claims.blocked_scans
     cloud_version = inputs.scans.cloud_content_version(root)
     versions = inputs.acquisition_versions(objects, cloud_version, pairs=pairs, unreadable_mark_scans=blocked)
-    acquisition = load_current_acquisition(root, solution, versions, only=only, result_key=result_key)
+    try:
+        acquisition = load_current_acquisition(root, solution, versions, only=only, result_key=result_key,
+                                                index=None if preview_find is None else preview_find.index)
+    except (OSError, KeyError, TypeError, ValueError) as error:
+        if preview_find is None:
+            raise
+        raise FindPreviewUnavailable(f"The saved Find points could not be read. {error}") from error
     if acquisition is None:
         return pairs
+    if preview_find is not None and preview_find.from_active:
+        readable = inputs.scans.cloud_paths.keys() - blocked
+        for identity in versions.faces.keys() & preview_find.index.entries.keys():
+            found = acquisition.faces.get(identity)
+            if found is None or found.stale or any(source.scan not in readable for source in found.sources):
+                raise FindPreviewUnavailable("The active Find no longer verifies the points for this saved state.")
     claims = FacePointClaims()
     for _, face in all_faces:
         claims.add_sources(face.id, face.sources, mark_claims.rows)

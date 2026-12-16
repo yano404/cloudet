@@ -24,7 +24,7 @@ cloudet project --cloud clouds/scan_1.ply
 
 **Project › Open Project…** opens a project you created earlier. For file locations, fitting and the next steps, see the [GUI workflow](guide/gui.md).
 
-If an earlier project needs conversion, close its window and run `cloudet migrate project --dry-run`. For old Mark groups the preview shows how they map to planes. With current Mark records it lists the proposed changes to records and history. Run `cloudet migrate project` to convert the Mark planes, project records and operation history while keeping the originals.
+Use a project with current Cloudet records. If a project uses an unsupported scan or Mark format, Cloudet reports the problem and leaves the records as stored.
 
 ## GPU setup (optional)
 

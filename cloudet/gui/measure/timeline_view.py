@@ -10,7 +10,7 @@ from PySide6.QtWidgets import QAbstractItemView, QHBoxLayout, QHeaderView, QLabe
 
 from cloudet.data.solution_catalogue import solution_label, solution_names
 
-from cloudet.data.operations.find_history import FIND_SELECTION_CHANGED
+from cloudet.data.operations.find_history import FIND_SELECTION_CHANGED, is_find_action
 from cloudet.data.operations.operation_history import is_project_input
 from cloudet.data.operations.operation_replay import OperationStatus
 from cloudet.gui.common.jobs import JobAccess, RequestOptions
@@ -410,6 +410,8 @@ def _row_items(row):
         else:
             explanation = "target no longer exists"
         operation += f" · ⚠ {explanation} · not applied"
+    elif row.status is OperationStatus.APPLIED and row.geometry_unavailable and is_find_action(row.operation):
+        operation += " · geometry unavailable"
     if row.status is OperationStatus.SUPPRESSED:
         operation += " · Suppressed"
     items = [QStandardItem(text) for text in (str(row.number), operation, row.target, row.value)]

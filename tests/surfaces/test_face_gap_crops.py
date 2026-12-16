@@ -2,7 +2,9 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
+from threading import Event
 from types import SimpleNamespace
+from weakref import ref
 
 import numpy as np
 import pytest
@@ -14,11 +16,12 @@ from cloudet.core.se3 import so3_exp
 from cloudet.data import cloud_identity
 from cloudet.data.block_cache import blocks_dir, build_blocks, load_blocks
 from cloudet.data.osfiles import list_dir
+from cloudet.register import face_gap
 from cloudet.register.face_gap import FaceGapOptions, face_gap_project
 from cloudet.register.face_plot import legend_rows
 from cloudet.register.review_presentation import legend_entries
 from cloudet.surfaces import face_crops
-from cloudet.surfaces.face_collection import FaceSeed, RegionOptions
+from cloudet.surfaces.face_collection import WORKERS, FaceCollection, FaceSeed, RegionOptions
 from cloudet.surfaces.face_crops import CropCache, read_crop
 from cloudet.surfaces.face_sampling import band_points, pick_face
 from tests.support.face_gap_testbed import (
@@ -249,10 +252,57 @@ def test_other_scan_ignores_cached_reads(tmp_path, monkeypatch):
     face, gaps, _info = face_gap_project(tmp_path, FaceSeed("ref", [0, 0, 0], DOWN, NORTH), ["other"])
     assert list(gaps) == ["ref", "other"] and gaps["ref"].summary["points"] == "pick" and gaps["ref"].summary["n_points"] > 0
     fresh = gaps["other"]
-    cache = CropCache()
+    cache = CropCache(exact_blocks=True)
     cache.get(tmp_path, "other", np.eye(4), [-370.0, 0, 0])  # an earlier pick's crop of s
     again = face_gap_project(tmp_path, FaceSeed("ref", [0, 0, 0], DOWN, NORTH), ["other"], cache=cache)[1]["other"]
     assert again.summary["n_bins"] == fresh.summary["n_bins"] > 1000
+
+
+def test_register_bands_limit_queued_crops_behind_a_slow_first_scan(tmp_path, monkeypatch):
+    grid = np.arange(-35., 36.)
+    u, v = np.meshgrid(grid, grid)
+    points = np.c_[u.ravel(), v.ravel(), np.zeros(u.size)]
+    face = pick_face(points, np.arange(len(points)), [0., 0., 0.], DOWN, NORTH, PickParams(), scan="seed")
+    scans = [f"other{n}" for n in range(WORKERS + 2)]
+    paths = {name: tmp_path / f"{name}.ply" for name in scans}
+    poses = {name: np.eye(4) for name in scans}
+    for number, name in enumerate(scans):
+        write_ply_xyz(paths[name], points + [0., 0., .1 * number])
+    cache = CropCache(exact_blocks=True, use_blocks=False, max_bytes=0, cloud_paths=paths)
+    first_started, release_first = Event(), Event()
+    references, resident, reads = [], [], []
+    get_face = cache.get_face
+    get_band = face_gap._face_band
+
+    def read(*args, **kwargs):
+        crop = get_face(*args, **kwargs)
+        reads.append(crop.scan)
+        references.append(ref(crop))
+        resident.append(sum(reference() is not None for reference in references))
+        return crop
+
+    def band(model, crop, pose, height):
+        if crop.scan == scans[0]:
+            first_started.set()
+            assert release_first.wait(5.)
+        elif crop.scan == scans[WORKERS]:
+            assert first_started.is_set()
+            release_first.set()
+        return get_band(model, crop, pose, height)
+
+    monkeypatch.setattr(cache, "get_face", read)
+    monkeypatch.setattr(face_gap, "_face_band", band)
+    collection = FaceCollection(face, tuple(scans), {}, {}, {}, {}, 1)
+    found = face_gap._face_points(tmp_path, [face.scan, *scans], collection, cache, poses, RegionOptions())
+    assert reads == scans and list(found) == [face.scan, *scans]
+    assert list(collection.readings) == scans and set(collection.readings.values()) == {"file"}
+    assert max(resident) <= WORKERS and cache.points() == 0
+    assert all(reference() is None for reference in references)
+    for number, scan in enumerate(scans):
+        uvh, rows, method, mad = found[scan]
+        np.testing.assert_array_equal(rows, np.arange(len(points)))
+        np.testing.assert_array_equal(uvh[:, 2], np.full(len(points), .1 * number))
+        assert method == "band" and mad is None
 
 
 def test_skips_scan_outside_display(tmp_path, monkeypatch):

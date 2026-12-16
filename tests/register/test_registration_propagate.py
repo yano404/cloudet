@@ -15,6 +15,7 @@ from cloudet.core.pose_uncertainty import (
 )
 from cloudet.core.plane_uncertainty import plane_fit_variance
 from cloudet.core.se3 import apply, make_transform, so3_exp, twist_retract
+from cloudet.register.overlap_analysis import check_overlap_points
 
 
 def _spd(dim: int, scale: float, rng: np.random.Generator) -> np.ndarray:
@@ -82,8 +83,8 @@ def test_same_scan_pose_contribution_cancels():
     a = PlaneObservation("scan_1", n, [0.0, 0.0, 0.0], fit_var_mm2=0.0)
     b = PlaneObservation("scan_1", n, [100.0, 50.0, 2.0], fit_var_mm2=0.0)
     gap = plane_pair_gap(a, b, pose)
-    assert gap.var_pose_mm2 == pytest.approx(0.0, abs=1e-18)
-    assert gap.sigma_pose_mm == pytest.approx(0.0, abs=1e-9)
+    assert gap.var_pose_mm2 == 0.0
+    assert gap.sigma_pose_mm == 0.0
     # Gap itself is the z difference in the registered frame (T is pure translation).
     assert gap.gap_mm == pytest.approx(-2.0)
     # Only fit terms remain when fit variance is restored.
@@ -106,6 +107,66 @@ def test_correlation_reduces_gap_variance():
     uncorrelated_gap = plane_pair_gap(first_plane, second_plane, uncorrelated)
 
     assert uncorrelated_gap.var_pose_mm2 - correlated_gap.var_pose_mm2 == pytest.approx(2 * 0.9 * 0.15**2)
+
+
+@pytest.mark.parametrize("cross,variance_b", [
+    (1 + 2.0 ** -26, (1 + 2.0 ** -26) ** 2),
+    (1 - 2.0 ** -53, 1.0),
+])
+def test_gap_keeps_small_pose_variance(cross, variance_b):
+    covariance = np.zeros((12, 12))
+    covariance[np.ix_([5, 11], [5, 11])] = [[1.0, cross], [cross, variance_b]]
+    pose = PoseCovariance(covariance, np.zeros(3), {"a": 0, "b": 6}, {"a": np.eye(4), "b": np.eye(4)})
+    top = PlaneObservation("a", [0, 0, 1], [0, 0, 16], fit_var_mm2=0)
+    bottom = PlaneObservation("b", [0, 0, 1], [0, 0, 4], fit_var_mm2=0)
+    axis = np.arange(0.5, 40., 1.)
+    xx, yy = np.meshgrid(axis, axis)
+    points = np.column_stack((xx.ravel(), yy.ravel(), np.zeros(xx.size)))
+
+    for first, second in ((top, bottom), (bottom, top)):
+        gap = plane_pair_gap(first, second, pose)
+        assert gap.var_pose_mm2 == 2.0 ** -52
+        assert gap.sigma_mm == 2.0 ** -26
+        overlap = check_overlap_points(first.scan, second.scan, points, points, pose)
+        assert len(overlap.cells) == 1
+        assert overlap.cells[0].sigma_um == 2.0 ** -26 * 1000
+
+
+@pytest.mark.parametrize("cross,variance_b", [
+    (1 + 2.0 ** -26, (1 + 2.0 ** -26) ** 2),
+    (1 - 2.0 ** -53, 1.0),
+])
+def test_overlap_tilt_keeps_pose_variance(cross, variance_b):
+    covariance = np.zeros((12, 12))
+    covariance[np.ix_([0, 6], [0, 6])] = [[1., cross], [cross, variance_b]]
+    pose = PoseCovariance(covariance, np.zeros(3), {"a": 0, "b": 6})
+    axis = np.arange(0.5, 200., 1.)
+    xx, yy = np.meshgrid(axis, axis)
+    first = np.column_stack((xx.ravel(), yy.ravel(), np.zeros(xx.size)))
+    second = first + [0., 0., 0.01]
+
+    for a, b, points_a, points_b in (("a", "b", first, second), ("b", "a", second, first)):
+        result = check_overlap_points(a, b, points_a, points_b, pose)
+        assert result.summary["tilt_cells"] == 4
+        assert result.summary["tilt_sigma_urad"] == pytest.approx(2.0 ** -26 * 1e6, rel=1e-12)
+        expected_surface = np.sqrt(2.0 ** -52 + 2 * 0.05 ** 2 / (4 * 50 ** 2)) * 1e6
+        assert result.summary["tilt_sigma_delta_urad"] == pytest.approx(expected_surface, rel=1e-12)
+
+
+def test_overlap_tilt_excludes_translation():
+    covariance = np.zeros((12, 12))
+    covariance[5, 5] = covariance[11, 11] = 1.0 / 64.0
+    pose = PoseCovariance(covariance, np.zeros(3), {"a": 0, "b": 6})
+    axis = np.arange(0.5, 200., 1.)
+    xx, yy = np.meshgrid(axis, axis)
+    first = np.column_stack((xx.ravel(), yy.ravel(), np.zeros(xx.size)))
+    second = first + [0., 0., 0.01]
+
+    result = check_overlap_points("a", "b", first, second, pose)
+
+    assert result.summary["tilt_cells"] == 4
+    assert result.summary["tilt_sigma_urad"] == 0.0
+    assert result.summary["mean_sigma_um"] > 0.0
 
 
 def test_gap_variance_matches_sampling():

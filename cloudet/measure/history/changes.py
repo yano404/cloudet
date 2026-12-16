@@ -28,9 +28,9 @@ from cloudet.data.survey.recipe_operations import replay_recipe
 from cloudet.measure.survey_reads import RecipeLocation
 from cloudet.measure.survey_workflow import run_survey
 from cloudet.data.operations.find_history import (
-    derived_find_selection, find_adjustments, is_find_action, pin_revised_find_scope, timeline_find_key,
+    automatic_find_block, derived_find_selection, find_adjustments, is_find_action, pin_revised_find_scope, timeline_find_key,
 )
-from cloudet.data.operations.inspection_evidence import bind_unversioned_inspections, record_inspection_point_steps
+from cloudet.data.operations.inspection_evidence import record_inspection_point_steps
 from cloudet.measure.find_recording import select_find_result
 from cloudet.measure.history.rows import timeline_rows
 from cloudet.measure.history.retarget import (
@@ -71,21 +71,19 @@ def change_measure_action(root, version, identity, command: TimelineCommand, val
 
 
 def _changed_step(history, action, command, values):
-    bound = bind_unversioned_inspections(history)
-    action = bound.through(action.identity).operations[-1]
     if command is TimelineCommand.DELETE:
         replacement = None
     elif command is TimelineCommand.EDIT:
         replacement = replace(action, targets=values["targets"], values=values["values"])
         if is_find_action(action):
             replacement = pin_revised_find_scope(action, replacement)
-        prefix = bound.timeline_prefix(action.identity, include_selected=False)
+        prefix = history.timeline_prefix(action.identity, include_selected=False)
         replacement = record_inspection_point_steps(prefix, replacement)
     elif command is TimelineCommand.SUPPRESS and type(values.get("suppressed")) is bool:
         replacement = replace(action, suppressed=values["suppressed"])
     else:
         raise InvalidMeasurement("Choose a timeline edit, suppression or deletion.")
-    return bound.replacing(action.identity, replacement)
+    return history.replacing(action.identity, replacement)
 
 
 def retarget_measure_action(root, version, identity, location, destination, *, cancelled=None):
@@ -160,7 +158,7 @@ def _commit_timeline_change(root, history, revised, *, acquisition=None, regions
     acquisitions = None if acquisition is None else {(acquisition.solution, acquisition.result_key): acquisition}
     after = _project_timeline(root, revised, objects, regions=available, acquisitions=acquisitions)
     retained = None if acquisition is None else prepare_acquisition_write(root, acquisition, active=False)
-    targets = [] if retained is None else list(retained.paths)
+    targets = [] if retained is None else list(retained.publication_paths())
     catalogue_changed = json_digest(before.document) != json_digest(after.document)
     path = objects_path(root)
     save_catalogue = catalogue_changed or _refresh_catalogue_receipt(path, revised)
@@ -180,7 +178,9 @@ def _commit_timeline_change(root, history, revised, *, acquisition=None, regions
     finds = _changed_find_results(root, history, revised, acquisition)
     targets.extend(face_acquisition_path(root, adjustment) for adjustment in finds)
     selection_unchanged = derived_find_selection(history, adjusted) == derived_find_selection(revised, adjusted)
-    refit = adjusted is not None and selection_unchanged and (catalogue_changed or recipe_changed or adjusted in finds)
+    unverified_selection = automatic_find_block(revised, adjusted, finds.get(adjusted))
+    refit = (adjusted is not None and selection_unchanged and not unverified_selection
+             and (catalogue_changed or recipe_changed or adjusted in finds))
     if refit:
         targets.extend((result_path(root, adjusted), export_preferences_path(root)))
     _check_cancelled(cancelled)

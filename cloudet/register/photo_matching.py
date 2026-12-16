@@ -33,7 +33,8 @@ from cloudet.data.photo_matches import (
 )
 from cloudet.data.photogrammetry import PhotoPoint, PhotoSet, load_photogrammetry
 from cloudet.data.records import edit_timestamp, record_inputs
-from cloudet.register.photo_similarity import PhotoMatchOptions, fit_similarity, similarity_hypotheses
+from cloudet.data.operations.photo_commands import MATCH_COMPUTE, PhotoMatchOptions
+from cloudet.register.photo_similarity import fit_similarity, similarity_hypotheses
 
 __all__ = [
     "checked_pairs",
@@ -410,7 +411,7 @@ def match_project(root: str | Path, params, *, pairs=None, near_mm=None, save=Tr
                 if current != previous_bytes:
                     raise ValueError(f"{record.name} changed during matching. Match again.")
             inputs = record_inputs(root, records)
-            action = record_operation("register.match.compute", values={
+            action = record_operation(MATCH_COMPUTE, values={
                 "settings": asdict(options), "inputs": inputs, "at": at,
                 "matching_version": matching_state_version(previous),
                 "pairs": [list(pair) for pair in pairs or ()],
@@ -426,9 +427,3 @@ def _calculate_matching(stickers, photos, pairs, options, previous, at):
     if pairs:
         return match_from_pairs(stickers, photos, pairs, options=options, previous=previous, at=at)
     return match_auto(stickers, photos, options=options, previous=previous)
-
-
-def replay_matching(values, previous):
-    """Repeat matching with its recorded measurements, choices and numerical settings."""
-    return _calculate_matching(dict(values["stickers"]), dict(values["photos"]), values["pairs"],
-                               PhotoMatchOptions(**values["settings"]), previous, values["at"])

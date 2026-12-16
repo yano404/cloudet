@@ -5,7 +5,7 @@ from dataclasses import dataclass
 import numpy as np
 
 from cloudet.core.constants import GAUSSIAN_MAD_SCALE
-from cloudet.core.pose_uncertainty import scan_block
+from cloudet.core.pose_uncertainty import scan_pose_covariance
 
 MAX_REJECTIONS = 3  # Limit the rounds of outlying-bin rejection.
 OUTLIER_SIGMAS = 3.0  # Reject bins above this multiple of the robust residual spread.
@@ -43,7 +43,7 @@ def fit_gap_tilt(uv, heights):
     return GapTiltFit(estimator[1:] @ heights[kept], estimator[1:], kept, uv[kept])
 
 
-def gap_tilt_sigmas(fit, grid, uncertainty, scan_weights):
+def gap_tilt_sigmas(fit, grid, uncertainty, scan_weights, *, median_pose_weights=None):
     """Propagate pose and surface errors through each fit bin's scan coefficients."""
     pose = uncertainty.pose
     uv = fit.uv_mm
@@ -52,21 +52,28 @@ def gap_tilt_sigmas(fit, grid, uncertainty, scan_weights):
                                  np.broadcast_to(grid.normal, (len(points), 3))))
     cell = np.floor(uv / uncertainty.block_mm).astype(np.int64)
     blocks, ids = np.unique(cell, axis=0, return_inverse=True)
-    pose_estimators = {}
+    pose_weights = {}
     surface_covariance = np.zeros((2, 2))
     for scan, weights in scan_weights.items():
         weights = np.broadcast_to(weights, fit.kept.shape)[fit.kept]
         if not np.any(weights):
             continue
         estimator = fit.estimator * weights
-        pose_estimators[scan] = estimator @ jacobians
+        pose_weights[scan] = weights
         block_estimator = np.zeros((len(blocks), 2))
         np.add.at(block_estimator, ids.ravel(), estimator.T)
         surface_covariance += block_estimator.T @ block_estimator
-    covariance = np.zeros((2, 2))
-    for scan, left in pose_estimators.items():
-        for other, right in pose_estimators.items():
-            covariance += left @ scan_block(pose, scan, other) @ right.T
+    if pose_weights:
+        if median_pose_weights is not None:
+            pose_weights = {scan: median_pose_weights.terms[scan][:, fit.kept] for scan in pose_weights}
+
+        def slope_derivative(combined):
+            weights = combined if median_pose_weights is None else median_pose_weights.fractions(combined, fit.kept)
+            return (fit.estimator * weights) @ jacobians
+
+        covariance = scan_pose_covariance(pose, pose_weights, linearize=slope_derivative)
+    else:
+        covariance = np.zeros((2, 2))
     combined = covariance + uncertainty.surface_sigma_mm ** 2 * surface_covariance
     return {"tilt_sigma_urad": _max_slope_sigma(covariance),
             "tilt_sigma_with_surface_urad": _max_slope_sigma(combined)}

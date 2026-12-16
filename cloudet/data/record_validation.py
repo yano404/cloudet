@@ -69,6 +69,7 @@ def _rows(value, where: str):
 def _scan_catalog(document):
     positions = set()
     for position, where in _rows(document.get("positions", []), "positions"):
+        require_position_entry(position, where)
         key = position.get("id")
         if not isinstance(key, str) or not key or key in positions:
             raise CalculationRefused(f"{where}: missing or repeated position ID")
@@ -80,7 +81,7 @@ def _scan_catalog(document):
             raise CalculationRefused(f"{where}: missing or repeated scan ID")
         scans.add(key)
         _boolean_fields(scan, ("enabled", "fixed"), where)
-        _position_name(scan, where)
+        require_position_link(scan, where)
         position = scan.get("position_id", "")
         if not isinstance(position, str) or (position and position not in positions):
             raise CalculationRefused(f"{where}.position_id: unknown position {position!r}")
@@ -112,6 +113,22 @@ def _transforms(document):
                 and np.allclose(rotation.T @ rotation, np.eye(3), atol=_RIGID_TOLERANCE)
                 and np.isclose(np.linalg.det(rotation), 1.0, atol=_RIGID_TOLERANCE)):
             raise CalculationRefused(f"transforms.{scan}: expected a proper rigid transform")
+    require_shared_device_poses(matrices, document.get("device_positions", {}))
+
+
+def require_shared_device_poses(matrices, positions) -> None:
+    """Require one recorded pose for scans assigned to the same device position."""
+    if not isinstance(positions, dict):
+        raise CalculationRefused("device_positions: expected an object")
+    poses_by_position = {}
+    for scan, position in positions.items():
+        if scan not in matrices:
+            continue
+        if not isinstance(position, str) or not position:
+            raise CalculationRefused("device_positions: expected a position ID for each linked scan")
+        matrix = matrices[scan]
+        if not np.array_equal(poses_by_position.setdefault(position, matrix), matrix):
+            raise CalculationRefused("transforms: different poses at the same device position")
 
 
 def require_current_setting_fields(document):
@@ -120,17 +137,119 @@ def require_current_setting_fields(document):
     detection = document.get("detection", {})
     retired = {"cylinder_shell_half_width_mm", "cylinder_axial_half_length_mm", "compute_backend"}
     if retired.intersection(detection) or detection.get("ransac_backend") == "numpy":
-        raise UnsupportedRecord("Detection from an earlier settings format. Run cloudet migrate.")
+        raise UnsupportedRecord("Detection from an unsupported settings format.")
     rules = document.get("rules", {})
     if "inspect_split_sigma" in rules or ("same_plane_mm" in rules and "pick_same_face_mm" not in rules):
-        raise UnsupportedRecord("Rules from an earlier settings format. Run cloudet migrate.")
+        raise UnsupportedRecord("Rules from an unsupported settings format.")
 
 
 def require_current_registration_fields(options):
     """Refuse obsolete registration options in settings and saved adjustments."""
-    retired = {"long_sigma_mm", "block_mm", "hold_sticker_sigma"}
+    retired = {"long_sigma_mm", "block_mm", "hold_sticker_sigma", "unmapped_photogrammetry_groups"}
     if retired.intersection(options) or isinstance(options.get("photogrammetry_exclude"), str):
-        raise UnsupportedRecord("Registration options from an earlier settings format. Run cloudet migrate.")
+        raise UnsupportedRecord("Registration options from an unsupported settings format.")
+
+
+def require_current_matching_fields(document):
+    """Refuse the pair version field used only by converted matchings."""
+    if "original_pair_version" in document:
+        raise UnsupportedRecord("The saved matching contains an unsupported original pair version.")
+
+
+def require_photo_record_fields(path, document, *, stored: bool):
+    """Validate photo field names before renaming the values."""
+    for point, where in _rows(document.get("points", []), "points"):
+        for previous, current in (("xyz", "xyz_mm"), ("covariance", "covariance_mm2")):
+            if previous in point and current in point:
+                raise UnsupportedRecord(f"{path}: {where} contains both {previous!r} and {current!r}")
+            if stored and previous in point:
+                raise UnsupportedRecord(f"{path}: {where} uses {previous!r}; expected {current!r}")
+        if stored and "xyz_mm" not in point:
+            raise UnsupportedRecord(f"{path}: {where} is missing 'xyz_mm'")
+
+
+def _require_number(value, where):
+    if (isinstance(value, (bool, np.bool_))
+            or not isinstance(value, (int, float, np.integer, np.floating))):
+        raise CalculationRefused(f"{where}: expected a number")
+    try:
+        finite = math.isfinite(value)
+    except OverflowError:
+        finite = False
+    if not finite:
+        raise CalculationRefused(f"{where}: non-finite number")
+
+
+def _require_number_elements(value, where):
+    if isinstance(value, (list, tuple)) or (isinstance(value, np.ndarray) and value.ndim > 0):
+        for index, item in enumerate(value):
+            _require_number_elements(item, f"{where}[{index}]")
+    else:
+        _require_number(value, where)
+
+
+def _require_observation_types(row, where, *, identities=(), numbers=()):
+    _boolean_fields(row, ("use",), where)
+    for name in identities:
+        if name in row and not isinstance(row[name], str):
+            raise CalculationRefused(f"{where}.{name}: expected a string")
+    for name in numbers:
+        if row.get(name) is not None:
+            _require_number(row[name], f"{where}.{name}")
+    for name in ("xyz", "face_xyz", "xyz_detect", "normal", "covariance"):
+        if row.get(name) is not None:
+            _require_number_elements(row[name], f"{where}.{name}")
+
+
+def require_observation_sigma(value, where):
+    """Check an optional default uncertainty before it is converted to a float."""
+    if value is not None:
+        _require_number(value, where)
+
+
+def require_marker_reading_types(row, where):
+    """Check one marker reading before converting its coordinates and uncertainties."""
+    require_position_link(row, where)
+    identities = ("scan", "marker", "class", "reading_id", "position_id", "source")
+    numbers = ("sigma_mm", "offset_mm", "fit_sigma_mm", "offset_n", "offset_sigma_mm", "sigma_n_mm", "sigma_t_mm")
+    _require_observation_types(row, where, identities=identities, numbers=numbers)
+
+
+def require_saved_marker_sigmas(row, where):
+    """Require sticker records to take their directional uncertainty from settings."""
+    if row.get("class") == "sticker" and ("sigma_n_mm" in row or "sigma_t_mm" in row):
+        raise CalculationRefused(f"{where}: sticker sigma_n_mm and sigma_t_mm are set in registration settings.")
+
+
+def require_photo_point_types(row, where):
+    """Check one measured photo point before converting its values."""
+    _require_observation_types(row, where, identities=("name",), numbers=("sigma_mm",))
+
+
+def require_marker_value_types(document):
+    """Check the original values of current marker records before decoding observations."""
+    if not isinstance(document, dict):
+        raise CalculationRefused("markers: expected an object")
+    require_observation_sigma(document.get("sigma_mm"), "markers.sigma_mm")
+    for key in ("observations", "retired_stickers"):
+        for row, where in _rows(document.get(key, []), key):
+            require_marker_reading_types(row, where)
+
+
+def require_photo_value_types(document):
+    """Check current photo identities, coordinates and uncertainties in their original types."""
+    if not isinstance(document, dict):
+        raise CalculationRefused("photogrammetry: expected an object")
+    require_observation_sigma(document.get("sigma_mm"), "photogrammetry.sigma_mm")
+    for row, where in _rows(document.get("points", []), "points"):
+        require_photo_point_types(row, where)
+
+
+def require_photo_use_flags(flags):
+    """Check every recorded photo exclusion flag before changing points or pairs."""
+    if not isinstance(flags, dict):
+        raise CalculationRefused("use: expected an object of point names and true or false values")
+    _boolean_fields(flags, tuple(flags), "use")
 
 
 def validate_record_payload(kind: str, document: dict) -> None:
@@ -148,17 +267,22 @@ def validate_record_payload(kind: str, document: dict) -> None:
             _boolean_fields(row, ("use",), where)
             _point_fields(row, where)
             if kind == "cloudet.markers":
-                _position_name(row, where)
+                require_saved_marker_sigmas(row, where)
+                require_position_link(row, where)
                 for identity in ("plane_id", "circle_index"):
                     value = row.get(identity)
                     if value is not None and (type(value) is not int or value < 0):
                         raise CalculationRefused(f"{where}.{identity}: expected a nonnegative integer")
+        if kind == "cloudet.markers":
+            for row, where in _rows(document.get("retired_stickers", []), "retired_stickers"):
+                require_saved_marker_sigmas(row, where)
+                require_position_link(row, where)
     elif kind == "cloudet.reference_points":
         for point, where in _rows(document.get("points", []), "points"):
             for row, location in _rows(point.get("observations", []), f"{where}.observations"):
                 _boolean_fields(row, ("use",), location)
                 _point_fields(row, location)
-                _position_name(row, location)
+                require_position_link(row, location)
             world = point.get("world")
             if isinstance(world, dict):
                 _point_fields(world, f"{where}.world")
@@ -169,14 +293,22 @@ def validate_record_payload(kind: str, document: dict) -> None:
         for scan, center in centers.items():
             _numeric_array(center, (3,), f"centers.{scan}")
     elif kind == "cloudet.photogrammetry_matches":
+        require_current_matching_fields(document)
         _boolean_fields(document, ("fixed_scale",), kind)
         for row, where in _rows(document.get("pairs", []), "pairs"):
             _boolean_fields(row, ("fixed", "excluded"), where)
 
 
-def _position_name(row, where):
-    if "position" in row and not isinstance(row["position"], str):
-        raise CalculationRefused(f"{where}.position: expected a name")
+def require_position_link(row, where):
+    """Refuse a position name in place of a stable position ID."""
+    if "position" in row:
+        raise UnsupportedRecord(f"{where}: positions still use names. The current format requires position IDs.")
+
+
+def require_position_entry(row, where):
+    """Refuse the retired device-position alias field."""
+    if "legacy_name" in row:
+        raise UnsupportedRecord(f"{where}: positions contain an unsupported legacy_name field.")
 
 
 _POSITIVE_REGISTRATION_SETTINGS = frozenset({

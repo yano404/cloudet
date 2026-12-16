@@ -21,11 +21,10 @@ from cloudet.data.operations.settings_edits import save_settings_changes
 from cloudet.data.settings import load_settings, save_settings
 from cloudet.data.solution_catalogue import rename_solution
 from cloudet.data.solutions import check_solution, load_solution_entry, solutions_dir
-from cloudet.migrate.project_formats import migrate_project
 from cloudet.register.adjustment_inputs import inputs_in_use
 from cloudet.register.matching import change_project_match
 from tests.support.edit_testbed import recorded_edit
-from cloudet.register.photo_history import replay_photo_registration
+from tests.support.photo_replay import replay_photo_registration
 from cloudet.register.photo_matching import LLP_POINT_SIGMA_MM, match_project
 from cloudet.register.position_edits import edit_position, move_scans
 from cloudet.register.position_history import RENAME_POSITION, replay_position_edits
@@ -152,7 +151,22 @@ def test_kept_solution_cites_its_inputs(placed_network, added_actions):
     assert not record["body"]["inputs"]
 
 
-def test_converted_solution_can_be_replayed(placed_network):
+def test_current_kept_solution_can_be_replayed(placed_network):
+    pending, versions = adjustment_with_inputs(placed_network, HELD)
+    saved, _ = keep_solution(placed_network, pending, versions)
+    poses = transforms_path(placed_network, saved.id)
+    original = poses.read_bytes()
+
+    reopened = load_solution_entry(placed_network, saved.id)
+    assert not check_solution(placed_network, reopened)[0]
+    params, inputs = inputs_in_use(placed_network, HELD, saved.id)
+    replayed = inputs.adjust(params)
+    assert poses.read_bytes() == original
+    for scan, pose in replayed.transforms.items():
+        np.testing.assert_array_equal(pose, pending.adjustment.transforms[scan])
+
+
+def test_older_solution_input_list_is_refused(placed_network):
     pending, versions = adjustment_with_inputs(placed_network, HELD)
     saved, _ = keep_solution(placed_network, pending, versions)
     path = solutions_dir(placed_network) / f"{saved.id}.json"
@@ -161,21 +175,10 @@ def test_converted_solution_can_be_replayed(placed_network):
     record["body"]["inputs"] = versions
     path.write_bytes(json_file_bytes(record))
     source = path.read_bytes()
-    poses = transforms_path(placed_network, saved.id)
-    original = poses.read_bytes()
 
-    with pytest.raises(UnsupportedRecord, match="cloudet migrate"):
+    with pytest.raises(UnsupportedRecord, match="unsupported solution input versions"):
         load_solution_entry(placed_network, saved.id)
     assert path.read_bytes() == source
-
-    migrate_project(placed_network)
-    converted = load_solution_entry(placed_network, saved.id)
-    assert not check_solution(placed_network, converted)[0]
-    params, inputs = inputs_in_use(placed_network, HELD, saved.id)
-    replayed = inputs.adjust(params)
-    assert poses.read_bytes() == original
-    for scan, pose in replayed.transforms.items():
-        np.testing.assert_array_equal(pose, pending.adjustment.transforms[scan])
 
 
 def test_adjust_does_not_add_a_step(placed_network, added_actions):

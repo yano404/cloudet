@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 from dataclasses import replace
-import json
 
 import numpy as np
 import pytest
@@ -9,18 +8,14 @@ import pytest
 from cloudet.core.se3 import make_transform, so3_exp
 from cloudet.data.formats import MATCHES
 from tests.support.project_records import write_project_record
-from cloudet.data.files import content_digest
-from cloudet.data.input_versions import InputSnapshot, input_versions
+from cloudet.data.input_versions import InputSnapshot
 from cloudet.data.photogrammetry import PhotoSet, load_photogrammetry, save_photogrammetry
 from cloudet.data.photo_matches import load_matches, matches_path, save_matches
-from cloudet.data.records import format_backup_path
-from cloudet.data.registration_files import load_registration
-from cloudet.data.solutions import check_solution, load_solution_entry, record_solution, save_solution
+from cloudet.data.solutions import check_solution, record_solution
 from cloudet.register.photo_matching import PhotoMatchOptions, llp_sticker_points, match_auto, match_from_pairs
 from cloudet.data.markers import MarkerSet, Observation, load_markers, save_markers
 from cloudet.register.photo_matching import match_project
 from cloudet.register.results import adjust_project
-from cloudet.migrate.project_formats import migrate_project
 from tests.support.project_records import read_project_json
 from tests.support.photo_network_testbed import PHOTO_SETTINGS, write_photo_network
 
@@ -243,39 +238,28 @@ def test_conflicting_pin_preserves_record(manual_photo_project):
 
 
 @pytest.fixture
-def old_correspondences(tmp_path):
+def matched_photo_project(tmp_path):
     root, _ = write_photo_network(tmp_path)
     adjust_project(root, PHOTO_SETTINGS)
     match_project(root, PHOTO_SETTINGS)
+    return root
+
+
+def test_repeating_current_matching_keeps_recorded_values(matched_photo_project):
+    root = matched_photo_project
     path = matches_path(root)
-    legacy = json.loads(path.read_bytes())["body"]
-    path.write_text(json.dumps({**legacy, "version": 1, "units": "mm"}, indent=1))
-    recorded = input_versions(root)
-    migrate_project(root)
-    return root, path, recorded
-
-
-@pytest.mark.parametrize("has_observation_versions", [False, True])
-def test_same_pairs_keep_older_solution(old_correspondences, has_observation_versions):
-    """Matching the same values keeps an older solution current."""
-    root, path, recorded = old_correspondences
-    matched_digest = recorded["photogrammetry_matches"]["sha256"]
-    extra = {"observation_versions": {str(path.relative_to(root)): matched_digest}} if (
-        has_observation_versions) else {}
-    solution = record_solution("original", recorded, adjustment_id=load_registration(root)["adjustment_id"], **extra)
-    save_solution(root, solution)
+    observed = InputSnapshot(root, {path: path.read_bytes()}).observation_versions()
+    solution = record_solution("original", {}, observation_versions=observed)
 
     match_project(root, PHOTO_SETTINGS)
-    migrate_project(root)
 
-    converted = load_solution_entry(root, solution.id)
-    assert not check_solution(root, converted)[0]
-    assert not converted.inputs
+    assert not check_solution(root, solution)[0]
 
 
-def test_unsolved_frame_change_marks_stale(old_correspondences):
+def test_unsolved_frame_change_marks_stale(matched_photo_project):
     """Matching frame change without a solved photogrammetry frame marks the solution outdated."""
-    root, path, _ = old_correspondences
+    root = matched_photo_project
+    path = matches_path(root)
     observed = InputSnapshot(root, {path: path.read_bytes()}).observation_versions()
     solution = record_solution("original", {}, observation_versions=observed)
     matched = load_matches(root)
@@ -286,54 +270,10 @@ def test_unsolved_frame_change_marks_stale(old_correspondences):
     assert check_solution(root, solution)[0]
 
 
-def test_equivalent_pairs_use_solved_frame(old_correspondences):
-    """Adjust uses the solved frame for equivalent migrated pairs."""
-    root, _, recorded = old_correspondences
-    before = adjust_project(root, PHOTO_SETTINGS)
-    solution = record_solution("original", recorded, adjustment_id=load_registration(root)["adjustment_id"])
-    save_solution(root, solution)
-    matched = load_matches(root)
-    moved_frame = replace(matched.similarity, rotation=so3_exp([np.pi, 0, 0]) @ matched.similarity.rotation)
-    save_matches(root, replace(matched, similarity=moved_frame))
-
-    after = adjust_project(root, PHOTO_SETTINGS, save=False)
-    migrate_project(root)
-
-    assert not check_solution(root, load_solution_entry(root, solution.id))[0]
-    assert after.adjustment.converged
-    for scan, pose in before.adjustment.transforms.items():
-        np.testing.assert_allclose(pose, after.adjustment.transforms[scan], atol=1e-9)
-
-
-def test_solved_frame_without_archive(old_correspondences):
-    root, path, _ = old_correspondences
-    before = adjust_project(root, PHOTO_SETTINGS)
-    matching = load_matches(root)
-    moved_frame = replace(matching.similarity, rotation=so3_exp([np.pi, 0, 0]) @ matching.similarity.rotation)
-    save_matches(root, replace(matching, similarity=moved_frame))
-    format_backup_path(path, 1).unlink()
-
-    after = adjust_project(root, PHOTO_SETTINGS, save=False)
-
-    for scan, pose in before.adjustment.transforms.items():
-        np.testing.assert_allclose(after.adjustment.transforms[scan], pose, atol=1e-9)
-
-
-def test_pair_evidence_keeps_time(old_correspondences):
-    root, path, _ = old_correspondences
-    current = json.loads(path.read_bytes())
-    del current["body"]["original_pair_version"]
-    path.write_text(json.dumps(current))
-    timestamp = path.stat().st_mtime_ns
-
-    migrate_project(root)
-
-    assert path.stat().st_mtime_ns == timestamp
-
-
-def test_changed_pair_marks_solution_stale(old_correspondences):
-    """Changing a pair marks the older solution outdated."""
-    root, path, _ = old_correspondences
+def test_changed_pair_marks_solution_stale(matched_photo_project):
+    """Changing a pair marks the saved solution outdated."""
+    root = matched_photo_project
+    path = matches_path(root)
     observed = InputSnapshot(root, {path: path.read_bytes()}).observation_versions()
     solution = record_solution("original", {}, observation_versions=observed)
     result = load_matches(root)

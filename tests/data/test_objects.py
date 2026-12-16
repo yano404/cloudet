@@ -17,6 +17,7 @@ from cloudet.data.object_faces import Face, Source
 from cloudet.data.object_storage import load_objects, object_catalogue_payload, save_objects
 from cloudet.data.objects import Objects
 from cloudet.data.operations.catalogue_operations import record_catalogue_command
+from cloudet.data.osfiles import glob_files
 from cloudet.data.records import UnsupportedRecord, edit_entry
 from cloudet.data.reference_tables import import_table
 from cloudet.data.references import References, World, load_references, save_references
@@ -175,8 +176,8 @@ def test_solution_detects_changed_inputs(tmp_path):
     assert not check_solution(tmp_path, load_solutions(tmp_path)[1])[0]
 
 
-def test_unconverted_solutions_are_refused(tmp_path):
-    """Opening the catalogue leaves earlier solutions available for conversion."""
+def test_earlier_solutions_are_refused(tmp_path):
+    """Opening refuses earlier solutions and leaves their files untouched."""
     folder = tmp_path / "objects"
     old = folder / "runs" / "r0001.json"
     old.parent.mkdir(parents=True)
@@ -184,7 +185,7 @@ def test_unconverted_solutions_are_refused(tmp_path):
     record = b'{"version": 1, "id": "r0001", "created": "2026-12-01T00:00:00+00:00", "inputs": {}}'
     old.write_bytes(record)
     names.write_text('{"names": {"r0001": "base"}}')
-    with pytest.raises(UnsupportedRecord, match="cloudet migrate"):
+    with pytest.raises(UnsupportedRecord, match="unsupported record layout"):
         load_solutions(tmp_path)
     assert not (folder / "solutions").is_dir()
     assert old.read_bytes() == record
@@ -303,7 +304,7 @@ def test_retry_keeps_only_new_generation(tmp_path, interrupted_regions):
     """Retrying save keeps only the new pick generation."""
     objs, _ = interrupted_regions
     save_objects(tmp_path, objs)  # done: the new one, the old regions removed
-    assert len(list((tmp_path / "objects" / "picks").glob("*.npy"))) == 2
+    assert len(list(glob_files(tmp_path / "objects" / "picks", "*.npy"))) == 2
     np.testing.assert_array_equal(load_objects(tmp_path).face("BOX_U").sources[0].region,
                                   np.union1d(np.arange(500, 503), np.arange(20, 30)))
 
@@ -312,7 +313,7 @@ def test_load_rejects_changed_pick_data(tmp_path, interrupted_regions):
     """Loading refuses a changed region file."""
     objs, _ = interrupted_regions
     save_objects(tmp_path, objs)
-    f = next((tmp_path / "objects" / "picks").glob("*.npy"))
+    f = next(glob_files(tmp_path / "objects" / "picks", "*.npy"))
     np.save(f, np.arange(3))
     with pytest.raises(ValueError, match="not the one objects.json was written with"):
         load_objects(tmp_path)
@@ -362,7 +363,7 @@ def test_undo_split_refuses_a_changed_pick(tmp_path):
     with pytest.raises(ValueError, match="sources changed"):
         loaded.restore_split_parts(loaded.saved_split_receipt("top"), regions=loaded.split_regions)
     assert [face.id for face in loaded.unassigned] == [first.id, second.id]
-    assert len(list((tmp_path / "objects" / "picks").glob("*.npy"))) == 2
+    assert len(list(glob_files(tmp_path / "objects" / "picks", "*.npy"))) == 2
 
 
 def test_recreated_name_gets_a_distinct_id():

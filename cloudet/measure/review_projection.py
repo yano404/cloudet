@@ -9,6 +9,7 @@ from cloudet.core.surface_review import (
     ReviewFrame, ReviewGrid, ReviewLabels, ReviewLegend, ReviewLegendEntry, ReviewSeries, SurfaceReview,
 )
 from cloudet.core.surface_sections import bin_medians_dense
+from cloudet.core.voxel_index import SurfaceBinIndex
 from cloudet.measure.face_residuals import RESIDUAL_CELL_MM, FaceResiduals, read_face_residuals
 from cloudet.measure.review_sources import ReviewSource, review_sources
 from cloudet.data.object_faces import SourceIdentity
@@ -118,20 +119,12 @@ def _items(record, identity, fitted, residuals):
 
 
 def _heights(items, grid):
-    cells = np.column_stack((grid.bins_i, grid.bins_j))
-    lower, upper = cells.min(axis=0), cells.max(axis=0)
-    stride = int(upper[1] - lower[1] + 1)
-
-    def order(indices):
-        shifted = indices - lower
-        return shifted[:, 0] * stride + shifted[:, 1]
-
-    bins = order(cells)
+    bins = SurfaceBinIndex(grid.bins_i, grid.bins_j)
     values = []
     for _, _, measurements in items:
-        sample = np.floor(measurements[:, :2] / grid.bin_mm).astype(np.int64)
-        indices = np.searchsorted(bins, order(sample))
-        values.append(bin_medians_dense(indices, measurements[:, 2], len(cells), 1))
+        indices = bins.positions(measurements[:, :2], grid.bin_mm)
+        inside = indices >= 0
+        values.append(bin_medians_dense(indices[inside], measurements[inside, 2], len(grid.bins_i), 1))
     return values
 
 

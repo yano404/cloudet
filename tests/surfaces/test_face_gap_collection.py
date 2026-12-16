@@ -1,21 +1,55 @@
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
+from threading import Event, Lock
 from types import SimpleNamespace
+from weakref import ref
 
 import numpy as np
 import pytest
 
+from cloudet.core.calculation_errors import CalculationRefused
 from cloudet.core.plyio import write_ply_xyz
+from cloudet.core.picking import PickParams
 from cloudet.core.se3 import so3_exp
 from cloudet.data.scans import Scan, ScanSet, save_scans
 from cloudet.register.cylinder_surface import cylinder_review
 from cloudet.register.face_comparison import spread_per_bin
 from cloudet.register.face_gap import face_gap_project
 from cloudet.register.review_presentation import legend_entries
-from cloudet.surfaces.face_collection import FaceSeed
-from cloudet.surfaces.face_sampling import band_points, datum_words
+from cloudet.surfaces import face_collection, face_crops
+from cloudet.surfaces.face_collection import WORKERS, FaceSeed, ordered_scan_results
+from cloudet.surfaces.face_consensus import CommonFace
+from cloudet.surfaces.face_sampling import Region, band_points, datum_words, pick_face, scan_heights
 from tests.support.face_gap_testbed import DOWN, NORTH, sample_half_plane, sample_plane, write_placed_clouds, scene
+
+
+def test_consensus_uses_one_bin_order_for_normal_and_wide_scan_support():
+    x, y = np.meshgrid(np.linspace(-8., 8., 40), np.linspace(-8., 8., 40))
+    points = np.c_[x.ravel(), y.ravel(), np.zeros(x.size)]
+    base = pick_face(points, np.arange(len(points)), np.zeros(3), DOWN, NORTH, PickParams(), scan="first",
+                     cube_mm=3000.)
+    second_points = np.vstack([base.uvh[:20], base.uvh[20:80] + [2. ** 34, 0., 0.]])
+    region = Region("second", second_points, np.arange(len(second_points)), 0., 0., 0.)
+
+    face = CommonFace(base, DOWN, NORTH).build({"second": region}, {})
+
+    assert face.cube_mm == 3000.
+    scans = {"first": face.uvh, "second": face.regions["second"].uvh}
+    oracle = {name: set(map(tuple, np.floor(rows[:, :2] / face.bin_mm).astype(np.int64)))
+              for name, rows in scans.items()}
+    ordered = sorted(oracle["first"] | oracle["second"])
+    assert list(zip(face.bins_i, face.bins_j)) == ordered
+    assert max(abs(x) for cell in oracle["first"] for x in cell) < 2. ** 31
+    assert max(abs(x) for cell in oracle["second"] for x in cell) > 2. ** 31
+    assert oracle["first"] & oracle["second"]
+    for name, rows in scans.items():
+        expected = np.array([cell in oracle[name] for cell in ordered])
+        np.testing.assert_array_equal(face.owners[name], expected)
+        heights = scan_heights(face, rows, min_points=1)
+        np.testing.assert_array_equal(np.isfinite(heights), expected)
+        np.testing.assert_allclose(heights[expected], 0., rtol=0, atol=1e-15)
 
 
 def test_pick_plane_preserves_gaps(tmp_path, monkeypatch):
@@ -298,6 +332,95 @@ def test_late_visible_scan_joins_the_fit(tmp_path, monkeypatch):
     assert np.linalg.norm(again.origin - fresh.origin) < 1e-6 and abs(float(again.n @ fresh.n)) > 1 - 1e-12
     for sid in "ABC":
         assert gaps[sid].summary["median_um"] == pytest.approx(fgaps[sid].summary["median_um"], abs=1e-6)
+
+
+@pytest.mark.parametrize("changed_source", [False, True], ids=["same-source", "source-changed"])
+def test_retried_scan_reads_its_original_slab_without_holding_other_crops(tmp_path, monkeypatch, changed_source):
+    def patch(u_min, u_max, height):
+        u, v = np.meshgrid(np.arange(u_min, u_max + .5, .5), np.arange(-40., 40.5, .5))
+        return np.c_[u.ravel(), v.ravel(), np.full(u.size, height)]
+
+    clouds = {"left": patch(-150, -20, 0.), "right": patch(20, 150, .1), "far": patch(220, 340, .15),
+              "near1": patch(-150, -30, .05), "bridge": patch(-60, 60, .05),
+              "near2": patch(-160, -25, .05), "near3": patch(-130, -20, .05)}
+    write_placed_clouds(tmp_path, monkeypatch, clouds)
+    lock = Lock()
+    references, live_counts, calls = [], [], {}
+    read_slab = face_crops.read_slab
+    adopt = face_collection._adopt_regions
+
+    def track_slab(path, scan, transform, geometry, **options):
+        crop = read_slab(path, scan, transform, geometry, **options)
+        with lock:
+            references.append(ref(crop))
+            live_counts.append(sum(reference() is not None for reference in references))
+            calls.setdefault(scan, []).append((geometry, crop.index.tobytes()))
+        return crop
+
+    def track_adoption(*args):
+        joined = adopt(*args)
+        assert all(reference() is None for reference in references)
+        if changed_source and len(calls["right"]) == 1:
+            write_ply_xyz(tmp_path / "right.ply", clouds["right"][:-1])
+        return joined
+
+    monkeypatch.setattr(face_crops, "read_slab", track_slab)
+    monkeypatch.setattr(face_collection, "_adopt_regions", track_adoption)
+    seed = FaceSeed("left", [-100., 0., 0.], DOWN, NORTH)
+    others = [name for name in clouds if name != seed.scan]
+    transforms = {name: np.eye(4) for name in clouds}
+    cache = face_crops.CropCache(exact_blocks=True, use_blocks=False)
+
+    def collect():
+        return face_collection.collect_face_regions(tmp_path, seed, others, transforms=transforms,
+                                                    detection=PickParams(), cache=cache)
+
+    if changed_source:
+        with pytest.raises(CalculationRefused, match="right.ply: scan points changed"):
+            collect()
+        assert len(calls["right"]) == 2
+        assert all(reference() is None for reference in references)
+        return
+
+    result = collect()
+    assert list(result.examined) == others
+    assert list(result.face.regions) == [scan for scan in others if scan != "far"]
+    assert "far" in result.face.refused and len(calls["far"]) > 1
+    assert len(calls["right"]) == 2
+    assert "read right (round 2)" in result.timings
+    for scan in ("right", "far"):
+        first_geometry, first_rows = calls[scan][0]
+        assert all(geometry is first_geometry and rows == first_rows for geometry, rows in calls[scan][1:])
+    assert max(live_counts) <= WORKERS
+
+
+@pytest.mark.parametrize("error_type", [InterruptedError, ValueError])
+def test_ordered_scan_tasks_release_inputs_after_a_failure(error_type):
+    release = Event()
+    error = error_type("scan failed")
+    references = []
+
+    class Input:
+        def process(self, scan):
+            if scan == 0:
+                raise error
+            assert release.wait(5.)
+
+    def prepare(scan):
+        item = Input()
+        references.append(ref(item))
+        return lambda: item.process(scan)
+
+    with ThreadPoolExecutor(max_workers=WORKERS) as pool:
+        try:
+            with pytest.raises(error_type) as caught:
+                list(ordered_scan_results(pool, list(range(WORKERS + 2)), prepare))
+            assert caught.value is error
+            assert references[0]() is None
+        finally:
+            release.set()
+    assert len(references) == WORKERS
+    assert all(reference() is None for reference in references)
 
 
 def test_cylinder_explains_sparse_bins(tmp_path):

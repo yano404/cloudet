@@ -9,6 +9,7 @@ from cloudet.core.picking import PickParams
 from cloudet.data.formats import MARK_PLANE
 from cloudet.data.manifest import SourceInfo
 from cloudet.data.mark_planes.fits import load_plane_fit
+from cloudet.data.osfiles import is_os_junk
 from cloudet.mark.plane_model import DiskPlaneRepository, ProjectModel, ScanDoc, fingerprint
 from cloudet.mark.sticker_table import sticker_table
 from tests.support.mark_model_testbed import fit_record, plane_region
@@ -200,7 +201,7 @@ def test_save_rewrites_only_edited_groups(tmp_path):
     m.save()
     after = file_snapshot(gdir)
     for name, data in before.items():
-        if not name.startswith("plane_001"):
+        if not name.startswith("plane_001") and not is_os_junk(gdir / name):
             assert after[name] == data, name
     assert after["plane_001.json"] != before["plane_001.json"]
 

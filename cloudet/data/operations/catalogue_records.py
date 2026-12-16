@@ -3,7 +3,7 @@
 from functools import partial
 from pathlib import Path
 
-from cloudet.data.formats import OBJECTS, validate_payload
+from cloudet.data.formats import OBJECTS, validate_current_payload
 from cloudet.data.object_face_records import (
     face_from_record, face_source_records, face_to_record, split_face_records, stored_object_faces,
 )
@@ -73,6 +73,6 @@ def read_catalogue_projection(path):
         envelope = read_record(path, OBJECTS)
     except FileNotFoundError:
         return None, None
-    projected = validate_payload(path, OBJECTS, envelope["body"], units=envelope["units"], version=envelope["version"])
+    projected = validate_current_payload(path, OBJECTS, envelope)
     inputs = next((item for item in envelope["inputs"] if item["role"] == "operations"), None)
     return projected, inputs

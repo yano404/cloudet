@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 
 from cloudet.data.exports import export_record_format
-from cloudet.data.formats import RECIPE, store_payload
+from cloudet.data.formats import RECIPE, load_payload, store_payload
 from cloudet.data.object_faces import Face
 from cloudet.data.object_storage import save_objects
 from cloudet.data.objects import Objects
@@ -149,3 +149,32 @@ def test_replay_reports_invalid_recipe_versions_without_rewriting_history(tmp_pa
     assert "recipe version must be an integer" in replayed.outcomes[-1].reason
     assert any("recipe version must be an integer" in notice for notice in unavailable_recipe_edits(history, replayed))
     assert path.read_bytes() == original
+
+
+
+@pytest.mark.parametrize(("older", "reason"), [
+    ({"recipe_version": 1}, "unsupported recipe version 1"),
+    ({}, "saved recipe has no recipe_version"),
+    ({"recipe_version": 2, "faces": {"base": {"face_id": "base", "delta_mm": 1.0}}},
+     "unsupported face field"),
+    ({"recipe_version": 3, "construct": [{"op": "offset", "of": "base"}]},
+     "unsupported construct operands"),
+])
+def test_common_recipe_reader_refuses_retired_content(tmp_path, older, reason):
+    path = write_record(tmp_path / "recipe.json", RECIPE, older, root=tmp_path)
+    before = path.read_bytes()
+
+    with pytest.raises(ValueError, match=reason):
+        load_payload(path, RECIPE)
+
+    assert path.read_bytes() == before
+
+
+def test_recipe_writer_refuses_version_one(tmp_path):
+    path = store_payload(tmp_path / "recipe.json", RECIPE, _recipe(2), root=tmp_path)
+    before = path.read_bytes()
+
+    with pytest.raises(ValueError, match="unsupported recipe version 1"):
+        store_payload(path, RECIPE, _recipe(1), root=tmp_path)
+
+    assert path.read_bytes() == before

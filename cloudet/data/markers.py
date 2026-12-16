@@ -41,8 +41,7 @@ Format (version 3)::
   median of, ``offset_sigma_mm`` its bootstrap scatter. Stickers without
   these fields have no silver-dot point: they are read with ``use = false``
   and a note, until a sticker export replaces them. A file of version 1 or 2
-  with stickers (their height was the black print's, or none) is refused on
-  reading: ``cloudet migrate`` converts it (its stickers kept as not used).
+  with stickers does not follow the current observation format.
 * ``sigma_n_mm`` / ``sigma_t_mm`` (with ``normal``): noise along the normal
   and in the face, for stickers: the adjustment then weights the observation
   with the covariance ``sigma_n² n nᵀ + sigma_t² (I − n nᵀ)`` instead of
@@ -98,6 +97,7 @@ from cloudet.data.marker_text import (
     read_markers_csv,
 )
 from cloudet.data.marker_types import DEFAULT_CLASS, STICKER_CLASS, MarkerSet, Observation
+from cloudet.data.record_validation import require_marker_reading_types, require_observation_sigma, require_saved_marker_sigmas
 
 MARKERS_DIR = "registration"
 MARKERS_FILE = "markers.json"
@@ -109,7 +109,8 @@ def markers_path(project_dir: str | Path) -> Path:
     return Path(project_dir) / MARKERS_DIR / MARKERS_FILE
 
 
-def _obs_to_json(observation: Observation) -> dict:
+def _obs_to_json(observation: Observation, where: str) -> dict:
+    observation.require_value_types(where)
     payload: dict = {"scan": observation.scan, "marker": observation.marker, "xyz": [float(v) for v in observation.xyz]}
     if not observation.use:
         payload["use"] = False
@@ -119,8 +120,6 @@ def _obs_to_json(observation: Observation) -> dict:
         payload["note"] = observation.note
     if observation.position_id:
         payload["position_id"] = observation.position_id
-    elif observation.position:
-        payload["position"] = observation.position
     if observation.reading_id:
         payload["reading_id"] = observation.reading_id
     if observation.source:
@@ -145,18 +144,22 @@ def _obs_to_json(observation: Observation) -> dict:
         payload["offset_sigma_mm"] = float(observation.offset_sigma_mm)
     if observation.xyz_detect is not None:
         payload["xyz_detect"] = [float(v) for v in observation.xyz_detect]
-    if observation.sigma_n_mm is not None and observation.kind != "sticker":  # stickers: the settings (see _obs_from_json)
+    if observation.sigma_n_mm is not None:
         payload["sigma_n_mm"] = float(observation.sigma_n_mm)
         payload["sigma_t_mm"] = float(observation.sigma_t_mm)
+    require_marker_reading_types(payload, where)
+    require_saved_marker_sigmas(payload, where)
     return payload
 
 
-def _obs_from_json(payload: dict, index: int) -> Observation:
+def _obs_from_json(payload: dict, where: str) -> Observation:
     if not isinstance(payload, dict):
-        raise ValueError(f"observations[{index}] must be an object")
+        raise ValueError(f"{where} must be an object")
+    require_marker_reading_types(payload, where)
+    require_saved_marker_sigmas(payload, where)
     for key in ("scan", "marker", "xyz"):
         if key not in payload:
-            raise ValueError(f"observations[{index}] is missing '{key}'")
+            raise ValueError(f"{where} is missing '{key}'")
     sigma = payload.get("sigma_mm")
     normal = payload.get("normal")
     offset = payload.get("offset_mm")
@@ -167,30 +170,24 @@ def _obs_from_json(payload: dict, index: int) -> Observation:
     normal_sigma = payload.get("sigma_n_mm")
     tangent_sigma = payload.get("sigma_t_mm")
     detected_xyz = payload.get("xyz_detect")
-    if payload.get("class") == "sticker":
-        # Stickers come only from the export, whose noise is a setting of the
-        # adjustment; values here were written by an older export (its then
-        # settings) and would silently override the current ones.
-        normal_sigma = tangent_sigma = None
     try:
         return Observation(
             scan=str(payload["scan"]),
             marker=str(payload["marker"]),
-            xyz=tuple(payload["xyz"]),
+            xyz=tuple(map(float, payload["xyz"])),
             use=payload.get("use", True),
             sigma_mm=None if sigma is None else float(sigma),
             note=str(payload.get("note", "")),
             kind=str(payload.get("class", DEFAULT_CLASS)),
-            normal=None if normal is None else tuple(normal),
+            normal=None if normal is None else tuple(map(float, normal)),
             offset_mm=None if offset is None else float(offset),
             fit_sigma_mm=None if fit_sigma is None else float(fit_sigma),
-            face_xyz=None if face_xyz is None else tuple(face_xyz),
-            offset_n=None if offset_count is None else offset_count,
+            face_xyz=None if face_xyz is None else tuple(map(float, face_xyz)),
+            offset_n=int(offset_count) if type(offset_count) is bool else offset_count,
             offset_sigma_mm=None if offset_sigma is None else float(offset_sigma),
             sigma_n_mm=None if normal_sigma is None else float(normal_sigma),
             sigma_t_mm=None if tangent_sigma is None else float(tangent_sigma),
-            xyz_detect=None if detected_xyz is None else tuple(detected_xyz),
-            position=payload.get("position", ""),
+            xyz_detect=None if detected_xyz is None else tuple(map(float, detected_xyz)),
             position_id=payload.get("position_id", ""),
             reading_id=payload.get("reading_id", ""),
             source=payload.get("source", ""),
@@ -198,21 +195,25 @@ def _obs_from_json(payload: dict, index: int) -> Observation:
             circle_index=payload.get("circle_index"),
         )
     except (TypeError, ValueError) as error:
-        raise ValueError(f"observations[{index}]: {error}") from error
+        raise ValueError(f"{where}: {error}") from error
 
 
 def markers_doc(markers: MarkerSet) -> dict:
     """The JSON document ``markers.json`` holds for ``markers`` (ValueError for an observation it cannot hold)."""
+    observations = [_obs_to_json(observation, f"observations[{index}]")
+                    for index, observation in enumerate(markers.observations)]
     for observation in markers.observations:
         error = observation.dot_point_error()
         if error:
             raise ValueError(f"{observation.scan}/{observation.marker}: {error}")
     document: dict = {"version": MARKERS_VERSION, "units": "mm"}
+    require_observation_sigma(markers.sigma_mm, "markers.sigma_mm")
     if markers.sigma_mm is not None:
         document["sigma_mm"] = float(markers.sigma_mm)
-    document["observations"] = [_obs_to_json(observation) for observation in markers.observations]
+    document["observations"] = observations
     if markers.retired_stickers:
-        document["retired_stickers"] = [_obs_to_json(observation) for observation in markers.retired_stickers]
+        document["retired_stickers"] = [_obs_to_json(observation, f"retired_stickers[{index}]")
+                                       for index, observation in enumerate(markers.retired_stickers)]
     return document
 
 
@@ -289,13 +290,13 @@ def markers_from_payload(path: Path, doc: dict) -> MarkerSet:
     if not isinstance(rows, list):
         raise ValueError(f"{path}: 'observations' must be a list")
     sigma = doc.get("sigma_mm")
-    observations = [_sticker_without_dot_point_unused(_obs_from_json(row, index))
+    observations = [_sticker_without_dot_point_unused(_obs_from_json(row, f"observations[{index}]"))
                     for index, row in enumerate(rows)]
     retired_rows = doc.get("retired_stickers", [])
     if not isinstance(retired_rows, list):
         raise ValueError(f"{path}: 'retired_stickers' must be a list")
-    return MarkerSet(observations, sigma_mm=None if sigma is None else float(sigma),
-                     retired_stickers=tuple(_obs_from_json(row, index) for index, row in enumerate(retired_rows)))
+    retired = tuple(_obs_from_json(row, f"retired_stickers[{index}]") for index, row in enumerate(retired_rows))
+    return MarkerSet(observations, sigma_mm=None if sigma is None else float(sigma), retired_stickers=retired)
 
 
 UNUSED_STICKER_NOTE = "not used, export the stickers again"

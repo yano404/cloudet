@@ -12,6 +12,7 @@ from cloudet.data.operations.catalogue_operations import (
 from cloudet.data.operations.operation_history import read_operation_history
 from cloudet.data.operations.catalogue_splits import REGION_SPLIT
 from cloudet.data.survey.measurement_errors import InvalidMeasurement
+from cloudet.data.survey.point_inputs import find_point_receipt
 from cloudet.data.survey.build_commands import read_build_command
 from cloudet.data.survey.recipe_operations import is_build_edit, is_recipe_load, replay_recipe
 from cloudet.measure.history.rows import is_measure_action, preview_measure_action
@@ -119,9 +120,10 @@ def prepare_timeline_replacement(root, history, action, location, destination):
 
 def prepare_retargeted_find(root, history, action, destination, *, cancelled):
     """Recompute a historical Find before exposing its new result."""
+    original = history.through(action.identity).operations[-1]
+    find_point_receipt(original.values)
     context = _edit_context(root, history, action)
     objects = objects_from_payload(context.document, context.base, regions=context.regions)
     if not isinstance(destination, (tuple, list)) or any(not isinstance(value, str) for value in destination):
         raise InvalidMeasurement("Choose faces for this Find.")
-    original = history.through(action.identity).operations[-1]
     return revise_find(root, action, objects, destination, evidence_key=find_result_key(original), cancelled=cancelled)

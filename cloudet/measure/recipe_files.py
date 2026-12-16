@@ -5,11 +5,11 @@ from pathlib import Path
 
 from cloudet.data.exports import read_export_or_record, write_export
 from cloudet.data.files import capture_reads, json_digest
-from cloudet.data.formats import RECIPE, encode_payload, store_payload, validate_payload
+from cloudet.data.formats import RECIPE, encode_payload, store_payload, validate_current_payload
 from cloudet.data.object_storage import load_objects
 from cloudet.data.operations.operation_history import PROJECT_SEED, read_operation_history
-from cloudet.data.records import UnsupportedRecord, read_record
-from cloudet.data.schema import RECIPE_VERSION, recipe_needs_conversion, require_recipe_version
+from cloudet.data.records import read_record
+from cloudet.data.schema import RECIPE_VERSION, require_current_recipe_fields, require_recipe_version
 from cloudet.data.survey.paths import FACE_RECIPE_EXPORT
 from cloudet.data.survey.recipe_faces import bind_recipe_faces
 from cloudet.data.survey.measurement_errors import InvalidMeasurement
@@ -33,11 +33,10 @@ def load_recipe(path: str | Path) -> dict:
 
 
 def _checked_recipe_document(doc):
-    require_recipe_version(doc.get("version", 1))
+    require_recipe_version(doc.get("version"))
     if doc.get("units", "mm") != "mm":
         raise ValueError(f"recipe units must be mm, got {doc.get('units')!r}")
-    if recipe_needs_conversion(doc):
-        raise UnsupportedRecord("This recipe needs conversion. Run cloudet migrate with --recipe FILE.")
+    require_current_recipe_fields(doc)
     return doc
 
 
@@ -45,8 +44,7 @@ def require_recipe_projection(path, expected, history):
     """Reject overwriting a recipe that no longer represents the recorded actions."""
     try:
         envelope = read_record(path, RECIPE)
-        saved = _checked_recipe_document(validate_payload(path, RECIPE, envelope["body"], units=envelope["units"],
-                                                         version=envelope["version"]))
+        saved = validate_current_payload(path, RECIPE, envelope)
     except FileNotFoundError as error:
         raise InvalidMeasurement("The saved recipe is missing. The operation would replace outside changes.") from error
     saved_body = encode_payload(RECIPE, saved)

@@ -1,8 +1,10 @@
 """Collect the connected parts of a face from the placed scans."""
 
-from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass, replace
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
+from dataclasses import dataclass
+from functools import partial
 from time import perf_counter
+from traceback import clear_frames
 
 from numpy.typing import ArrayLike
 
@@ -62,6 +64,41 @@ def time_call(timings, name, call, *args, **options):
         timings[name] = perf_counter() - start
 
 
+def _run_scan_task(prepared):
+    """Release a task's arguments before the executor marks its future complete."""
+    try:
+        return prepared.pop()()
+    except BaseException as error:
+        clear_frames(error.__traceback__)
+        raise
+
+
+def ordered_scan_results(pool, scans, prepare):
+    """Prepare at most one crop per job slot and yield results in scan order."""
+    remaining = iter(enumerate(scans))
+    pending, finished = {}, {}
+    failed = False
+
+    def submit_next():
+        entry = next(remaining, None)
+        if entry is not None:
+            index, scan = entry
+            pending[pool.submit(_run_scan_task, [prepare(scan)])] = index
+
+    for _ in range(WORKERS):
+        submit_next()
+    for index in range(len(scans)):
+        while index not in finished:
+            completed, _ = wait(pending, return_when=FIRST_COMPLETED)
+            for future in completed:
+                finished[pending.pop(future)] = future
+                failed = failed or future.exception() is not None
+            if not failed:
+                for _ in completed:
+                    submit_next()
+        yield finished.pop(index).result()
+
+
 def _seed_face(crop, seed: FaceSeed, transform, detection: PickParams, cube_mm):
     """Pick the first face from the seed's crop in its registered placement."""
     return pick_face(crop.registered(transform), crop.index, seed.point, seed.direction, seed.up, detection,
@@ -87,8 +124,8 @@ def collect_face_regions(root, seed: FaceSeed, scans, *, transforms, detection: 
         crop = time_call(timings, f"read {seed_scan}", cache.get, root, seed_scan, seed_transform, seed.point, cube_mm)
         readings[seed_scan] = crop.via
         say(f"picking the face on {seed_scan} ...")
-        base = replace(time_call(timings, "face", _seed_face, crop, seed, seed_transform, detection, cube_mm),
-                       cube_mm=float(cube_mm))
+        base = time_call(timings, "face", _seed_face, crop, seed, seed_transform, detection, cube_mm)
+        del crop
         regions, refused = {}, {}
     else:
         base = previous.base if previous.base is not None else previous
@@ -103,7 +140,7 @@ def collect_face_regions(root, seed: FaceSeed, scans, *, transforms, detection: 
     with ThreadPoolExecutor(max_workers=WORKERS) as pool:
         # A scan may join in a later round once an intervening scan extends the region.
         current_face = consensus.build(regions, refused) if regions else base
-        slabs, attempted, rounds = {}, [], 0
+        prepare_slabs, attempted, rounds = {}, [], 0
         for scan in other_scans:
             if scan not in transforms:
                 skipped[scan] = "not registered"
@@ -120,39 +157,50 @@ def collect_face_regions(root, seed: FaceSeed, scans, *, transforms, detection: 
                     attempted.append(scan)
                 tried[scan] = len(regions)
                 pending.append(scan)
-                if scan not in slabs:
-                    say(f"reading {scan} near the face (round {rounds}) ...")
-                    prepare = prepare_pick_slab(root, scan, transforms[scan], current_face, seed.point,
-                                                cube_mm=cube_mm, cache=cache)
-                    slabs[scan] = pool.submit(time_call, timings, f"read {scan}", prepare)
-            picks = {
-                scan: pool.submit(_pick_from_slab, slabs[scan], current_face, transforms[scan], seed.point,
-                                  detection, scan, options.same_face, timings)
-                for scan in pending
-            }
-            if not _adopt_regions(picks, current_face, base, regions, refused, rounds, say):
+                say(f"reading {scan} near the face (round {rounds}) ...")
+                if scan not in prepare_slabs:
+                    prepare_slabs[scan] = prepare_pick_slab(root, scan, transforms[scan], current_face, seed.point,
+                                                           cube_mm=cube_mm, cache=cache)
+
+            def prepare_pick(scan):
+                read_label = f"read {scan} (round {rounds})" if scan in readings else f"read {scan}"
+                return partial(_pick_from_slab, prepare_slabs[scan], current_face, transforms[scan], seed.point,
+                               detection, scan, options.same_face, timings, read_label)
+
+            picks = ordered_scan_results(pool, pending, prepare_pick)
+            if not _adopt_regions(pending, picks, current_face, base, regions, refused, readings, rounds, say):
                 break
+            for scan in pending:
+                if scan in regions:
+                    del prepare_slabs[scan]
             current_face = consensus.build(regions, refused)
 
-    readings.update((scan, slab.result().via) for scan, slab in slabs.items())
     selected = {name: regions[name] for name in other_scans if name in regions}
     face = consensus.build(selected, refused)
     examined = tuple(name for name in other_scans if name in attempted or name in refused and name in transforms)
     return FaceCollection(face, examined, readings, shown_counts, timings, skipped, rounds)
 
 
-def _pick_from_slab(slab, face, transform, seed, detection, scan, tolerance, timings):
-    crop = slab.result()
-    return time_call(timings, f"pick {scan}", _pick_region, face, crop, transform, seed, detection, scan, tolerance)
+def _pick_from_slab(read, face, transform, seed, detection, scan, tolerance, timings, read_label):
+    crop = time_call(timings, read_label, read)
+    try:
+        region = time_call(timings, f"pick {scan}", _pick_region, face, crop, transform, seed, detection, scan, tolerance)
+    except RegionRefused as error:
+        return crop.via, None, str(error)
+    return crop.via, region, None
 
 
-def _adopt_regions(picks, current, base, regions, refused, round_number, progress):
+def _adopt_regions(scans, picks, current, base, regions, refused, readings, round_number, progress):
     """Keep every accepted scan in the same basis for the next round."""
     joined = False
-    for index, (scan, result) in enumerate(picks.items(), 1):
-        progress(f"picking the face on the other scans (round {round_number}, {index}/{len(picks)}) ...")
+    for index, scan in enumerate(scans, 1):
+        progress(f"picking the face on the other scans (round {round_number}, {index}/{len(scans)}) ...")
+        readings[scan], region, failure = next(picks)
+        if failure is not None:
+            refused[scan] = failure
+            continue
         try:
-            regions[scan] = region_in_face_frame(result.result(), current, base)
+            regions[scan] = region_in_face_frame(region, current, base)
             refused.pop(scan, None)
             joined = True
         except RegionRefused as error:

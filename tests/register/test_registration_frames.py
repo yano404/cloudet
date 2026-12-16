@@ -3,8 +3,7 @@ from __future__ import annotations
 from dataclasses import replace
 import numpy as np
 import pytest
-from cloudet.data.formats import TRANSFORMS, store_payload
-from cloudet.data.records import read_record
+from cloudet.data.formats import TRANSFORMS
 from tests.support.project_records import write_project_record
 from cloudet.register.adjust import AdjustOptions, adjust
 from cloudet.core.se3 import skew, so3_exp
@@ -13,11 +12,10 @@ from cloudet.data.settings import RegistrationParams
 from cloudet.data.photo_matches import load_matches, save_matches
 from cloudet.data.photogrammetry import load_photogrammetry, save_photogrammetry
 from cloudet.register.photo_matching import match_project
-from cloudet.data.registration_files import load_registration, transforms_path
-from cloudet.migrate.project_formats import migrate_project
+from cloudet.data.registration_files import load_registration
 from cloudet.register.precheck import precheck
 from cloudet.register.results import adjust_project
-from cloudet.register.adjustment_inputs import adjustment_inputs, in_use, photogrammetry_reference_problem
+from cloudet.register.adjustment_inputs import in_use, photogrammetry_reference_problem
 from tests.support.project_records import read_project_json
 from tests.support.reference_testbed import HELD, observation_case, saved_reference_project
 
@@ -253,26 +251,15 @@ def test_older_fit_keeps_original_reference(tmp_path):
     assert in_use(root, HELD)[0].reference == "b"
 
 
-@pytest.mark.parametrize("convert", [False, True], ids=["rematched", "converted after rematching"])
-def test_rematch_uses_new_frame(tmp_path, convert):
+def test_rematch_uses_new_frame(tmp_path):
     root = saved_reference_project(tmp_path)
     settings = replace(HELD, reference="photogrammetry")
     adjust_project(root, settings)
-    if convert:
-        path = transforms_path(root)
-        document = read_record(path, TRANSFORMS)
-        del document["body"]["fitted_photo_input_version"]
-        store_payload(path, TRANSFORMS, document["body"], root=root, inputs=document["inputs"])
     photos = load_photogrammetry(root)
     rotation = so3_exp([1.2, 0.3, -2.0])
     offset = np.array([500.0, -9000.0, 40.0])
     points = [replace(point, xyz=tuple(rotation @ point.xyz + offset)) for point in photos.points]
     save_photogrammetry(root, replace(photos, points=points))
     match_project(root, HELD)
-    before = adjustment_inputs(root, settings).photogrammetry.initial
-    if convert:
-        migrate_project(root)
-
-    assert adjustment_inputs(root, settings).photogrammetry.initial == before
     adjustment = adjust_project(root, settings).adjustment
     assert max(float(np.linalg.norm(diagnostic.displacement)) for diagnostic in adjustment.scans.values()) < 5.0

@@ -197,7 +197,6 @@ def _register_settings(project, args, params):
         names = [name.strip() for name in args.exclude_photogrammetry.split(",") if name.strip()]
         try:
             overrides["photogrammetry_exclude"] = photo_object_ids(project, names) if names else ()
-            overrides["unmapped_photogrammetry_groups"] = ()
         except (OSError, ValueError) as error:
             print(f"error: {error}", file=sys.stderr)
             return None
@@ -441,7 +440,7 @@ def _warn_stale_edges(project: Path, params) -> None:
     if not freshness.stale:
         return
     if freshness.unverified_generation:
-        print(f"warning: run `cloudet migrate {project}` to check whether the saved overlaps can be kept. "
+        print("warning: the saved overlap inputs could not be verified. "
               "Computing them again can invalidate checks and comparisons of earlier solutions.", file=sys.stderr)
         return
     why = []

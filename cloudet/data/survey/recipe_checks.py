@@ -7,7 +7,7 @@ from math import isfinite
 from cloudet.data.survey.frame_ids import is_aligned_id
 from cloudet.data.schema import (
     RECIPE_VERSION,
-    recipe_needs_conversion,
+    require_current_recipe_fields,
     require_recipe_version,
 )
 from cloudet.data.survey.measurement_errors import InvalidMeasurement, UnknownGeometry
@@ -39,10 +39,9 @@ def check_recipe(recipe: dict) -> CheckedRecipe:
         raise InvalidMeasurement("this looks like geometry.json; load a recipe.json instead")
     try:
         version = require_recipe_version(recipe.get("version", RECIPE_VERSION))
+        require_current_recipe_fields(recipe)
     except ValueError as error:
         raise InvalidMeasurement(str(error)) from error
-    if recipe_needs_conversion(recipe, default_version=RECIPE_VERSION):
-        raise InvalidMeasurement("This recipe needs conversion. Run cloudet migrate with --recipe FILE.")
     recipe["version"] = version
     if recipe.get("units", "mm") != "mm":
         raise InvalidMeasurement(f"recipe units must be mm, got {recipe.get('units')!r}")

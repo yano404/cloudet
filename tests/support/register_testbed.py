@@ -63,7 +63,8 @@ def basic_project(root):
     identity = np.eye(4)
     shifted = identity.copy()
     shifted[:3, 3] = [-0.5, 0.3, -0.25]
-    doc = {"transforms": {"a": identity.tolist(), "b": shifted.tolist()},
+    doc = {"adjustment_id": "register-testbed",
+           "transforms": {"a": identity.tolist(), "b": shifted.tolist()},
            "created": "2026-01-01T00:00:00+00:00", "converged": True,
            "reference": {"kind": "scan", "scan": "a"}, "used_observations": {"cones": True}}
     store_payload(transforms_path(root), TRANSFORMS, doc, root=root)

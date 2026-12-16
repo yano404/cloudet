@@ -13,11 +13,10 @@ import numpy as np
 
 from cloudet.data.files import project_reader
 from cloudet.data.photo_exclusions import excluded_photo_points
-from cloudet.data.photo_matches import Similarity, checked_pairs, load_matches, match_document, matches_path
+from cloudet.data.photo_matches import Similarity, checked_pairs, load_matches, matches_path
 from cloudet.data.photogrammetry import load_photogrammetry
 from cloudet.data.registration_files import ACTIVE_SOLUTION
 from cloudet.core.se3 import rotate_vector, transform_point
-from cloudet.data.calculation_values import matching_pair_values, solved_matching_frame
 from cloudet.data.records import UnsupportedRecord
 from cloudet.data.settings import (
     PositionRegistrationParams,
@@ -207,9 +206,7 @@ def _photo_initial(root: Path, matches, anchor: str):
         matches_newer = matches_path(root).stat().st_mtime_ns > transforms_path(root).stat().st_mtime_ns
     except OSError:
         matches_newer = False
-    same_matching = matches.original_pair_version and solved_matching_frame(
-        saved_registration, matching_pair_values(match_document(matches)), matches.original_pair_version)
-    if saved_similarity and (not matches_newer or same_matching):
+    if saved_similarity and not matches_newer:
         similarity = Similarity(np.asarray(saved_similarity["rotation"], float),
                                 np.asarray(saved_similarity["translation"], float), float(saved_similarity["scale"]))
     anchor_to_registered = ((saved_registration or {}).get("transforms") or {}).get(anchor)

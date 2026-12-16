@@ -15,7 +15,7 @@ from cloudet.data.objects import Objects
 from cloudet.gui.measure.scene import SceneItem, SceneItemKind
 from cloudet.gui.measure import face_details, inspection_edits
 from cloudet.data.survey.editable_recipe import add_operation, available_geometry, recipe_from_result
-from cloudet.measure.measure_records import load_active_survey
+from cloudet.measure.measure_records import load_active_survey, read_active_survey
 from cloudet.data.survey.paths import result_path
 from cloudet.measure.survey_workflow import run_survey, save_survey_recipe
 from cloudet.surfaces.catalogue_edits import edit_objects
@@ -264,14 +264,14 @@ def test_stale_fit_is_labelled(fitted, qtbot, monkeypatch):
     window, root, _ = fitted
     window.set_workspace("register")
     edit_objects(root, "assume face error", "front", 0.05)
-    refit = face_details.refit_stale
+    refit = face_details.refit_stale_survey
     allow_refit = Event()
 
     def controlled_refit(*args, **kwargs):
         assert allow_refit.wait(timeout=10)
         return refit(*args, **kwargs)
 
-    monkeypatch.setattr(face_details, "refit_stale", controlled_refit)
+    monkeypatch.setattr(face_details, "refit_stale_survey", controlled_refit)
     try:
         window.set_workspace("measure")
         details = window.measure_page.faces
@@ -309,9 +309,9 @@ def test_early_exit_skips_refit(fitted, qtbot, monkeypatch):
     def read_on_release(project):
         started.set()
         assert release.wait(timeout=10)
-        return load_active_survey(project)
+        return read_active_survey(project)
 
-    monkeypatch.setattr(face_details, "load_active_survey", read_on_release)
+    monkeypatch.setattr(face_details, "read_active_survey", read_on_release)
     try:
         window.set_workspace("measure")
         qtbot.waitUntil(started.is_set)
@@ -334,13 +334,13 @@ def test_late_fit_keeps_new_solution(tmp_path, qtbot, monkeypatch):
     started, release = Event(), Event()
 
     def paused_read(project):
-        record = load_active_survey(project)
-        if record.solution.identity == "first":
+        state = read_active_survey(project)
+        if state.record.solution.identity == "first":
             started.set()
             assert release.wait(timeout=10)
-        return record
+        return state
 
-    monkeypatch.setattr(face_details, "load_active_survey", paused_read)
+    monkeypatch.setattr(face_details, "read_active_survey", paused_read)
     with open_window(qtbot, tmp_path) as window:
         try:
             window.set_workspace("measure")

@@ -1,5 +1,6 @@
 """Disk cache for VoxelHashGrid (fingerprint hit / miss)."""
 
+from dataclasses import replace
 import json
 import os
 import shutil
@@ -14,12 +15,15 @@ from cloudet.data import cloud_identity as hashing
 from cloudet.data import display_points
 from cloudet.data.cloud_identity import capture_cloud_source, cloud_identity
 from cloudet.data.files import track_publications
+from cloudet.data.formats import cache_document, load_cache
 from cloudet.data.layout import scan_dir
 from cloudet.data.scan_projects import build_scan_caches
 from cloudet.data.scans import Scan
-from cloudet.data.settings import load_settings
+from cloudet.data.settings import ViewSettings, load_settings
 from cloudet.data.spatial_cache import (
+    CACHE_VERSION,
     display_cache_path,
+    display_key,
     grid_cache_path,
     load_display_xyz,
     load_voxel_grid,
@@ -54,6 +58,105 @@ def test_save_load_roundtrip(tmp_path):
         np.sort(loaded.radius_indices(center, 7.0)),
         np.sort(grid.radius_indices(center, 7.0)),
     )
+
+
+def test_preparation_rebuilds_both_caches_from_the_previous_voxel_rule(tmp_path):
+    points = np.array([[0., 0., 0.], [49., 0., 0.], [98., 0., 0.]])
+    cloud = _write_cloud(tmp_path, points)
+    root = tmp_path / "project"
+    scan = Scan("sample", str(cloud))
+    scan_folder = scan_dir(root, scan.id)
+    settings = load_settings(root)
+    settings = replace(settings, detection=replace(settings.detection, local_radius_mm=49.))
+    voxel, cap, backend = display_key(ViewSettings())
+    options = {"voxel_size": voxel, "max_points": cap, "backend": backend}
+    assert build_scan_caches(root, scan, settings=settings) == {"grid": "built", "display": "built", "n_points": 3}
+    headers = (grid_cache_path(scan_folder, 49.) / "meta.json", display_cache_path(scan_folder, **options) / "meta.json")
+    for path in headers:
+        document = json.loads(path.read_bytes())
+        del document["conditions"]["voxel_rule"]
+        path.write_text(json.dumps(document), encoding="utf-8")
+    before = [path.read_bytes() for path in headers]
+
+    assert not voxel_grid_cache_fresh(scan_folder, cloud, 3, 49.)
+    assert load_voxel_grid(scan_folder, points, cloud, 49.) is None
+    assert load_display_xyz(scan_folder, 3, cloud, **options) is None
+    assert [path.read_bytes() for path in headers] == before
+    assert build_scan_caches(root, scan, settings=settings) == {"grid": "built", "display": "built", "n_points": 3}
+    assert build_scan_caches(root, scan, settings=settings) == {"grid": "cached", "display": "cached", "n_points": 3}
+    restored = load_voxel_grid(scan_folder, points, cloud, 49.)
+    assert restored is not None
+    assert sorted(restored.radius_indices([98., 0., 0.], 49.)) == [1, 2]
+    assert load_display_xyz(scan_folder, 3, cloud, **options) is not None
+
+
+
+@pytest.mark.parametrize("older", ["flat", "no-generation", "different-version"])
+def test_legacy_caches_rebuild_from_source(tmp_path, older):
+    points = np.array([[0., 0., 0.], [49., 0., 0.], [98., 0., 0.]])
+    cloud = _write_cloud(tmp_path, points)
+    root = tmp_path / "project"
+    scan = Scan("sample", str(cloud))
+    folder = scan_dir(root, scan.id)
+    settings = load_settings(root)
+    settings = replace(settings, detection=replace(settings.detection, local_radius_mm=49.))
+    voxel, cap, backend = display_key(ViewSettings())
+    options = {"voxel_size": voxel, "max_points": cap, "backend": backend}
+    build_scan_caches(root, scan, settings=settings)
+    display = display_cache_path(folder, **options) / "meta.json"
+    grid = grid_cache_path(folder, 49.) / "meta.json"
+    expected = load_display_xyz(folder, 3, cloud, **options)
+    array = display.parent / "xyz.npy"
+    np.save(array, expected + 700.0)
+    for path, kind in ((display, "display_points"), (grid, "spatial_grid")):
+        header = load_cache(path, kind, CACHE_VERSION)
+        if older == "different-version":
+            document = cache_document(kind, CACHE_VERSION - 1, header)
+        else:
+            header.pop("generation")
+            document = header if older == "flat" else cache_document(kind, CACHE_VERSION, header)
+        path.write_text(json.dumps(document))
+    source_before = cloud.read_bytes()
+    cache_before = [path.read_bytes() for path in (display, grid, array)]
+
+    assert load_display_xyz(folder, 3, cloud, **options) is None
+    assert load_voxel_grid(folder, points, cloud, 49.) is None
+    assert [path.read_bytes() for path in (display, grid, array)] == cache_before
+
+    assert build_scan_caches(root, scan, settings=settings) == {"grid": "built", "display": "built", "n_points": 3}
+    np.testing.assert_array_equal(load_display_xyz(folder, 3, cloud, **options), expected)
+    reopened = load_voxel_grid(folder, points, cloud, 49.)
+    assert sorted(reopened.radius_indices([98., 0., 0.], 49.)) == [1, 2]
+    assert not array.exists() and cloud.read_bytes() == source_before
+    assert build_scan_caches(root, scan, settings=settings) == {"grid": "cached", "display": "cached", "n_points": 3}
+
+
+def test_prepare_wide_cloud_keeps_display_and_leaves_grid_uncached(tmp_path):
+    from cloudet.gui.mark.cloud_access import _GridJob, _build_index, read_cloud_for_browser
+    from cloudet.gui.mark.render_panel import _plane_display_xyz
+
+    points = np.array([[0., 0., 0.], [2. ** 32, 0., 0.], [0., 2. ** 32, 2. ** 32]])
+    cloud = _write_cloud(tmp_path, points)
+    root = tmp_path / "project"
+    scan = Scan("sample", str(cloud))
+    scan_folder = scan_dir(root, scan.id)
+    configuration = display_key(ViewSettings())
+    voxel, cap, backend = configuration
+    options = {"voxel_size": voxel, "max_points": cap, "backend": backend}
+
+    assert build_scan_caches(root, scan) == {"display": "built", "grid": "uncached", "n_points": 3}
+    assert build_scan_caches(root, scan) == {"display": "cached", "grid": "uncached", "n_points": 3}
+    np.testing.assert_array_equal(load_display_xyz(scan_folder, 3, cloud, **options), points)
+    radius = load_settings(root).detection.local_radius_mm
+    cell_size = VoxelHashGrid.cell_size_for_radius(radius)
+    assert not grid_cache_path(scan_folder, cell_size).exists()
+    opened = read_cloud_for_browser(cloud, scan_folder, configuration, radius)
+    np.testing.assert_array_equal(opened.display, points)
+    assert opened.grid is None
+    grid, hit = _build_index(_GridJob(opened.points, cell_size, opened.source, scan_folder), lambda: False)
+    assert not hit and not grid.cacheable
+    assert grid.radius_indices(points[1], radius).tolist() == [1]
+    np.testing.assert_array_equal(_plane_display_xyz(opened.points, np.arange(3), configuration), points)
 
 
 def test_fingerprint_n_points_mismatch(tmp_path):

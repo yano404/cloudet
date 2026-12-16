@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass
 
+from cloudet.data.face_acquisition import read_acquisition_index
 from cloudet.data.files import project_reader
 from cloudet.data.object_storage import load_objects, objects_from_payload, objects_path
 from cloudet.data.object_faces import qualified_face_name
@@ -15,10 +16,11 @@ from cloudet.data.operations.operation_history import (
 from cloudet.data.operations.operation_replay import OperationStatus
 from cloudet.data.pose_files import active_adjustment_id, read_project_pose_snapshot
 from cloudet.data.registration_files import load_registration
-from cloudet.measure.face_inputs import FitCatalogue
-from cloudet.data.operations.find_history import FIND_LABEL, is_find_action, timeline_find_key
+from cloudet.measure.face_inputs import FindPreview, FindPreviewUnavailable, FitCatalogue
+from cloudet.data.operations.find_history import FIND_LABEL, find_action_at, is_find_action, timeline_find_key
 from cloudet.measure.measure_records import RecordedSurvey, load_active_survey, survey_record_values
 from cloudet.data.survey.build_commands import read_build_command
+from cloudet.data.survey.point_inputs import find_point_receipt
 from cloudet.data.survey.recipe_operations import (
     build_action_label, build_action_step, evaluated_build_outcomes, is_build_edit, is_recipe_input, is_recipe_load,
     replay_recipe,
@@ -26,7 +28,7 @@ from cloudet.data.survey.recipe_operations import (
 )
 from cloudet.measure.survey_calculation import SurveyPlan, calculate_survey
 from cloudet.measure.survey_solution import resolve_survey_solution
-from cloudet.measure.history.placements import timeline_adjustments, timeline_clouds_recorded
+from cloudet.measure.history.placements import timeline_adjustments, timeline_point_inputs
 
 
 @dataclass(frozen=True)
@@ -89,6 +91,8 @@ def timeline_rows(history, objects, adjustment, catalogue, record):
                if is_measure_action(operation) or (is_project_input(operation) and not is_register_input(operation)
                                                     and not is_acquisition_input(operation)
                                                     and not operation.values.get("automatic_recipe"))]
+    unavailable.update(operation.identity for operation in actions if is_find_action(operation)
+                       and find_point_receipt(operation.values, allow_unrecorded=True) is None)
     return tuple(_timeline_row(operation, number, placements[operation.identity],
                                _row_words(operation, objects, recipe.state),
                                outcomes.get(operation.identity), operation.identity in unavailable)
@@ -112,21 +116,49 @@ def preview_measure_action(root, history_version, operation_id, *, before=False,
         solution = resolve_survey_solution(root, identity)
         if solution.suffix is None:
             raise ValueError(f"The adjustment for this operation is no longer saved ({identity}).")
-        if not timeline_clouds_recorded(root, prefix, identity):
+        point_inputs = timeline_point_inputs(root, prefix, identity, solution=solution)
+        if point_inputs is None:
             return TimelineState(objects, None, {}, identity, "Point cloud versions were not recorded for this state.")
         poses = read_project_pose_snapshot(root, solution.suffix).pose.transforms
         if not objects.faces():
+            point_inputs.require_current(root)
             return TimelineState(objects, None, poses, identity)
-        by_face = FitCatalogue(objects, timeline_find_key(prefix, identity))
         available = {face.id for _, face in objects.faces()}
         recipe = replay_recipe(prefix, available)
-        plan = SurveyPlan(solution=solution, catalogue=by_face, recipe=recipe.state if recipe.state.get("faces") else None,
-                          build_notices=tuple(unavailable_recipe_edits(prefix, recipe)))
-        calculation = calculate_survey(root, plan, cancelled=cancelled)
+        try:
+            by_face = _preview_catalogue(root, prefix, identity, objects)
+            plan = SurveyPlan(solution=solution, catalogue=by_face, recipe=recipe.state if recipe.state.get("faces") else None,
+                              build_notices=tuple(unavailable_recipe_edits(prefix, recipe)), point_inputs=point_inputs)
+            calculation = calculate_survey(root, plan, cancelled=cancelled)
+        except FindPreviewUnavailable as error:
+            point_inputs.require_current(root)
+            return TimelineState(objects, None, {}, identity, str(error))
         if calculation is None:
             return None
         values = survey_record_values(calculation.measurement, calculation.comparisons, calculation.assembly)
-        return TimelineState(objects, RecordedSurvey(calculation.measurement.solution, values, ()), poses, identity)
+        note = ("Saved Find result missing. Showing the current Find result with the same key."
+                if by_face.preview_find is not None and by_face.preview_find.from_active else "")
+        return TimelineState(objects, RecordedSurvey(calculation.measurement.solution, values, ()), poses, identity, note)
+
+
+def _preview_catalogue(root, history, adjustment, objects):
+    key = timeline_find_key(history, adjustment)
+    if key is None:
+        return FitCatalogue(objects, None)
+    try:
+        retained = read_acquisition_index(root, adjustment, result_key=key)
+        if retained is not None:
+            return FitCatalogue(objects, key, FindPreview(retained))
+        active = read_acquisition_index(root, adjustment)
+    except (OSError, ValueError) as error:
+        raise FindPreviewUnavailable(f"The saved Find result cannot be reproduced. {error}") from error
+    action = find_action_at(history, adjustment)
+    if active is not None and action is not None and active.acquisition.result_key == key:
+        receipt = find_point_receipt(action.values)
+        if (active.acquisition.scan_input_version == receipt["scan_input_version"]
+                and active.entries.keys() == set(action.targets)):
+            return FitCatalogue(objects, key, FindPreview(active, from_active=True))
+    raise FindPreviewUnavailable("The saved Find result is unavailable for this history state.")
 
 
 def _catalogue_at(root, document, history, regions):

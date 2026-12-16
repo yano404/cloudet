@@ -101,7 +101,7 @@ def test_entry_uses_new_solution(tmp_path, qtbot):
 def test_try_again_recovers_failed_switch(measured, qtbot, monkeypatch):
     """Failed switch can recalculate from try again."""
     window, _, _ = measured
-    original = face_details.refit_after_switch
+    original = face_details.refit_switched_survey
     attempts = []
 
     def calculate(*args, **kwargs):
@@ -110,7 +110,7 @@ def test_try_again_recovers_failed_switch(measured, qtbot, monkeypatch):
             raise CalculationRefused("The project is busy.")
         return original(*args, **kwargs)
 
-    monkeypatch.setattr(face_details, "refit_after_switch", calculate)
+    monkeypatch.setattr(face_details, "refit_switched_survey", calculate)
     _choose(window, qtbot, "s0002")
     page = window.measure_page
     qtbot.waitUntil(page.retry_solution.isVisible)
@@ -127,7 +127,7 @@ def test_failed_switch_releases_inspection(measured, qtbot, monkeypatch):
     def refuse(*_args, **_options):
         raise CalculationRefused("The project is busy.")
 
-    monkeypatch.setattr(face_details, "refit_after_switch", refuse)
+    monkeypatch.setattr(face_details, "refit_switched_survey", refuse)
     _choose(window, qtbot, "s0002")
     page = window.measure_page
     page.choose_stage(MeasureStage.INSPECT)
@@ -144,14 +144,14 @@ def measuring_another_solution(measured, qtbot, monkeypatch):
     page = window.measure_page
     choose_measure_stage(page, MeasureStage.BUILD)
     begin, release = Event(), Event()
-    original = face_details.refit_after_switch
+    original = face_details.refit_switched_survey
 
     def pause(project, identity, previous, **arguments):
         begin.set()
         assert release.wait(10)
         return original(project, identity, previous, **arguments)
 
-    monkeypatch.setattr(face_details, "refit_after_switch", pause)
+    monkeypatch.setattr(face_details, "refit_switched_survey", pause)
     try:
         _choose(window, qtbot, "s0002")
         qtbot.waitUntil(begin.is_set)
@@ -232,7 +232,7 @@ def test_second_switch_uses_last_result(measured, qtbot, monkeypatch):
     original = _width(load_active_survey(root))
     page = window.measure_page
     started, release = Event(), Event()
-    refit = face_details.refit_after_switch
+    refit = face_details.refit_switched_survey
 
     def hold_second(project, identity, previous, **arguments):
         if identity == "second":
@@ -241,7 +241,7 @@ def test_second_switch_uses_last_result(measured, qtbot, monkeypatch):
             return None
         return refit(project, identity, previous, **arguments)
 
-    monkeypatch.setattr(face_details, "refit_after_switch", hold_second)
+    monkeypatch.setattr(face_details, "refit_switched_survey", hold_second)
     try:
         _choose(window, qtbot, "s0002")
         qtbot.waitUntil(started.is_set)

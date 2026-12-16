@@ -3,24 +3,18 @@ from __future__ import annotations
 import json
 import numpy as np
 import pytest
-from cloudet.cli import main
 from cloudet.core.se3 import apply, make_transform, so3_exp
 from cloudet.data.formats import MARKERS, SCANS, store_payload
 from cloudet.data.markers import (
     MarkerSet,
     Observation,
     load_markers,
-    markers_from_payload,
     markers_path,
     parse_markers_text,
     save_markers,
 )
-from cloudet.data.operations.operation_history import operation_history_path
 from cloudet.data.records import UnsupportedRecord
 from cloudet.data.scans import Scan, ScanSet
-from cloudet.migrate.marker_records import migrate_markers_doc
-from cloudet.migrate.project_formats import MigrationError, migrate_project
-from cloudet.migrate.record_conversion import load_conversion_payload
 from cloudet.register.adjust import AdjustOptions, adjust
 from tests.support.project_records import read_project_json, write_project_record
 
@@ -137,63 +131,9 @@ def test_old_marker_file_keeps_bytes(older_marker_file):
     """Loading older markers leaves original bytes."""
     root, path, _ = older_marker_file
     original = path.read_bytes()
-    with pytest.raises(UnsupportedRecord, match="cloudet migrate"):
+    with pytest.raises(UnsupportedRecord, match="missing record header|unsupported marker observation version|unsupported version"):
         load_markers(root)
     assert path.read_bytes() == original
-
-
-def test_dry_run_reports_without_writing(older_marker_file):
-    """Marker dry run reports file without writing."""
-    root, path, version = older_marker_file
-    history = operation_history_path(root)
-    assert migrate_project(root, dry_run=True) == [str(path), str(history)]
-    assert not history.exists()
-    assert read_project_json(path)["version"] == version
-
-
-@pytest.fixture
-def migrated_marker_file(older_marker_file):
-
-    root, path, version = older_marker_file
-    original = path.read_bytes()
-    before = markers_from_payload(path, migrate_markers_doc(load_conversion_payload(path, MARKERS)))
-    assert migrate_project(root) == [str(path), str(operation_history_path(root))]
-    return root, path, version, original, before
-
-
-def test_migration_keeps_original_backup(migrated_marker_file):
-    """Marker migration preserves original backup."""
-    _, path, version, original, _ = migrated_marker_file
-    assert path.with_suffix(f".v{version}.bak.json").read_bytes() == original
-
-
-def test_migration_matches_memory_conversion(migrated_marker_file):
-    """Marker migration matches in memory conversion."""
-    root, _, version, _, before = migrated_marker_file
-    markers = load_markers(root)
-    assert markers == before
-    cone, sticker = markers.observations
-    assert cone.use and cone.xyz == (1.0, 2.0, 3.0)
-    assert not sticker.use and sticker.xyz == (1.0, 2.0, 3.3)
-    assert sticker.note == f"version {version} sticker: not at its silver dot; not used, export the stickers again (mine)"
-
-
-def test_migrated_markers_are_current(migrated_marker_file):
-    """Migrated markers need no further changes."""
-    root, _, _, _, _ = migrated_marker_file
-    assert migrate_project(root) == []
-
-
-def test_old_sticker_remains_unused(migrated_marker_file):
-    """Manually enabled old sticker stays unused."""
-    root, path, _, _, _ = migrated_marker_file
-    note = load_markers(root).observations[1].note
-    document = read_project_json(path)
-    document["observations"][1]["use"] = True
-    write_project_record(path, MARKERS, document)
-    sticker = load_markers(root).observations[1]
-    assert not sticker.use
-    assert sticker.note == note
 
 
 def test_missing_silver_dot_is_unused(tmp_path):
@@ -205,86 +145,3 @@ def test_missing_silver_dot_is_unused(tmp_path):
     write_project_record(path, MARKERS, {"version": 3, "observations": [
         {"scan": "a", "marker": "S002", "xyz": [1, 2, 3], "class": "sticker"}]})
     assert not load_markers(tmp_path).observations[0].use
-
-
-def test_migration_reads_scan_groups(tmp_path):
-    """Migration reads groups from the scan folder."""
-    store_payload(tmp_path / "scans.json", SCANS, {"scans": [
-        {"id": "a", "cloud": "a.ply", "fixed": True}]})
-    paths = [tmp_path / folder / "a" / "groups" / "group_000.json" for folder in ("scans", "measure")]
-    old = json.dumps({"group_id": 0, "fit": {"planes": [
-        {"abcd": [0.0, 0.0, 1.0, -2.0]}]}})
-    for path in paths:
-        path.parent.mkdir(parents=True)
-        path.write_text(old)
-
-    assert migrate_project(tmp_path) == [str(paths[0])]
-    assert paths[1].read_text() == old
-    assert migrate_project(tmp_path) == []
-
-
-@pytest.fixture
-def project_with_unreadable_group(tmp_path):
-
-    store_payload(tmp_path / "scans.json", SCANS, {"scans": [
-        {"id": "a", "cloud": "a.ply", "fixed": True}, {"id": "b", "cloud": "b.ply"}]})
-    readable = tmp_path / "scans" / "a" / "groups" / "group_000.json"
-    unreadable = tmp_path / "scans" / "b" / "groups" / "group_000.json"
-    readable.parent.mkdir(parents=True)
-    unreadable.parent.mkdir(parents=True)
-    readable.write_text(json.dumps({"group_id": 0, "fit": {"planes": [
-        {"abcd": [0.0, 0.0, 1.0, -2.0]}]}}))
-    unreadable.write_text("{\n broken")
-    markers = markers_path(tmp_path)
-    markers.parent.mkdir()
-    markers.write_text(json.dumps({"version": 2, "observations": [
-        {"scan": "a", "marker": "S001", "xyz": [1, 2, 3.3], "class": "sticker"}]}))
-    return tmp_path, unreadable, markers
-
-
-def test_dry_run_identifies_unreadable_group(project_with_unreadable_group):
-
-    root, unreadable, _ = project_with_unreadable_group
-    with pytest.raises(MigrationError) as error:
-        migrate_project(root, dry_run=True)
-    assert str(unreadable) in error.value.errors[0]
-    assert len(error.value.changed) == 2
-
-
-@pytest.fixture
-def incomplete_migration(project_with_unreadable_group, capsys):
-
-    root, unreadable, markers = project_with_unreadable_group
-    assert main(["migrate", str(root)]) == 1
-    return unreadable, markers, capsys.readouterr()
-
-
-def test_migration_keeps_unreadable_file(incomplete_migration):
-    """An invalid Mark group is reported and its file is retained."""
-    unreadable, _, output = incomplete_migration
-    assert unreadable.name in output.err
-    assert "Expecting property name" in output.err
-    assert unreadable.read_text() == "{\n broken"
-
-
-def test_invalid_group_stops_migration(incomplete_migration):
-    """Observation migration waits for conversion of the source Mark groups."""
-    _, markers, output = incomplete_migration
-    assert output.out == ""
-    document = json.loads(markers.read_text())
-    assert document["version"] == 2
-    assert "use" not in document["observations"][0]
-
-
-def test_invalid_marker_file_is_preserved(tmp_path):
-    """Cloudet migrate leaves a markers file of the wrong shape as it is."""
-    store_payload(tmp_path / "scans.json", SCANS, {"scans": [
-        {"id": "a", "cloud": "a.ply", "fixed": True}]})
-    mp = markers_path(tmp_path)
-    mp.parent.mkdir()
-    for bad in ({"version": 2, "observations": {"keep": "me"}}, {"version": 1, "observations": ["x"]}):
-        mp.write_text(json.dumps(bad))
-        before = mp.read_bytes()
-        with pytest.raises(MigrationError, match="observations"):
-            migrate_project(tmp_path)
-        assert mp.read_bytes() == before

@@ -101,8 +101,6 @@ class RegistrationParams:
     hold_photogrammetry: bool = False  # variance components leave its noise as given
     # IDs of objects whose photogrammetry points are left out of Adjust.
     photogrammetry_exclude: tuple[str, ...] = ()
-    # Former group names that could not be mapped to one object.
-    unmapped_photogrammetry_groups: tuple[str, ...] = ()
     photogrammetry_match_mm: float = PHOTO_MATCH_MM  # a point and a sticker farther apart are not paired
     photogrammetry_units: str = "mm"  # of the coordinates in an imported CSV
     # The reference frame: "" the scan scans.json marks fixed, a scan id (that scan fixed), or
@@ -120,19 +118,14 @@ class PositionRegistrationParams(RegistrationParams):
     cone_position_shifts: bool = False
 
 
-def registration_values(values, *, warn=print):
-    """Normalize lists of selected object IDs and names that need attention."""
+def registration_values(values):
+    """Normalize the selected photogrammetry object IDs."""
     data = dict(values)
     key = "photogrammetry_exclude"
-    warning_key = "unmapped_photogrammetry_groups"
-    raw = data.get(key, ())
-    unresolved = data.get(warning_key, ())
-    for name, items in ((key, raw), (warning_key, unresolved)):
-        if not isinstance(items, (list, tuple)) or any(not isinstance(item, str) or not item for item in items):
-            raise ValueError(f"settings.registration.{name}: expected a list of non-empty names")
-        data[name] = tuple(dict.fromkeys(items))
-    if data[warning_key]:
-        warn("Photogrammetry exclusion could not be mapped to an object: " + ", ".join(data[warning_key]))
+    identities = data.get(key, ())
+    if not isinstance(identities, (list, tuple)) or any(not isinstance(item, str) or not item for item in identities):
+        raise ValueError(f"settings.registration.{key}: expected a list of non-empty IDs")
+    data[key] = tuple(dict.fromkeys(identities))
     return data
 
 
@@ -215,7 +208,7 @@ def settings_from_document(doc: dict, *, warn=print) -> CloudetSettings:
         validate_settings_values(section, known, {name: field.default for name, field in cls.__dataclass_fields__.items()})
         return cls(**known)
 
-    reg_raw = registration_values(doc.get("registration", {}), warn=warn)
+    reg_raw = registration_values(doc.get("registration", {}))
     return CloudetSettings(
         detection=build(PickParams, "detection"),
         features=build(CircleFeatureParams, "features"),

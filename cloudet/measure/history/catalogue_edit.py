@@ -307,9 +307,6 @@ def catalogue_operand_edit(context, location, destination, *, inspection=None):
     if location == ("faces", _receiving_face(operation)):
         return _retarget_point_destination(operation, document, base, selected, destination)
     targets, values = _edit_targets(operation, selected, destination, document)
-    if approval is not None:
-        after = values["faces"]["after"][destination]["face"]
-        after.setdefault("decisions", {})["approved"] = approval
     if support is not None:
         values["mark_support"] = support.records
     return _finish_catalogue_replacement(document, targets, values, base, regions)

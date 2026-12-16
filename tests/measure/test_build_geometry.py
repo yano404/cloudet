@@ -26,7 +26,6 @@ from cloudet.measure.history.changes import TimelineCommand, change_measure_acti
 from cloudet.measure.history.rows import measure_timeline
 from cloudet.data.survey.recipe_checks import build_frame_spec
 from cloudet.measure.recipe_files import load_recipe, save_portable_recipe, scoped_face_recipe
-from cloudet.migrate.project_formats import migrate_project
 from cloudet.measure.survey_workflow import run_survey, save_survey_build, save_survey_recipe
 from tests.support.edit_testbed import recorded_edit
 from tests.support.survey_testbed import opposing_faces_project, picked_project
@@ -113,11 +112,6 @@ def test_recipe_resolves_names_after_move(portable_recipe):
     rebound = scoped_face_recipe(load_recipe(destination), another)
 
     assert rebound["faces"]["face:left"]["face_id"] == "different"
-
-
-def test_conversion_leaves_recipe_export(portable_recipe):
-    root, destination = portable_recipe
-    assert str(destination) not in migrate_project(root, dry_run=True)
 
 
 def test_refuses_ambiguous_portable_face(fitted):

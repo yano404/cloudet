@@ -64,11 +64,17 @@ def read_project_json(path: Path) -> dict:
 def project_record_document(kind, values):
     """Build a record for reader tests, allowing invalid domain values or version."""
     version = values.get("version", kind.version)
-    if version in payload_versions(kind):
-        return record_document(kind, encode_payload(kind, values))
-    payload = {key: value for key, value in values.items() if key != "version"}
+    units = values.get("units", "mm")
+    payload = {key: value for key, value in values.items() if key not in ("units", "legacy_units")}
+    if version not in payload_versions(kind):
+        payload.pop("version", None)
     document = record_document(kind, encode_payload(kind, payload))
-    return {**document, "version": version}
+    if "legacy_units" in values:
+        document["body"]["legacy_units"] = values["legacy_units"]
+    document["units"] = units
+    if version not in payload_versions(kind):
+        document["version"] = version
+    return document
 
 
 def write_project_record(path, kind, values):
@@ -77,7 +83,7 @@ def write_project_record(path, kind, values):
 
 
 def write_earlier_operations(root, history):
-    """Install a sequence written by an earlier version for a conversion test."""
+    """Install a sequence written by an earlier version to test refusal."""
     return write_record(operation_history_path(root), OPERATION_HISTORY, history.record_values(), root=root)
 
 

@@ -15,6 +15,7 @@ import numpy as np
 
 from cloudet.core.circle import Circle
 from cloudet.core.plane import Plane
+from cloudet.data.records import UnsupportedRecord
 
 __all__ = [
     "MULTISCAN_RECIPE_VERSION",
@@ -23,33 +24,28 @@ __all__ = [
     "plane_from_json",
     "circle_to_json",
     "circle_from_json",
-    "recipe_needs_conversion",
-    "previous_operand_fields",
+    "require_current_recipe_fields",
     "require_recipe_version",
 ]
 
 RECIPE_VERSION = 2
-# Version accepted for recipes recorded before object face IDs were used.
+# Multi-scan recipes retain the version used by their recorded operations.
 MULTISCAN_RECIPE_VERSION = 3
 
-# recipe_op → {old_key: new_key}
-_CONSTRUCT_V1_KEYS: dict[str, dict[str, str]] = {
-    "offset": {"of": "plane"},
-    "intersect_planes": {"a": "plane_a", "b": "plane_b"},
-    "intersect_three_planes": {"a": "plane_a", "b": "plane_b", "c": "plane_c"},
-    "line_from_two_points": {"a": "point_a", "b": "point_b"},
-    "midpoint_line_planes": {"a": "plane_a", "b": "plane_b"},
-    "plane_from_two_lines": {"a": "line_a", "b": "line_b"},
-    "intersect_normal_plane": {
-        "src": "source_plane",
-        "dst": "destination_plane",
-    },
+_RETIRED_CONSTRUCT_OPERANDS = {
+    "offset": ("of",),
+    "intersect_planes": ("a", "b"),
+    "intersect_three_planes": ("a", "b", "c"),
+    "line_from_two_points": ("a", "b"),
+    "midpoint_line_planes": ("a", "b"),
+    "plane_from_two_lines": ("a", "b"),
+    "intersect_normal_plane": ("src", "dst"),
 }
 
-_MEASURE_V1_KEYS: dict[str, dict[str, str]] = {
-    "distance_points": {"a": "point_a", "b": "point_b"},
-    "angle_planes": {"a": "plane_a", "b": "plane_b"},
-    "angle_lines": {"a": "line_a", "b": "line_b"},
+_RETIRED_MEASUREMENT_OPERANDS = {
+    "distance_points": ("a", "b"),
+    "angle_planes": ("a", "b"),
+    "angle_lines": ("a", "b"),
 }
 
 
@@ -96,32 +92,24 @@ def circle_from_json(rec: dict) -> Circle:
     )
 
 
-def previous_operand_fields(section, operation):
-    """Describe rejected older operand spellings for recipe detection and conversion."""
-    fields = _CONSTRUCT_V1_KEYS if section == "construct" else _MEASURE_V1_KEYS
-    return fields.get(operation, {})
-
-
 def require_recipe_version(value):
     """Require a recognized integer recipe version without coercing the stored value."""
     if type(value) is not int:
         raise ValueError("recipe version must be an integer")
-    if not 1 <= value <= MULTISCAN_RECIPE_VERSION:
+    if value not in (RECIPE_VERSION, MULTISCAN_RECIPE_VERSION):
         raise ValueError(f"unsupported recipe version {value}")
     return value
 
 
-def recipe_needs_conversion(document, *, default_version=1):
-    """Tell whether a recipe uses a previous version or spelling."""
-    if int(document.get("version", default_version)) < RECIPE_VERSION:
-        return True
+def require_current_recipe_fields(document):
+    """Reject retired recipe fields without replacing their names or meanings."""
     faces = document.get("faces")
     if isinstance(faces, dict) and any(isinstance(spec, dict) and "delta_mm" in spec for spec in faces.values()):
-        return True
-    for section in ("construct", "measures"):
+        raise UnsupportedRecord("This recipe uses an unsupported face field.")
+    for section, retired in (("construct", _RETIRED_CONSTRUCT_OPERANDS), ("measures", _RETIRED_MEASUREMENT_OPERANDS)):
         entries = document.get(section)
-        if isinstance(entries, list):
-            for entry in entries:
-                if isinstance(entry, dict) and previous_operand_fields(section, str(entry.get("op", ""))).keys() & entry.keys():
-                    return True
-    return False
+        if isinstance(entries, list) and any(
+            isinstance(entry, dict) and not entry.keys().isdisjoint(retired.get(str(entry.get("op", "")), ()))
+            for entry in entries
+        ):
+            raise UnsupportedRecord(f"This recipe uses unsupported {section} operands.")

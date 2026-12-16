@@ -5,8 +5,8 @@ from __future__ import annotations
 import numpy as np
 
 from cloudet.core.calculation_errors import CalculationRefused
-from cloudet.core.local_planes import voxel_key
 from cloudet.core.se3 import transform_rows
+from cloudet.core.voxel_index import group_voxels, voxel_coordinates
 from cloudet.data.files import content_digest
 from cloudet.data.operations.operation_results import operation_result_key
 from cloudet.data.scans import load_scans
@@ -36,14 +36,13 @@ def _normal_at(face, point):
 
 
 def _cell_points(points, lower, upper):
-    """Find the points inside the crop and their voxel keys."""
+    """Find the points inside the crop and their voxel coordinates."""
     indices = np.flatnonzero(np.all((points >= lower) & (points <= upper), axis=1))
-    return indices, voxel_key(np.floor(points[indices] / OVERLAP_CELL_MM).astype(np.int64))
+    return indices, voxel_coordinates(points[indices], OVERLAP_CELL_MM)
 
 
-def _reference_planes(face, cell_keys, points, positions):
+def _reference_planes(face, cell_count, points, positions):
     """Fit and orient a plane for each adequately sampled target cell."""
-    cell_count = len(cell_keys)
     centres = np.zeros((cell_count, 3))
     normals = np.zeros((cell_count, 3))
     planar = np.zeros(cell_count, bool)
@@ -73,20 +72,20 @@ class OverlapResidual:
     def __init__(self, source_points, target_points, icp, found, face_index):
         face = found.faces[face_index]
         face_points = found.points[found.labels == face_index]
-        cells = np.unique(np.floor(face_points / OVERLAP_CELL_MM).astype(np.int64), axis=0)
-        cell_keys = np.sort(voxel_key(cells))
+        index = group_voxels(voxel_coordinates(face_points, OVERLAP_CELL_MM)).index
+        cells = index.coordinates
         lower = cells.min(axis=0) * OVERLAP_CELL_MM - RESIDUAL_CROP_PADDING_MM
-        upper = (cells.max(axis=0) + 1) * OVERLAP_CELL_MM + RESIDUAL_CROP_PADDING_MM
+        upper = (cells.max(axis=0).astype(float) + 1) * OVERLAP_CELL_MM + RESIDUAL_CROP_PADDING_MM
 
-        target_indices, target_keys = _cell_points(target_points, lower, upper)
-        in_face = np.isin(target_keys, cell_keys)
-        target_cells = np.searchsorted(cell_keys, target_keys[in_face])
-        centres, normals, planar = _reference_planes(face, cell_keys, target_points[target_indices[in_face]],
-                                                     target_cells)
+        target_indices, target_coordinates = _cell_points(target_points, lower, upper)
+        target_cells = index.locate(target_coordinates)
+        in_face = target_cells >= 0
+        centres, normals, planar = _reference_planes(face, len(index), target_points[target_indices[in_face]],
+                                                     target_cells[in_face])
         placed = transform_rows(np.asarray(icp, float), source_points)
-        source_indices, source_keys = _cell_points(placed, lower, upper)
-        cell_indices = np.clip(np.searchsorted(cell_keys, source_keys), 0, len(cell_keys) - 1)
-        matched = (cell_keys[cell_indices] == source_keys) & planar[cell_indices]
+        source_indices, source_coordinates = _cell_points(placed, lower, upper)
+        cell_indices = index.locate(source_coordinates)
+        matched = (cell_indices >= 0) & planar[cell_indices]
         source_indices, cell_indices = source_indices[matched], cell_indices[matched]
         distances = np.einsum("ij,ij->i", placed[source_indices] - centres[cell_indices], normals[cell_indices])
         admitted = np.abs(distances) <= RESIDUAL_ADMISSION_MM
@@ -108,7 +107,7 @@ class OverlapResidual:
 
 
 # Increment when the local point-to-plane residual calculation changes.
-RESIDUAL_CALCULATION_VERSION = 1
+RESIDUAL_CALCULATION_VERSION = 2
 
 
 def face_residual_key(look, face_index: int, placement, voxel_mm: float) -> str:

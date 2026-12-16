@@ -1,5 +1,7 @@
 """Weights for the pose uncertainty of gaps to a median reference."""
 
+from dataclasses import dataclass
+
 import numpy as np
 from scipy.special import ndtri
 from scipy.stats import qmc
@@ -8,20 +10,36 @@ from cloudet.core.pose_uncertainty import scan_block
 from cloudet.register.constants import REVIEW_POSE_SAMPLE_POWER, REVIEW_POSE_SAMPLE_SEED, REVIEW_SAMPLE_BATCH_VALUES
 
 
-def median_reference_shares(heights: np.ndarray) -> np.ndarray:
-    """Return each scan's contribution to each bin's median reference height.
-
-    Each middle value contributes half. When heights tie, share that contribution equally.
-    """
+def _median_members(heights):
     counts = np.isfinite(heights).sum(axis=0)
     ranked = np.sort(heights, axis=0)
     columns = np.arange(heights.shape[1])
     lower = ranked[(counts - 1) // 2, columns]
     upper = ranked[counts // 2, columns]
-    lower_members = heights == lower
-    upper_members = heights == upper
-    shares = (lower_members / lower_members.sum(axis=0) + upper_members / upper_members.sum(axis=0)) / 2
-    return shares
+    return np.stack((heights == lower, heights == upper))
+
+
+@dataclass(frozen=True)
+class MedianPoseWeights:
+    """Keep the two median ranks as integer counts until shared poses are combined."""
+
+    terms: dict[str, np.ndarray]
+    totals: np.ndarray
+
+    def fractions(self, counts, selected=slice(None)):
+        """Turn the combined counts into per-bin derivatives of the median gap."""
+        return (counts / self.totals[:, selected]).mean(axis=0)
+
+
+def median_comparison_weights(heights, target, references):
+    """Return separate weights for independent scan errors and shared poses."""
+    members = _median_members(heights)
+    totals = members.sum(axis=1)
+    shares = (members / totals[:, None, :]).mean(axis=0)
+    independent = {target: 1.0, **{scan: -share for scan, share in zip(references, shares)}}
+    terms = {target: totals, **{scan: -members[:, index].astype(int) for index, scan in enumerate(references)
+                               if members[:, index].any()}}
+    return independent, MedianPoseWeights(terms, totals)
 
 
 

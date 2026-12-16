@@ -8,9 +8,8 @@ import numpy as np
 import pytest
 from cloudet.cli import main
 from cloudet.register.adjust import PairEdge
-from tests.support.photo_network_testbed import TRUE_PHOTO, TRUE_POSES, photo_network
+from tests.support.photo_network_testbed import TRUE_PHOTO, TRUE_POSES, photo_network, save_photo_network_markers
 from cloudet.data.settings import RegistrationParams, load_settings, save_settings
-from cloudet.data.markers import save_markers
 from cloudet.data.photogrammetry import PhotoPoint, PhotoSet, load_photogrammetry, save_photogrammetry
 from cloudet.register.photo_matching import match_project
 from cloudet.register.results import adjust_project
@@ -43,7 +42,7 @@ def saved_reference_project(root, photo_covariance=None, *, match_stickers=True)
     """``photo_covariance``: every point's 3×3 covariance (default: σ 0.1 mm in each axis)."""
     scans, markers, names, xyz, _edges_ = observation_case()
     save_scans(root, scans)
-    save_markers(root, markers)
+    save_photo_network_markers(root, markers)
     cov = None if photo_covariance is None else tuple(map(tuple, np.asarray(photo_covariance, float)))
     save_photogrammetry(root, PhotoSet([PhotoPoint(f"P{k:02d}", tuple(p), covariance=cov) for k, p in enumerate(xyz)],
                                        sigma_mm=0.1))

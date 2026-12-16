@@ -7,14 +7,14 @@ from pathlib import Path
 
 from cloudet.data.survey.paths import result_path, SURVEY_RECIPE
 from cloudet.data.registration_files import ACTIVE_SOLUTION
-from cloudet.data.files import capture_reads, project_writer, read_bytes
+from cloudet.data.files import capture_reads, project_reader, project_writer, read_bytes
 from cloudet.data.object_storage import load_objects
 from cloudet.data.operations.find_history import FIND_SELECTION_CHANGED
-from cloudet.data.operations.operation_history import OperationHistory, read_operation_history
+from cloudet.data.operations.operation_history import OperationHistory, OperationHistoryChanged, read_operation_history
 from cloudet.data.operations.operation_updates import publish_operations
 from cloudet.data.operations.project_seed import starting_operations
 from cloudet.data.pose_files import active_adjustment_id
-from cloudet.data.records import previous_record_path
+from cloudet.data.records import InvalidRecord, previous_record_path
 from cloudet.data.registration_files import load_registration
 from cloudet.data.survey.editable_recipe import recipe_from_result
 from cloudet.data.survey.export_preferences import (
@@ -25,8 +25,8 @@ from cloudet.measure.recipe_files import (
     load_recipe, replay_project_recipe, scoped_face_recipe, store_recipe_projection,
 )
 from cloudet.measure.measure_records import (
-    RecordedSurvey, has_recorded_survey, load_active_survey, read_recorded_survey, save_measure_results,
-    survey_record_values,
+    RecordedSurvey, active_find_refit_block, has_recorded_survey, load_active_survey, read_active_survey,
+    read_recorded_survey, save_measure_results, survey_record_values,
 )
 from cloudet.measure.find_faces import find_faces
 from cloudet.measure.find_recording import restore_edited_find
@@ -131,42 +131,59 @@ def _save_calculation(root, calculation, records, location, *, previous):
 def refit_after_edit(project):
     """Replace the active survey with a fit using the updated inputs."""
     with project_writer(project):
-        return _refit(project, load_active_survey(project))
+        return _refit(project, load_active_survey(project)).record
 
 
-def refit_stale(project, solution):
-    """Refit an out-of-date survey if it still belongs to the same solution."""
+def refit_stale_survey(project, solution):
+    """Refit a stale result while retaining a reason automatic work was blocked."""
     with project_writer(project):
-        record = load_active_survey(project)
-        if record is None or record.is_current or record.solution.identity != solution:
-            return record
+        state = read_active_survey(project)
+        record = state.record
+        if state.refit_block or record is None or record.is_current or record.solution.identity != solution:
+            return state
         if FIND_SELECTION_CHANGED not in record.outdated_inputs:
             return _refit(project, record)
-    return refit_after_switch(project, solution)
+    return refit_switched_survey(project, solution)
 
 
-def refit_after_switch(project, solution, previous=None, *, cancelled=lambda: False, progress=lambda *_: None):
-    """Adopt a current result or acquire and rebuild for the newly active adjustment."""
+def refit_switched_survey(project, solution, previous=None, *, cancelled=lambda: False, progress=lambda *_: None):
+    """Prepare the switched survey and return any automatic refit refusal to the window."""
     with project_writer(project):
         _require_active_adjustment(project, solution)
-        restore_edited_find(project, solution)
-        record = load_active_survey(project)
+        state = read_active_survey(project)
+        if state.refit_block:
+            return state
+        if restore_edited_find(project, solution):
+            state = read_active_survey(project)
+            if state.refit_block:
+                return state
+    record = state.record
     previous_record = None
     if previous is not None and has_recorded_survey(project, previous):
         previous_record = read_recorded_survey(project, previous)
     recipe_path = _stored_recipe(project, previous_record or record) if previous_record or record else None
     if record is not None and record.is_current and _stored_recipe(project, record) == recipe_path:
-        return record
+        return state
     objects = load_objects(project)
     if objects is not None and any(face.photo for _, face in objects.faces()):
-        find_faces(project, cancelled=cancelled, progress=progress, solution=solution, reuse=True)
+        try:
+            find_faces(project, cancelled=cancelled, progress=progress, solution=solution, reuse=True)
+        except (OSError, InvalidRecord, InvalidMeasurement, OperationHistoryChanged):
+            with project_reader(project):
+                if active_adjustment_id(project, load_registration(project)) == solution:
+                    if block := active_find_refit_block(project, solution):
+                        return replace(read_active_survey(project), refit_block=block)
+            raise
     if cancelled():
         return None
     with project_writer(project):
         _require_active_adjustment(project, solution)
+        state = read_active_survey(project)
+        if state.refit_block:
+            return state
         if run_survey(project, recipe_path=recipe_path, cancelled=cancelled) is None:
             return None
-        return load_active_survey(project)
+        return read_active_survey(project)
 
 
 def _require_active_adjustment(project, solution):
@@ -177,7 +194,7 @@ def _require_active_adjustment(project, solution):
 def _refit(project, record):
     recipe_path = _stored_recipe(project, record) if record is not None else None
     run_survey(project, recipe_path=recipe_path)
-    return load_active_survey(project)
+    return read_active_survey(project)
 
 
 def save_survey_recipe(project, previous, recipe, *, loaded_from=None):

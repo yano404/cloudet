@@ -149,11 +149,11 @@ def _placements(look, placement, T_reg):
     return Tt, transforms
 
 
-def review_start_message(root, look, face_index, placement, *, surface="plane"):
+def review_start_message(root, look, face_index, placement):
     """Tell the operator when Review will read the source files without blocks."""
     message = f"Reviewing face {LABELS[face_index]} ({placement}) …"
     missing = [scan for scan in (look.source, look.target)
-               if not has_source_blocks(root, scan, exact=surface == "cylinder")]
+               if not has_source_blocks(root, scan)]
     if missing:
         message += f" Reading the point files for {', '.join(missing)}."
     return message

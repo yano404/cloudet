@@ -2,24 +2,143 @@
 
 from dataclasses import asdict, dataclass
 from pathlib import Path
+from re import fullmatch
 
 from cloudet.data.cache_paths import scan_cache_dir
 from cloudet.data.cloud_identity import CloudSource, capture_cloud_source, prepare_cloud_identity
 from cloudet.data.files import capture_reads, json_digest
 from cloudet.data.pose_files import active_adjustment_id, lone_scan
+from cloudet.data.records import InvalidRecord
 from cloudet.data.registration_files import load_registration
-from cloudet.data.scans import load_scans, resolve_cloud_path
+from cloudet.data.scans import SCANS_FILE, load_scans, resolve_cloud_path
 from cloudet.data.survey.measurement_errors import InvalidMeasurement
 
 
 POINT_CONTENT_RECEIPT = "content"
+POINT_RECEIPT_MISSING = "source cloud versions were not recorded"
+POINT_FILES_CHANGED = "scan point files changed"
+_POINT_RECEIPT_FIELDS = {"scan_input_version", "scan_version_kind", "placed_scans"}
+
+
+class PointReceiptMissing(InvalidRecord):
+    """A result or operation expected a record of its points and has none."""
 
 
 def point_file_receipt(root, sources):
     """Record the scans and the content fingerprint of the points they supplied."""
-    return {"scan_input_version": point_content_version(root, sources),
-            "scan_version_kind": POINT_CONTENT_RECEIPT,
-            "placed_scans": [source.scan for source in sources]}
+    version = point_content_version(root, sources)
+    return _content_receipt([source.scan for source in sources], version)
+
+
+def _content_receipt(scans, version):
+    return {"scan_input_version": version, "scan_version_kind": POINT_CONTENT_RECEIPT, "placed_scans": scans}
+
+
+def records_survey_points(entry):
+    """Identify provenance expected to carry the survey's scan point receipt."""
+    return bool(_POINT_RECEIPT_FIELDS & entry.keys()) or (
+        entry.get("path") == SCANS_FILE and entry.get("present", True))
+
+
+def survey_point_receipt(inputs, *, required=False):
+    """Validate and reconcile all point receipts for one saved result or operation."""
+    if not isinstance(inputs, (list, tuple)):
+        raise InvalidRecord("invalid source cloud records")
+    receipt = None
+    missing = False
+    for entry in inputs:
+        if not isinstance(entry, dict):
+            raise InvalidRecord("invalid source cloud records")
+        if not records_survey_points(entry):
+            if not entry:
+                missing = True
+            elif not ("path" in entry and "role" in entry):
+                raise InvalidRecord("invalid source cloud records")
+            continue
+        if not (_POINT_RECEIPT_FIELDS & entry.keys()):
+            missing = True
+            continue
+        if not _POINT_RECEIPT_FIELDS <= entry.keys():
+            raise InvalidRecord("incomplete source cloud version record")
+        kind = entry["scan_version_kind"]
+        if kind in ("file", "project-files"):
+            raise InvalidRecord("the older point-file receipt cannot verify the contents of the scans")
+        if kind != POINT_CONTENT_RECEIPT:
+            raise InvalidRecord("invalid source cloud version kind")
+        scans, version = entry["placed_scans"], entry["scan_input_version"]
+        if not _valid_receipt_scans(scans):
+            raise InvalidRecord("invalid list of source scans")
+        if not _valid_point_version(version):
+            raise InvalidRecord("invalid source point content version")
+        candidate = _content_receipt(scans, version)
+        if receipt is not None and candidate != receipt:
+            raise InvalidRecord("conflicting records of source points")
+        receipt = candidate
+    if missing or (receipt is None and required):
+        raise PointReceiptMissing(POINT_RECEIPT_MISSING)
+    return receipt
+
+
+def _valid_receipt_scans(scans):
+    return (isinstance(scans, list) and all(isinstance(scan, str) and scan.strip() for scan in scans)
+            and len(scans) == len(set(scans)))
+
+
+def _valid_point_version(version):
+    return isinstance(version, str) and fullmatch(r"[0-9a-f]{64}", version) is not None
+
+
+def point_placement(root, suffix, *, registration=None):
+    """Get the scans placed by an available adjustment without loading its covariance."""
+    if registration is None and suffix is not None:
+        registration = load_registration(root, suffix)
+    if registration is not None and "transforms" in registration:
+        return registration["transforms"]
+    fixed = lone_scan(root) if suffix == "" else None
+    return (fixed,) if fixed is not None else None
+
+
+def point_receipt_matches(root, receipt, *, ordered=False, placed=None, required=(), all_placed=False):
+    """Compare a validated receipt against the selected scans' current point content."""
+    scans = load_scans(root)
+    if scans is None:
+        return False
+    identities = receipt["placed_scans"]
+    recorded = set(identities)
+    if not recorded.issuperset(required):
+        raise InvalidRecord("source scan list omits scans used by the measurement")
+    if placed is not None:
+        available = {scan.id for scan in scans.enabled() if scan.id in placed}
+        if not recorded <= available or (all_placed and recorded != available):
+            raise InvalidRecord("source scan list does not match the saved adjustment")
+    sources = capture_point_files(root, scans, recorded)
+    actual = [source.scan for source in sources]
+    if set(actual) != recorded:
+        raise InvalidRecord("source scan list does not match the available scans")
+    return ((not ordered or actual == identities)
+            and receipt["scan_input_version"] == point_content_version(root, sources))
+
+
+def find_point_receipt(values, *, allow_unrecorded=False):
+    """Validate a Find's ordered source receipt without reading or changing its point files."""
+    if not {"scans", "scan_inputs", "survey_inputs"} & values.keys():
+        if allow_unrecorded:
+            return None
+        raise InvalidRecord("The Find operation does not record the source scans and point content version.")
+    scans, version = values.get("scans"), values.get("scan_inputs")
+    if not _valid_receipt_scans(scans):
+        raise InvalidRecord("The Find operation has no valid ordered list of source scans.")
+    if not _valid_point_version(version):
+        raise InvalidRecord("The Find operation has no valid source point content version.")
+    receipt = _content_receipt(scans.copy(), version)
+    if "survey_inputs" in values:
+        additional = values["survey_inputs"]
+        if not isinstance(additional, list) or any(not isinstance(record, dict) for record in additional):
+            raise InvalidRecord("The Find operation has invalid survey input records.")
+        for record in additional:
+            if receipt.keys() & record.keys() and any(record.get(key) != value for key, value in receipt.items()):
+                raise InvalidRecord("The Find operation has conflicting records of its source points.")
+    return receipt
 
 
 @dataclass(frozen=True)

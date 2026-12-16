@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import replace
+import json
 import os
 import shutil
 import numpy as np
@@ -8,26 +9,25 @@ import pytest
 
 pytest.importorskip("open3d")
 
-from tests.support.project_records import write_project_record
 from cloudet.core.calculation_errors import CalculationRefused
 from cloudet.core.plyio import read_ply_xyz, write_ply_xyz
 from cloudet.data.block_cache import blocks_dir, has_source_blocks
 from cloudet.data.cache_paths import registration_points_paths
 from cloudet.data.cloud_identity import cloud_identity
 from cloudet.data.operations.operation_history import read_operation_history
+from cloudet.data.overlap_files import OVERLAP_INDEX_STATISTICS
 from cloudet.data.scans import Scan, ScanSet, load_scans, resolve_cloud_path, save_scans
 from cloudet.data.settings import load_settings, save_settings
 from cloudet.core.se3 import apply
 from cloudet.register import overlaps as edges_mod
 from cloudet.register.results import adjust_project
 from cloudet.register.overlaps import edge_freshness
-from cloudet.register.overlap_cache import read_overlap_points
+from cloudet.register.overlap_cache import capture_overlap_cloud, prepare_overlap_points, read_overlap_points
 from cloudet.register.overlap_review import OverlapGeometry, shared_overlap_faces
 from cloudet.register.overlaps import compute_edges, load_edges
 from cloudet.data.registration_files import load_transforms, transforms_path
-from cloudet.data.formats import EDGES, OverlapSourcesNeedConversion, store_cache, store_payload
-from cloudet.data.records import read_record
-from cloudet.migrate.project_formats import migrate_project
+from cloudet.data.formats import EDGES, UnsupportedOverlapSources, encode_payload, store_cache, store_payload
+from cloudet.data.records import read_record, record_inputs, write_record
 from tests.support.project_records import read_project_json
 from tests.support.overlap_testbed import OVERLAP_SETTINGS, TRUE_POSES, overlapping_walls, project
 
@@ -166,41 +166,27 @@ def test_project_move_keeps_overlaps(project, tmp_path, monkeypatch):
     assert sorted(moved.records) == sorted(overlaps.records)
 
 
-def test_absolute_paths_require_migration(project, tmp_path, monkeypatch):
-    """Only explicit migration makes verified path-based overlaps reusable."""
+def test_absolute_path_overlap_receipts_are_refused(project, tmp_path):
     root, _ = project
     copy = tmp_path / "path_receipts"
     shutil.copytree(root, copy)  # mtimes kept: the clouds as they were when it was written
     index = copy / "registration" / "edges" / "index.json"
+    original_record = read_record(index, EDGES)
     doc = read_project_json(index)
     doc["generation"] = "grid-prior"
-    for (source, target), record in load_edges(copy).records.items():
-        record.result_file.rename(index.parent / f"{source}__{target}.npz")
     for sid in doc["scans"]:
         ply = (copy / "ply" / f"{sid}.ply").resolve()
         doc["scans"][sid] = {"cloud": str(ply), "size": ply.stat().st_size, "mtime_ns": ply.stat().st_mtime_ns}
-    write_project_record(index, EDGES, doc)
+    write_record(index, EDGES, encode_payload(EDGES, doc), root=copy, inputs=original_record["inputs"])
     original = index.read_bytes()
-    with pytest.raises(OverlapSourcesNeedConversion, match="cloudet migrate"):
+    with pytest.raises(UnsupportedOverlapSources, match="unsupported source format"):
         edge_freshness(copy, OVERLAP_SETTINGS)
     assert index.read_bytes() == original
     moved = tmp_path / "moved"
     shutil.copytree(copy, moved)  # the older records name clouds that are not these: unverifiable, not "changed"
-    with pytest.raises(OverlapSourcesNeedConversion, match="cloudet migrate"):
+    with pytest.raises(UnsupportedOverlapSources, match="unsupported source format"):
         load_edges(moved)
-    assert str(index) in migrate_project(copy)
-    assert not edge_freshness(copy, OVERLAP_SETTINGS).stale
-    calls = []
-    real = edges_mod.pair_icp
-    monkeypatch.setattr(edges_mod, "pair_icp", lambda *a, **k: (calls.append(1), real(*a, **k))[1])
-    migrated = tmp_path / "converted"
-    shutil.copytree(copy, migrated)
-    compute_edges(migrated, OVERLAP_SETTINGS)
-    assert calls == []
-    a_ply = copy / "ply" / "a.ply"
-    write_ply_xyz(a_ply, read_ply_xyz(a_ply) + 0.001)  # a cloud that did change (same size)
-    compute_edges(copy, OVERLAP_SETTINGS)
-    assert calls  # its edges are computed again
+    assert (moved / "registration" / "edges" / "index.json").read_bytes() == original
 
 
 def test_rejects_too_few_inliers(project):
@@ -251,6 +237,8 @@ def test_no_overlap_pairs_are_recorded(tmp_path):
     rec = edges.records[("a", "b")]
     assert rec.status == "no_overlap" and rec.result is None
     assert rec.acceptance(OVERLAP_SETTINGS) == (False, "no overlap")
+    row, = edges_mod.read_index(tmp_path)["pairs"]
+    assert not OVERLAP_INDEX_STATISTICS & row.keys()
 
 
 @pytest.fixture
@@ -268,6 +256,37 @@ def test_compute_replaces_a_damaged_overlap(overlap_copy):
     result = compute_edges(root, OVERLAP_SETTINGS)
     assert result.records[("a", "b")].result is not None
     assert load_edges(root).records[("a", "b")].result is not None
+
+
+def test_rebuild_recomputes_only_the_old_pair(overlap_copy, monkeypatch):
+    root = overlap_copy
+    original = load_edges(root).records
+    path = root / "registration" / "edges" / "index.json"
+    document = read_record(path, EDGES)
+    row = next(row for row in document["body"]["pairs"] if (row["source"], row["target"]) == ("a", "b"))
+    result = original["a", "b"].result
+    row.update(n_inliers=result.n_inliers, n_blocks=result.n_blocks,
+               rmse_mm=round(result.rmse_mm, 6), fitness=round(result.fitness, 6))
+    store_payload(path, EDGES, document["body"], root=root, inputs=document["inputs"])
+    before = {pair: record.result_file.read_bytes() for pair, record in original.items() if pair != ("a", "b")}
+    old_index = path.read_bytes()
+    before_rebuild = load_edges(root).records
+    assert not before_rebuild["a", "b"].attachment_valid
+    assert all(before_rebuild[pair].attachment_valid for pair in before)
+    assert path.read_bytes() == old_index
+    calls = []
+    icp = edges_mod.pair_icp
+
+    def track_icp(*args, **kwargs):
+        calls.append(True)
+        return icp(*args, **kwargs)
+
+    monkeypatch.setattr(edges_mod, "pair_icp", track_icp)
+    assert edge_freshness(root, OVERLAP_SETTINGS).todo == [("a", "b")]
+    rebuilt = compute_edges(root, OVERLAP_SETTINGS)
+    assert calls == [True] and all(record.status == "ok" for record in rebuilt.records.values())
+    assert all(rebuilt.records[pair].result_file.read_bytes() == contents for pair, contents in before.items())
+    assert all(not OVERLAP_INDEX_STATISTICS & row.keys() for row in edges_mod.read_index(root)["pairs"])
 
 
 def test_pair_filenames_are_unambiguous(project):
@@ -352,12 +371,40 @@ def test_paused_run_keeps_published_pairs(paused_pair):
 
 def test_resume_reuses_finished_pair(paused_pair):
     root, params, calls, _ = paused_pair
+    pending = root / "registration" / "edges" / "pending"
+    index = pending / "index.json"
+    row, = read_record(index, EDGES)["body"]["pairs"]
+    assert not OVERLAP_INDEX_STATISTICS & row.keys()
+    finished, = pending.glob("pair-*.npz")
+    before = finished.read_bytes()
     assert edge_freshness(root, params).todo == [("a", "c"), ("b", "c")]
 
     compute_edges(root, params)
 
     assert len(calls) == 3
     assert len(load_edges(root, required_for=params).records) == 3
+    saved = read_record(pending.parent / "index.json", EDGES)
+    assert all(not OVERLAP_INDEX_STATISTICS & row.keys() for row in saved["body"]["pairs"])
+    assert (pending.parent / finished.name).read_bytes() == before
+
+
+def test_resume_recomputes_pair_if_only_its_old_attachment_is_recorded(paused_pair):
+    root, params, calls, published = paused_pair
+    pending = root / "registration" / "edges" / "pending"
+    index = pending / "index.json"
+    body = read_record(index, EDGES)["body"]
+    finished, = pending.glob("pair-*.npz")
+    old = finished.with_name("a__b.npz")
+    finished.rename(old)
+    original = old.read_bytes()
+    write_record(index, EDGES, body, root=root, inputs=record_inputs(root, {old: original}))
+
+    assert edge_freshness(root, params).todo == [("a", "b"), ("a", "c"), ("b", "c")]
+    assert all(path.read_bytes() == contents for path, contents in published.items())
+    rebuilt = compute_edges(root, params)
+    assert len(calls) == 4 and len(rebuilt.records) == 3
+    assert rebuilt.records[("a", "b")].result_file == pending.parent / finished.name
+    assert old.read_bytes() == original
 
 
 def test_index_rejects_switched_file(adjusted_overlaps):
@@ -447,11 +494,11 @@ def test_ready_index_is_reused_without_write(overlap_copy):
 
 def test_rebuilds_missing_review_blocks(overlap_copy):
     shutil.rmtree(blocks_dir(overlap_copy, "a"))
-    assert not has_source_blocks(overlap_copy, "a", exact=True)
+    assert not has_source_blocks(overlap_copy, "a")
 
     compute_edges(overlap_copy, OVERLAP_SETTINGS)
 
-    assert has_source_blocks(overlap_copy, "a", exact=True)
+    assert has_source_blocks(overlap_copy, "a")
 
 
 def test_missing_index_needs_no_hash(tmp_path, monkeypatch):
@@ -488,3 +535,24 @@ def test_source_change_discards_work(overlap_copy):
     path.write_bytes(original)
     result = compute_edges(root, OVERLAP_SETTINGS)
     assert np.linalg.norm(result.centers["a"] - points.mean(axis=0)) < 100.0
+
+
+
+def test_overlap_points_rebuilds_a_flat_cache(tmp_path):
+    cloud = tmp_path / "a.ply"
+    points = np.array([[0., 0., 0.], [3.2, 2.1, 5.3], [7.1, 4., 6.]])
+    write_ply_xyz(cloud, points)
+    scan = Scan("a", cloud.name)
+    source = capture_overlap_cloud(tmp_path, scan)
+    array, header = registration_points_paths(tmp_path, scan.id, 0.0)
+    np.save(array, points + 1000)
+    header.write_text(json.dumps(source.identity))
+    before = tuple(item.read_bytes() for item in (cloud, array, header))
+
+    stale = read_overlap_points(tmp_path, scan, 0.0)
+    assert stale.points is None and stale.needs_compute
+    assert tuple(item.read_bytes() for item in (cloud, array, header)) == before
+
+    np.testing.assert_array_equal(prepare_overlap_points(tmp_path, scan, 0.0, source), points)
+    np.testing.assert_array_equal(read_overlap_points(tmp_path, scan, 0.0).points, points)
+    assert cloud.read_bytes() == before[0]

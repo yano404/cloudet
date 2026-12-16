@@ -148,6 +148,8 @@ class ProjectWindow(QMainWindow):
 
     def _open_project(self, project_dir):
         if not self.files.open_project(project_dir):
+            self.placed_view.clear_project()
+            self.setWindowTitle("cloudet")
             self.toolbar.commands["mark"].setEnabled(False)
             self.rules_action.setEnabled(False)
             return

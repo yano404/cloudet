@@ -7,12 +7,14 @@ from pathlib import Path
 import numpy as np
 
 from cloudet.core.plane import Plane
-from cloudet.data.face_acquisition import face_acquisition_path, read_acquisition_index
+from cloudet.data.face_acquisition import AcquisitionIndex, face_acquisition_path, read_acquisition_index
 from cloudet.data.formats import RECIPE
-from cloudet.data.operations.find_history import FIND_SELECTION_CHANGED
-from cloudet.data.operations.operation_history import OperationHistoryChanged, read_operation_history
+from cloudet.data.operations.find_history import automatic_find_block, FIND_SELECTION_CHANGED
+from cloudet.data.operations.operation_history import OperationHistory, OperationHistoryChanged, read_operation_history
 from cloudet.data.survey.paths import SURVEY_RECIPE, result_path
-from cloudet.data.survey.point_inputs import POINT_CONTENT_RECEIPT, capture_point_files, point_content_version
+from cloudet.data.survey.point_inputs import (
+    POINT_FILES_CHANGED, point_placement, point_receipt_matches, survey_point_receipt,
+)
 from cloudet.data.files import capture_reads, project_reader, project_writer, track_publications
 from cloudet.data.input_versions import measurement_version_changes, require_measurement_value_versions
 from cloudet.data.object_storage import load_object_listing
@@ -20,7 +22,6 @@ from cloudet.data.pose_files import lone_scan, read_project_pose_snapshot
 from cloudet.data.project_updates import project_update
 from cloudet.data.records import InvalidRecord, read_record, write_record
 from cloudet.data.registration_files import load_registration
-from cloudet.data.scans import load_scans
 from cloudet.measure.acquisition_inputs import acquisition_find_selection_changed
 from cloudet.data.survey.export_preferences import (
     ExportPreferences, export_preferences_path, read_export_preferences, revised_export_preferences, write_export_preferences,
@@ -34,7 +35,9 @@ from cloudet.data.survey.measurement_errors import InvalidMeasurement
 from cloudet.measure.face_covariance import covariance_parts_of_source, face_standard_errors
 from cloudet.measure.survey_reads import SurveyReadSet
 from cloudet.data.survey.result_format import MEASURE_RESULTS, validate_survey_record
-from cloudet.measure.survey_solution import SurveySolution, identify_adjustment, resolve_survey_solution
+from cloudet.measure.survey_solution import (
+    SurveySolution, identify_adjustment, recorded_photogrammetry_frame, resolve_survey_solution,
+)
 
 
 @dataclass(frozen=True)
@@ -176,50 +179,70 @@ def survey_record_values(measured, comparisons, assembly):
     return body
 
 
-def select_recorded_solution(project, selection):
-    """Select a Measure result by its identity or the name of its adjustment."""
-    with project_reader(project):
-        return resolve_survey_solution(project, selection)
-
-def read_measure_result(project, solution: SurveySolution):
-    """Load the record for the selected result identity."""
-    return _read_measure_record(project, solution).body
-
-
 def read_recorded_survey(project, selection, *, validate_current=False) -> RecordedSurvey:
     """Load a selected result, optionally checking that its inputs still apply."""
     with project_reader(project):
-        record = _read_measure_record(project, resolve_survey_solution(project, selection))
-        return _check_survey(project, record) if validate_current else record
+        solution = selection if isinstance(selection, SurveySolution) else resolve_survey_solution(project, selection)
+        record = _read_measure_record(project, solution)
+        return _check_survey(project, record).record if validate_current else record
 
 
 def load_active_survey(project) -> RecordedSurvey | None:
     """Look up the active result and check the versions it was calculated from."""
-    with project_reader(project), capture_reads():
+    return read_active_survey(project).record
+
+
+@dataclass(frozen=True)
+class ActiveSurvey:
+    """The saved fit and any reason its active Find prevents an automatic refit."""
+
+    record: RecordedSurvey | None
+    refit_block: str = ""
+
+
+_FIND_HISTORY_UNREADABLE = "Operation history could not be read."
+_FIND_INDEX_UNREADABLE = "Saved Find results could not be read."
+
+
+@dataclass(frozen=True)
+class _FindSelection:
+    history: OperationHistory | None
+    index: AcquisitionIndex | None
+    refit_block: str = ""
+
+
+def read_active_survey(project) -> ActiveSurvey:
+    """Read the fit and the automatic refit decision from the same project state."""
+    with project_reader(project):
         registration = load_registration(project)
         if registration is None:
             if lone_scan(project) is None:
-                return None
+                return ActiveSurvey(None)
             registration = read_project_pose_snapshot(project).registration
         solution = identify_adjustment(project, "", registration)
+        find = _read_find_selection(project, solution.identity)
         if not result_path(project, solution.identity).is_file():
-            return None
+            return ActiveSurvey(None, find.refit_block)
         record = _read_measure_record(project, solution)
-        return _check_survey(project, record)
+        return _check_survey(project, record, registration=registration, find=find)
 
 
-def _check_survey(project, record):
-    changed = _changed_inputs(project, record.inputs)
+def _check_survey(project, record, *, registration=None, find=None):
+    if find is None:
+        find = _read_find_selection(project, record.solution.identity)
+    changed, cloud_block = _changed_inputs(project, record, registration=registration, find_index=find.index)
+    refit_block = find.refit_block
+    if refit_block == _FIND_HISTORY_UNREADABLE:
+        return ActiveSurvey(replace(record, outdated_inputs=(*changed, refit_block)), cloud_block or refit_block)
     try:
-        with capture_reads(isolated=True):
-            history = read_operation_history(project)
-        if reason := _saved_find_change(project, record, history, changed):
+        if reason := _saved_find_change(project, record, find, changed):
             changed = (*changed, reason)
-        if not changed and _saved_build_recipe_changed(project, record, history):
+        if not changed and _saved_build_recipe_changed(project, record, find.history):
             changed = ("Build steps changed",)
     except (OSError, InvalidRecord, OperationHistoryChanged):
-        changed = (*changed, "Operation history could not be read.")
-    return replace(record, outdated_inputs=changed)
+        changed = (*changed, _FIND_HISTORY_UNREADABLE)
+        refit_block = refit_block or _FIND_HISTORY_UNREADABLE
+    return ActiveSurvey(replace(record, outdated_inputs=changed), cloud_block or refit_block)
 
 
 def _saved_build_recipe_changed(project, record, history):
@@ -240,30 +263,58 @@ def _saved_build_recipe_changed(project, record, history):
     return recipe_projection_differs(previous, replayed.state)
 
 
-def _saved_find_change(project, record, history, changed):
+def _saved_find_change(project, record, selection, changed):
     adjustment = record.solution.identity
     path = face_acquisition_path(project, adjustment).relative_to(project).as_posix()
-    if Path(path).name in changed or not any(entry.get("path") == path and entry.get("present", True)
-                                             for entry in record.inputs):
+    if not any(entry.get("path") == path and entry.get("present", True) for entry in record.inputs):
         return ""
-    try:
-        index = read_acquisition_index(project, adjustment)
-    except (OSError, InvalidRecord):
-        return "Saved Find results could not be read."
+    if selection.index is not None and selection.refit_block:
+        return selection.refit_block
+    if Path(path).name in changed:
+        return ""
+    if selection.index is None:
+        return _FIND_INDEX_UNREADABLE
+    return FIND_SELECTION_CHANGED if acquisition_find_selection_changed(selection.history, selection.index.acquisition) else ""
+
+
+def active_find_refit_block(project, adjustment):
+    """Check the current acquisition key without reading a measured result or point cloud."""
+    return _read_find_selection(project, adjustment).refit_block
+
+
+def _read_find_selection(project, adjustment):
+    with project_reader(project), capture_reads(isolated=True):
+        try:
+            history = read_operation_history(project)
+        except (OSError, InvalidRecord, OperationHistoryChanged):
+            return _FindSelection(None, None, _FIND_HISTORY_UNREADABLE)
+        try:
+            index = read_acquisition_index(project, adjustment)
+        except (OSError, InvalidRecord):
+            return _FindSelection(history, None, _FIND_INDEX_UNREADABLE)
     if index is None:
-        return "Saved Find results could not be read."
-    if history is None and index.acquisition.derived_find_version is not None:
-        raise OperationHistoryChanged("The saved Find selection refers to a missing operation history.")
-    return FIND_SELECTION_CHANGED if acquisition_find_selection_changed(history, index.acquisition) else ""
+        return _FindSelection(history, None)
+    acquisition = index.acquisition
+    if history is None and acquisition.derived_find_version is not None:
+        return _FindSelection(None, index, _FIND_HISTORY_UNREADABLE)
+    return _FindSelection(history, index, automatic_find_block(history, adjustment, acquisition.result_key))
 
 
-def _changed_inputs(project, inputs):
+def _changed_inputs(project, record, *, registration, find_index):
+    inputs = record.inputs
     if not inputs:
-        return ("input versions were not recorded",)
+        missing = "input versions were not recorded"
+        return (missing,), missing
     root = Path(project).resolve()
     changed = {Path(path).name for path in measurement_version_changes(root, inputs)}
-    if cloud_change := survey_cloud_change(root, inputs):
-        changed.add(cloud_change)
+    recorded_find = find_index if "face_acquisition.json" not in changed else None
+    cloud_block = ""
+    try:
+        if not _measurement_point_files_match(root, record, registration, recorded_find):
+            changed.add(POINT_FILES_CHANGED)
+    except InvalidRecord as error:
+        cloud_block = str(error)
+        changed.add(cloud_block)
     for version in inputs:
         if "recipe_selection" in version:
             selected = root / version["recipe_selection"]
@@ -273,33 +324,23 @@ def _changed_inputs(project, inputs):
                 unchanged = False
             if not unchanged:
                 changed.add(selected.name)
-    return tuple(sorted(changed))
+    return tuple(sorted(changed)), cloud_block
 
 
-def survey_cloud_change(root, inputs):
-    """Explain when the point files used by a saved survey can no longer be read as recorded."""
-    saved = next((entry for entry in inputs if "scan_input_version" in entry), None)
-    if saved is None:
-        acquired = any(Path(entry.get("path", "")).name == "face_acquisition.json" and entry.get("present", True)
-                       for entry in inputs)
-        return "source cloud versions were not recorded" if acquired else None
-    identities = saved.get("placed_scans")
-    if not isinstance(identities, list) or any(not isinstance(identity, str) for identity in identities):
-        return "source cloud versions were not recorded"
-    scans = load_scans(root)
-    if scans is None:
-        return "scan point files changed"
-    sources = capture_point_files(root, scans, set(identities))
-    if saved["scan_input_version"] == point_content_version(root, sources):
-        return None
-    kind = saved.get("scan_version_kind")
-    if kind == POINT_CONTENT_RECEIPT:
-        return "scan point files changed"
-    if kind is None:
-        return ("scan point files changed or the original file version cannot be verified. "
-                "For a project copied from an older version, run cloudet migrate in its original location")
-    return ("the older point-file receipt cannot verify the contents of the scans; "
-            "run cloudet migrate in the project's original location")
+def _measurement_point_files_match(root, record, registration, find_index):
+    """Check the saved sources, keeping invalid point evidence distinct from changed files."""
+    inputs = record.inputs
+    acquisition = face_acquisition_path(root, record.solution.identity).relative_to(root).as_posix()
+    acquired = any(entry["path"] == acquisition and entry.get("present", True) for entry in inputs)
+    measured = {source["scan"] for face in record.body["faces"].values() for source in face.get("sources", ())
+                if source.get("scan") is not None}
+    receipt = survey_point_receipt(inputs, required=acquired or bool(measured))
+    if receipt is None:
+        return True
+    placed = point_placement(root, record.solution.suffix, registration=registration)
+    used_find = acquired and find_index is not None and any(
+        entry.get("sources") for face, entry in find_index.entries.items() if face in record.body["faces"])
+    return point_receipt_matches(root, receipt, required=measured, placed=placed, all_placed=used_find)
 
 
 def _read_measure_record(project, solution):
@@ -309,12 +350,13 @@ def _read_measure_record(project, solution):
         raise InvalidMeasurement(f"no Measure result for {solution.identity!r}; measure that solution first") from None
     try:
         body = validate_survey_record(document["body"], solution.identity)
-        require_measurement_value_versions(document["inputs"])
-        record = RecordedSurvey(solution, body, tuple(document["inputs"]))
+        inputs = tuple(document["inputs"])
+        require_measurement_value_versions(inputs)
+        record = RecordedSurvey(solution, body, inputs)
         with capture_reads(isolated=True):
             choices = read_export_preferences(project, solution.identity)
             if choices is None and body["assembly"]["recipe"].get("export") is not None:
-                raise InvalidMeasurement("Run cloudet migrate to convert the saved export choices.")
+                raise InvalidMeasurement("The saved export choices use an unsupported format.")
             sources = recorded_row_sources(project, record.body, record.inputs)
         return replace(record, row_sources=sources, export_preferences=choices)
     except ValueError as error:
@@ -334,11 +376,14 @@ def _face_delta(before, after):
 def compare_measure_results(project, first, second):
     """Compare physical deltas without assuming the solutions are independent."""
     with project_reader(project):
-        before = read_measure_result(project, select_recorded_solution(project, first))
-        after = read_measure_result(project, select_recorded_solution(project, second))
+        first_record = read_recorded_survey(project, first)
+        second_record = read_recorded_survey(project, second)
+    before, after = first_record.body, second_record.body
+    version = recorded_photogrammetry_frame(first_record)
+    shared_photo_frame = version is not None and version == recorded_photogrammetry_frame(second_record)
     notes = ["Δ 1σ unavailable: the two solutions' covariance with each other is not saved."]
     differences = []
-    if same_photogrammetry_frame(before, after):
+    if shared_photo_frame:
         for key in sorted(before["faces"].keys() | after["faces"].keys()):
             delta = _face_delta(before["faces"].get(key, {}), after["faces"].get(key, {}))
             differences.append((f"face {key}", delta, "mm"))
@@ -347,7 +392,7 @@ def compare_measure_results(project, first, second):
     else:
         notes.append("laser only — for diagnosis. Absolute face positions are not compared.")
     left, right = before["assembly"], after["assembly"]
-    reason = incompatible_assemblies(before, after)
+    reason = _incompatible_assemblies(before, after, shared_photo_frame)
     if reason:
         notes.append(reason)
     else:
@@ -360,14 +405,7 @@ def compare_measure_results(project, first, second):
     return before["solution_id"], after["solution_id"], tuple(differences), tuple(notes)
 
 
-def same_photogrammetry_frame(before, after):
-    """Whether both adjustments can be traced to the same photogrammetry datum."""
-    version = before.get("photo_frame_version")
-    return (before["frame"] == after["frame"] == "photogrammetry"
-            and version is not None and version == after.get("photo_frame_version"))
-
-
-def incompatible_assemblies(before, after):
+def _incompatible_assemblies(before, after, shared_photo_frame):
     """Explain when two saved recipes do not define comparable quantities."""
     first, second = (body["assembly"]["recipe"] for body in (before, after))
     if {key: value for key, value in first.items() if key != "export"} != {
@@ -376,7 +414,7 @@ def incompatible_assemblies(before, after):
         return "The saved recipes differ."
     frames_differ = before["frame"] != after["frame"]
     if before["frame"] == after["frame"] == "photogrammetry":
-        frames_differ = not same_photogrammetry_frame(before, after)
+        frames_differ = not shared_photo_frame
     if frames_differ and any(step.get("through") is not None for step in first.get("construct", ())):
         return "A shared survey frame could not be verified."
     return ""

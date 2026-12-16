@@ -18,8 +18,11 @@ class AcquisitionScans:
         sources = capture_point_files(root, scans, placed)
         return cls(sources, point_files_version(sources))
 
-    def only_fit_sources(self, scan_ids):
-        """Keep only the point files that can contribute to the fitted faces."""
+    def for_fit(self, pairs, *, uses_find):
+        """Select the actual fit inputs, keeping the whole placement when Find was used."""
+        if uses_find:
+            return self
+        scan_ids = {source.scan for _, face in pairs for source in face.sources}
         selected = tuple(source for source in self.sources if source.scan in scan_ids)
         return AcquisitionScans(selected, point_files_version(selected))
 

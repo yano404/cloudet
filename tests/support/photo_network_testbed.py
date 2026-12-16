@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 import numpy as np
 from cloudet.data.photogrammetry import PhotoPoint, PhotoSet, save_photogrammetry
 from cloudet.data.photo_matches import Similarity
@@ -73,10 +75,17 @@ def photo_observations(names, xyz, *, sigma=0.1, fixed_scale=False, initial=None
 PHOTO_SETTINGS = RegistrationParams(use_edges=False, variance_components=False)
 
 
+def save_photo_network_markers(root, markers):
+    """Save the observations before adjustment applies the sticker settings."""
+    observations = [replace(row, sigma_n_mm=None, sigma_t_mm=None) if row.kind == "sticker" else row
+                    for row in markers.observations]
+    save_markers(root, replace(markers, observations=observations))
+
+
 def write_photo_network(tmp_path):
     scans, markers, names, xyz = photo_network()
     save_scans(tmp_path, scans)
-    save_markers(tmp_path, markers)
+    save_photo_network_markers(tmp_path, markers)
     save_photogrammetry(tmp_path, PhotoSet([PhotoPoint(f"P{k:02d}", tuple(p)) for k, p in enumerate(xyz)], sigma_mm=0.1))
     truth = {f"P{k:02d}": m for k, m in enumerate(names)}
     return tmp_path, truth

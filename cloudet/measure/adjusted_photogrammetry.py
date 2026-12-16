@@ -77,6 +77,6 @@ def resolve_adjusted_photogrammetry(project, snapshot: PoseSnapshot) -> Adjusted
 def _verify_fitted_photos(snapshot, photos):
     fitted_version = snapshot.registration.get(FITTED_PHOTO_INPUT_VERSION)
     if fitted_version is None:
-        raise InvalidMeasurement("The adjustment's fitted photo inputs are unavailable. Run cloudet migrate or Adjust again.")
+        raise InvalidMeasurement("The adjustment's fitted photo inputs are unavailable. Run Adjust again.")
     if fitted_photo_input_version(photos, snapshot.photo_names) != fitted_version:
         raise InvalidMeasurement("Photo observations used by this adjustment changed. Adjust again.")

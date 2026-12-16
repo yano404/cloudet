@@ -73,7 +73,8 @@ class CoarseFaceSearch:
         self.crops.require_active_point_request()
         source, blocks, transform = self._scan(scan)
         return read_slab(source, scan, transform, slab,
-                         block_read=SlabBlockRead(blocks, exact=True, sample_step=sample_step))
+                         block_read=SlabBlockRead(blocks, exact=True, sample_step=sample_step),
+                         check_active=self.crops.require_active_point_request)
 
     def _photo_footprint(self, scan, seed, band_mm):
         _, blocks, transform = self._scan(scan)

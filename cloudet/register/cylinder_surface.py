@@ -5,6 +5,7 @@ from __future__ import annotations
 import numpy as np
 from cloudet.core.calculation_errors import CalculationRefused
 from cloudet.core.constants import GAUSSIAN_MAD_SCALE
+from cloudet.core.voxel_index import group_surface_bins, surface_bin_coordinates
 from cloudet.data.constants import REVIEW_BAND_MM
 from cloudet.surfaces import face_crops
 from cloudet.register.constants import (
@@ -18,7 +19,6 @@ from cloudet.register.constants import (
 from cloudet.surfaces.constants import GAP_BIN_MM, GAP_CUBE_MM, GAP_MIN_POINTS
 from cloudet.register.face_comparison import compare_scans
 from cloudet.surfaces.face_sampling import OverlapFaceSamples
-from cloudet.core.local_planes import voxel_key
 from cloudet.register.overlap_faces import cell_planes
 
 
@@ -31,7 +31,7 @@ def _radial_surface(points, axis_point, axis, *, cell_mm: float = CYLINDER_NORMA
     """Keep points in planar cells whose normals are radial to the cylinder."""
     if not len(points):
         return np.zeros(0, bool)
-    keys, centres, normals, rms, counts = cell_planes(points, cell_mm)
+    groups, centres, normals, rms, counts = cell_planes(points, cell_mm)
     from_axis_point = centres - axis_point
     radial = from_axis_point - np.outer(from_axis_point @ axis, axis)
     radial /= np.maximum(np.linalg.norm(radial, axis=1, keepdims=True), 1e-12)
@@ -39,8 +39,7 @@ def _radial_surface(points, axis_point, axis, *, cell_mm: float = CYLINDER_NORMA
         (rms <= max_rms_mm) & (counts >= CYLINDER_NORMAL_MIN_POINTS)
         & (np.abs(np.einsum("ij,ij->i", normals, radial)) >= np.cos(np.radians(max_deg)))
     )
-    point_cells = np.searchsorted(keys, voxel_key(np.floor(points / cell_mm).astype(np.int64)))
-    return faces_out[point_cells]
+    return faces_out[groups.membership]
 
 
 def cylinder_review(root, look, f, transforms, *, band_mm: float = REVIEW_BAND_MM, bin_mm: float = GAP_BIN_MM,
@@ -78,8 +77,8 @@ def cylinder_review(root, look, f, transforms, *, band_mm: float = REVIEW_BAND_M
             progress(f"reading {scan_id} around the cylinder ...")
         path = cache.crop_source(root, scan_id)
         blocks = cache.blocks_for(root, scan_id, path)
-        options = {"blocks": blocks, "exact_blocks": True} if blocks is not None and blocks.has_source_coordinates else {}
-        crop = face_crops.read_crop(path, scan_id, transforms[scan_id], centre, cube_mm, **options)
+        crop = face_crops.read_crop(path, scan_id, transforms[scan_id], centre, cube_mm, blocks=blocks,
+                                    exact_blocks=True, check_active=cache.require_active_point_request)
         registered_points = crop.registered(transforms[scan_id])
         unrolled_points = unroll(registered_points)
         keep = (
@@ -130,8 +129,8 @@ def _registered_cylinder(found, face, transform):
 def _cylinder_bins(samples, bin_mm):
     """Keep unrolled bins with enough nearby points for a surface comparison."""
     points = np.vstack(list(samples))
-    coordinates = np.floor(points[:, :2] / bin_mm).astype(np.int64)
-    bins, counts = np.unique(coordinates, axis=0, return_counts=True)
+    bins, membership = group_surface_bins(surface_bin_coordinates(points[:, :2], bin_mm))
+    counts = np.bincount(membership, minlength=len(bins))
     bins = bins[counts >= GAP_MIN_POINTS]
     if not len(bins):
         raise CylinderSamplesUnavailable("No cylinder bins contain enough points for Review. Check the face band.")

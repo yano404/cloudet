@@ -5,7 +5,7 @@ from pathlib import Path
 import re
 
 from cloudet.data.survey.paths import SURVEY_RESULTS
-from cloudet.data.files import copy_atomic, json_digest, project_writer, write_npy_atomic
+from cloudet.data.files import capture_reads, copy_atomic, json_digest, project_reader, project_writer, write_npy_atomic
 from cloudet.data.object_face_records import source_from_record, source_to_record
 from cloudet.data.object_faces import Source
 from cloudet.data.records import InvalidRecord, RecordFormat, read_record, write_record
@@ -93,26 +93,63 @@ class AcquisitionIndex:
 
 def read_acquisition_index(root, solution, *, result_key=None):
     """Read a saved Find index and check that it identifies the requested search."""
-    path = (face_acquisition_path(root, solution) if result_key is None
-            else cached_face_acquisition_path(root, solution, result_key))
+    active = face_acquisition_path(root, solution)
+    path = active if result_key is None else cached_face_acquisition_path(root, solution, result_key)
+    with project_reader(root):
+        index = _read_index(path, solution, result_key)
+        if index is not None and (key := index.acquisition.result_key) is not None:
+            with capture_reads(isolated=True):
+                other = (_read_index(cached_face_acquisition_path(root, solution, key), solution, key)
+                         if result_key is None else _read_index(active, solution, compare_to=key))
+            _require_same_confirmed_find(index, other)
+    return index
+
+
+def _read_index(path, solution, result_key=None, *, compare_to=None):
     try:
         body = read_record(path, FACE_ACQUISITION)["body"]
     except FileNotFoundError:
         return None
+    return _acquisition_index(path, body, solution, result_key, compare_to=compare_to)
+
+
+def _acquisition_index(path, body, solution, result_key=None, *, compare_to=None):
     if body.get("solution") != solution:
         raise InvalidRecord("face acquisition belongs to another adjustment")
-    if not isinstance(body.get("faces"), dict) or not isinstance(body.get("notices"), list):
-        raise InvalidRecord("face acquisition must list its faces and notices")
-    if result_key is not None and body.get("result_key") != result_key:
+    saved_key = body.get("result_key")
+    if saved_key is not None and (not isinstance(saved_key, str) or not RESULT_KEY.fullmatch(saved_key)):
+        raise InvalidRecord("invalid Find result key")
+    if result_key is not None and saved_key != result_key:
         raise InvalidRecord("face acquisition belongs to another search")
+    if compare_to is not None and saved_key is not None and saved_key != compare_to:
+        return None
+    faces = body.get("faces")
+    if (not isinstance(faces, dict) or any(not isinstance(entry, dict) for entry in faces.values())
+            or not isinstance(body.get("notices"), (list, tuple))):
+        raise InvalidRecord("face acquisition must list its faces and notices")
     selection_version = body.get("derived_find_version")
     if selection_version is not None and (not isinstance(selection_version, str) or not RESULT_KEY.fullmatch(selection_version)):
         raise InvalidRecord("invalid Find selection version")
     acquisition = FaceAcquisition(solution, notices=tuple(body["notices"]), ownership_version=body.get("ownership_version"),
-                                  result_key=body.get("result_key"), scan_input_version=body.get("scan_input_version"),
+                                  result_key=saved_key, scan_input_version=body.get("scan_input_version"),
                                   mark_claims=body.get("mark_claims", {}),
                                   derived_find_version=selection_version)
-    return AcquisitionIndex(path.parent, acquisition, body["faces"])
+    return AcquisitionIndex(path.parent, acquisition, faces)
+
+
+def _confirmed_values(index):
+    acquisition = index.acquisition
+    faces = {identity: {"limited_by_assignments": False,
+                        **{name: value for name, value in entry.items() if name != "candidates"}}
+             for identity, entry in index.entries.items()}
+    return (acquisition.notices, acquisition.ownership_version, acquisition.scan_input_version,
+            acquisition.mark_claims, acquisition.derived_find_version, faces)
+
+
+def _require_same_confirmed_find(first, second):
+    if (second is not None and first.acquisition.result_key == second.acquisition.result_key
+            and json_digest(_confirmed_values(first)) != json_digest(_confirmed_values(second))):
+        raise InvalidRecord("Saved Find results for the same key have different confirmed contents.")
 
 
 def load_face_acquisition(root, solution, *, listing=False, only=None, result_key=None):
@@ -123,12 +160,6 @@ def load_face_acquisition(root, solution, *, listing=False, only=None, result_ke
     faces = {identity: index.load_face(identity, listing=listing) for identity in index.entries
              if only is None or identity == only}
     return replace(index.acquisition, faces=faces)
-
-
-def saved_acquired_face_count(root, solution, result_key):
-    """Count the faces with sources in the retained search index."""
-    index = read_acquisition_index(root, solution, result_key=result_key)
-    return None if index is None else sum(bool(entry["sources"]) for entry in index.entries.values())
 
 
 def load_face_candidates(root, solution, keys, *, result_key=None):
@@ -166,18 +197,28 @@ class AcquisitionWrite:
     regions: dict
     active: bool
 
-    @property
-    def paths(self):
+    def publication_paths(self):
         """List files that will change, for rollback together with the operation."""
+        self._require_confirmed_result()
         targets = [self.path] if self.active else []
         if self.cached is not None and not self.cached.is_file():
             targets.append(self.cached)
         targets.extend(target for name in self.regions if not (target := self.path.parent / "picks" / name).is_file())
         return tuple(targets)
 
+    def _require_confirmed_result(self):
+        if self.cached is None:
+            return
+        solution, key = self.body["solution"], self.body["result_key"]
+        proposed = _acquisition_index(self.path, self.body, solution, key)
+        with capture_reads(isolated=True):
+            for existing in (_read_index(self.cached, solution, key), _read_index(self.path, solution, compare_to=key)):
+                _require_same_confirmed_find(proposed, existing)
+
     def store(self, root, *, inputs):
         """Write only the requested index and any missing point attachments."""
         with project_writer(root):
+            self._require_confirmed_result()
             for name, region in self.regions.items():
                 target = self.path.parent / "picks" / name
                 if not target.is_file():
@@ -222,4 +263,6 @@ def adopt_cached_face_acquisition(root, solution, result_key):
     """Restore an already validated acquisition and keep its original provenance."""
     cached = cached_face_acquisition_path(root, solution, result_key)
     with project_writer(root):
+        if read_acquisition_index(root, solution, result_key=result_key) is None:
+            raise FileNotFoundError(cached)
         return copy_atomic(cached, face_acquisition_path(root, solution))

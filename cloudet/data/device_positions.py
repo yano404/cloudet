@@ -27,7 +27,3 @@ def cone_update_paths(root: str | Path) -> tuple[Path, ...]:
 def position_update_paths(root: str | Path) -> tuple[Path, ...]:
     """Include all records written when a position and its observations change."""
     return scans_path(root), *cone_update_paths(root)
-
-def position_record_format(root: Path, path: Path):
-    """Identify a record that uses the position catalogue."""
-    return next((kind for locate, kind in _POSITION_RECORDS if locate(root) == path), None)

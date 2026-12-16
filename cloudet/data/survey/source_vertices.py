@@ -4,11 +4,9 @@ import numpy as np
 
 from cloudet.core.calculation_errors import CalculationRefused
 from cloudet.data.files import content_digest
-from cloudet.data.formats import MARK_PLANE
 from cloudet.data.layout import scan_dir
-from cloudet.data.mark_planes.paths import PLANE_CONVERSION_ORIGIN, planes_dir
+from cloudet.data.mark_planes.paths import planes_dir
 from cloudet.data.mark_planes.reader import read_plane_inlier_region, read_plane_record
-from cloudet.data.records import original_record_digest
 
 
 class FaceSourceUnavailable(CalculationRefused):
@@ -46,9 +44,7 @@ def _mark_region(root, source, records):
         raise FaceSourceUnavailable(str(error)) from error
     contents = records[plane.source.resolve()]
     if source.fingerprint and source.fingerprint != content_digest(contents):
-        original = original_record_digest(plane.source, MARK_PLANE, contents, PLANE_CONVERSION_ORIGIN)
-        if source.fingerprint != original:
-            raise FaceSourceUnavailable("Mark plane changed after assignment. Check the assignment in Mark.")
+        raise FaceSourceUnavailable("Mark plane changed after assignment. Check the assignment in Mark.")
     try:
         region = read_plane_inlier_region(plane)
     except (ValueError, IndexError, EOFError) as error:

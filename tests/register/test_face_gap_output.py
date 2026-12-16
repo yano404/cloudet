@@ -6,6 +6,7 @@ from functools import partial
 import numpy as np
 import pytest
 
+from cloudet.core.pose_uncertainty import PoseCovariance
 from cloudet.core.surface_sections import PLANE_STEPS_UM, moving_median, plane_step_um, step_line, thin
 from cloudet.data.pose_files import project_pose
 from cloudet.register.face_gap import FaceGapOptions, ReviewPlacement, face_gap_project
@@ -157,3 +158,23 @@ def test_relative_placement_omits_pose_sigma(project_clouds, scene):
     assert "times_sigma" not in relative["par"].summary
     assert relative["par"].summary["median_um"] == joint["par"].summary["median_um"]
     np.testing.assert_array_equal(relative["par"].d, joint["par"].d)
+
+
+def test_project_tilt_ignores_scan_order(project_clouds):
+    root, write_clouds = project_clouds
+    axis = np.arange(-100., 101.)
+    xx, yy = np.meshgrid(axis, axis)
+    plane = np.column_stack((xx.ravel(), yy.ravel(), np.zeros(xx.size)))
+    write_clouds({scan: plane + (0., 0., height) for scan, height in [("a", 0.), ("b", 0.1), ("c", 0.2)]})
+    step = 2.0 ** -26
+    loadings = np.array([1., 1 - 3 * step, 1 + 4 * step])
+    matrix = np.zeros((18, 18))
+    matrix[np.ix_([0, 6, 12], [0, 6, 12])] = np.outer(loadings, loadings)
+    transforms = dict.fromkeys(("a", "b", "c"), np.eye(4))
+    pose = PoseCovariance(matrix, np.zeros(3), {"a": 0, "b": 6, "c": 12}, transforms)
+    placement = ReviewPlacement(transforms, pose)
+    seed = FaceSeed("a", [0, 0, 0], DOWN, NORTH)
+
+    for references in (["b", "c"], ["c", "b"]):
+        _, gaps, _ = face_gap_project(root, seed, references, placement=placement)
+        assert gaps["a"].summary["tilt_sigma_urad"] == pytest.approx(step * 1e6 / 2, rel=1e-8)

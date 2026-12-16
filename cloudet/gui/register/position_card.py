@@ -13,8 +13,6 @@ def _position_history_text(entry):
     local = stamp.toLocalTime().toString("yyyy-MM-dd HH:mm") if stamp.isValid() else "Date unknown"
     event = entry.get("event", "")
     actor = entry.get("decided_by", "")
-    if event == "migrated named position":
-        return f"{local} · made from the old position file"
     if event.startswith("name changed from "):
         event = "renamed from " + event.removeprefix("name changed from ")
     actor_label = {"edited": "by hand", "changed by hand": "by hand",

@@ -10,11 +10,12 @@ from cloudet.data.face_decision_records import decision_attachments
 from cloudet.data.files import capture_reads, json_digest
 from cloudet.data.object_face_records import source_from_record, source_to_record
 from cloudet.data.object_faces import Source
-from cloudet.data.operations.catalogue_inspection import EXCLUDE_REGION, SCOPE
 from cloudet.data.operations.catalogue_records import objects_from_payload
-from cloudet.data.operations.catalogue_scan_moves import MOVE_MEASURED_POINTS, require_moved_mark_planes
-from cloudet.data.operations.catalogue_splits import REGION_SPLIT
-from cloudet.data.operations.find_history import is_find_action, timeline_find_key
+from cloudet.data.operations.catalogue_scan_moves import require_moved_mark_planes
+from cloudet.data.operations.find_history import automatic_find_block, is_find_action, timeline_find_key
+from cloudet.data.operations.inspection_commands import (
+    MOVE_MEASURED_POINTS, POINT_INSPECTIONS, POINT_STEPS, REGION_SPLIT, require_inspection_decision, uses_point_steps,
+)
 from cloudet.data.operations.operation_history import OperationHistory
 from cloudet.data.operations.operation_replay import OperationUnavailable
 from cloudet.data.survey.face_scope import contains_recorded_vertices, face_vertex_regions, restricted_face
@@ -67,15 +68,6 @@ def capture_inspection_mark_support(root, objects, owned, selected):
 _UNCHANGED_REGIONS = {"catalogue.rename_object", "catalogue.rename_face", "catalogue.assume_face_error", "catalogue.move_face"}
 
 
-def _depends_on_vertices(operation):
-    return operation.kind in (SCOPE, EXCLUDE_REGION) or (
-        operation.kind in (MOVE_MEASURED_POINTS, REGION_SPLIT) and "selected_vertices" in operation.values
-    )
-
-
-_INPUT_VERSION = "preceding_point_steps"
-
-
 def _changes_point_steps(operation):
     return ((operation.kind.startswith("catalogue.") and operation.kind not in _UNCHANGED_REGIONS)
             or is_find_action(operation) or "catalogue" in operation.values or "catalogue_changes" in operation.values)
@@ -84,7 +76,7 @@ def _changes_point_steps(operation):
 def _point_step_version(version, operation):
     if not _changes_point_steps(operation):
         return version
-    values = {key: value for key, value in operation.values.items() if key != _INPUT_VERSION}
+    values = {key: value for key, value in operation.values.items() if key != POINT_STEPS}
     return json_digest((version, operation.identity, operation.kind, operation.targets, values,
                         operation.creates, operation.suppressed))
 
@@ -99,32 +91,9 @@ def point_steps_version(history):
 
 def record_inspection_point_steps(history, operation):
     """Bind a selected region to the point-owning steps the operator saw."""
-    if needs_inspection_point_version(operation):
-        return _with_point_step_version(operation, point_steps_version(history))
+    if uses_point_steps(operation):
+        return replace(operation, values={**operation.values, POINT_STEPS: point_steps_version(history)})
     return operation
-
-
-def needs_inspection_point_version(operation):
-    """Recognize a point-dependent action without its saved ownership evidence."""
-    return _depends_on_vertices(operation) and _INPUT_VERSION not in operation.values
-
-
-def _with_point_step_version(operation, version):
-    return replace(operation, values={**operation.values, _INPUT_VERSION: version})
-
-
-def bind_unversioned_inspections(history):
-    """Keep the point ownership that earlier inspections read before a timeline edit."""
-    if not any(needs_inspection_point_version(operation) for operation in history.operations):
-        return history
-    version = ""
-    operations = []
-    for operation in history.operations:
-        if needs_inspection_point_version(operation):
-            operation = _with_point_step_version(operation, version)
-        operations.append(operation)
-        version = _point_step_version(version, operation)
-    return OperationHistory(tuple(operations))
 
 
 def inspection_replay_evidence(history, acquisitions):
@@ -132,12 +101,14 @@ def inspection_replay_evidence(history, acquisitions):
     version = ""
     evidence = {}
     for index, operation in enumerate(history.operations):
-        recorded = operation.values.get(_INPUT_VERSION)
-        if _depends_on_vertices(operation) and recorded is not None and recorded != version:
+        if uses_point_steps(operation) and operation.values[POINT_STEPS] != version:
             adjustment = operation.values.get("adjustment")
             prefix = OperationHistory(history.operations[:index])
             key = None if adjustment is None else timeline_find_key(prefix, adjustment)
-            evidence[operation.identity] = InspectionEvidence(adjustment, key, acquisitions.get((adjustment, key)))
+            if operation.kind in POINT_INSPECTIONS and automatic_find_block(prefix, adjustment, key):
+                evidence[operation.identity] = InspectionEvidence(adjustment, None, None)
+            else:
+                evidence[operation.identity] = InspectionEvidence(adjustment, key, acquisitions.get((adjustment, key)))
         version = _point_step_version(version, operation)
     return evidence
 
@@ -150,17 +121,8 @@ def _inspection_vertices(operation):
         receipt = operation.values["receipt"]
         photo = receipt["after"]["records"][sibling]["photo"]
         return receipt["target"], {"scope": operation.values["selected_vertices"], "scope_photo": photo}
-    if "decision" in operation.values:
-        face = operation.targets[0].removeprefix("face:")
-        return face, operation.values["decision"]
-    changed = operation.values["faces"]
-    identity, = changed["after"]
-    before = changed["before"][identity]["face"].get("decisions", {})
-    after = changed["after"][identity]["face"].get("decisions", {})
-    if operation.kind == EXCLUDE_REGION:
-        excluded = [item for item in after.get("excluded_regions", ()) if item not in before.get("excluded_regions", ())]
-        return identity, {"excluded_regions": excluded}
-    return identity, after
+    decision = require_inspection_decision(operation)
+    return operation.targets[0].removeprefix("face:"), decision
 
 
 def _found_inspection_face(root, identity, evidence):
@@ -218,11 +180,6 @@ def verify_inspection_vertices(document, operation, evidence, base, regions):
     vertex_rows = partial(_archived_vertices, marks=marks)
     try:
         owned = _evidenced_face(root, objects, face, evidence, vertex_rows)
-        requested_scans = {source.scan for source in selected}
-        # A historical scope without a receipt cannot prove the rows of an unclipped Mark plane.
-        if support is None and any(source.mark_key is not None and source.region is None
-                                   and source.scan in requested_scans for source in owned.sources):
-            return
         available = restricted_face(root, owned, vertices=vertex_rows)
         if operation.kind == MOVE_MEASURED_POINTS:
             require_moved_mark_planes(available, operation.values)

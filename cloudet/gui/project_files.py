@@ -11,7 +11,7 @@ from zipfile import BadZipFile
 from PySide6.QtCore import QObject, Qt, Signal
 from PySide6.QtWidgets import QMessageBox, QInputDialog, QDialog
 
-from cloudet.migrate.conversion_notice import project_conversion_notice
+from cloudet.data.mark_planes.availability import require_mark_planes
 from cloudet.data.registration_files import ACTIVE_SOLUTION, covariance_path, transforms_path
 from cloudet.data.files import InterruptedProjectUpdate, project_reader, project_writer, track_publications
 from cloudet.data.mark_planes.catalogue import saved_mark_planes
@@ -55,23 +55,27 @@ class ProjectFiles(QObject):
         """Read or recover the project before publishing the open document."""
 
         root = Path(project_dir)
+        self._display_records.clear()
+        self._covariance = self._selected_covariance = None
         self.presence.open(root, self._warn_project_open)
         try:
             recover_registration_on_open(root, editable=not self.read_only)
         except (InterruptedProjectUpdate, OSError, ValueError, KeyError, TypeError) as error:
-            self.presence.read_only = True
+            self.presence.close()
             self.state.open(None)
             self.window.status(f"Could not recover the project records: {error}", workspace="register")
             return False
-        notice = project_conversion_notice(root)
-        if notice is not None:
+        try:
+            with project_reader(root):
+                scans = load_scans(root)
+                require_mark_planes(root)
+                self.state.open(root)
+                self.refresh_from_disk(precheck=False, opening_scans=ScanSet() if scans is None else scans)
+        except (OSError, ValueError, KeyError, TypeError, BadZipFile) as error:
             self.presence.close()
             self.state.open(None)
-            summary, _, details = notice.partition("\n")
-            self.window.status(summary, workspace="register", details=details)
+            self.window.status(f"Could not open project: {error}", workspace="register", details=str(error))
             return False
-        self.state.open(root)
-        self.refresh_from_disk(precheck=False, opening=True)
         self._check_saved_solutions(root)
         if not self.read_only and not self.state.view.read_problems and scans_path(root).is_file():
             self.read_for_view("Operation history", partial(read_operation_history, root), keep_last=False)
@@ -138,6 +142,8 @@ class ProjectFiles(QObject):
 
     def require_writable(self) -> None:
         """Refuse changes when another window owns project writes."""
+        if self.state.view.root is None:
+            raise UserError("Open a project before editing.")
         if self.read_only:
             raise UserError("This project is open read-only.")
 
@@ -153,12 +159,14 @@ class ProjectFiles(QObject):
         box.setAttribute(Qt.WA_DeleteOnClose)
         box.open()
 
-    def refresh_from_disk(self, *, precheck: bool = True, saved_settings=None, opening=False, **changes) -> None:
+    def refresh_from_disk(self, *, precheck: bool = True, saved_settings=None, opening_scans=None, **changes) -> None:
         """Refresh the shared scan catalog, settings and registration from the project."""
 
         root = self.state.view.root
-        if opening:
-            current, changes["catalogue"] = read_open_catalogue(root, self.read_for_view, self.note_read_problem)
+        if opening_scans is not None:
+            current = opening_scans
+            self._display_records["scans.json"] = current
+            changes["catalogue"] = read_open_catalogue(root, current, self.read_for_view, self.note_read_problem)
         else:
             scans = self.read_for_view("scans.json", lambda: load_scans(root))
             current = ScanSet() if scans is None else scans

@@ -26,7 +26,7 @@ from cloudet.data.files import (
     project_writer,
     read_bytes,
 )
-from cloudet.data.formats import OverlapSourcesNeedConversion
+from cloudet.data.formats import UnsupportedOverlapSources
 from cloudet.register.icp import IcpOptions, pair_icp
 from cloudet.register.overlap_cache import (
     capture_overlap_cloud, edge_key, prepare_overlap_points, prepare_review_geometry,
@@ -34,8 +34,8 @@ from cloudet.register.overlap_cache import (
 )
 from cloudet.register.overlap_grid import estimate_overlap
 from cloudet.data.overlap_files import (
-    IcpResult, overlap_attachment_name, overlap_generation_ready, previous_overlap_name_counts, read_indexed_overlap,
-    read_overlap_index,
+    OVERLAP_INDEX_STATISTICS, IcpResult, OverlapResultReceipt, overlap_attachment_name, overlap_generation_ready,
+    read_current_indexed_overlap, read_overlap_index,
     write_overlap_index, write_overlap_result,
 )
 from cloudet.data.osfiles import glob_files
@@ -80,6 +80,7 @@ class EdgeRecord:
     result: IcpResult | None = None
     result_file: Path | None = None
     attachment_valid: bool = True
+    result_receipt: OverlapResultReceipt | None = field(default=None, repr=False, compare=False)
 
     def acceptance(self, params: RegistrationParams) -> tuple[bool, str]:
         """Whether the edge enters the adjustment, and why not."""
@@ -116,7 +117,7 @@ def read_index(root: Path, *, strict: bool = False) -> dict | None:
         return read_overlap_index(edges_dir(root) / "index.json")[0]
     except FileNotFoundError:
         return None
-    except OverlapSourcesNeedConversion:
+    except UnsupportedOverlapSources:
         raise
     except (OSError, ValueError):
         if strict:
@@ -136,7 +137,7 @@ def _load_edges(root, scans, *, required_for, exclude_scans):
     folder = edges_dir(root)
     try:
         doc, attachments = read_overlap_index(folder / "index.json")
-    except OverlapSourcesNeedConversion:
+    except UnsupportedOverlapSources:
         raise
     except (OSError, ValueError):
         doc, attachments = None, {}
@@ -154,8 +155,11 @@ def _load_edges(root, scans, *, required_for, exclude_scans):
         pairs = {frozenset((source, target)) for source, target in itertools.combinations(sorted(needed), 2)
                  if positions[source] != positions[target]}
         loaded = {frozenset(pair) for pair, record in out.records.items() if record.attachment_valid}
-        if pairs - loaded:
-            raise CalculationRefused("ICP overlaps are incomplete. Run Compute overlaps.")
+        missing = pairs - loaded
+        if missing:
+            invalid = next((record for pair, record in out.records.items() if frozenset(pair) in missing), None)
+            reason = "" if invalid is None else f" {invalid.source} – {invalid.target}: {invalid.message}."
+            raise CalculationRefused(f"ICP overlaps are incomplete.{reason} Run Compute overlaps.")
     return out
 
 
@@ -165,7 +169,7 @@ def indexed_edges(root, scans, *, folder=None, rebuilding=False):
     with project_reader(root):
         try:
             index, attachments = read_overlap_index(folder / "index.json")
-        except OverlapSourcesNeedConversion:
+        except UnsupportedOverlapSources:
             if not rebuilding:
                 raise
             return None, EdgeSet()
@@ -192,14 +196,14 @@ def overlap_refresh_note(root: str | Path, params: RegistrationParams) -> str:
     """Explain when computing would supersede the saved overlap inputs."""
     try:
         index = read_index(Path(root))
-    except OverlapSourcesNeedConversion as error:
+    except UnsupportedOverlapSources as error:
         return str(error)
     if index is None:
         return ""
     if edge_key(index.get("params")) != edge_key(overlap_conditions(params)):
         return "ICP settings have changed. Run Compute overlaps."
     if not overlap_generation_ready(index):
-        return ("Run cloudet migrate to check whether these overlaps can be kept. Computing them again can "
+        return ("The saved overlap inputs could not be verified. Computing them again can "
                 "invalidate checks and comparisons of earlier solutions.")
     return ""
 
@@ -209,7 +213,7 @@ def _browser_records(root: Path, ids: frozenset[str], contents: bytes) -> EdgeSe
     folder = edges_dir(root)
     try:
         index, attachments = read_overlap_index(folder / "index.json", contents=contents)
-    except OverlapSourcesNeedConversion:
+    except UnsupportedOverlapSources:
         raise
     except (OSError, ValueError):
         return None
@@ -219,19 +223,24 @@ def _browser_records(root: Path, ids: frozenset[str], contents: bytes) -> EdgeSe
 def _records_for_index(root, folder, doc, ids, attachments) -> EdgeSet:
     centers = {scan: np.asarray(center, float) for scan, center in doc.get("centers", {}).items() if scan in ids}
     overlaps = EdgeSet(centers=centers)
-    pairs = doc.get("pairs", [])
-    older_name_counts = previous_overlap_name_counts(pairs)
-    for row in pairs:
+    for row in doc.get("pairs", []):
         source, target = row["source"], row["target"]
         if source not in ids or target not in ids:
             continue
         record = EdgeRecord(source, target, row["status"], int(row.get("overlap_points", 0)), row.get("message", ""))
-        if record.status == "ok":
-            try:
-                record.result, record.result_file = read_indexed_overlap(root, folder, row, older_name_counts, attachments)
-            except (OSError, KeyError, ValueError, BadZipFile):
-                record.status, record.message = "failed", "cached result missing"
-                record.attachment_valid = False
+        try:
+            if record.status == "ok":
+                record.result, record.result_file, record.result_receipt = read_current_indexed_overlap(
+                    root, folder, row, attachments,
+                )
+            elif OVERLAP_INDEX_STATISTICS & row.keys():
+                raise ValueError("the index records statistics for an overlap without a result")
+        except FileNotFoundError:
+            record.status, record.message = "failed", "cached result missing"
+            record.attachment_valid = False
+        except (OSError, KeyError, TypeError, ValueError, EOFError, BadZipFile) as error:
+            record.status, record.message = "failed", f"cached result invalid: {error}"
+            record.attachment_valid = False
         overlaps.records[(source, target)] = record
     return overlaps
 
@@ -426,7 +435,7 @@ def _store_pair_result(folder, record):
     if record.result is None or record.result_file == destination:
         return
     if record.result_file is None:
-        write_overlap_result(destination, record.result)
+        record.result_receipt = write_overlap_result(destination, record.result)
     else:
         copy_atomic(record.result_file, destination)
     record.result_file = destination
@@ -460,7 +469,8 @@ def _compute_pair(source, target, source_points, target_points, params, *, prior
     overlap = estimate_overlap(source_points, target_points, params.overlap_mm)
     if overlap >= params.min_overlap_points:
         if prior is not None and prior.result is not None:
-            return EdgeRecord(source, target, "ok", overlap, prior.message, prior.result, prior.result_file)
+            return EdgeRecord(source, target, "ok", overlap, prior.message, prior.result, prior.result_file,
+                              result_receipt=prior.result_receipt)
         try:
             result = pair_icp(
                 source_points, target_points,

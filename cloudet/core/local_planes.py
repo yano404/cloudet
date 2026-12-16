@@ -1,58 +1,76 @@
 """Fit local planes to the points of adjacent voxels."""
 
+from dataclasses import dataclass
+
 import numpy as np
+
+from cloudet.core.voxel_index import group_voxels, voxel_coordinates
 
 
 _NEIGHBOURS = np.array(np.meshgrid([-1, 0, 1], [-1, 0, 1], [-1, 0, 1], indexing="ij")).reshape(3, -1).T
-_VOXEL_KEY_MULTIPLIER = 1_000_003  # Separate the three integer coordinates in a searchable key.
 
 
-def voxel_key(indices: np.ndarray) -> np.ndarray:
-    """Pack three integer grid coordinates into a sortable voxel key."""
-    return (indices[..., 0] * _VOXEL_KEY_MULTIPLIER + indices[..., 1]) * _VOXEL_KEY_MULTIPLIER + indices[..., 2]
+@dataclass(frozen=True)
+class VoxelMoments:
+    """Cell means relative to a nearby point, with scatter about each mean."""
+
+    anchors: np.ndarray
+    counts: np.ndarray
+    means: np.ndarray
+    scatter: np.ndarray
 
 
-def fit_voxel_moments(counts, sums, products):
-    """Return plane centres, unoriented normals and RMS from neighbourhood moments."""
-    centres = sums / counts[:, None]
-    covariance = products / counts[:, None, None] - centres[:, :, None] * centres[:, None, :]
-    eigenvalues, eigenvectors = np.linalg.eigh(covariance)
-    return centres, eigenvectors[:, :, 0], np.sqrt(np.clip(eigenvalues[:, 0], 0, None))
+def fit_voxel_moments(moments: VoxelMoments):
+    """Return plane centres, unoriented normals and RMS from centred scatter."""
+    eigenvalues, eigenvectors = np.linalg.eigh(moments.scatter / moments.counts[:, None, None])
+    return moments.anchors + moments.means, eigenvectors[:, :, 0], np.sqrt(np.clip(eigenvalues[:, 0], 0, None))
 
 
-def voxel_coordinate_moments(points: np.ndarray, point_cells: np.ndarray, cell_count: int):
-    """Accumulate each voxel's coordinate sums and products for a plane fit."""
-    coordinate_sums = np.stack([np.bincount(point_cells, points[:, axis], minlength=cell_count)
-                                for axis in range(3)], axis=1)
-    coordinate_products = np.zeros((cell_count, 3, 3))
+def voxel_coordinate_moments(points: np.ndarray, point_cells: np.ndarray, first_points: np.ndarray) -> VoxelMoments:
+    """Accumulate each occupied cell in coordinates relative to one of its points."""
+    anchors = np.asarray(points[first_points], dtype=np.float64)
+    counts = np.bincount(point_cells, minlength=len(anchors))
+    offsets = [np.asarray(points[:, axis], dtype=np.float64) - anchors[point_cells, axis] for axis in range(3)]
+    means = np.stack([np.bincount(point_cells, axis, minlength=len(anchors)) / counts for axis in offsets], axis=1)
+    for axis, coordinates in enumerate(offsets):
+        coordinates -= means[point_cells, axis]
+    scatter = np.zeros((len(anchors), 3, 3))
     for i in range(3):
         for j in range(i, 3):
-            products = np.bincount(point_cells, points[:, i] * points[:, j], minlength=cell_count)
-            coordinate_products[:, i, j] = coordinate_products[:, j, i] = products
-    return coordinate_sums, coordinate_products
+            products = np.bincount(point_cells, offsets[i] * offsets[j], minlength=len(anchors))
+            scatter[:, i, j] = scatter[:, j, i] = products
+    return VoxelMoments(anchors, counts, means, scatter)
+
+
+def neighbourhood_moments(cells: VoxelMoments, find_neighbours) -> VoxelMoments:
+    """Combine each cell with its neighbours, keeping the original cell's anchor."""
+    counts, means, scatter = cells.counts.copy(), cells.means.copy(), cells.scatter.copy()
+    for offset in _NEIGHBOURS:
+        if not offset.any():
+            continue
+        neighbours = find_neighbours(offset)
+        targets = np.flatnonzero(neighbours >= 0)
+        if not len(targets):
+            continue
+        sources = neighbours[targets]
+        previous_counts = counts[targets]
+        counts[targets] += cells.counts[sources]
+        weights = cells.counts[sources] / counts[targets]
+        # Translate by the difference of nearby anchors before comparing the means.
+        delta = cells.anchors[sources] - cells.anchors[targets] + cells.means[sources] - means[targets]
+        means[targets] += weights[:, None] * delta
+        weight = (previous_counts * weights)[:, None, None]
+        scatter[targets] += cells.scatter[sources] + weight * (delta[:, :, None] * delta[:, None, :])
+    return VoxelMoments(cells.anchors, counts, means, scatter)
 
 
 def local_planes(points: np.ndarray, local_mm: float, min_points: int, max_rms_mm: float):
     """Fit each occupied voxel and its neighbours, then test whether it is planar."""
-    indices = np.floor(points / local_mm).astype(np.int64)
-    point_keys = voxel_key(indices)
-    keys, first_points, point_cells = np.unique(point_keys, return_index=True, return_inverse=True)
-    cell_count = len(keys)
-    cell_counts = np.bincount(point_cells, minlength=cell_count).astype(np.float64)
-    cell_sums, cell_products = voxel_coordinate_moments(points, point_cells, cell_count)
-    occupied = indices[first_points]
-    counts = np.zeros(cell_count)
-    sums = np.zeros((cell_count, 3))
-    product_sums = np.zeros((cell_count, 3, 3))
-    for offset in _NEIGHBOURS:
-        nearby_keys = voxel_key(occupied + offset)
-        positions = np.clip(np.searchsorted(keys, nearby_keys), 0, cell_count - 1)
-        exists = keys[positions] == nearby_keys
-        counts[exists] += cell_counts[positions[exists]]
-        sums[exists] += cell_sums[positions[exists]]
-        product_sums[exists] += cell_products[positions[exists]]
-    centres, normals, rms = fit_voxel_moments(counts, sums, product_sums)
+    groups = group_voxels(voxel_coordinates(points, local_mm))
+    cells = voxel_coordinate_moments(points, groups.membership, groups.first_rows)
+    moments = neighbourhood_moments(cells, groups.index.adjacent)
+    centres, normals, rms = fit_voxel_moments(moments)
     largest_component = np.argmax(np.abs(normals), axis=1)
-    normals *= np.sign(normals[np.arange(cell_count), largest_component])[:, None]
-    planar = (counts >= min_points) & (rms <= max_rms_mm)
-    return keys, centres, normals, planar
+    normals *= np.sign(normals[np.arange(len(centres)), largest_component])[:, None]
+    planar = (moments.counts >= min_points) & (rms <= max_rms_mm)
+    return groups, centres, normals, planar

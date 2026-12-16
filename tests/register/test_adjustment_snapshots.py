@@ -16,6 +16,7 @@ pytest.importorskip("open3d")
 from cloudet.cli.registration import build_register_parser, run_register
 from cloudet.core.calculation_errors import CalculationRefused
 from cloudet.data import records
+from cloudet.data.checks import leave_one_out_path
 from cloudet.data.files import InterruptedProjectUpdate, track_publications
 from cloudet.data.formats import CHECK, TRANSFORMS, store_payload
 from cloudet.data.pose_files import read_pose_snapshot
@@ -27,7 +28,6 @@ from cloudet.data.registration_files import (
     previous_dir,
     transforms_path,
 )
-from cloudet.migrate.project_formats import migrate_project
 from cloudet.register import results as register_results
 from cloudet.register.adjustment_inputs import edge_exclusions_in_use
 from cloudet.register.loo import load_leave_one_out
@@ -496,23 +496,21 @@ def test_unreadable_pose_is_not_missing(project, tmp_path):
         edge_exclusions_in_use(root)
 
 
-def test_switch_keeps_earlier_checks(tmp_path):
-    """Switching preserves checks from older projects."""
-
+def test_switch_keeps_checks_by_adjustment_id(tmp_path):
+    """Switching and restoring an adjustment preserve the Check for each ID."""
     project = tmp_path
+    check_records = {}
     for name, identity in (("", "earlier"), ("kept", "later")):
         store_payload(transforms_path(project, name), TRANSFORMS,
                       {"adjustment_id": identity, "transforms": {}}, root=project)
         np.savez(covariance_path(project, name), adjustment_id=identity, covariance=np.zeros((0, 0)),
                  origin=np.zeros(3), scan_ids=np.array([], dtype=str), scan_columns=np.array([], dtype=int))
-        suffix = f"_{name}" if name else ""
-        path = project / "registration" / f"leave_one_out{suffix}.json"
-        store_payload(path, CHECK,
-                      {"version": 1, "adjustment_id": identity}, root=project)
-    migrate_project(project)
+        path = leave_one_out_path(project, identity)
+        store_payload(path, CHECK, {"adjustment_id": identity}, root=project)
+        check_records[path] = path.read_bytes()
+
     selected = use_kept(project, "kept")
     assert load_leave_one_out(project, selected)["adjustment_id"] == "later"
     restored = restore_previous(project)
     assert load_leave_one_out(project, restored)["adjustment_id"] == "earlier"
-    assert (project / "registration" / "leave_one_out.json").is_file()
-    assert (project / "registration" / "leave_one_out_kept.json").is_file()
+    assert {path: path.read_bytes() for path in check_records} == check_records

@@ -1,7 +1,7 @@
 """Read and write the numeric results named by an overlap index."""
 
-from collections import Counter
 from dataclasses import dataclass
+from hashlib import sha256
 from io import BytesIO
 from pathlib import Path
 from uuid import uuid4
@@ -11,13 +11,12 @@ import numpy as np
 from cloudet.core.calculation_errors import CalculationRefused
 from cloudet.core.plane_uncertainty import psd_pinv
 from cloudet.data.files import content_digest, json_digest, read_bytes, write_atomic
-from cloudet.data.formats import EDGES, require_overlap_cloud_receipts, store_payload, validate_payload
-from cloudet.data.records import read_record, record_inputs
+from cloudet.data.formats import EDGES, UnsupportedOverlapSources, store_payload, validate_current_payload
+from cloudet.data.records import read_record, record_input
 
 
 OVERLAP_POINT_INDEX_PREFIX = "grid-"  # Counts use both directions of the overlap.
-RETAINED_OVERLAP_INDEX_PREFIX = "retained-"  # An explicit conversion verified the saved pairs.
-OVERLAP_CONVERSION_SOURCE = "overlap_conversion_source"
+OVERLAP_INDEX_STATISTICS = frozenset(("n_inliers", "n_blocks", "rmse_mm", "fitness"))
 
 
 @dataclass(frozen=True)
@@ -61,9 +60,9 @@ class IcpResult:
 
 
 def overlap_generation_ready(index):
-    """An index can supply pairs if it was computed or verified by the current reader."""
+    """Check whether the index records overlap pairs and their current cloud identities."""
     generation = str(index.get("generation", ""))
-    return generation.startswith((OVERLAP_POINT_INDEX_PREFIX, RETAINED_OVERLAP_INDEX_PREFIX)) and all(
+    return generation.startswith(OVERLAP_POINT_INDEX_PREFIX) and all(
         isinstance(identity, dict) and identity.get("content_sha1") for identity in index.get("scans", {}).values()
     )
 
@@ -73,32 +72,76 @@ def overlap_attachment_name(source: str, target: str) -> str:
     return f"pair-{json_digest([source, target])}.npz"
 
 
-def _previous_attachment_name(source, target):
-    return f"{source}__{target}.npz"
+def _overlap_counts(path, stats):
+    """Validate correspondence, inlier, information-point and block counts."""
+    if stats.shape != (4,) or stats.dtype.kind not in "iu" or np.any(stats < 0):
+        raise CalculationRefused(f"{path.name}: ICP counts must be four nonnegative integers")
+    correspondences, inliers, information_points, blocks = map(int, stats)
+    if not information_points <= inliers <= correspondences or blocks > inliers:
+        raise CalculationRefused(f"{path.name}: inconsistent ICP counts")
+    return correspondences, inliers, information_points, blocks
 
 
-def write_overlap_result(path: Path, r: IcpResult) -> None:
-    """Write a fitted relative pose and its information to one attachment."""
-    def save(handle):
-        np.savez(
-            handle,
-            transform=r.transform,
-            information=r.information,
-            information_origin=np.asarray(r.information_origin),
-            shape_information=np.zeros((6, 6)) if r.shape_information is None else r.shape_information,
-            stats=np.array([r.n_correspondences, r.n_inliers, r.n_information, r.n_blocks]),
-            noise=np.array([r.rmse_mm, r.sigma_mm, r.fitness]),
-        )
-    write_atomic(path, save)
+def _overlap_fields(path, r):
+    counts = (r.n_correspondences, r.n_inliers, r.n_information, r.n_blocks)
+    if not all(isinstance(count, (int, np.integer)) and not isinstance(count, (bool, np.bool_)) for count in counts):
+        raise CalculationRefused(f"{path.name}: ICP counts must be four nonnegative integers")
+    counts = tuple(map(int, counts))
+    if min(counts) < 0 or max(counts) > np.iinfo(np.uint64).max:
+        raise CalculationRefused(f"{path.name}: ICP counts must be four nonnegative integers")
+    stats = np.array(counts, dtype=np.int64 if max(counts) <= np.iinfo(np.int64).max else np.uint64)
+    _overlap_counts(path, stats)
+    return {
+        "transform": r.transform,
+        "information": r.information,
+        "information_origin": np.asarray(r.information_origin),
+        "shape_information": np.zeros((6, 6)) if r.shape_information is None else r.shape_information,
+        "stats": stats,
+        "noise": np.array([r.rmse_mm, r.sigma_mm, r.fitness]),
+    }
 
 
-def read_overlap_result(path: Path, expected_digest=None) -> IcpResult:
-    """Read and validate the numerical attachment owned by one index row."""
+def _result_values(fields):
+    """Fingerprint the numeric result independently of NumPy's archive encoding."""
+    digest = sha256()
+    normalized_dtypes = {"stats": "<u8", "noise": "<f8", "information_origin": "<f8"}
+    for name, field in fields.items():
+        array = np.asarray(field, dtype=normalized_dtypes.get(name))
+        digest.update(array.dtype.str.encode("ascii"))
+        digest.update(repr(array.shape).encode("ascii"))
+        digest.update(array.tobytes())
+    return digest.digest()
+
+
+@dataclass(frozen=True)
+class OverlapResultReceipt:
+    """Bind the bytes of a saved pair to the numeric result used in memory."""
+
+    attachment_digest: str
+    value_digest: bytes
+
+
+def write_overlap_result(path: Path, r: IcpResult) -> OverlapResultReceipt:
+    """Write a fitted relative pose and capture the bytes of its attachment."""
+    fields = _overlap_fields(path, r)
+    buffer = BytesIO()
+    np.savez(buffer, **fields)
+    contents = buffer.getvalue()
+    write_atomic(path, lambda handle: handle.write(contents))
+    return OverlapResultReceipt(content_digest(contents), _result_values(fields))
+
+
+def _read_overlap_attachment(path, expected_digest):
     contents = read_bytes(path)
-    if expected_digest is not None and content_digest(contents) != expected_digest:
+    digest = content_digest(contents)
+    if expected_digest is not None and digest != expected_digest:
         raise ValueError(f"{path.name}: the cached result differs from its index")
+    return _decode_overlap_result(path, contents), digest
+
+
+def _decode_overlap_result(path, contents):
     with np.load(BytesIO(contents), allow_pickle=False) as z:
-        nc, ni, nn, nb = (int(v) for v in z["stats"])
+        correspondences, inliers, information_points, blocks = _overlap_counts(path, z["stats"])
         rmse, sigma, fitness = (float(v) for v in z["noise"])
         transform, information = z["transform"], z["information"]
         origin, shape = z["information_origin"], z["shape_information"]
@@ -111,13 +154,13 @@ def read_overlap_result(path: Path, expected_digest=None) -> IcpResult:
             transform=transform,
             information=information,
             information_origin=tuple(float(v) for v in origin),
-            n_correspondences=nc,
-            n_inliers=ni,
-            n_information=nn,
+            n_correspondences=correspondences,
+            n_inliers=inliers,
+            n_information=information_points,
             rmse_mm=rmse,
             sigma_mm=sigma,
             fitness=fitness,
-            n_blocks=nb,
+            n_blocks=blocks,
             shape_information=shape,
         )
 
@@ -125,8 +168,7 @@ def read_overlap_result(path: Path, expected_digest=None) -> IcpResult:
 def read_overlap_index(path, *, contents=None):
     """Read the pairs and the file digests in one index document."""
     record = read_record(path, EDGES, contents=contents)
-    doc = validate_payload(path, EDGES, record["body"], units=record["units"], version=record["version"])
-    require_overlap_cloud_receipts(doc)
+    doc = validate_current_payload(path, EDGES, record)
     return doc, overlap_attachment_versions(record)
 
 
@@ -135,58 +177,39 @@ def overlap_attachment_versions(document):
     return {entry["path"]: entry["digest"] for entry in document["inputs"] if entry["path"].endswith(".npz")}
 
 
-def previous_overlap_name_counts(pairs):
-    """Count old attachment names to reject pairs with indistinguishable file names."""
-    return Counter(_previous_attachment_name(row["source"], row["target"]).casefold()
-                   for row in pairs if row["status"] == "ok")
-
-
-def read_indexed_overlap(root, folder, row, older_name_counts, attachments):
-    """Read one positive pair and verify that its attachment agrees with the index."""
-    path, digest = _indexed_result_file(root, folder, row["source"], row["target"], older_name_counts, attachments)
-    if not path.resolve().is_relative_to(folder.resolve()):
-        raise ValueError("the overlap result points outside its folder")
-    result = read_overlap_result(path, digest)
-    if not _matches_index_row(result, row):
-        raise ValueError("the cached result differs from its index")
-    return result, path
-
-
-def _indexed_result_file(root, folder, source, target, older_name_counts, attachments):
-    canonical = folder / overlap_attachment_name(source, target)
-    old = folder / _previous_attachment_name(source, target)
-    canonical_digest = attachments.get(canonical.relative_to(root).as_posix())
-    if canonical_digest:
-        return canonical, canonical_digest
-    old_digest = attachments.get(old.relative_to(root).as_posix())
-    if older_name_counts[old.name.casefold()] == 1 and (not attachments or old_digest):
-        return old, old_digest
-    raise ValueError("the indexed overlap has no uniquely bound result")
-
-
-def _matches_index_row(result, row):
-    fields = {"n_inliers": result.n_inliers, "n_blocks": result.n_blocks,
-              "rmse_mm": round(result.rmse_mm, 6), "fitness": round(result.fitness, 6)}
-    return all(key not in row or abs(row[key] - value) <= 1e-6 for key, value in fields.items())
+def read_current_indexed_overlap(root, folder, row, attachments):
+    """Read a pair and retain the validated bytes and values for resumed publication."""
+    name = overlap_attachment_name(row["source"], row["target"])
+    path = folder / name
+    expected_digest = attachments.get(path.relative_to(root).as_posix())
+    if expected_digest is None:
+        raise ValueError(f"{name}: the index does not bind the current overlap attachment")
+    if path.resolve() != folder.resolve() / name:
+        raise ValueError(f"{name}: the result points to a different overlap attachment")
+    if OVERLAP_INDEX_STATISTICS & row.keys():
+        raise UnsupportedOverlapSources(f"{path.name}: the pair has unsupported overlap index statistics. Run Compute overlaps.")
+    result, digest = _read_overlap_attachment(path, expected_digest)
+    receipt = OverlapResultReceipt(digest, _result_values(_overlap_fields(path, result)))
+    return result, path, receipt
 
 
 def write_overlap_index(root: Path, folder: Path, edges, fps: dict, key: dict, *, inputs=()) -> None:
     """Write the scan pairs and the versions of their numeric attachments."""
+    root_location, folder_location = root.resolve(), folder.resolve()
     pairs, attachments = [], {}
     for rec in edges.records.values():
         row = {"source": rec.source, "target": rec.target, "status": rec.status, "overlap_points": rec.overlap_points}
         if rec.message:
             row["message"] = rec.message
-        if rec.result is not None:
-            result = rec.result
-            row.update(
-                n_inliers=result.n_inliers,
-                n_blocks=result.n_blocks,
-                rmse_mm=round(result.rmse_mm, 6),
-                fitness=round(result.fitness, 6),
-            )
-        if rec.result_file is not None:
-            attachments[rec.result_file.resolve()] = read_bytes(rec.result_file)
+        if rec.status == "ok":
+            if rec.result_file is None or rec.result is None:
+                raise CalculationRefused(f"{rec.source} – {rec.target}: the overlap result is missing")
+            path = rec.result_file.resolve()
+            name = overlap_attachment_name(rec.source, rec.target)
+            if path != folder_location / name:
+                raise CalculationRefused(f"{path.name}: the attachment belongs to a different overlap pair")
+            entry = _verified_result_input(root_location, path, rec.result, rec.result_receipt)
+            attachments[path] = entry
         pairs.append(row)
     store_payload(
         folder / "index.json", EDGES,
@@ -199,5 +222,17 @@ def write_overlap_index(root: Path, folder: Path, edges, fps: dict, key: dict, *
             "centers": {k: [float(x) for x in v] for k, v in edges.centers.items()},
             "pairs": pairs,
         },
-        root=root, inputs=(*record_inputs(root, attachments), *inputs),
+        root=root, inputs=(*(attachments[path] for path in sorted(attachments)), *inputs),
     )
+
+
+def _verified_result_input(root, path, result, receipt):
+    contents = read_bytes(path)
+    entry = record_input(path.stem, path.relative_to(root).as_posix(), contents)
+    values = _result_values(_overlap_fields(path, result))
+    if receipt is None:
+        saved = _decode_overlap_result(path, contents)
+        receipt = OverlapResultReceipt(entry["digest"], _result_values(_overlap_fields(path, saved)))
+    if receipt != OverlapResultReceipt(entry["digest"], values):
+        raise CalculationRefused(f"{path.name}: the attachment differs from the overlap result being saved")
+    return entry

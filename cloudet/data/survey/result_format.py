@@ -1,14 +1,21 @@
 """The saved Measure result payload consumed by display and comparison."""
 
+from math import fsum, isfinite
 from numbers import Real
 
+import numpy as np
+
+from cloudet.core.covariance_numerics import require_positive_covariance
 from cloudet.data.record_validation import validate_record_payload
 from cloudet.data.records import RecordFormat, read_record
 from cloudet.data.survey.paths import result_path
 
 from cloudet.data.survey.investigations import Investigation
+from cloudet.data.survey.ops import MEASURE_OPERAND_FIELDS
 
 
+ASSEMBLY_COMPONENTS = ("combined", "connection", "fit", "photogrammetry", "assumed_error")
+_REQUIRED_ASSEMBLY_COMPONENTS = frozenset(ASSEMBLY_COMPONENTS[:-1])
 _INVESTIGATION_CODES = frozenset(reason.value for reason in Investigation)
 
 def _mapping(value, location):
@@ -49,11 +56,32 @@ def _matrix(value, rows, columns, location):
         _vector(row, columns, location)
 
 
-def _covariance(value, location):
-    if value is not None:
-        for component, matrix in _mapping(value, location).items():
-            if matrix is not None:
-                _matrix(matrix, 3, 3, f"{location}.{component}")
+def _covariance_matrix(matrix, size, location):
+    _matrix(matrix, size, size, location)
+    try:
+        finite = all(isfinite(value) for row in matrix for value in row)
+    except OverflowError:
+        finite = False
+    if not finite:
+        raise ValueError(f"{location}: expected finite values")
+    require_positive_covariance(np.asarray(matrix, dtype=np.float64), location)
+
+
+def _covariance(value, location, *, fitted_face=False):
+    components = {} if value is None else _mapping(value, location)
+    for component, matrix in components.items():
+        if matrix is not None:
+            _covariance_matrix(matrix, 3, f"{location}.{component}")
+    combined = components.get("combined")
+    if combined is None:
+        if fitted_face or components.get("fit") is not None:
+            raise ValueError(f"{location}.combined: expected covariance for the fit")
+        return
+    missing = [name for name in ASSEMBLY_COMPONENTS[1:-1] if components.get(name) is None]
+    if missing:
+        raise ValueError(f"{location}: missing covariance for {', '.join(missing)}")
+    parts = [components[name] for name in ASSEMBLY_COMPONENTS[1:] if components.get(name) is not None]
+    _validate_covariance_sum(combined, parts, f"{location}.combined")
 
 
 def _probability(value, location):
@@ -122,7 +150,7 @@ def _faces(body):
             _matrix(chart.get("axes"), 3, 2, f"{location}.chart.axes")
         if face.get("assumed_error_mm") is not None:
             _numeric(face["assumed_error_mm"], f"{location}.assumed_error_mm")
-        _covariance(face.get("covariance"), f"{location}.covariance")
+        _covariance(face.get("covariance"), f"{location}.covariance", fitted_face="plane" in face)
         if "sources" in face:
             for index, source in enumerate(_sequence(face["sources"], f"{location}.sources")):
                 source_location = f"{location}.sources[{index}]"
@@ -153,15 +181,71 @@ def _fit_members(source, location):
         raise ValueError(f"{location}: expected two or more distinct sources")
 
 
+def _assembly_uncertainty(entry, size, location):
+    if "uncertainty" not in entry:
+        return
+    location += ".uncertainty"
+    components = _mapping(entry["uncertainty"], location)
+    missing = _REQUIRED_ASSEMBLY_COMPONENTS - components.keys()
+    if missing:
+        raise ValueError(f"{location}: missing covariance for {', '.join(sorted(missing))}")
+    for name, part in components.items():
+        field = f"{location}.{name}"
+        if name not in ASSEMBLY_COMPONENTS or _mapping(part, field).keys() != {"covariance"}:
+            raise ValueError(f"{field}: expected an uncertainty component with covariance")
+        matrix = part["covariance"]
+        _covariance_matrix(matrix, size, f"{field}.covariance")
+    combined = components["combined"]["covariance"]
+    parts = [part["covariance"] for name, part in components.items() if name != "combined"]
+    _validate_covariance_sum(combined, parts, f"{location}.combined.covariance")
+
+
+def _validate_covariance_sum(combined, parts, location):
+    """Compare every element against the sum of the propagated contributions."""
+    # An earlier result may have accumulated the summands in any order.
+    # Bound their additions and the final correctly rounded reference sum.
+    operations = len(parts)
+    error = operations * np.finfo(np.float64).eps / (2 - operations * np.finfo(np.float64).eps)
+    for i, row in enumerate(combined):
+        for j, observed in enumerate(row):
+            values = [float(part[i][j]) for part in parts]
+            scale = max(map(abs, values))
+            if scale == 0:
+                matches = observed == 0
+            else:
+                scaled = [value / scale for value in values]
+                try:
+                    expected = fsum(values)
+                except OverflowError:
+                    expected = fsum(scaled) * scale
+                bound = error * fsum(map(abs, scaled)) * scale
+                matches = abs(observed - expected) <= bound
+            if not matches:
+                raise ValueError(f"{location}: does not equal the sum of the contributions")
+
+
+def _measurement_unit(entry, location):
+    operation = entry.get("op")
+    _text(operation, f"{location}.op")
+    if operation not in MEASURE_OPERAND_FIELDS:
+        raise ValueError(f"{location}.op: unknown measurement {operation!r}")
+    unit = "mm" if operation.startswith("distance_") else "deg"
+    if entry["unit"] != unit:
+        raise ValueError(f"{location}.unit: expected {unit!r} for {operation}")
+
+
 def _assembly(body):
     assembly = _mapping(body.get("assembly"), "assembly")
-    for field in ("planes", "lines", "points", "recipe"):
-        _mapping(assembly.get(field), f"assembly.{field}")
+    for field, size in (("planes", 4), ("lines", 6), ("points", 3)):
+        location = f"assembly.{field}"
+        for identity, row in _mapping(assembly.get(field), location).items():
+            item = f"{location}.{identity}"
+            _assembly_uncertainty(_mapping(row, item), size, item)
     for field in ("aligned", "frame"):
         if assembly.get(field) is not None:
             _mapping(assembly[field], f"assembly.{field}")
     _sequence(assembly.get("warnings"), "assembly.warnings")
-    recipe = assembly["recipe"]
+    recipe = _mapping(assembly.get("recipe"), "assembly.recipe")
     for index, step in enumerate(_sequence(recipe.get("construct", ()), "assembly.recipe.construct")):
         _mapping(step, f"assembly.recipe.construct[{index}]")
     ids = set()
@@ -175,6 +259,8 @@ def _assembly(body):
         ids.add(identity)
         _text(entry.get("unit"), f"{location}.unit")
         _numeric(entry.get("value"), f"{location}.value")
+        _measurement_unit(entry, location)
+        _assembly_uncertainty(entry, 1, location)
 
 
 def validate_survey_record(body, identity):

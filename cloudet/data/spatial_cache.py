@@ -19,6 +19,7 @@ import numpy as np
 
 from cloudet.data.cache_paths import cache_dir
 from cloudet.core.neighbors import VoxelHashGrid
+from cloudet.core.voxel_index import VOXEL_RULE_ID, packed_voxel_strides
 from cloudet.data.cloud_identity import CloudSource, capture_cloud_source, cloud_identity
 from cloudet.data.files import FileLock, write_npy_atomic
 from cloudet.data.formats import load_cache, store_cache
@@ -78,7 +79,7 @@ def source_fingerprint(
     source.require_same_cloud()
     identity = cloud_identity(source.path, memo_dir=memo_dir, write_memo=write_memo, should_stop=should_stop)
     source.require_same_cloud()
-    fingerprint = {"version": CACHE_VERSION, "n_points": int(n_points), **identity}
+    fingerprint = {"version": CACHE_VERSION, "n_points": int(n_points), **identity, "voxel_rule": VOXEL_RULE_ID}
     if cell_size is not None:
         fingerprint["cell_size"] = float(cell_size)
     fingerprint.update(_canonical_fingerprint(extras))
@@ -119,12 +120,11 @@ def _read_meta(directory: Path) -> dict | None:
     return load_cache(meta_path, _kind(directory), CACHE_VERSION)
 
 
-def _array_files(directory, fields, generation=None):
+def _array_files(directory, fields, generation):
     """Locate the complete array set named by one cache header."""
-    if generation is not None and (not isinstance(generation, str) or not _GENERATION.fullmatch(generation)):
+    if not isinstance(generation, str) or not _GENERATION.fullmatch(generation):
         raise ValueError("Invalid cache generation")
-    suffix = ".npy" if generation is None else f".{generation}.npy"
-    return {field: directory / f"{field}{suffix}" for field in fields}
+    return {field: directory / f"{field}.{generation}.npy" for field in fields}
 
 
 def _load_cached_arrays(directory, source, fields, fingerprint, *, mmap_mode=None):
@@ -214,7 +214,8 @@ def _load_grid_arrays(project_dir, source_path, n_points, cell_size, should_stop
     origin, dimensions, keys, starts, order = (arrays[field] for field in _GRID_FIELDS)
     if (origin.shape != (3,) or not np.isfinite(origin).all()
             or dimensions.shape != (3,) or np.any(dimensions < 1)
-            or dimensions.dtype.kind not in "iu" or keys.ndim != 1 or starts.shape != keys.shape
+            or dimensions.dtype.kind not in "iu" or packed_voxel_strides(dimensions) is None
+            or keys.ndim != 1 or starts.shape != keys.shape
             or keys.dtype.kind not in "iu" or starts.dtype.kind not in "iu"
             or order.shape != (n_points,) or order.dtype.kind not in "iu"
             or (starts.size and not (starts[0] == 0 and 0 <= starts[-1] < n_points))
@@ -252,12 +253,14 @@ def save_voxel_grid(
     should_stop=None,
 ) -> Path | None:
     """Write ``grid`` next to the project. Returns the directory, or ``None`` on failure."""
+    arrays = grid.index_arrays()
+    if arrays is None:
+        return None
     try:
         source = capture_cloud_source(source_path)
         fingerprint = source_fingerprint(source, len(grid.points), grid.cell_size, memo_dir=_memo_dir(project_dir),
                                          write_memo=True, should_stop=should_stop)
         directory = grid_cache_path(project_dir, grid.cell_size)
-        arrays = grid.index_arrays()
         return _save_cached_arrays(
             directory, source, fingerprint, {field: arrays[field] for field in _GRID_FIELDS}, should_stop,
         )

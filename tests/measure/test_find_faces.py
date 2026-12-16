@@ -3,6 +3,7 @@
 from dataclasses import replace
 from os import utime
 from shutil import copytree
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -14,13 +15,18 @@ from cloudet.data.face_acquisition import (
     load_face_acquisition,
     save_face_acquisition,
 )
+from cloudet.data.files import json_digest
 from cloudet.data.formats import TRANSFORMS, store_payload
 from cloudet.data.layout import scan_dir
 from cloudet.data.mark_assignment import MarkPlane, mark_links
 from cloudet.data.markers import MarkerSet, Observation, save_markers
 from cloudet.data.object_faces import Face, Source
 from cloudet.data.object_storage import load_objects, objects_path, save_objects
-from cloudet.data.operations.operation_history import PROJECT_SEED, read_operation_history
+from cloudet.data.operations.find_history import find_result_key, timeline_find_key
+from cloudet.data.operations.operation_history import (
+    FIND_ACTION, OPERATION_HISTORY, PROJECT_SEED, operation_history_path, read_operation_history,
+)
+from cloudet.data.operations.operation_updates import record_operation
 from cloudet.data.photo_matches import MatchPair, MatchResult, Similarity, save_matches
 from cloudet.data.photogrammetry import (
     PhotoPoint,
@@ -29,15 +35,22 @@ from cloudet.data.photogrammetry import (
     save_photogrammetry,
 )
 from cloudet.data.registration_files import covariance_path, load_registration, transforms_path
+from cloudet.data.records import InvalidRecord, write_record
 from cloudet.data.scans import Scan, load_scans, save_scans
 from cloudet.data.settings import load_settings, save_settings
 from cloudet.data.solutions import record_solution, save_solution
+from cloudet.data.survey import point_inputs
+from cloudet.data.survey.point_inputs import placed_point_inputs
 from cloudet.measure.face_guides import read_face_guides
 from cloudet.measure.face_inputs import measured_faces
-from cloudet.measure.find_faces import find_faces
+from cloudet.measure.find_faces import find_faces, revise_find
+from cloudet.measure.history.inspection_edit import require_timeline_point_versions
+from cloudet.measure.history.placements import timeline_clouds_recorded
+from cloudet.measure.history.retarget import prepare_retargeted_find
+from cloudet.measure.history.rows import measure_timeline, preview_measure_action
 from cloudet.measure.measure_records import load_active_survey
 from cloudet.data.survey.measurement_errors import InvalidMeasurement
-from cloudet.measure.survey_workflow import refit_after_switch, run_survey
+from cloudet.measure.survey_workflow import refit_switched_survey, run_survey
 from cloudet.register.results import use_in_measure
 from cloudet.surfaces import coarse_face_search
 from cloudet.surfaces.mark_guides import MarkGuideChange
@@ -75,6 +88,30 @@ def test_keeps_vertex_ids_in_both_scans(tmp_path, monkeypatch, patch_shape):
         assert all(np.array_equal(source.region, np.arange(len(patch))) for source in saved.sources)
     else:
         assert all(len(source.region) >= 500 and source.region.max() < 201 ** 2 for source in saved.sources)
+
+
+def test_automatic_find_keeps_original_vertices_far_from_the_origin(tmp_path):
+    photogrammetry_search_project(tmp_path)
+    across, along = np.meshgrid(np.arange(-11., 12.), np.arange(-11., 12.))
+    patch = np.c_[across.ravel(), along.ravel(), np.zeros(across.size)]
+    corners = ((-6., -6., .28), (6., -6., .28), (6., 6., .28), (-6., 6., .28))
+    save_photogrammetry(tmp_path, PhotoSet([PhotoPoint(f"P{number}", point)
+                                          for number, point in enumerate(corners, start=1)]))
+    shift = [83886080., -83886080., 83886080.]
+    registration = load_registration(tmp_path)
+    for scan in ("first", "second"):
+        write_ply_xyz(tmp_path / f"{scan}.ply", patch[::-1] if scan == "first" else patch)
+        pose = np.eye(4)
+        pose[:3, 3] = shift
+        registration["transforms"][scan] = pose.tolist()
+    registration["photogrammetry"]["similarity"]["translation"] = shift
+    store_payload(transforms_path(tmp_path), TRANSFORMS, registration, root=tmp_path)
+
+    find(tmp_path)
+
+    saved = load_face_acquisition(tmp_path, "placed").faces["top"]
+    assert saved.scans == ("first", "second")
+    assert all(np.array_equal(source.region, np.arange(len(patch))) for source in saved.sources)
 
 
 @pytest.fixture
@@ -130,10 +167,11 @@ def test_switch_measures_the_remaining_faces(sparse_face_project):
     save_solution(root, record_solution(name, {}, adjustment_id="switched", transforms=target.name))
     use_in_measure(root, name)
 
-    result = refit_after_switch(root, "switched", "placed")
+    state = refit_switched_survey(root, "switched", "placed")
 
-    assert result.face("top").plane is not None
-    assert result.face("sparse").plane is None
+    assert not state.refit_block and state.record.is_current
+    assert state.record.face("top").plane is not None
+    assert state.record.face("sparse").plane is None
 
 
 @pytest.fixture
@@ -175,7 +213,7 @@ def test_changed_cloud_marks_result_stale(changed_cloud):
 
 def test_versionless_sources_warn_before_fit(search_project):
     latest = find(search_project)
-    save_face_acquisition(search_project, replace(latest, scan_input_version=None))
+    save_face_acquisition(search_project, replace(latest, result_key=None, scan_input_version=None))
     result = run_survey(search_project)
 
     warning = "Find again to use the scan sources (source cloud versions were not recorded)."
@@ -387,6 +425,125 @@ def test_records_completed_search(tmp_path):
 
     seed, operation = read_operation_history(project).operations
     assert (seed.kind, operation.kind, operation.targets) == (PROJECT_SEED, "measure.find", ("top",))
+
+
+def test_find_conflict_is_refused_before_historical_use_or_retargeting(tmp_path, monkeypatch):
+    project = tmp_path
+    photogrammetry_search_project(project)
+    acquisition = find(project)
+    history = read_operation_history(project)
+    original = history.operations[-1]
+    assert acquisition.result_key == find_result_key(original)
+    path = operation_history_path(project)
+    active_path = face_acquisition_path(project, acquisition.solution)
+    before = path.read_bytes(), active_path.read_bytes()
+    receipt, = placed_point_inputs(project)["survey_inputs"]
+    conflicting = replace(original, values={**original.values, "survey_inputs": [
+        receipt, {**receipt, "placed_scans": list(reversed(receipt["placed_scans"]))},
+    ]})
+    invalid_history = history.replacing(original.identity, conflicting)
+
+    def unexpected_hash(*args, **kwargs):
+        pytest.fail("checking recorded Find fields read the point cloud")
+
+    monkeypatch.setattr(point_inputs, "prepare_cloud_identity", unexpected_hash)
+    read, rows = measure_timeline(project)
+    assert read.history_version == history.history_version
+    assert not rows[-1].geometry_unavailable and find_result_key(rows[-1].operation) == acquisition.result_key
+    with pytest.raises(InvalidRecord, match="conflicting records"):
+        revise_find(project, conflicting, load_objects(project), ("top",),
+                    evidence_key=acquisition.result_key, cancelled=lambda: False)
+    with pytest.raises(InvalidRecord, match="conflicting records"):
+        prepare_retargeted_find(project, invalid_history, conflicting, ("top",), cancelled=lambda: False)
+    assert before == (path.read_bytes(), active_path.read_bytes())
+
+    write_record(path, OPERATION_HISTORY, invalid_history.record_values(), root=project)
+    bad_bytes = path.read_bytes()
+    with pytest.raises(InvalidRecord, match="conflicting records"):
+        preview_measure_action(project, invalid_history.history_version, original.identity)
+    assert (path.read_bytes(), active_path.read_bytes()) == (bad_bytes, before[1])
+
+
+def test_timeline_does_not_borrow_a_receipt_for_an_unrecorded_find(tmp_path):
+    project = tmp_path
+    photogrammetry_search_project(project)
+    acquisition = find(project)
+    history = read_operation_history(project)
+    original = history.operations[-1]
+    receipt, = placed_point_inputs(project)["survey_inputs"]
+    unrecorded = record_operation(FIND_ACTION, targets=original.targets, values={
+        key: value for key, value in original.values.items() if key not in ("scans", "scan_inputs")
+    })
+    generic = record_operation("catalogue.rename_face", values={
+        "adjustment": acquisition.solution, "survey_inputs": [receipt],
+    })
+    reordered = replace(original, values={**original.values, "scans": list(reversed(original.values["scans"]))})
+    with pytest.raises(ValueError, match="scan point files changed"):
+        timeline_clouds_recorded(project, history.replacing(original.identity, reordered), acquisition.solution)
+    other = replace(unrecorded, identity="find-in-another-adjustment", values={**unrecorded.values, "adjustment": "other"})
+    with_other = history.appending((other, generic))
+    assert timeline_clouds_recorded(project, with_other, acquisition.solution)
+    before = history.appending((generic, unrecorded))
+    after = history.appending((unrecorded, generic))
+    for changed in (before, after):
+        assert timeline_find_key(changed, acquisition.solution) == find_result_key(unrecorded)
+        with pytest.raises(InvalidRecord, match="does not record the source scans"):
+            timeline_clouds_recorded(project, changed, acquisition.solution)
+        undone = changed.replacing(unrecorded.identity, replace(unrecorded, suppressed=True))
+        assert timeline_clouds_recorded(project, undone, acquisition.solution)
+    assert timeline_clouds_recorded(project, after.timeline_prefix(unrecorded.identity, include_selected=False), acquisition.solution)
+    with pytest.raises(InvalidRecord, match="does not record the source scans"):
+        require_timeline_point_versions(SimpleNamespace(root=project, history=after, action=generic))
+
+    path = operation_history_path(project)
+    active_path = face_acquisition_path(project, acquisition.solution)
+    active_before = active_path.read_bytes()
+    # Keep only the unrecorded acquisition change in the displayed legacy prefix.
+    legacy = history.appending((unrecorded,))
+    write_record(path, OPERATION_HISTORY, legacy.record_values(), root=project)
+    old_bytes = path.read_bytes()
+    _, rows = measure_timeline(project)
+    assert rows[-1].operation.identity == unrecorded.identity and rows[-1].geometry_unavailable
+    with pytest.raises(InvalidRecord, match="does not record the source scans"):
+        preview_measure_action(project, legacy.history_version, unrecorded.identity)
+    assert (path.read_bytes(), active_path.read_bytes()) == (old_bytes, active_before)
+
+    cloud = project / "second.ply"
+    write_ply_xyz(cloud, read_ply_xyz(cloud)[:-1])
+    updated_receipt, = placed_point_inputs(project)["survey_inputs"]
+    updated = replace(generic, values={**generic.values, "survey_inputs": [updated_receipt]})
+    with pytest.raises(ValueError, match="scan point files changed"):
+        timeline_clouds_recorded(project, history.appending((updated,)), acquisition.solution)
+
+
+def test_find_with_no_placed_scan_records_the_empty_content_version(tmp_path, monkeypatch):
+    project = tmp_path
+    photogrammetry_search_project(project)
+    scans = load_scans(project)
+    save_scans(project, replace(scans, scans=[replace(scan, enabled=False) for scan in scans.scans]))
+
+    def unexpected_hash(*args, **kwargs):
+        pytest.fail("an empty source receipt does not read any point cloud")
+
+    monkeypatch.setattr(point_inputs, "prepare_cloud_identity", unexpected_hash)
+    acquisition = find(project)
+    history = read_operation_history(project)
+    original = history.operations[-1]
+    assert original.values["scans"] == [] and original.values["scan_inputs"] == json_digest([])
+    assert timeline_clouds_recorded(project, history, acquisition.solution)
+    assert not acquisition.faces["top"].scans
+    revised = revise_find(project, original, load_objects(project), ("top",),
+                          evidence_key=acquisition.result_key, cancelled=lambda: False)
+    assert revised.acquisition.result_key == acquisition.result_key and not revised.acquisition.faces["top"].scans
+    wrong_hash = "a" * 64
+    forged = replace(original, values={**original.values, "scan_inputs": wrong_hash})
+    assert wrong_hash != original.values["scan_inputs"]
+    forged_history = history.replacing(original.identity, forged)
+    with pytest.raises(ValueError, match="scan point files changed"):
+        timeline_clouds_recorded(project, forged_history, acquisition.solution)
+    with pytest.raises(InvalidMeasurement, match="source clouds changed"):
+        revise_find(project, forged, load_objects(project), ("top",),
+                    evidence_key=acquisition.result_key, cancelled=lambda: False)
 
 
 def test_reuses_retained_region(tmp_path, monkeypatch):

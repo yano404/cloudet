@@ -8,7 +8,6 @@ from PySide6.QtWidgets import (
 from cloudet.data.photo_exclusions import photo_objects_from_assignments
 from cloudet.gui.common.checked_choices import CheckedChoices
 from cloudet.gui.common.cards import InformationCard
-from cloudet.gui.common.notices import Notice
 from cloudet.gui.common.record_items import KEY_ROLE, RecordCell, RecordRow, report_table
 
 _TITLE = "Photogrammetry points left out of Adjust"
@@ -24,7 +23,6 @@ class PhotoExclusions(InformationCard):
         super().__init__(margins=(6, 4, 6, 4))
         self.window = window
         self.ids = ()
-        self.unmapped = ()
         layout = self.layout()
         title = QLabel(_TITLE.upper())
         title.setWordWrap(True)
@@ -49,17 +47,15 @@ class PhotoExclusions(InformationCard):
         self.hint.setWordWrap(True)
         self.hint.setObjectName("muted")
         layout.addWidget(self.hint)
-        self.notice = Notice()
-        layout.addWidget(self.notice)
         self._update()
 
     def values(self):
         """Return the fields handled by the shared settings draft."""
-        return {"photogrammetry_exclude": self.ids, "unmapped_photogrammetry_groups": self.unmapped}
+        return {"photogrammetry_exclude": self.ids}
 
-    def set_values(self, ids, unmapped):
+    def set_values(self, ids):
         """Display the current fields without marking them edited."""
-        self.ids, self.unmapped = ids, unmapped
+        self.ids = ids
         self._update()
 
     def _choose(self):
@@ -68,7 +64,7 @@ class PhotoExclusions(InformationCard):
         choices = [(obj.id, obj.name) for obj in objects if obj.points and obj.id not in self.ids]
         dialog = CheckedChoices(self, _TITLE, choices, ())
         if self.window.dialogs.run(dialog) == QDialog.Accepted and (added := dialog.selected_keys()):
-            self.set_values((*self.ids, *added), self.unmapped)
+            self.set_values((*self.ids, *added))
             self.changed.emit()
 
     def _selected_ids(self):
@@ -78,7 +74,7 @@ class PhotoExclusions(InformationCard):
         self.window.files.require_editable()
         selected = self._selected_ids()
         if selected:
-            self.set_values(tuple(identity for identity in self.ids if identity not in selected), self.unmapped)
+            self.set_values(tuple(identity for identity in self.ids if identity not in selected))
             self.changed.emit()
 
     def _update_remove(self):
@@ -98,8 +94,6 @@ class PhotoExclusions(InformationCard):
         self.add.setEnabled(self.window.project_state.view.root is not None and not self.window.files.read_only)
         self._update_remove()
         self.hint.setVisible(bool(self.ids))
-        self.notice.setText("Could not map exclusions: " + ", ".join(self.unmapped) if self.unmapped else "")
-        self.notice.setVisible(bool(self.unmapped))
 
     def _excluded_objects(self):
         objects = photo_objects_from_assignments(self.window.project_state.view.catalogue.objects)

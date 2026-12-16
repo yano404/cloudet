@@ -9,7 +9,7 @@ from cloudet.data.face_acquisition import (
 from cloudet.data.files import remove_file
 from cloudet.data.object_storage import load_objects
 from cloudet.data.operations.find_history import (
-    derived_find_selection, edited_find_scope, find_adjustments, find_calculation_key,
+    automatic_find_block, derived_find_selection, edited_find_scope, find_adjustments, find_calculation_key,
     starting_find_key, timeline_find_key,
 )
 from cloudet.data.operations.operation_history import FIND_ACTION, PROJECT_INPUT, read_operation_history
@@ -27,37 +27,43 @@ def select_find_result(root, adjustment, key):
         adopt_cached_face_acquisition(root, adjustment, key)
 
 
-def restore_edited_find(root, adjustment):
-    """Repair a saved acquisition pointer that predates an edit of this Find."""
+def restore_edited_find(root, adjustment) -> bool:
+    """Repair a pointer that predates a Find edit and report whether it changed."""
     history = read_operation_history(root)
     scope = edited_find_scope(history, adjustment)
     if scope is None:
         derived = derived_find_selection(history, adjustment)
         if derived is not None and derived.prior_result_key is not None:
-            _restore_prior_find(root, adjustment, derived.prior_result_key)
-        return
+            return _restore_prior_find(root, adjustment, derived.prior_result_key)
+        return False
     key = timeline_find_key(history, adjustment)
+    if automatic_find_block(history, adjustment, key):
+        return False
     current = load_face_acquisition(root, adjustment, listing=True)
     if current is not None:
         if current.result_key == key:
-            return
+            return False
         if scope:
             objects = load_objects(root)
             expected = set() if objects is None else set(scope) & {face.id for _, face in objects.faces()}
             if current.faces.keys() == expected:
-                return
+                return False
     if key is not None and load_face_acquisition(root, adjustment, listing=True, result_key=key) is None:
         raise InvalidMeasurement("The edited Find result is unavailable. Run Find again.")
     if key is not None or current is not None:
         select_find_result(root, adjustment, key)
+        return True
+    return False
 
 
 def _restore_prior_find(root, adjustment, key):
     current = load_face_acquisition(root, adjustment, listing=True)
     if current is not None and current.result_key == key:
-        return
+        return False
     if load_face_acquisition(root, adjustment, listing=True, result_key=key) is not None:
         select_find_result(root, adjustment, key)
+        return True
+    return False
 
 
 @dataclass(frozen=True)
@@ -100,7 +106,7 @@ class FindCalculation:
         operation = self.as_find_operation()
         prefix = self._starting_acquisition(root, operation)
         prepared = prepare_acquisition_write(root, acquisition)
-        with publish_project_actions(root, (*prefix, operation), prepared.paths) as provenance:
+        with publish_project_actions(root, (*prefix, operation), prepared.publication_paths()) as provenance:
             return prepared.store(root, inputs=(provenance,))
 
     def _starting_acquisition(self, root, operation):

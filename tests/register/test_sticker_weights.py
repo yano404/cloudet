@@ -7,10 +7,15 @@ import pytest
 
 pytest.importorskip("open3d")
 
-from cloudet.data.formats import MARKERS
-from cloudet.data.markers import load_markers
+from cloudet.data.formats import MARKERS, store_payload
+from cloudet.data.markers import MarkerSet, Observation, load_markers, save_markers
+from cloudet.data.operations.operation_history import PROJECT_SEED, OperationHistory
+from cloudet.data.operations.operation_updates import record_operation
 from cloudet.data.registration_files import load_registration, transforms_path
+from cloudet.register.adjustment_inputs import adjustment_inputs
 from cloudet.register.adjustment_types import UndeterminedScans
+from cloudet.register.observation_history import replay_observation_choice
+from cloudet.register.reference_history import replay_probe_values
 from cloudet.register.registration_serialization import save_registration
 from cloudet.register.results import adjust_project
 from tests.support.overlap_testbed import OVERLAP_SETTINGS, keep_stickers, project, project_with_stickers, unadjusted_copy
@@ -27,24 +32,57 @@ def test_settings_supply_sticker_sigmas(project, tmp_path):
     assert set(got.values()) == {(0.12, 0.33)}
 
 
-def test_old_export_does_not_override_sigma(project, tmp_path):
-    """An earlier export wrote the then-settings (0.03 / 0.3) into every
-    sticker; stickers come only from the export, so the settings are the one
-    source of their noise: those values are dropped on reading.
-
-    Sticker sigmas written by an older export do not override the settings.
-    """
-
+@pytest.mark.parametrize("section", ["observations", "retired_stickers"])
+@pytest.mark.parametrize("fields", [
+    {"sigma_n_mm": .03}, {"sigma_t_mm": .3}, {"sigma_n_mm": .03, "sigma_t_mm": .3},
+    {"sigma_n_mm": None}, {"sigma_t_mm": None}, {"sigma_n_mm": .10, "sigma_t_mm": .21},
+])
+def test_stored_sticker_directional_sigmas_are_refused(project, tmp_path, section, fields):
     root = project_with_stickers(project, tmp_path)
     path = root / "registration" / "markers.json"
     doc = read_project_json(path)
-    for o in doc["observations"]:
-        o["sigma_n_mm"], o["sigma_t_mm"] = 0.03, 0.3
+    first = doc["observations"][0]
+    key = "sticker", first["scan"], first["marker"]
+    if section == "observations":
+        first.update(fields)
+    else:
+        doc[section] = [{**first, **fields}]
+    reason = rf"{section}\[0\]: sticker sigma_n_mm and sigma_t_mm"
+    before = path.read_bytes()
+    with pytest.raises(ValueError, match=reason):
+        store_payload(path, MARKERS, doc, root=root)
+    assert path.read_bytes() == before
     write_project_record(path, MARKERS, doc)
-    assert all(o.sigma_n_mm is None for o in load_markers(root).observations)
-    p = replace(OVERLAP_SETTINGS, variance_components=False)
-    res = adjust_project(root, p, save=False)
-    assert {(o.sigma_normal_mm, o.sigma_tangent_mm) for o in res.adjustment.observations} == {(0.10, 0.21)}
+    raw = path.read_bytes()
+    seed = record_operation(PROJECT_SEED, values={"register": {MARKERS.name: doc}})
+    history = OperationHistory((seed,))
+    for read in (lambda: load_markers(root), lambda: adjust_project(root, OVERLAP_SETTINGS),
+                 lambda: replay_observation_choice(history, key), lambda: replay_probe_values(history, ("probe",))):
+        with pytest.raises(ValueError, match=reason):
+            read()
+    assert path.read_bytes() == raw and not transforms_path(root).exists()
+
+
+def test_adjustment_applies_sticker_sigmas_in_memory_without_saving_them(project, tmp_path):
+    root = project_with_stickers(project, tmp_path)
+    path = root / "registration" / "markers.json"
+    before = path.read_bytes()
+    inputs = adjustment_inputs(root, OVERLAP_SETTINGS)
+    assert {(row.sigma_n_mm, row.sigma_t_mm) for row in inputs.markers.used()} == {(.10, .21)}
+    with pytest.raises(ValueError, match="sticker sigma_n_mm and sigma_t_mm"):
+        save_markers(root, inputs.markers)
+    assert path.read_bytes() == before
+    assert {(row.sigma_n_mm, row.sigma_t_mm) for row in load_markers(root).used()} == {(None, None)}
+
+
+def test_cone_directional_sigmas_and_sticker_scalar_sigma_round_trip(tmp_path):
+    cone = Observation("a", "Cone", (1., 2., 3.), normal=(1., 0., 0.), sigma_n_mm=.3, sigma_t_mm=.5)
+    sticker = Observation("a", "Sticker", (1.2, 2., 3.), kind="sticker", normal=(1., 0., 0.),
+                          face_xyz=(1., 2., 3.), offset_mm=.2, sigma_mm=.7)
+    save_markers(tmp_path, MarkerSet([cone, sticker]))
+    saved_cone, saved_sticker = load_markers(tmp_path).observations
+    assert (saved_cone.sigma_n_mm, saved_cone.sigma_t_mm) == (.3, .5)
+    assert saved_sticker.sigma_mm == .7 and saved_sticker.use
 
 
 @pytest.mark.parametrize("hold_n, hold_t", [(False, False), (True, False), (False, True), (True, True)])

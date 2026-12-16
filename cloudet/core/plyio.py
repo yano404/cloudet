@@ -250,7 +250,9 @@ def read_ply_xyz_in_box(path: str | Path, keep, *, chunk: int = 4_000_000) -> tu
     del mapped_vertices
     if not kept_points:
         return np.zeros((0, 3)), np.zeros(0, dtype=np.int64)
-    return np.concatenate(kept_points), np.concatenate(kept_indices).astype(np.int64)
+    if len(kept_points) == 1:
+        return kept_points[0], kept_indices[0].astype(np.int64, copy=False)
+    return np.concatenate(kept_points), np.concatenate(kept_indices).astype(np.int64, copy=False)
 
 
 def vertex_row_indices(rows, vertex_count: int | None = None, *, label="vertex rows") -> np.ndarray:

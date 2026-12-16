@@ -41,4 +41,4 @@ Inspect individual residuals in **Observations** and local surface differences i
 
 ## Records
 
-Cloudet reads and writes project records with a format name, version, units, creation time, inputs and a payload. See [data APIs](../api/data.md) for record validation and loading. Referenced PLYs are separate from these records. To inspect older files without writing, use `cloudet migrate project --dry-run` before requesting a migration.
+Cloudet reads and writes project records with a format name, version, units, creation time, inputs and a payload. See [data APIs](../api/data.md) for record validation and loading. Referenced PLYs are separate from these records.

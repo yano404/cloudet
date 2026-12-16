@@ -2,27 +2,11 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
-
 import numpy as np
 from scipy.spatial import cKDTree
 
-from cloudet.data.constants import PHOTO_MATCH_MM
+from cloudet.data.operations.photo_commands import PhotoMatchOptions
 from cloudet.data.photo_matches import Similarity
-
-
-@dataclass(frozen=True)
-class PhotoMatchOptions:
-    """Choose the search, scale and distance limits for photogrammetry pairing."""
-
-    tolerance_mm: float = PHOTO_MATCH_MM
-    sigma_mm: float = 0.3
-    fixed_scale: bool = False
-    neighbours: int = 7
-    max_hypotheses: int = 4000
-    seed: int = 0
-    near_mm: float | None = None
-
 
 
 def fit_similarity(src: np.ndarray, dst: np.ndarray, *, fixed_scale: bool = False) -> Similarity:

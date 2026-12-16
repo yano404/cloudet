@@ -3,10 +3,16 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from math import prod
 import numpy as np
 
-from cloudet.core.local_planes import fit_voxel_moments, local_planes, voxel_key
+from cloudet.core.local_planes import fit_voxel_moments, local_planes, neighbourhood_moments, voxel_coordinate_moments
+from cloudet.core.voxel_index import (
+    SurfaceBinIndex, group_surface_bins, pack_voxel_coordinates, packed_voxel_strides, surface_bin_coordinates,
+    voxel_coordinates,
+)
 from cloudet.core.picking import pick_plane_region
+from cloudet.core.point_distances import nearest_point_index, points_within_radius
 from cloudet.core.plane import mad_sigma, robust_fit_plane
 from cloudet.core.plane_geometry import inplane_basis
 from cloudet.core.surface_sections import bin_medians_dense
@@ -28,14 +34,14 @@ from cloudet.data.constants import REVIEW_BAND_MM as BAND_MM
 from cloudet.data.constants import SAME_PLANE_DEG as SAME_FACE_DEG, SAME_PLANE_MM as SAME_FACE_MM
 
 
-def local_normals_exact(points: np.ndarray, face_normal: np.ndarray, max_angle_deg: float) -> np.ndarray:
+def local_normals_exact(points: np.ndarray, face_normal: np.ndarray, max_angle_deg: float, *,
+                       local_mm: float = PLANE_NORMAL_CELL_MM, min_points: int = PLANE_NORMAL_MIN_POINTS,
+                       max_rms_mm: float = PLANE_NORMAL_RMS_MM) -> np.ndarray:
     """Check whether each point's voxel neighbourhood faces the target plane."""
     if not len(points):
         return np.zeros(0, dtype=bool)
-    keys, _, normals, planar = local_planes(points, PLANE_NORMAL_CELL_MM, PLANE_NORMAL_MIN_POINTS, PLANE_NORMAL_RMS_MM)
-    point_keys = voxel_key(np.floor(points / PLANE_NORMAL_CELL_MM).astype(np.int64))
-    cells = np.searchsorted(keys, point_keys)
-    return planar[cells] & (np.abs(normals[cells] @ face_normal) >= np.cos(np.radians(max_angle_deg)))
+    groups, _, normals, planar = local_planes(points, local_mm, min_points, max_rms_mm)
+    return (planar & (np.abs(normals @ face_normal) >= np.cos(np.radians(max_angle_deg))))[groups.membership]
 
 
 def local_normals_ok_dense(points: np.ndarray, face_normal: np.ndarray, max_angle_deg: float, *,
@@ -44,50 +50,32 @@ def local_normals_ok_dense(points: np.ndarray, face_normal: np.ndarray, max_angl
     """Apply the local plane test using a dense grid when the voxel box fits."""
     if not len(points):
         return np.zeros(0, dtype=bool)
-    indices = np.floor(points / local_mm).astype(np.int64)
-    grid_start = indices.min(axis=0) - 1
-    indices -= grid_start
-    dimensions = indices.max(axis=0) + 2
-    grid_size = int(np.prod(dimensions))
-    if grid_size > DENSE_NORMAL_MAX_CELLS:
-        return local_normals_exact(points, face_normal, max_angle_deg)
-    point_cells = (indices[:, 0] * dimensions[1] + indices[:, 1]) * dimensions[2] + indices[:, 2]
-    cell_counts = np.bincount(point_cells, minlength=grid_size).astype(np.float64)
-    occupied = np.flatnonzero(cell_counts)
-    cell_sums = [np.bincount(point_cells, points[:, axis], minlength=grid_size) for axis in range(3)]
-    cell_products = {
-        (i, j): np.bincount(point_cells, points[:, i] * points[:, j], minlength=grid_size)
-        for i in range(3) for j in range(i, 3)
-    }
-    occupied_count = len(occupied)
-    counts = np.zeros(occupied_count)
-    sums = np.zeros((occupied_count, 3))
-    products = np.zeros((occupied_count, 3, 3))
-    for di in (-1, 0, 1):
-        for dj in (-1, 0, 1):
-            for dk in (-1, 0, 1):
-                neighbours = occupied + (di * dimensions[1] + dj) * dimensions[2] + dk  # padding keeps neighbours inside
-                counts += cell_counts[neighbours]
-                for axis in range(3):
-                    sums[:, axis] += cell_sums[axis][neighbours]
-                for (i, j), values in cell_products.items():
-                    products[:, i, j] += values[neighbours]
-    for i in range(3):
-        for j in range(i + 1, 3):
-            products[:, j, i] = products[:, i, j]
-    _, normals, rms = fit_voxel_moments(counts, sums, products)
-    planar = (counts >= min_points) & (rms <= max_rms_mm)
-    lookup = np.zeros(grid_size, dtype=bool)
-    lookup[occupied] = planar & (np.abs(normals @ face_normal) >= np.cos(np.radians(max_angle_deg)))
-    return lookup[point_cells]
+    indices = voxel_coordinates(points, local_mm)
+    lower, upper = indices.min(axis=0), indices.max(axis=0)
+    dimensions = [int(end) - int(start) + 3 for start, end in zip(lower, upper)]
+    grid_size = prod(dimensions)
+    strides = packed_voxel_strides(dimensions)
+    if strides is None or grid_size > DENSE_NORMAL_MAX_CELLS:
+        return local_normals_exact(points, face_normal, max_angle_deg,
+                                   local_mm=local_mm, min_points=min_points, max_rms_mm=max_rms_mm)
+    indices -= lower
+    indices += 1  # Leave room to look up neighbours of boundary cells.
+    point_cells = pack_voxel_coordinates(indices.T, strides)
+    lookup = np.full(grid_size, len(points), dtype=np.intp)
+    np.minimum.at(lookup, point_cells, np.arange(len(points)))
+    occupied = np.flatnonzero(lookup != len(points))
+    first_points = lookup[occupied]
+    lookup.fill(-1)
+    lookup[occupied] = np.arange(len(occupied))
+    point_cells = lookup[point_cells]
 
+    def find_neighbours(offset):
+        return lookup[occupied + offset @ strides]  # Padding keeps neighbour indices inside the grid.
 
-def _range_grid(face) -> tuple[np.ndarray, int, int]:
-    """The range as a dense grid: (grid[i − i0, j − j0] = position of the bin in face.bins, else −1; i0; j0)."""
-    i0, j0 = int(face.bins_i.min()), int(face.bins_j.min())
-    grid = np.full((int(face.bins_i.max()) - i0 + 1, int(face.bins_j.max()) - j0 + 1), -1, dtype=np.int64)
-    grid[face.bins_i - i0, face.bins_j - j0] = np.arange(len(face.bins_i))
-    return grid, i0, j0
+    moments = neighbourhood_moments(voxel_coordinate_moments(points, point_cells, first_points), find_neighbours)
+    _, normals, rms = fit_voxel_moments(moments)
+    planar = (moments.counts >= min_points) & (rms <= max_rms_mm)
+    return (planar & (np.abs(normals @ face_normal) >= np.cos(np.radians(max_angle_deg))))[point_cells]
 
 
 @dataclass(frozen=True)
@@ -119,7 +107,7 @@ class OverlapFaceSamples:
     # {scan: (its pick's plane against P: the turn about u, about v, in mrad)}; the weighted mean is 0
     plane_tilts: dict = field(default_factory=dict)
     base: "OverlapFaceSamples | None" = None  # seed scan alone, for rebuilding the combined face
-    cube_mm: float = 1500.0  # seed scan's crop width, reused when reading the face again
+    cube_mm: float = CUBE_MM  # seed scan's crop width, reused when reading the face again
     # A cylinder is unrolled with u along its circumference, v along its axis, and h positive outward.
     surface: str = "plane"
     radius_mm: float = 0.0
@@ -128,7 +116,7 @@ class OverlapFaceSamples:
 
     def bin_of(self, u_mm: float, v_mm: float) -> tuple[int, int]:
         """Find the grid indices of a point in face coordinates."""
-        return int(np.floor(u_mm / self.bin_mm)), int(np.floor(v_mm / self.bin_mm))
+        return tuple(map(int, surface_bin_coordinates([[u_mm, v_mm]], self.bin_mm)[0]))
 
     def to_world(self, u_mm, v_mm, h_mm=0.0) -> np.ndarray:
         """Express face coordinates in the registered frame."""
@@ -180,19 +168,8 @@ def pick_face(points_reg: np.ndarray, index: np.ndarray, x, view_dir, view_up, d
     points = np.asarray(points_reg, dtype=np.float64)
     if not len(points):
         raise SurfaceExtractionRefused("no point of this scan here")
-    x = np.asarray(x, dtype=np.float64)
-
-    def squared_distances(centre):
-        # Expanding the squared norm avoids allocating another three-column point array.
-        distances = points @ (-2.0 * centre)
-        distances += np.einsum("ij,ij->i", points, points)
-        distances += float(centre @ centre)
-        return distances
-
-    query_distance_squared = squared_distances(x)
-    seed_index = int(np.argmin(query_distance_squared))
-    seed = points[seed_index]
-    neighbour_indices = np.flatnonzero(squared_distances(seed) <= float(detection.local_radius_mm) ** 2)
+    seed = points[nearest_point_index(points, x)]
+    neighbour_indices = points_within_radius(points, seed, detection.local_radius_mm)
     minimum = int(detection.min_neighbor_points)
     if len(neighbour_indices) < minimum:
         raise SurfaceExtractionRefused(
@@ -215,18 +192,15 @@ def pick_face(points_reg: np.ndarray, index: np.ndarray, x, view_dir, view_up, d
     n, u, v = view_axes(unit_normal, view_dir, view_up)
     offsets = picked_points - origin
     uvh = np.c_[offsets @ u, offsets @ v, offsets @ n]
-    i, j = np.floor(uvh[:, 0] / bin_mm).astype(np.int64), np.floor(uvh[:, 1] / bin_mm).astype(np.int64)
-    index_bias = 1 << 20  # Offset the signed indices before packing each pair into one sorting key.
-    keys, bin_indices = np.unique((i + index_bias) << 32 | (j + index_bias), return_inverse=True)
-    distinct_bins = np.c_[(keys >> 32) - index_bias, (keys & 0xFFFFFFFF) - index_bias]
-    h = bin_medians_dense(bin_indices.ravel(), uvh[:, 2], len(keys), min_points)
+    distinct_bins, bin_indices = group_surface_bins(surface_bin_coordinates(uvh[:, :2], bin_mm))
+    h = bin_medians_dense(bin_indices, uvh[:, 2], len(distinct_bins), min_points)
     beyond = False
     if crop_centre is not None:
         beyond = bool(np.any(np.abs(picked_points - np.asarray(crop_centre, dtype=np.float64)) >= cube_mm / 2.0 - EDGE_MM))
     return OverlapFaceSamples(
         scan, seed, origin, n, u, v, float(bin_mm), int(len(picked_points)), float(mad_sigma(uvh[:, 2])) * 1e3, beyond,
         distinct_bins[:, 0], distinct_bins[:, 1], h, uvh, np.asarray(index)[picked_indices],
-        (np.asarray(view_dir, float), np.asarray(view_up, float)),
+        (np.asarray(view_dir, float), np.asarray(view_up, float)), cube_mm=float(cube_mm),
     )
 
 
@@ -256,7 +230,6 @@ def scan_region(face: OverlapFaceSamples, points_reg: np.ndarray, index: np.ndar
     points = np.asarray(points_reg, dtype=np.float64)
     if not len(points):
         raise RegionRefused("no point of it here")
-    x = np.asarray(x, dtype=np.float64)
     offsets = points - face.origin
     heights = offsets @ face.n
     on_face = np.abs(heights) <= same_mm
@@ -266,14 +239,10 @@ def scan_region(face: OverlapFaceSamples, points_reg: np.ndarray, index: np.ndar
         raise RegionRefused(f"none of its points lies on the picks of {who} (in their range, within {same_mm:g} mm "
                             "of P)")
     candidates = np.flatnonzero(on_face)
-    seed_index = int(candidates[np.argmin(np.einsum("ij,ij->i", points[candidates] - x, points[candidates] - x))])
+    seed_index = nearest_point_index(points, x, candidates)
     seed = points[seed_index]
     seed_height = float(heights[seed_index])
-    reach = float(detection.local_radius_mm)
-    distance_squared = points @ (-2.0 * seed)
-    distance_squared += np.einsum("ij,ij->i", points, points)
-    distance_squared += float(seed @ seed)
-    neighbour_indices = np.flatnonzero(distance_squared <= reach ** 2)
+    neighbour_indices = points_within_radius(points, seed, detection.local_radius_mm)
     if len(neighbour_indices) < int(detection.min_neighbor_points):
         raise RegionRefused(f"too few points at the pick ({len(neighbour_indices)}, fewer than {int(detection.min_neighbor_points)})")
     try:
@@ -316,13 +285,7 @@ def region_size(face: OverlapFaceSamples, scan: str, n_points: int, mad_um: floa
 
 def _positions(face: OverlapFaceSamples, uvh: np.ndarray) -> np.ndarray:
     """Each point's bin (its position in face.bins), −1 outside the range."""
-    grid, i0, j0 = _range_grid(face)
-    i = np.floor(uvh[:, 0] / face.bin_mm).astype(np.int64) - i0
-    j = np.floor(uvh[:, 1] / face.bin_mm).astype(np.int64) - j0
-    ok = (i >= 0) & (i < grid.shape[0]) & (j >= 0) & (j < grid.shape[1])
-    pos = np.full(len(i), -1, dtype=np.int64)
-    pos[ok] = grid[i[ok], j[ok]]
-    return pos
+    return SurfaceBinIndex(face.bins_i, face.bins_j).positions(uvh[:, :2], face.bin_mm)
 
 
 def scan_heights(face: OverlapFaceSamples, uvh: np.ndarray, min_points: int = MIN_POINTS) -> np.ndarray:
@@ -346,12 +309,7 @@ def band_points(face: OverlapFaceSamples, points_reg: np.ndarray, index: np.ndar
     offsets = points - face.origin
     uvh = np.c_[offsets @ face.u, offsets @ face.v, h_all[near]]
     del offsets
-    grid, i0, j0 = _range_grid(face)
-    i = np.floor(uvh[:, 0] / face.bin_mm).astype(np.int64) - i0
-    j = np.floor(uvh[:, 1] / face.bin_mm).astype(np.int64) - j0
-    ok = (i >= 0) & (i < grid.shape[0]) & (j >= 0) & (j < grid.shape[1])
-    pos = np.full(len(i), -1, dtype=np.int64)
-    pos[ok] = grid[i[ok], j[ok]]
+    pos = _positions(face, uvh)
     inside = pos >= 0
     points, vertex_indices, uvh, pos = points[inside], vertex_indices[inside], uvh[inside], pos[inside]
     # Align the voxels to the face so a change of the registered axes preserves the local test.

@@ -4,6 +4,7 @@ from dataclasses import replace
 import subprocess
 import sys
 from textwrap import dedent
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -18,6 +19,7 @@ from cloudet.core.array_backend import (
 )
 from cloudet.core.mainplane import MainPlaneParams, extract_main_plane
 from cloudet.core.neighbors import display_indices, resolve_display_backend, voxel_downsample_indices
+from cloudet.core import point_display
 from cloudet.core.residual_maps import ResidualMapOptions, residual_uv_map
 from cloudet.core.plane import PlaneFitOptions, Plane, robust_fit_plane, run_ransac
 
@@ -125,6 +127,30 @@ def test_voxel_indices_match_cpu():
     cpu = voxel_downsample_indices(points, voxel_size=2.0, compute_backend="numpy")
     gpu = voxel_downsample_indices(points, voxel_size=2.0, compute_backend="cupy")
     np.testing.assert_array_equal(cpu, gpu)
+
+
+@pytest.mark.skipif(not HAS_CUPY, reason="cupy not available")
+def test_wide_voxel_indices_match_cpu_on_cupy():
+    points = np.array([[1., 0., 0.], [0., 4294967295., 4294967295.], [0., 0., 0.], [1.2, 0., 0.]])
+    cpu = voxel_downsample_indices(points, 1., compute_backend="numpy")
+    gpu = voxel_downsample_indices(points, 1., compute_backend="cupy")
+    assert cpu.tolist() == gpu.tolist() == [0, 1, 2]
+
+
+def test_display_device_transfer_keeps_integer_keys_and_first_point_order(monkeypatch):
+    transferred = []
+
+    def to_host(array):
+        assert array.dtype.kind in "iu"
+        transferred.append(array.ndim)
+        return np.asarray(array)
+
+    device = SimpleNamespace(name="cupy", xp=np, to_device=np.asarray, asnumpy=to_host)
+    monkeypatch.setattr(point_display, "get_context", lambda *_args, **_kwargs: device)
+    for far in (5., 4294967295.):
+        points = np.array([[1., 0., 0.], [0., far, far], [0., 0., 0.], [1.2, 0., 0.]])
+        assert voxel_downsample_indices(points, 1., compute_backend="cupy").tolist() == [0, 1, 2]
+    assert transferred == [1, 2]
 
 
 @pytest.mark.skipif(not HAS_CUPY, reason="cupy not available")

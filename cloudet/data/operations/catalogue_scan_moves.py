@@ -4,11 +4,11 @@ from dataclasses import replace
 
 from cloudet.data.face_decisions import FaceExclusion
 from cloudet.data.object_face_records import materialize_source_region, source_from_record, source_to_record
+from cloudet.data.operations.inspection_commands import MOVE_MEASURED_POINTS
 from cloudet.data.operations.operation_updates import record_operation
 
 
 MOVE_SCAN_SOURCES = "catalogue.move_scan_sources"
-MOVE_MEASURED_POINTS = "catalogue.move_measured_points"
 SCAN_MOVE_COMMANDS = (MOVE_SCAN_SOURCES, MOVE_MEASURED_POINTS)
 
 

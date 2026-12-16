@@ -3,11 +3,9 @@
 from dataclasses import dataclass, replace
 from datetime import date
 
+from cloudet.data.operations.photo_commands import MATCH_EDIT_NAMES
 from cloudet.data.photo_matches import MatchPair, MatchResult
 from cloudet.data.records import edit_timestamp
-
-
-OPS = ("link", "exclude", "include", "unlink")
 
 
 @dataclass(frozen=True)
@@ -35,7 +33,7 @@ def change_match(res: MatchResult, op: str, photo: str, *, reason: str, marker: 
                  time: MatchEditTime | None = None) -> MatchResult:
     """``res`` with one hand change (nothing else changed); refused (ValueError) when it would break one point —
     one sticker or has nothing to act on."""
-    if op not in OPS:
+    if op not in MATCH_EDIT_NAMES:
         raise ValueError(f"unknown change {op!r}")
     time = MatchEditTime.now() if time is None else time
     note = _note(op, reason, reason_required, time.day)

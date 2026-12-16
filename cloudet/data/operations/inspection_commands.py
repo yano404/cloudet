@@ -1,0 +1,150 @@
+"""Validate the recorded decisions made from Measure's Inspect workspace."""
+
+import re
+
+from cloudet.data.records import InvalidRecord
+
+
+APPROVAL = "catalogue.approval"
+SCOPE = "catalogue.fit_scope"
+EXCLUDE_SCAN = "catalogue.scan_exclusion"
+EXCLUDE_MARK = "catalogue.mark_exclusion"
+EXCLUDE_REGION = "catalogue.region_exclusion"
+MOVE_MEASURED_POINTS = "catalogue.move_measured_points"
+REGION_SPLIT = "catalogue.split"
+POINT_INSPECTIONS = frozenset((SCOPE, EXCLUDE_REGION))
+POINT_STEPS = "preceding_point_steps"
+
+_DECISION_FIELDS = {
+    APPROVAL: {"approved"},
+    SCOPE: {"scope", "scope_photo"},
+    EXCLUDE_SCAN: {"excluded_scans"},
+    EXCLUDE_MARK: {"excluded_marks"},
+    EXCLUDE_REGION: {"excluded_regions"},
+}
+INSPECTION_COMMANDS = frozenset(_DECISION_FIELDS)
+_DIGEST = re.compile(r"[0-9a-f]{64}")
+
+
+def _text(value):
+    return isinstance(value, str) and bool(value.strip())
+
+
+def _digest(value):
+    return isinstance(value, str) and _DIGEST.fullmatch(value) is not None
+
+
+def _region(value):
+    if not isinstance(value, dict) or value.get("kind") != "pick" or not _text(value.get("scan")):
+        return False
+    attachment = value.get("region")
+    return (isinstance(attachment, dict) and _text(attachment.get("file"))
+            and type(attachment.get("n")) is int and attachment["n"] >= 0 and _digest(attachment.get("sha256")))
+
+
+def _exclusion(value):
+    return (isinstance(value, dict) and isinstance(value.get("reason"), str)
+            and value.keys() <= {"reason", "difference_mm", "probability"}
+            and all(value.get(key) is None or type(value[key]) in (int, float) for key in ("difference_mm", "probability")))
+
+
+def _approval(value):
+    return (isinstance(value, dict) and value.keys() == {"adjustment", "point_digest"}
+            and _text(value.get("adjustment")) and _digest(value.get("point_digest")))
+
+
+def _marks(value):
+    return isinstance(value, list) and all(isinstance(mark, list) and len(mark) == 2
+                                           and _text(mark[0]) and type(mark[1]) is int for mark in value)
+
+
+def _scans(value):
+    return isinstance(value, dict) and all(_text(scan) and _exclusion(reason) for scan, reason in value.items())
+
+
+def _regions(value):
+    return isinstance(value, list) and all(isinstance(item, dict) and item.keys() == {"region", "reason"}
+                                           and _region(item["region"]) and _exclusion(item["reason"]) for item in value)
+
+
+_FIELD_CHECKS = {
+    "approved": _approval,
+    "scope": lambda value: isinstance(value, list) and all(map(_region, value)),
+    "scope_photo": lambda value: isinstance(value, list) and all(map(_text, value)),
+    "excluded_scans": _scans,
+    "excluded_marks": _marks,
+    "excluded_regions": _regions,
+}
+
+
+def require_inspection_decision(operation):
+    """Return one current decision, rejecting alternate representations and unbound point choices."""
+    target = operation.targets[0] if operation.targets else None
+    if not isinstance(target, str) or not target.startswith("face:") or not _text(target.removeprefix("face:")):
+        raise InvalidRecord(f"{operation.kind}: the recorded Inspect decision must start with a face identity.")
+    values = operation.values
+    decision = values.get("decision")
+    if ("faces" in values or not isinstance(decision, dict) or not decision.keys() <= _DECISION_FIELDS[operation.kind]
+            or (operation.kind == SCOPE and bool(decision) and decision.keys() != _DECISION_FIELDS[SCOPE])):
+        raise InvalidRecord(f"{operation.kind}: expected the recorded Inspect decision without a face difference.")
+    if any(not _FIELD_CHECKS[field](value) for field, value in decision.items()):
+        raise InvalidRecord(f"{operation.kind}: the recorded Inspect decision has invalid values.")
+    if uses_point_steps(operation):
+        _require_point_steps(operation)
+    if "mark_support" in values:
+        marks = values["mark_support"]
+        if not isinstance(marks, dict) or any(not _digest(key) or (item is not None and not _region(item))
+                                               for key, item in marks.items()):
+            raise InvalidRecord(f"{operation.kind}: the saved Mark vertices are invalid.")
+    return decision
+
+
+def uses_point_steps(operation):
+    """Identify operations that depend on the assignment of earlier vertices."""
+    return operation.kind in POINT_INSPECTIONS or operation.kind in (MOVE_MEASURED_POINTS, REGION_SPLIT)
+
+
+def _require_point_steps(operation):
+    version = operation.values.get(POINT_STEPS)
+    if version != "" and not _digest(version):
+        raise InvalidRecord(f"{operation.kind}: the point ownership version was not recorded correctly.")
+
+
+def _matches_moved_scans(operation, selected):
+    moved = operation.values.get("scan_sources")
+    if not isinstance(moved, list) or any(not isinstance(source, dict) or not _text(source.get("scan")) for source in moved):
+        return False
+    scans = {source["scan"] for source in selected}
+    targets = {target.removeprefix("scan:") for target in operation.targets if target.startswith("scan:")}
+    return bool(scans) and len(scans) == len(selected) and scans == targets == {source["scan"] for source in moved}
+
+
+def _matches_split_sources(operation, selected):
+    try:
+        after = operation.values["receipt"]["after"]
+        faces = after["faces"]
+        if not isinstance(faces, list):
+            return False
+        original, sibling = faces
+        created, = operation.creates
+        assigned = after["records"][sibling]["sources"]
+    except (KeyError, IndexError, TypeError, ValueError):
+        return False
+    return (isinstance(original, str) and isinstance(sibling, str) and original != sibling
+            and created == f"face:{sibling}" and isinstance(assigned, list)
+            and all(map(_region, assigned)) and assigned == selected)
+
+
+def require_inspection_commands(operations):
+    """Check Inspect decisions and saved point versions even when suppressed."""
+    for operation in operations:
+        if operation.kind in INSPECTION_COMMANDS:
+            require_inspection_decision(operation)
+        elif uses_point_steps(operation):
+            _require_point_steps(operation)
+            selected = operation.values.get("selected_vertices")
+            if not isinstance(selected, list) or not all(map(_region, selected)):
+                raise InvalidRecord(f"{operation.kind}: the selected vertices were not recorded correctly.")
+            matches = _matches_moved_scans if operation.kind == MOVE_MEASURED_POINTS else _matches_split_sources
+            if not matches(operation, selected):
+                raise InvalidRecord(f"{operation.kind}: the selected vertices do not match the recorded sources.")

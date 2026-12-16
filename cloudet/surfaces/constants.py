@@ -21,8 +21,15 @@ MAX_CACHED_POINTS = 60_000_000
 # Maximum reusable points held from block caches.
 MAX_BLOCK_CROP_POINTS = 25_000_000
 
+# Reusable analysis crop budgets, based on the former three float32 coordinates and int32 row.
+MAX_CACHED_CROP_BYTES = MAX_CACHED_POINTS * 16
+MAX_BLOCK_CROP_BYTES = MAX_BLOCK_CROP_POINTS * 16
+
 # Maximum source vertices processed by one crop filter.
 CROP_CHUNK_POINTS = 4_000_000
+
+# Analysis filters place float64 rows and keep the working coordinate arrays within a few MiB.
+SOURCE_CROP_CHUNK_POINTS = 262_144
 
 # Distance from the crop edge that triggers a range warning (mm).
 GAP_EDGE_MM = 10.0

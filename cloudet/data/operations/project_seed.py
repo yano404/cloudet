@@ -1,10 +1,10 @@
-"""Start an operation history from already converted project records."""
+"""Record the project state before its first operation."""
 
 from contextlib import contextmanager
 from pathlib import Path
 
-from cloudet.data.face_acquisition import cached_face_acquisition_path, load_face_acquisition
-from cloudet.data.files import project_reader, project_writer, require_committed_update
+from cloudet.data.face_acquisition import load_face_acquisition
+from cloudet.data.files import project_writer, require_committed_update
 from cloudet.data.formats import EXCLUSIONS, MARKERS, MATCHES, PHOTOGRAMMETRY, REFERENCES, SCANS, SETTINGS, load_payload
 from cloudet.data.input_versions import input_versions
 from cloudet.data.markers import markers_path
@@ -13,7 +13,7 @@ from cloudet.data.operations.catalogue_records import (
     object_catalogue_payload, objects_from_payload, objects_path, read_catalogue_projection,
 )
 from cloudet.data.operations.operation_history import (
-    PROJECT_SEED, OperationHistory, operation_history_path, read_operation_history, save_operation_history,
+    PROJECT_SEED, OperationHistory, read_operation_history,
 )
 from cloudet.data.operations.operation_updates import publish_operations, record_operation
 from cloudet.data.osfiles import glob_files
@@ -26,36 +26,9 @@ from cloudet.data.registration_files import load_registration
 from cloudet.data.scans import scans_path
 from cloudet.data.schema import RECIPE_VERSION, require_recipe_version
 from cloudet.data.survey.paths import SURVEY_RECIPE, SURVEY_RESULTS
+from cloudet.data.survey.point_inputs import records_survey_points
 from cloudet.data.survey.recipe_faces import recipe_geometry, saved_recipe_for_seed
 from cloudet.data.survey.result_format import read_saved_measurement
-
-
-def initialize_project_history(root, *, dry_run=False):
-    """Record the one starting state without replacing existing project files."""
-    return _initialize_project_history(root, dry_run, starting_operations)
-
-
-def initialize_converted_project_history(root, adjustment, *, dry_run=False):
-    """Record a converted history with the adjustment reference derived by conversion."""
-    if adjustment is None:
-        return initialize_project_history(root, dry_run=dry_run)
-    return _initialize_project_history(
-        root, dry_run, lambda project, _previous: (_project_seed(project, None, adjustment),),
-    )
-
-
-def _initialize_project_history(root, dry_run, starting):
-    root = Path(root)
-    access = project_reader if dry_run else project_writer
-    with access(root):
-        require_committed_update(root)
-        previous = read_operation_history(root)
-        if previous is not None and previous.operations:
-            return None
-        if dry_run:
-            return operation_history_path(root)
-        version = previous.history_version if previous is not None else None
-        return save_operation_history(root, OperationHistory(starting(root, previous)), expected_version=version)
 
 
 def starting_operations(root, history, *, measured_recipe=None):
@@ -86,7 +59,7 @@ def _project_seed(root, measured_recipe, adjustment):
         raise ValueError("The catalogue's operation history is missing.")
     catalogue = object_catalogue_payload(Objects() if projected is None else objects_from_payload(projected, path.parent))
     measurement = read_saved_measurement(root, adjustment)
-    survey_inputs = tuple(entry for entry in (measurement or {}).get("inputs", ()) if "scan_input_version" in entry)
+    survey_inputs = tuple(entry for entry in (measurement or {}).get("inputs", ()) if records_survey_points(entry))
     if measured_recipe is None:
         recipe, recipe_bindings, recipe_problems = saved_recipe_for_seed(root / SURVEY_RECIPE, catalogue, measurement)
     else:
@@ -96,7 +69,7 @@ def _project_seed(root, measured_recipe, adjustment):
         "catalogue": catalogue, "catalogue_saved": projected is not None, "recipe": recipe_geometry(recipe),
         "acquisitions": _saved_find_results(root),
         "adjustment": adjustment, "survey_inputs": survey_inputs,
-        "register": register_baseline(root),
+        "register": _register_baseline(root),
         "input_versions": input_versions(root, index_only=True, photo_objects=True),
     }
     if recipe_problems:
@@ -106,14 +79,12 @@ def _project_seed(root, measured_recipe, adjustment):
     return record_operation(PROJECT_SEED, values=values)
 
 
-def register_baseline(root, *, include=None, converted=None):
+def _register_baseline(root):
     """Capture the Register inputs known at the start of a history."""
-    converted = {} if converted is None else converted
     records = ((scans_path(root), SCANS), (markers_path(root), MARKERS), (references_path(root), REFERENCES),
                (root / "settings.json", SETTINGS), (photogrammetry_path(root), PHOTOGRAMMETRY),
                (matches_path(root), MATCHES), (exclusions_path(root), EXCLUSIONS))
-    return {kind.name: load_payload(path, kind, contents=converted.get(path)) for path, kind in records
-            if (include is None or kind in include) and (path in converted or path.is_file())}
+    return {kind.name: load_payload(path, kind) for path, kind in records if path.is_file()}
 
 
 def _saved_find_results(root):
@@ -122,6 +93,5 @@ def _saved_find_results(root):
         adjustment = path.parent.name
         acquisition = load_face_acquisition(root, adjustment, listing=True)
         if acquisition is not None and acquisition.result_key is not None:
-            if cached_face_acquisition_path(root, adjustment, acquisition.result_key).is_file():
-                result[adjustment] = acquisition.result_key
+            result[adjustment] = acquisition.result_key
     return result

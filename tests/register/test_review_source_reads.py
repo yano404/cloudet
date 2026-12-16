@@ -11,8 +11,9 @@ from cloudet.core import plyio
 from cloudet.core.calculation_errors import CalculationRefused
 from cloudet.core.plyio import read_ply_xyz, write_ply_xyz
 from cloudet.core.se3 import so3_exp
-from cloudet.data.block_cache import blocks_dir, build_blocks, has_source_blocks
-from cloudet.data.files import FileLock
+from cloudet.data import block_cache
+from cloudet.data.block_cache import blocks_dir, build_blocks, has_source_blocks, load_blocks
+from cloudet.data.files import FileLock, track_publications
 from cloudet.data.formats import cache_document, load_cache
 from cloudet.data.scans import Scan, ScanSet, save_scans
 from cloudet.data.settings import RegistrationParams
@@ -68,12 +69,13 @@ def test_cube_keeps_source_precision(cloud, placement, offset):
         placement[:3, 3] -= placement[:3, :3] @ offset
     blocks = build_blocks(cloud.parent, "side", cloud, block_mm=40.0)
     centre = [22.0, -50.0, 1.0]
-    source = read_crop(cloud, "side", placement, centre, 175.0)
+    source = read_crop(cloud, "side", placement, centre, 175.0, exact_blocks=True)
     cached = read_crop(cloud, "side", placement, centre, 175.0, blocks=blocks, exact_blocks=True)
     assert cached.via == "blocks"
     assert cached.index.size > 0
     np.testing.assert_array_equal(cached.index, source.index)
     assert cached.points.tobytes() == source.points.tobytes()
+    np.testing.assert_array_equal(cached.exported(), read_ply_xyz(cloud)[cached.index])
 
 
 def test_slab_keeps_acquisition_order(cloud, placement):
@@ -81,12 +83,76 @@ def test_slab_keeps_acquisition_order(cloud, placement):
     blocks = build_blocks(cloud.parent, "side", cloud, block_mm=40.0)
     slab = FaceSlab(np.zeros(3), np.array([0., 0., 1.]), np.eye(3)[:2], ((-130., 180.), (-80., 95.)), 7.)
     args = cloud, "side", placement, slab
-    source = read_slab(*args)
+    source = read_slab(*args, exact=True)
     cached = read_slab(*args, block_read=SlabBlockRead(blocks, exact=True))
     assert cached.via == "blocks"
     assert cached.index.size > 0
     np.testing.assert_array_equal(cached.index, source.index)
     assert cached.points.tobytes() == source.points.tobytes()
+    np.testing.assert_array_equal(cached.exported(), read_ply_xyz(cloud)[cached.index])
+
+
+@pytest.mark.parametrize("use_blocks", [False, True], ids=["ply", "blocks"])
+def test_crop_and_slab_test_the_original_coordinates(cloud, monkeypatch, use_blocks):
+    points = np.array([
+        [0., 0., np.nextafter(.5, np.inf)], [0., 0., 1e-200], [0., 0., .5],
+        [0., 0., -.25], [0., 0., np.nextafter(-.25, -np.inf)], [0., 0., np.nextafter(.5, 0.)],
+    ])
+    write_ply_xyz(cloud, points)
+    monkeypatch.setattr(face_crops, "SOURCE_CROP_CHUNK_POINTS", 2)
+    blocks = build_blocks(cloud.parent, "side", cloud, block_mm=.5) if use_blocks else None
+    placement = np.eye(4)
+    placement[:3, :3] = [[0., -1., 0.], [1., 0., 0.], [0., 0., 1.]]
+    placement[:3, 3] = [.3, -.7, 0.]
+    centre = np.array([.3125, -.6875, .125])
+    cube = read_crop(cloud, "side", placement, centre, .75, blocks=blocks, exact_blocks=True)
+    geometry = FaceSlab(centre, [0., 0., 1.], np.eye(3)[:2], ((-.375, .375),) * 2, .375)
+    block_read = SlabBlockRead(blocks) if use_blocks else None
+    slab = read_slab(cloud, "side", placement, geometry, block_read=block_read, exact=True)
+    registered = points @ placement[:3, :3].T + placement[:3, 3]
+    expected = np.flatnonzero(np.all(np.abs(registered - centre) <= .375, axis=1))
+    assert 0 not in expected and 2 in expected and 5 in expected
+    for crop in (cube, slab):
+        assert crop.via == ("blocks" if use_blocks else "file")
+        np.testing.assert_array_equal(crop.index, expected)
+        assert crop.exported().tobytes() == points[expected].tobytes()
+        np.testing.assert_array_equal(crop.registered(placement), registered[expected])
+
+
+@pytest.mark.parametrize("use_blocks", [False, True], ids=["ply", "blocks"])
+def test_analysis_crop_cache_has_a_byte_budget_and_exact_placement(cloud, use_blocks):
+    points = np.array([[0., 0., 0.], [1., 0., 0.], [10., 0., 0.], [11., 0., 0.]])
+    write_ply_xyz(cloud, points)
+    if use_blocks:
+        build_blocks(cloud.parent, "side", cloud, block_mm=2.)
+    placement = np.eye(4)
+    cache = CropCache(exact_blocks=True, use_blocks=use_blocks, max_bytes=56, max_block_bytes=56)
+    first = cache.get(cloud.parent, "side", placement, [.5, 0., 0.], 2.)
+    assert len(first.points) == 2 and cache.nbytes() == first.nbytes == 56
+    assert cache.get(cloud.parent, "side", placement.copy(), [.5, 0., 0.], 2.) is first
+    changed = placement.copy()
+    changed[0, 3] = 1e-13
+    assert cache.get(cloud.parent, "side", changed, [.5, 0., 0.], 2.) is not first
+    second = cache.get(cloud.parent, "side", placement, [10.5, 0., 0.], 2.)
+    assert len(second.points) == 2 and cache.points() == 2 and cache.nbytes() == 56
+    oversized = cache.get(cloud.parent, "side", placement, [5.5, 0., 0.], 12.)
+    assert len(oversized.points) == 4 and cache.nbytes() == 56
+    assert cache.get(cloud.parent, "side", placement, [10.5, 0., 0.], 2.) is second
+
+
+def test_source_crop_can_stop_between_point_chunks(cloud, monkeypatch):
+    monkeypatch.setattr(face_crops, "SOURCE_CROP_CHUNK_POINTS", 2)
+    checks = 0
+
+    def cancelled():
+        nonlocal checks
+        checks += 1
+        return checks == 4
+
+    cache = CropCache(exact_blocks=True, use_blocks=False, cancelled=cancelled)
+    with pytest.raises(InterruptedError, match="Review was cancelled"):
+        cache.get(cloud.parent, "side", np.eye(4), [0., 0., 0.])
+    assert checks == 4 and cache.points() == 0
 
 
 def _use_unverified_block_header(root, *, origin=None):
@@ -152,22 +218,75 @@ def test_rebuild_keeps_plane_crop(cloud, placement):
     np.save(blocks.directory / record["files"]["xyz"], relative)
     record["version"] = 1
     header.write_text(json.dumps(cache_document("scan_blocks", 1, record)))
+    assert load_blocks(root, "side", cloud) is None
+    assert not has_source_blocks(root, "side")
     centre = [22.0, -50.0, 1.0]
     before = CropCache(exact_blocks=True).get(root, "side", placement, centre, 175.0)
+    assert before.via == "file"
 
     upgraded = build_blocks(root, "side", cloud, block_mm=40.0)
-    assert upgraded.has_source_coordinates
+    assert upgraded.xyz.dtype == np.float64
     after = CropCache(exact_blocks=True).get(root, "side", placement, centre, 175.0)
+    assert after.via == "blocks"
 
     np.testing.assert_array_equal(before.index, after.index)
     assert before.points.tobytes() == after.points.tobytes()
+
+
+
+@pytest.mark.parametrize("source_is_legacy", [False, True])
+@pytest.mark.parametrize("when", ["publish", "reopen", "sweep"])
+def test_block_rebuild_retains_unverified_generations(cloud, monkeypatch, source_is_legacy, when):
+    root = cloud.parent
+    blocks = build_blocks(root, "side", cloud, block_mm=40.0)
+    directory = blocks.directory
+    header = directory / "blocks.json"
+    if source_is_legacy:
+        record = load_cache(header, "scan_blocks", 2)
+        record["version"] = 1
+        header.write_text(json.dumps(cache_document("scan_blocks", 1, record)))
+    old_header = header.read_bytes()
+    original = {path: path.read_bytes() for path in directory.glob("*.npy")}
+    checked_header = block_cache._load_header
+    source = cloud.read_bytes()
+
+    def reject_publication(_source, target):
+        if target == header:
+            raise OSError("block header publication stopped")
+
+    if when == "publish":
+        with track_publications(reject_publication):
+            with pytest.raises(OSError, match="block header publication stopped"):
+                build_blocks(root, "side", cloud, block_mm=40.0)
+        assert header.read_bytes() == old_header
+        assert set(directory.glob("*.npy")) == original.keys()
+    else:
+        calls = []
+
+        def fail_header(path):
+            calls.append(path)
+            if len(calls) == (1 if when == "reopen" else 2):
+                raise OSError("could not reread the cache header")
+            return checked_header(path)
+
+        with monkeypatch.context() as patch:
+            patch.setattr(block_cache, "_load_header", fail_header)
+            result = build_blocks(root, "side", cloud, block_mm=40.0)
+        assert bool(result) == (when == "sweep")
+        latest = checked_header(header)
+        assert all((directory / filename).is_file() for filename in latest["files"].values())
+        assert load_blocks(root, "side", cloud) is not None
+
+    assert {path: path.read_bytes() for path in original} == original
+    assert cloud.read_bytes() == source
+    assert not list(directory.glob("*.writing"))
 
 
 def test_first_review_keeps_precision(cloud, placement):
     """The first review keeps source precision."""
     root = cloud.parent
     centre = [22., -50., 1.]
-    source = read_crop(cloud, "side", placement, centre, 175.)
+    source = read_crop(cloud, "side", placement, centre, 175., exact_blocks=True)
     cache = CropCache(exact_blocks=True, prepare_blocks=ReviewBlocks(True).prepare)
     cached = cache.get(root, "side", placement, centre, 175.)
 
@@ -175,14 +294,11 @@ def test_first_review_keeps_precision(cloud, placement):
     np.testing.assert_array_equal(cached.points, source.points)
 
 
-@pytest.mark.parametrize("unverified", [False, True], ids=["checked", "old-valid-grid"])
-def test_later_review_avoids_ply_decode(cloud, placement, monkeypatch, unverified):
-    """A later review reads blocks without decoding the ply."""
+def test_later_review_avoids_ply_decode(cloud, placement, monkeypatch):
+    """A later review reads current blocks without decoding the PLY."""
     root = cloud.parent
     first = CropCache(exact_blocks=True, prepare_blocks=ReviewBlocks(True).prepare)
-    first.get(root, "side", placement, [0., 0., 0.])
-    if unverified:
-        _use_unverified_block_header(root)
+    initial = first.get(root, "side", placement, [0., 0., 0.])
 
     def unexpected_read(*_args, **_kwargs):
         pytest.fail("the source was decoded again")
@@ -190,7 +306,26 @@ def test_later_review_avoids_ply_decode(cloud, placement, monkeypatch, unverifie
     monkeypatch.setattr(plyio, "iter_ply_xyz", unexpected_read)
     monkeypatch.setattr(plyio, "read_ply_xyz_in_box", unexpected_read)
     later = CropCache(exact_blocks=True, prepare_blocks=ReviewBlocks(True).prepare)
-    assert later.get(root, "side", placement, [0., 0., 0.]).via == "blocks"
+    reopened = later.get(root, "side", placement, [0., 0., 0.])
+    assert reopened.via == "blocks"
+    np.testing.assert_array_equal(reopened.index, initial.index)
+    np.testing.assert_array_equal(reopened.points, initial.points)
+
+
+def test_review_rebuilds_unverified_blocks(cloud, placement):
+    root = cloud.parent
+    first = CropCache(exact_blocks=True, prepare_blocks=ReviewBlocks(True).prepare)
+    initial = first.get(root, "side", placement, [0., 0., 0.])
+    _use_unverified_block_header(root)
+    assert load_blocks(root, "side", cloud) is None
+
+    later = CropCache(exact_blocks=True, prepare_blocks=ReviewBlocks(True).prepare)
+    regenerated = later.get(root, "side", placement, [0., 0., 0.])
+
+    assert regenerated.via == "blocks"
+    assert load_blocks(root, "side", cloud) is not None
+    np.testing.assert_array_equal(regenerated.index, initial.index)
+    np.testing.assert_array_equal(regenerated.points, initial.points)
 
 
 def test_read_only_creates_no_blocks(cloud, placement):
@@ -230,7 +365,7 @@ def test_replacement_invalidates_cube(cloud, placement):
     write_ply_xyz(replacement, read_ply_xyz(cloud) + [0., 0., 0.5])
     os.utime(replacement, ns=(original.st_atime_ns, original.st_mtime_ns))
     replacement.replace(cloud)
-    fresh = read_crop(cloud, "side", placement, centre, 175.0)
+    fresh = read_crop(cloud, "side", placement, centre, 175.0, exact_blocks=True)
 
     updated = cache.get(root, "side", placement, centre, 175.0)
 

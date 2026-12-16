@@ -4,6 +4,7 @@ from dataclasses import dataclass, replace
 
 from cloudet.data.registration_files import ACTIVE_SOLUTION
 from cloudet.measure.face_inputs import FitCatalogue
+from cloudet.measure.history.placements import TimelinePointInputs
 from cloudet.measure.measure_survey import SurveyMeasurement, measure_survey
 from cloudet.data.survey.measurement_errors import InvalidMeasurement
 from cloudet.data.survey.recipe_checks import CheckedRecipe
@@ -22,6 +23,7 @@ class SurveyPlan:
     required_face: str | None = None
     build_notices: tuple[str, ...] = ()
     checked_recipe: CheckedRecipe | None = None
+    point_inputs: TimelinePointInputs | None = None
 
 
 @dataclass(frozen=True)
@@ -36,7 +38,7 @@ class SurveyCalculation:
 def calculate_survey(root, plan: SurveyPlan, *, cancelled=None, progress=None) -> SurveyCalculation | None:
     """Fit the selected faces, compare their sources and build the requested assembly."""
     measured = measure_survey(root, solution=plan.solution, catalogue=plan.catalogue,
-                              cancelled=cancelled, progress=progress)
+                              cancelled=cancelled, progress=progress, point_inputs=plan.point_inputs)
     if measured is None or (cancelled is not None and cancelled()):
         return None
     comparisons = compare_survey(measured)

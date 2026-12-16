@@ -10,8 +10,8 @@ import numpy as np
 from cloudet.data.files import project_writer, read_bytes, write_atomic
 from cloudet.data.formats import REFERENCES, load_payload, store_payload
 from cloudet.data.markers import load_markers, manual_digest
-from cloudet.data.record_backups import backup_contents
-from cloudet.data.records import edit_entry, record_backup_paths
+from cloudet.data.record_validation import require_position_link
+from cloudet.data.records import edit_entry, previous_record_path
 from cloudet.data.scans import PositionMembership, require_known_positions
 
 __all__ = ["RefObservation", "RefPoint", "References", "WORLD_USES", "World",
@@ -79,7 +79,6 @@ class RefObservation(PositionMembership):
     note: str = ""
     source: str = ""  # where it was read from (file:row, markers.json) or "typed" / "pasted" (by hand)
     kind: str = "cone"  # its class in markers.json (cone, …; never sticker)
-    position: str = ""
     position_id: str = ""
     reading_id: str = field(default="", compare=False)
 
@@ -120,7 +119,7 @@ class References:
         self.edits.append(edit_entry("set world", name, before, world_payload(point.world), at))
 
     def set_observation(self, name: str, scan: str, xyz, *, covariance=None, use: bool = True, note: str = "",
-                        kind: str = "cone", source: str = "typed", position: str = "", position_id: str = "", at: str | None = None) -> None:
+                        kind: str = "cone", source: str = "typed", position_id: str = "", at: str | None = None) -> None:
         """Type or correct one scan's observation of a point, a new point made when the name is new (kept: when,
         and the value before)."""
         try:
@@ -129,7 +128,7 @@ class References:
             point = RefPoint(name)
             self.points.append(point)
         previous = next((reading for reading in point.observations if reading.scan == scan), None)
-        reading = RefObservation(scan, xyz, covariance, use, note, source, kind, position, position_id,
+        reading = RefObservation(scan, xyz, covariance, use, note, source, kind, position_id,
                                  "" if previous is None else previous.reading_id)
         if previous is None:
             point.observations.append(reading)
@@ -190,8 +189,6 @@ def reference_reading_payload(o: RefObservation) -> dict:
         payload["kind"] = o.kind
     if o.position_id:
         payload["position_id"] = o.position_id
-    elif o.position:
-        payload["position"] = o.position
     return payload
 
 
@@ -206,9 +203,10 @@ def reference_points_payload(refs: References) -> dict:
 
 def reference_reading_from_payload(values: dict) -> RefObservation:
     """Read one probe measurement, including its identity and position."""
+    require_position_link(values, "reference observation")
     return RefObservation(str(values["scan"]), values["xyz"], values.get("covariance"), values.get("use", True),
                           str(values.get("note", "")), str(values.get("source", "")), str(values.get("kind", "cone")),
-                          str(values.get("position", "")), str(values.get("position_id", "")), values.get("reading_id", ""))
+                          str(values.get("position_id", "")), values.get("reading_id", ""))
 
 
 def world_from_payload(values: dict) -> World:
@@ -243,15 +241,14 @@ def _prior_observation_version(root, document):
 
 
 def _before_interrupted_save(path: Path, version: str) -> References:
-    for backup in record_backup_paths(path):
-        try:
-            document = load_payload(backup, REFERENCES, contents=backup_contents(backup, REFERENCES))
-        except (OSError, ValueError):
-            continue
-        if (document.get("sync") or {}).get("after") == version:
-            references = references_from_payload(document)
-            references.read_notice = "An interrupted save was left out. Showing the preceding reference points."
-            return references
+    try:
+        document = load_payload(previous_record_path(path), REFERENCES)
+    except (OSError, ValueError):
+        document = {}
+    if (document.get("sync") or {}).get("after") == version:
+        references = references_from_payload(document)
+        references.read_notice = "An interrupted save was left out. Showing the preceding reference points."
+        return references
     return References(read_notice=(
         "An interrupted save was left out. Showing the preceding cone observations. "
         "The former reference details were not recorded separately."

@@ -3,16 +3,14 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 import json
 import os
-import re
 from pathlib import Path, PurePosixPath, PureWindowsPath
 
 from cloudet.core.calculation_errors import CalculationRefused
-from cloudet.data.files import content_digest, copy_atomic, json_digest, project_writer, read_bytes, write_json_atomic
-from cloudet.data.osfiles import glob_files
+from cloudet.data.files import content_digest, copy_atomic, project_writer, read_bytes, write_json_atomic
 
 
 class InvalidRecord(CalculationRefused):
@@ -27,6 +25,7 @@ class UnsupportedRecord(InvalidRecord):
 class RecordFormat:
     name: str
     version: int
+    header_metadata_only: bool = field(default=False, compare=False, repr=False, kw_only=True)
 
 
 def record_input(role: str, path: str, data: bytes | None) -> dict:
@@ -41,20 +40,6 @@ def record_inputs(root: str | Path, reads: Mapping[Path, bytes | None]) -> tuple
     """Project-relative provenance for the bytes captured during an operation."""
     return tuple(record_input(path.stem, Path(os.path.relpath(path, root)).as_posix(), data)
                  for path, data in sorted(reads.items()))
-
-
-def conversion_origin(role, path, body, original):
-    """Record the source bytes and resulting values of a format-only conversion."""
-    return {**record_input(role, path.name, original), "body_digest": json_digest(body)}
-
-
-def original_record_digest(path, kind, contents, role):
-    """Return the source identity only while the converted body still agrees."""
-    document = read_record(path, kind, contents=contents)
-    entry = next((row for row in document["inputs"] if row["role"] == role), None)
-    if entry is not None and entry.get("body_digest") == json_digest(document["body"]):
-        return entry["digest"]
-    return None
 
 
 def edit_timestamp() -> str:
@@ -86,12 +71,12 @@ def record_document(kind: RecordFormat, body: dict, *, created: str | None = Non
 def validate_envelope(kind: RecordFormat, doc: dict) -> dict:
     """Check the format, version, units and provenance of an envelope."""
     if "format" not in doc:
-        raise UnsupportedRecord(f"{kind.name}: missing record header. Run cloudet migrate before opening this record.")
+        raise UnsupportedRecord(f"{kind.name}: missing record header.")
     if doc.get("format") != kind.name:
         raise UnsupportedRecord(f"expected {kind.name}, found {doc.get('format')!r}")
     version = doc.get("version")
     if type(version) is int and version < kind.version:
-        raise UnsupportedRecord(f"{kind.name}: unsupported version {version}. Run cloudet migrate before opening it.")
+        raise UnsupportedRecord(f"{kind.name}: unsupported version {version}.")
     if type(version) is not int or version != kind.version:
         raise UnsupportedRecord(f"{kind.name}: unsupported version {version!r}")
     if doc.get("units") != "mm":
@@ -103,8 +88,14 @@ def validate_envelope(kind: RecordFormat, doc: dict) -> dict:
         raise InvalidRecord(f"{kind.name}: invalid creation time") from error
     if stamp.utcoffset() != timedelta(0):
         raise InvalidRecord(f"{kind.name}: creation time must be in UTC")
-    if not isinstance(doc.get("body"), dict) or not isinstance(doc.get("inputs"), list):
+    body = doc.get("body")
+    if not isinstance(body, dict) or not isinstance(doc.get("inputs"), list):
         raise InvalidRecord(f"{kind.name}: body must be an object and inputs must be a list")
+    if kind.header_metadata_only:
+        if "version" in body:
+            raise UnsupportedRecord(f"{kind.name}: the record format version belongs in the header.")
+        if {"units", "legacy_units"} & body.keys():
+            raise UnsupportedRecord(f"{kind.name}: project records require mm units in the record header.")
     for rec in doc["inputs"]:
         fields = ("role", "path", "algorithm", "digest")
         if not isinstance(rec, dict) or any(not isinstance(rec.get(k), str) or not rec[k] for k in fields):
@@ -168,23 +159,3 @@ def write_record(path: str | Path, kind: RecordFormat, body: dict, *, root: str 
 def previous_record_path(path: Path) -> Path:
     """Locate a backup of the previous record contents."""
     return path.with_name(path.name + ".bak")
-
-
-def format_backup_path(path: Path, version: int) -> Path:
-    """Locate the original record kept during a format change."""
-    return path.with_suffix(f".v{version}.bak.json")
-
-
-def conversion_backup_path(path: Path, contents: bytes, version=None) -> Path:
-    """Keep a conversion source independently of previous editor saves."""
-    if version is not None:
-        return format_backup_path(path, version)
-    return path.with_suffix(f".source-{content_digest(contents)}.bak.json")
-
-
-def record_backup_paths(path: Path) -> tuple[Path, ...]:
-    """List the previous record and the originals kept by format conversion."""
-    filename = re.compile(re.escape(path.stem) + r"\.(?:v\d+|source-[0-9a-f]{64})\.bak\.json")
-    archives = [candidate for candidate in glob_files(path.parent, path.stem + ".*.bak.json")
-                if filename.fullmatch(candidate.name)]
-    return previous_record_path(path), *sorted(archives)

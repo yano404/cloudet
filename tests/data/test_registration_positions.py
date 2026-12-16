@@ -1,14 +1,19 @@
 """A device position shares a pose, not a point cloud or an observation row."""
 
 from dataclasses import replace
+import json
 
 import numpy as np
 import pytest
 
-from cloudet.data.markers import MarkerSet, Observation, load_markers, save_markers
+from cloudet.data.formats import MARKERS, REFERENCES, SCANS, store_payload
+from cloudet.data.markers import MarkerSet, Observation, load_markers, markers_path, save_markers
 from cloudet.data.observation_ownership import resolve_position_cones
-from cloudet.data.registration_files import load_registration
-from cloudet.data.scans import DevicePosition, Scan, ScanSet, load_scans, save_scans
+from cloudet.data.pose_files import read_pose_snapshot
+from cloudet.data.records import UnsupportedRecord
+from cloudet.data.references import RefObservation, RefPoint, References, references_path, save_references
+from cloudet.data.registration_files import covariance_path, load_registration, registration_dir
+from cloudet.data.scans import DevicePosition, Scan, ScanSet, load_scans, save_scans, scans_path
 from cloudet.data.settings import PositionRegistrationParams, RegistrationParams
 from cloudet.register.adjust import AdjustOptions, PairEdge, adjust
 from cloudet.register.polyworks_cones import (
@@ -38,6 +43,48 @@ def test_catalog_keeps_shared_membership(tmp_path, shared_position):
     assert load_scans(tmp_path) == scans
 
 
+@pytest.mark.parametrize("name", ["Old name", ""])
+def test_current_writers_refuse_retired_position_fields(tmp_path, name):
+    position = DevicePosition("left", "Left arm")
+    scans = ScanSet([Scan("a", "a.ply", position_id=position.id)], (position,))
+    marker = Observation("a", "Cone", (1., 2., 3.), position_id=position.id)
+    reading = RefObservation("a", (1., 2., 3.), position_id=position.id)
+    save_scans(tmp_path, scans)
+    save_markers(tmp_path, MarkerSet([marker]))
+    save_references(tmp_path, References([RefPoint("Cone", observations=[reading])]))
+    records = (
+        (scans_path(tmp_path), SCANS, lambda body: body["scans"][0]),
+        (markers_path(tmp_path), MARKERS, lambda body: body["observations"][0]),
+        (references_path(tmp_path), REFERENCES, lambda body: body["points"][0]["observations"][0]),
+    )
+    for path, kind, find in records:
+        before = path.read_bytes()
+        body = json.loads(before)["body"]
+        find(body)["position"] = name
+        with pytest.raises(UnsupportedRecord, match="current format requires position IDs"):
+            store_payload(path, kind, body, root=tmp_path)
+        assert path.read_bytes() == before
+
+
+@pytest.mark.parametrize("alias", ["", "Retired label"])
+def test_position_catalogue_refuses_legacy_alias(tmp_path, alias):
+    scans = ScanSet([Scan("a", "a.ply", position_id="left")], (DevicePosition("left", "West"),))
+    path = save_scans(tmp_path, scans)
+    original = path.read_bytes()
+    document = json.loads(original)
+    assert "legacy_name" not in document["body"]["positions"][0]
+    document["body"]["positions"][0]["legacy_name"] = alias
+    with pytest.raises(UnsupportedRecord, match="unsupported legacy_name"):
+        store_payload(path, SCANS, document["body"], root=tmp_path)
+    assert path.read_bytes() == original
+
+    path.write_text(json.dumps(document))
+    saved = path.read_bytes()
+    with pytest.raises(UnsupportedRecord, match="unsupported legacy_name"):
+        load_scans(tmp_path)
+    assert path.read_bytes() == saved
+
+
 def test_shared_position_has_one_pose(shared_position):
     """Scans at one position get the same pose."""
     _, expected, adjustment = shared_position
@@ -63,6 +110,43 @@ def test_saved_solution_records_membership(shared_position):
     _, _, adjustment = shared_position
     doc = registration_doc(RegistrationResult(adjustment, RegistrationParams(), {}))
     assert doc["device_positions"] == {"scan_2a": "second", "scan_2b": "second"}
+
+
+def test_shared_position_rejects_a_different_saved_pose(tmp_path, shared_position):
+    _, _, adjustment = shared_position
+    result = RegistrationResult(adjustment, RegistrationParams(), {})
+    registration_dir(tmp_path).mkdir()
+    path = save_registration(tmp_path, result)
+    stored = read_pose_snapshot(tmp_path).registration
+    assert stored["transforms"]["scan_2a"] == stored["transforms"]["scan_2b"]
+    before = path.read_bytes()
+    document = json.loads(before)
+    document["body"]["transforms"]["scan_2b"][0][3] += 1.0
+    damaged = json.dumps(document).encode()
+    path.write_bytes(damaged)
+
+    with pytest.raises(ValueError, match="different poses at the same device position"):
+        read_pose_snapshot(tmp_path)
+    assert path.read_bytes() == damaged
+
+
+def test_shared_position_save_refuses_a_different_pose(tmp_path, shared_position):
+    _, _, adjustment = shared_position
+    result = RegistrationResult(adjustment, RegistrationParams(), {})
+    registration_dir(tmp_path).mkdir()
+    path = save_registration(tmp_path, result)
+    before = path.read_bytes()
+    covariance = covariance_path(tmp_path)
+    prior_covariance = covariance.read_bytes()
+    moved = adjustment.transforms["scan_2b"].copy()
+    moved[0, 3] += 1.0
+    transforms = {**adjustment.transforms, "scan_2b": moved}
+    damaged = replace(result, adjustment=replace(adjustment, transforms=transforms))
+
+    with pytest.raises(ValueError, match="different poses at the same device position"):
+        save_registration(tmp_path, damaged)
+    assert path.read_bytes() == before
+    assert covariance.read_bytes() == prior_covariance
 
 
 @pytest.fixture
@@ -179,9 +263,10 @@ def test_saved_solution_records_cone_shift(tmp_path, estimated_cone_shift):
 
 def test_confirmed_positions_keep_shared_fit():
     """Confirming positions preserves the shared registration."""
-    legacy = ScanSet([Scan("scan_1a", "a.ply", fixed=True, position="位置 1"),
-                      Scan("scan_1b", "b.ply", position="位置 1"), Scan("scan_7", "c.ply")])
-    confirmed = ScanSet([*legacy.scans[:2], replace(legacy.scans[2], position="位置 7")])
+    positions = (DevicePosition("left", "位置 1"), DevicePosition("right", "位置 7"))
+    initial = ScanSet([Scan("scan_1a", "a.ply", fixed=True, position_id="left"),
+                       Scan("scan_1b", "b.ply", position_id="left"), Scan("scan_7", "c.ply")], positions)
+    confirmed = replace(initial, scans=[*initial.scans[:2], replace(initial.scans[2], position_id="right")])
     shift = np.array([1., 2., 3.])
     edge = np.eye(4)
     edge[:3, 3] = shift
@@ -190,9 +275,9 @@ def test_confirmed_positions_keep_shared_fit():
     new = []
     for n, point in enumerate(points):
         old.extend([Observation("scan_1a", f"T{n}", point), Observation("scan_7", f"T{n}", tuple(point - shift))])
-        new.extend([replace(old[-2], position="位置 1"), replace(old[-1], position="位置 7")])
+        new.extend([replace(old[-2], position_id="left"), replace(old[-1], position_id="right")])
     edges = [PairEdge("scan_7", "scan_1b", edge, np.eye(6))]
-    before = adjust(legacy, MarkerSet(old, sigma_mm=.02), edges)
+    before = adjust(initial, MarkerSet(old, sigma_mm=.02), edges)
     after = adjust(confirmed, resolve_position_cones(MarkerSet(new, sigma_mm=.02), confirmed), edges)
     assert before.converged and after.converged
     for sid in confirmed.ids():

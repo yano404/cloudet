@@ -132,7 +132,8 @@ def _face_measurement(face, inputs, point_samples, owner, initial_warnings=()):
     return combine_face(face, chart, sources, warnings, inputs.shared)
 
 
-def measure_survey(project, *, solution=ACTIVE_SOLUTION, cancelled=None, progress=None, catalogue=None, only=None):
+def measure_survey(project, *, solution=ACTIVE_SOLUTION, cancelled=None, progress=None, catalogue=None, only=None,
+                   point_inputs=None):
     """Load one project generation and estimate its faces or one requested face."""
     root = Path(project).resolve(strict=True)
     with project_reader(root):
@@ -141,10 +142,10 @@ def measure_survey(project, *, solution=ACTIVE_SOLUTION, cancelled=None, progres
         suffix = solution.suffix if solution else ACTIVE_SOLUTION
         if suffix is None:
             raise InvalidMeasurement(f"no saved adjustment for {solution.identity!r}")
-        return _measure_saved_survey(root, suffix, cancelled, progress, catalogue, only)
+        return _measure_saved_survey(root, suffix, cancelled, progress, catalogue, only, point_inputs)
 
 
-def _measure_saved_survey(root, suffix, cancelled, progress, catalogue, only):
+def _measure_saved_survey(root, suffix, cancelled, progress, catalogue, only, point_inputs):
     with capture_reads() as records:
         objects = load_objects(root) if catalogue is None else catalogue
         scans = load_scans(root)
@@ -156,6 +157,9 @@ def _measure_saved_survey(root, suffix, cancelled, progress, catalogue, only):
         clouds = AcquisitionScans.capture_placed_files(root, scans, snapshot.pose.transforms)
         audit = FaceInputAudit()
         pairs = measured_faces(root, reference.identity, objects, only=only, snapshot=snapshot, audit=audit)
+        fit_files = clouds.for_fit(pairs, uses_find=audit.uses_find_evidence)
+        if point_inputs is not None:
+            point_inputs.require_current(root, required=(source.scan for source in fit_files.sources))
         owners = {face.id: None if obj is None else (obj.id, obj.name, face.direction) for obj, face in pairs}
         adjusted_photos = None
         if (snapshot.registration.get("reference") or {}).get("kind") == "photogrammetry":
@@ -182,8 +186,6 @@ def _measure_saved_survey(root, suffix, cancelled, progress, catalogue, only):
     warnings = () if frame == "photogrammetry" else ("laser only — for diagnosis",)
     acquisition_notices = tuple(f"{face.name}: {audit.acquisition_warnings[face.id]}" for _, face in pairs
                                 if face.id in audit.acquisition_warnings)
-    fit_files = clouds if audit.uses_find_evidence else clouds.only_fit_sources(
-        {source.scan for _, face in pairs for source in face.sources})
     return SurveyMeasurement(reference, frame, tuple(estimate), owners, shared, SurveyReadSet(root, records, cloud_files=fit_files),
                              tuple(samples), warnings,
-                             photogrammetry_frame_version(root, suffix, snapshot.registration, records), acquisition_notices)
+                             photogrammetry_frame_version(root, snapshot.registration, records), acquisition_notices)

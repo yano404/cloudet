@@ -309,10 +309,10 @@ def test_kept_solutions_retain_their_exclusions_when_the_next_adjustment_changes
         assert solution_stale(root, load_solution_entry(root, sid)) == (True, ["markers"])
 
 
-def test_saved_solution_without_observation_versions_requires_conversion(project, tmp_path):
+def test_saved_solution_requires_observation_versions(project, tmp_path):
     root = project_with_stickers(project, tmp_path)
     obsolete = record_solution("r1", input_versions(root))
-    with pytest.raises(UnsupportedRecord, match="convert the solution's input versions"):
+    with pytest.raises(UnsupportedRecord, match="unsupported solution input versions"):
         check_solution(root, obsolete)
 
 

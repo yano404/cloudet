@@ -11,6 +11,7 @@ from cloudet.data.operations.operation_replay import replay_operations
 from cloudet.data.operations.register_inputs import (
     RegisterInput, recorded_observation_key, register_input_values,
 )
+from cloudet.data.record_validation import require_marker_value_types
 from cloudet.data.references import reference_reading_payload, references_from_payload, world_payload
 from cloudet.register.observation_history import is_observation_decision
 from cloudet.register.reference_points import reference_state_from_records
@@ -54,7 +55,10 @@ def _seed_references(history):
     records = seed.values.get("register", {}) if seed else {}
     marker_values = records.get(MARKERS.name)
     reference_values = records.get(REFERENCES.name)
-    markers = markers_from_payload("Starting observations", marker_values) if marker_values is not None else None
+    markers = None
+    if marker_values is not None:
+        require_marker_value_types(marker_values)
+        markers = markers_from_payload("Starting observations", marker_values)
     references = references_from_payload(reference_values) if reference_values is not None else None
     return reference_state_from_records(markers, references).references
 

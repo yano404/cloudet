@@ -17,7 +17,7 @@ from cloudet.data.survey.build_commands import geometry_command, result_command
 from cloudet.data.survey.export_preferences import export_preferences_path
 from cloudet.data.project_updates import capture_project_edit
 from cloudet.data.references import RefPoint, References, World, save_references
-from cloudet.data.records import InvalidRecord, conversion_backup_path
+from cloudet.data.records import InvalidRecord
 from cloudet.data.registration_files import covariance_path, transforms_path
 from cloudet.data.solution_catalogue import (
     keep_in_use,
@@ -33,7 +33,6 @@ from cloudet.measure.export_selection import displayed_assembly_rows, export_cho
 from cloudet.measure.measure_export import export_measure, measure_requirements
 from cloudet.measure.measure_records import load_active_survey, save_survey_export
 from cloudet.measure.survey_workflow import run_survey, save_survey_build, save_survey_recipe
-from cloudet.migrate.project_formats import migrate_project
 from cloudet.register.results import use_in_measure
 
 from tests.support.project_records import write_project_record
@@ -157,40 +156,32 @@ def test_choices_leave_calculation_bytes(dimensions):
     assert (saved.read_bytes(), history.read_bytes()) == before
 
 
-def test_empty_checks_survive_conversion(dimensions):
+def test_embedded_export_choices_are_refused(dimensions):
     project, saved, _ = dimensions
     raw = json.loads(saved.read_text())
     raw["body"]["assembly"]["recipe"]["export"] = []
     saved.write_text(json.dumps(raw))
     source = saved.read_bytes()
 
-    with pytest.raises(CalculationRefused, match="cloudet migrate"):
+    with pytest.raises(CalculationRefused, match="export choices use an unsupported format"):
         load_active_survey(project)
     assert saved.read_bytes() == source
     assert not export_preferences_path(project).exists()
 
-    migrate_project(project)
 
-    reopened = load_active_survey(project)
-    assert export_selection(reopened) == ()
-    assert "export" not in reopened.body["assembly"]["recipe"]
-    assert conversion_backup_path(saved, source).read_bytes() == source
-
-
-@pytest.mark.parametrize("has_preferences", (False, True))
-def test_refit_keeps_converted_marks(dimensions, has_preferences):
-    project, saved, _ = dimensions
-    if has_preferences:
-        save_survey_export(project, load_active_survey(project), ("face:right",))
-    raw = json.loads(saved.read_text())
-    raw["body"]["assembly"]["recipe"]["export"] = ["face:left"]
-    saved.write_text(json.dumps(raw))
-    migrate_project(project)
+@pytest.mark.parametrize("choices", [(), ("face:left",), ("face:right",)])
+def test_refit_keeps_export_choices(dimensions, choices):
+    project, _, _ = dimensions
+    save_survey_export(project, load_active_survey(project), choices)
+    preferences = export_preferences_path(project)
+    saved = preferences.read_bytes()
 
     run_survey(project)
 
-    expected = ("face:right",) if has_preferences else ("face:left",)
-    assert export_selection(load_active_survey(project)) == expected
+    reopened = load_active_survey(project)
+    assert export_selection(reopened) == choices
+    assert "export" not in reopened.body["assembly"]["recipe"]
+    assert preferences.read_bytes() == saved
 
 
 def test_loading_recipe_excludes_checks(dimensions):
@@ -231,15 +222,15 @@ def test_reusing_name_defaults_to_checked(dimensions):
     assert export_selection(load_active_survey(project)) == ("face:left", "raised")
 
 
-def test_saved_combination_matches_sigma(dimensions):
-    """Dimension uncertainty is the saved combination."""
+def test_sigma_matches_saved_variance(dimensions):
     project, saved, destination = dimensions
     export_measure(project, destination)
     recorded = json.loads(saved.read_text())["body"]["assembly"]["measurements"][0]
     exported, = json.loads(destination.read_text())["body"]["measures"]
 
     assert exported["value"] == recorded["value"]
-    assert exported["uncertainty"]["combined"] == [recorded["uncertainty"]["combined"]["sigma"][0] * 1000]
+    variance, = recorded["uncertainty"]["combined"]["covariance"][0]
+    assert exported["uncertainty"]["combined"] == [np.sqrt(variance) * 1000]
     assert exported["requirement"] == {"scope": "one_scan", "status": "meets", "limit_um": 100.0}
 
 

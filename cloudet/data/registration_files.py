@@ -32,7 +32,6 @@ ACTIVE_SOLUTION = ""
 ADJUSTMENT_FILES = ("transforms.json", "covariance.npz", "covariance_perfect_photogrammetry.npz")
 COMPLETE_FILENAME = "complete.json"
 CHECK_FILENAME = "leave_one_out.json"
-TRANSFORMS_CONVERSION_ORIGIN = "transforms_before_conversion"
 
 
 def registration_dir(root: str | Path) -> Path:

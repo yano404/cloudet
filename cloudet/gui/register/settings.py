@@ -155,8 +155,7 @@ class RegisterSettings:
             self.form.load(self.window.project_state.view.settings)
 
     def _write_values(self, settings):
-        self.photo_exclusions.set_values(settings.registration.photogrammetry_exclude,
-                                         settings.registration.unmapped_photogrammetry_groups)
+        self.photo_exclusions.set_values(settings.registration.photogrammetry_exclude)
         for (section, key), editor in self.editors.items():
             editor.blockSignals(True)
             editor.setValue(getattr(getattr(settings, _SECTIONS[section]), key))

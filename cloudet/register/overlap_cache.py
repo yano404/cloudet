@@ -220,7 +220,7 @@ def prepare_review_geometry(root, scans, edges, prepare_points, progress, cancel
             if progress is not None:
                 progress(f"Overlap points unavailable for {scan_id}: {error}", 1.0)
         path = resolve_cloud_path(root, scan)
-        if load_blocks(root, scan_id, path, exact=True) is not None:
+        if load_blocks(root, scan_id, path) is not None:
             continue
         if progress is not None:
             progress(f"Preparing Review blocks for {scan_id}", 1.0)

@@ -6,7 +6,7 @@ from pathlib import Path, PurePosixPath
 
 from cloudet.data.operations.catalogue_changes import apply_catalogue_changes, catalogue_changes
 from cloudet.data.face_decision_records import decision_attachments
-from cloudet.data.operations.catalogue_inspection import FIT_SCOPE_LABEL, INSPECTION_COMMANDS, SCOPE, apply_inspection_decision
+from cloudet.data.operations.catalogue_inspection import FIT_SCOPE_LABEL, apply_inspection_decision
 from cloudet.data.operations.catalogue_marks import MARK_COMMANDS, apply_mark_command, mark_link_from_values
 from cloudet.data.operations.catalogue_photos import APPLY_NAME_RULES, FACE_FROM_PHOTO, MOVE_PHOTO, apply_photo_move
 from cloudet.data.operations.catalogue_picks import PICK_COMMANDS, apply_measured_pick
@@ -15,6 +15,9 @@ from cloudet.data.operations.catalogue_scan_moves import (
     MOVE_MEASURED_POINTS, SCAN_MOVE_COMMANDS, apply_measured_point_move, apply_scan_source_move,
 )
 from cloudet.data.operations.catalogue_splits import SPLIT_COMMANDS, apply_split_command, split_receipt_faces, track_replayed_split
+from cloudet.data.operations.inspection_commands import (
+    INSPECTION_COMMANDS, SCOPE, require_inspection_commands, require_inspection_decision,
+)
 from cloudet.data.operations.inspection_evidence import (
     inspection_replay_evidence, record_inspection_point_steps, verify_inspection_vertices,
 )
@@ -68,7 +71,7 @@ def _command_kind(name):
 def is_catalogue_command(operation):
     """Recognize an action that is applied by the catalogue model."""
     kind = operation.kind
-    return "faces" not in operation.values and (kind in _COMMANDS or kind in _CREATIONS or kind in INSPECTION_COMMANDS
+    return kind in INSPECTION_COMMANDS or "faces" not in operation.values and (kind in _COMMANDS or kind in _CREATIONS
                                                 or kind in (*MARK_COMMANDS, *PICK_COMMANDS, *SCAN_MOVE_COMMANDS,
                                                             *SPLIT_COMMANDS, MOVE_PHOTO, APPLY_NAME_RULES))
 
@@ -145,6 +148,11 @@ def _apply_catalogue_command(objects, operation, *, base=None, regions=None, spl
     if operation.kind in _CREATIONS:
         _create_catalogue_entity(objects, operation)
         return
+    if operation.kind in INSPECTION_COMMANDS:
+        decision = require_inspection_decision(operation)
+        identity = operation.targets[0].removeprefix("face:")
+        apply_inspection_decision(objects.face(identity), operation.kind, decision, base, regions)
+        return
     entity, _, identity = next(iter(operation.targets), "").partition(":")
     if operation.kind in SPLIT_COMMANDS:
         if entity != "face" or not identity:
@@ -161,11 +169,6 @@ def _apply_catalogue_command(objects, operation, *, base=None, regions=None, spl
             raise ValueError("The move needs its original destination face.")
         apply = apply_measured_point_move if operation.kind == MOVE_MEASURED_POINTS else apply_scan_source_move
         apply(objects, identity, operation.values, base, regions)
-        return
-    if operation.kind in INSPECTION_COMMANDS:
-        if entity != "face" or not identity:
-            raise ValueError("The decision needs its original face identity.")
-        apply_inspection_decision(objects.face(identity), operation, base, regions)
         return
     if operation.kind in (*MARK_COMMANDS, MOVE_PHOTO):
         if entity != "face" or not identity:
@@ -226,6 +229,7 @@ def _catalogue_delta(operation):
 def replay_catalogue_operations(history, *, base=None, regions=None, acquisitions=None, split_receipts=None):
     """Rebuild the catalogue at the history's current or selected version."""
     catalogue = catalogue_operation_history(history)
+    require_inspection_commands(catalogue.operations)
     available = {} if regions is None else regions
     evidence = {} if base is None else inspection_replay_evidence(history, acquisitions or {})
     actions = dict.fromkeys((operation.kind for operation in catalogue.operations),
@@ -324,11 +328,6 @@ def retained_catalogue_regions(history, additions=()):
     return _region_names(source for operation in operations for source in _historical_catalogue_sources(operation))
 
 
-def catalogue_attachment_names(values):
-    """Return region attachments carried by a catalogue command's values."""
-    return _region_names(_command_region_sources(values))
-
-
 def _region_names(sources):
     return {PurePosixPath(source["region"]["file"]).name for source in sources if source.get("region")}
 
@@ -336,8 +335,8 @@ def _region_names(sources):
 def _historical_catalogue_sources(operation):
     for face in _historical_faces(operation):
         yield from face_source_records(face)
-    if operation.kind in INSPECTION_COMMANDS and "decision" in operation.values:
-        yield from decision_attachments(operation.values["decision"])
+    if operation.kind in INSPECTION_COMMANDS:
+        yield from decision_attachments(require_inspection_decision(operation))
     yield from _command_region_sources(operation.values)
 
 

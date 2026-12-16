@@ -5,9 +5,9 @@ from datetime import datetime
 
 from cloudet.data.exports import export_record
 from cloudet.data.files import content_digest, read_bytes
-from cloudet.data.formats import RECIPE, load_payload
+from cloudet.data.formats import RECIPE, validate_current_payload
 from cloudet.data.records import read_record
-from cloudet.data.schema import RECIPE_VERSION, require_recipe_version
+from cloudet.data.schema import require_current_recipe_fields, require_recipe_version
 from cloudet.data.survey.paths import FACE_RECIPE_EXPORT, SURVEY_RECIPE
 
 
@@ -70,10 +70,11 @@ def saved_recipe_for_seed(path, catalogue, measurement):
     envelope = export_record(path, FACE_RECIPE_EXPORT, contents)
     if envelope is not None:
         recipe = envelope["body"]
-        require_recipe_version(recipe.get("version", RECIPE_VERSION))
+        require_recipe_version(recipe.get("version"))
+        require_current_recipe_fields(recipe)
     else:
         envelope = read_record(path, RECIPE, contents=contents)
-        recipe = load_payload(path, RECIPE, contents=contents)
+        recipe = validate_current_payload(path, RECIPE, envelope)
     if not recipe.get("faces"):
         return recipe, {}, {}
     recorded_at = _recipe_record_time(envelope).replace(microsecond=0)

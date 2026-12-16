@@ -159,9 +159,9 @@ def region_offsets(
     return means[:, 0], counts
 
 
-def gap_height_sigmas(center_jacobian, pose_covariance, coefficient_norm_squared, surface_sigma_mm):
-    """Propagate the height of a face gap with pose and surface errors."""
-    variance = max(float(center_jacobian @ pose_covariance @ center_jacobian), 0.0)
+def gap_height_sigmas(pose_variance, coefficient_norm_squared, surface_sigma_mm):
+    """Report face gap height uncertainty with and without the independent surface error."""
+    variance = max(pose_variance, 0.0)
     surface_variance = coefficient_norm_squared * surface_sigma_mm ** 2
     return {"sigma_um": float(np.sqrt(variance)) * 1e3,
             "sigma_with_surface_um": float(np.sqrt(variance + surface_variance)) * 1e3}

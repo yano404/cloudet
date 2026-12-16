@@ -21,14 +21,13 @@ from cloudet.measure import survey_calculation, survey_reads
 from cloudet.measure.face_covariance import FaceSourceEstimate, SharedFaceErrors, combine_face
 from cloudet.measure.measure_records import (
     load_active_survey,
-    read_measure_result,
-    select_recorded_solution,
+    read_recorded_survey,
 )
 from cloudet.measure.measure_survey import measure_survey
 from cloudet.data.survey.measurement_errors import InvalidMeasurement
 from cloudet.measure.source_comparison import compare_survey
-from cloudet.measure.survey_workflow import refit_stale, run_survey
-from cloudet.migrate.project_formats import migrate_project
+from cloudet.measure.survey_solution import resolve_survey_solution
+from cloudet.measure.survey_workflow import refit_stale_survey, run_survey
 from cloudet.surfaces.catalogue_edits import edit_objects
 
 from tests.support.project_records import write_project_record
@@ -123,20 +122,12 @@ def test_an_old_pick_needs_to_be_made_again(tmp_path):
     assert face.covariance is None
 
 
-@pytest.mark.parametrize("has_values", [False, True])
-def test_empty_object_keeps_fit_current(tmp_path, has_values):
+def test_empty_object_keeps_fit_current(tmp_path):
     """An empty object keeps the saved fit current."""
 
     project = tmp_path
     picked_project(project)
     saved = run_survey(project).saved
-    if not has_values:
-        document = json.loads(saved.read_bytes())
-        for entry in document["inputs"]:
-            if entry["path"] == "objects/objects.json":
-                entry.pop("values")
-        saved.write_text(json.dumps(document))
-        migrate_project(project)
     before = saved.read_bytes()
 
     edit_objects(project, "new object", "housing", "Housing")
@@ -151,7 +142,7 @@ def test_shared_pose_error_does_not_average():
     chart = FaceChart.at(np.zeros(3), np.array([0., 0., 1.]))
     sources = [FaceSourceEstimate(name, name, np.zeros(3), np.eye(3), np.eye(3), np.zeros((3, 3)))
                for name in ("scan-a", "scan-b")]
-    shared = SharedFaceErrors(np.eye(3), np.zeros((3, 3)), {}, {})
+    shared = SharedFaceErrors(np.eye(3), np.zeros((0, 0)), np.zeros((3, 0)), {}, {})
     fitted = combine_face(Face("plane", "Plane"), chart, sources, [], shared)
     np.testing.assert_allclose(fitted.covariance["combined"], 1.5 * np.eye(3), atol=1e-12)
 
@@ -165,7 +156,7 @@ def unequal_observations():
                            photo_noise=np.zeros((3, 3)))
         for scan, offset, variance in (("first", 3., 3.), ("second", 14., 8.))
     ]
-    shared = SharedFaceErrors(np.eye(3), np.zeros((3, 3)), {}, {})
+    shared = SharedFaceErrors(np.eye(3), np.zeros((0, 0)), np.zeros((3, 0)), {}, {})
     return combine_face(Face("plane", "Plane"), chart, sources, [], shared)
 
 
@@ -192,7 +183,7 @@ def test_comparison_cancels_a_shared_pose():
         FaceSourceEstimate(name, name, np.array([offset, 0., 0.]), np.eye(3), np.eye(3), np.zeros((3, 3)))
         for name, offset in (("left", -2.), ("right", 2.))
     ]
-    shared = SharedFaceErrors(100 * np.eye(3), np.zeros((3, 3)), {}, {})
+    shared = SharedFaceErrors(100 * np.eye(3), np.zeros((0, 0)), np.zeros((3, 0)), {}, {})
     face = combine_face(Face("surface", "Surface"), chart, sources, [], shared)
     (_, compared), = compare_survey(SimpleNamespace(faces=(face,), shared=shared))
     np.testing.assert_allclose([entry.difference_mm for entry in compared], [-2., 2.])
@@ -249,9 +240,10 @@ def test_relative_diff_across_frames(tmp_path, capsys):
     """Diff compares relative distances in different frames."""
     directory = tmp_path / "objects" / "measure_results"
     for name, frame, distance in (("photo", "photogrammetry", 9.0), ("laser", "scan", 9.75)):
+        measurement = {"id": "gap", "op": "distance_points", "value": distance, "unit": "mm"}
         body = {"solution_id": name, "frame": frame, "faces": {}, "warnings": [], "point_samples": [],
                 "comparisons": {}, "assembly": {"recipe": {}, "planes": {}, "lines": {}, "points": {},
-                "warnings": [], "measurements": [{"id": "gap", "value": distance, "unit": "mm"}]}}
+                "warnings": [], "measurements": [measurement]}}
         write_record(directory / f"{name}.json", MEASURE_RESULTS, body, root=tmp_path)
     assert main(["measure", "diff", str(tmp_path), "photo", "laser"]) == 0
     assert "measurement gap | 0.75 | mm" in capsys.readouterr().out
@@ -264,10 +256,10 @@ def test_read_uses_selected_adjustment(tmp_path):
     _save_fixed_pose(tmp_path, "first")
     assert main(["measure", "faces", str(tmp_path)]) == 0
 
-    selection = select_recorded_solution(tmp_path, "")
+    selection = resolve_survey_solution(tmp_path, "")
     _save_fixed_pose(tmp_path, "second")
 
-    assert read_measure_result(tmp_path, selection)["solution_id"] == "first"
+    assert read_recorded_survey(tmp_path, selection).body["solution_id"] == "first"
 
 
 
@@ -290,7 +282,7 @@ def test_result_names_missing_comparison(tmp_path):
     write_record(run.saved, MEASURE_RESULTS, body, root=tmp_path)
 
     with pytest.raises(InvalidMeasurement, match="Missing comparisons.*front"):
-        read_measure_result(tmp_path, run.measurement.solution)
+        read_recorded_survey(tmp_path, run.measurement.solution)
 
 
 
@@ -430,10 +422,10 @@ def test_refit_reuses_selected_recipe(linked_recipe):
     before = load_active_survey(project)
     edit_objects(project, "assume face error", "front", 0.05)
 
-    after = refit_stale(project, before.solution.identity)
+    state = refit_stale_survey(project, before.solution.identity)
 
-    assert after.body["assembly"]["recipe"] == before.body["assembly"]["recipe"]
-    assert after.is_current
+    assert not state.refit_block and state.record.is_current
+    assert state.record.body["assembly"]["recipe"] == before.body["assembly"]["recipe"]
 
 
 def test_cancel_between_faces_keeps_result(tmp_path):

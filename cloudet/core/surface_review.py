@@ -6,6 +6,7 @@ from dataclasses import dataclass
 import numpy as np
 
 from cloudet.core.constants import MAX_SURFACE_MAP_BINS
+from cloudet.core.voxel_index import floor_surface_coordinates, group_surface_bins, surface_bin_coordinates
 
 
 @dataclass(frozen=True)
@@ -19,12 +20,13 @@ class ReviewGrid:
     @classmethod
     def containing(cls, uv, bin_mm):
         """Increase cell width only if a dense image would exceed its axis limit."""
-        first = np.floor(uv.min(axis=0) / bin_mm)
-        last = np.floor(uv.max(axis=0) / bin_mm)
+        if not len(uv):
+            return cls(bin_mm, np.empty(0, dtype=np.int64), np.empty(0, dtype=np.int64))
+        first, last = floor_surface_coordinates(np.stack((uv.min(axis=0), uv.max(axis=0))), bin_mm)
         if np.any(last - first + 1 > MAX_SURFACE_MAP_BINS):
             # Leave a cell at each end for the alignment of the grid to zero.
             bin_mm = float(np.ptp(uv, axis=0).max() / (MAX_SURFACE_MAP_BINS - 2))
-        cells = np.unique(np.floor(uv / bin_mm).astype(np.int64), axis=0)
+        cells, _ = group_surface_bins(surface_bin_coordinates(uv, bin_mm))
         return cls(bin_mm, cells[:, 0], cells[:, 1])
 
 

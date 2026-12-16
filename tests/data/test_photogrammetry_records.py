@@ -1,11 +1,15 @@
 from __future__ import annotations
 
+import json
 import os
 from pathlib import Path
 import numpy as np
 import pytest
 from cloudet.cli import main
-from cloudet.data.formats import PHOTOGRAMMETRY, store_payload
+from cloudet.data.calculation_values import calculation_input_version
+from cloudet.data.files import content_digest
+from cloudet.data.formats import PHOTOGRAMMETRY, encode_payload, store_payload
+from cloudet.data.input_versions import input_versions
 from cloudet.data.photo_edits import (
     apply_photo_rows, photogrammetry_digest, point_rows, save_imported_points, save_point_table, validate_photo_rows,
 )
@@ -16,6 +20,7 @@ from cloudet.data.photo_tables import (
     read_photogrammetry_csv,
 )
 from cloudet.data.project_updates import capture_project_edit
+from cloudet.data.records import UnsupportedRecord, record_document
 from cloudet.data.photogrammetry import (
     PhotoPoint, PhotoSet, load_photogrammetry, photogrammetry_path, save_photogrammetry,
 )
@@ -65,14 +70,113 @@ def test_points_file_round_trip(tmp_path):
     assert load_photogrammetry(tmp_path / "nothing") is None
 
 
-def test_a_file_in_metres_is_read_in_mm(tmp_path):
-    (tmp_path / "registration").mkdir()
-    store_payload(photogrammetry_path(tmp_path), PHOTOGRAMMETRY, {
-        "version": 1, "units": "m", "sigma_mm": 0.2,
-        "points": [{"name": "A", "xyz": [1.0, 2.0, 0.5], "sigma_mm": 0.1}],
-    })
-    (p,) = load_photogrammetry(tmp_path).points
-    assert p.xyz == (1000.0, 2000.0, 500.0) and p.sigma_mm == 0.1  # sigmas are always mm
+def test_import_converts_metres_and_keeps_millimetre_errors(tmp_path):
+    source = tmp_path / "photo.csv"
+    source.write_text("name,x,y,z,sigma_mm,sx,sy,sz\nA,1,2,0.5,0.1,,,\nB,1,3,0.5,,0.1,0.2,0.3\n")
+
+    assert main(["photogrammetry", str(tmp_path), "import", str(source), "--units", "m"]) == 0
+
+    scalar, axes = load_photogrammetry(tmp_path).points
+    assert scalar.xyz == (1000.0, 2000.0, 500.0)
+    assert scalar.sigma_mm == 0.1
+    assert axes.xyz == (1000.0, 3000.0, 500.0)
+    np.testing.assert_array_equal(np.diag(axes.covariance), [0.1 ** 2, 0.2 ** 2, 0.3 ** 2])
+    record = json.loads(photogrammetry_path(tmp_path).read_bytes())
+    assert record["units"] == "mm"
+    assert "legacy_units" not in record["body"]
+    assert record["body"]["points"][0]["xyz_mm"] == list(scalar.xyz)
+    assert record["body"]["points"][1]["covariance_mm2"] == [list(row) for row in axes.covariance]
+    version = input_versions(tmp_path)["photogrammetry"]
+    assert version["sha256"] == content_digest(photogrammetry_path(tmp_path).read_bytes())
+
+
+def test_internal_non_mm_save_preserves_current_points(tmp_path):
+    path = save_photogrammetry(tmp_path, PhotoSet([PhotoPoint("A", (1, 2, 3))]))
+    before = path.read_bytes()
+    with pytest.raises(UnsupportedRecord, match="mm units"):
+        store_payload(path, PHOTOGRAMMETRY, {"units": "m", "points": [{"name": "B", "xyz": [1, 2, 3]}]})
+    assert path.read_bytes() == before
+
+
+@pytest.mark.parametrize(("field", "current", "value", "message"), [
+    ("legacy_units", None, "m", "mm units"),
+    ("legacy_units", None, "mm", "mm units"),
+    ("xyz", "xyz_mm", [1, 2, 3], "expected 'xyz_mm'"),
+    ("covariance", "covariance_mm2", np.eye(3).tolist(), "expected 'covariance_mm2'"),
+])
+def test_earlier_photo_fields_are_refused(tmp_path, field, current, value, message):
+    path = save_photogrammetry(tmp_path, PhotoSet([PhotoPoint("A", (1, 2, 3))]))
+    document = json.loads(path.read_bytes())
+    body = document["body"]
+    if current is None:
+        body[field] = value
+    else:
+        body["points"][0].pop(current, None)
+        body["points"][0][field] = value
+    source = json.dumps(document).encode()
+    path.write_bytes(source)
+
+    with pytest.raises(UnsupportedRecord, match=message):
+        load_photogrammetry(tmp_path)
+    with pytest.raises(UnsupportedRecord, match=message):
+        calculation_input_version(tmp_path, path.relative_to(tmp_path).as_posix(), source)
+    version = input_versions(tmp_path)["photogrammetry"]
+    assert message in version["error"] and "sha256" not in version
+    assert path.read_bytes() == source
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+@pytest.mark.parametrize(("earlier", "current", "value", "conflict"), [
+    ("xyz", "xyz_mm", [1, 2, 3], [7, 8, 9]),
+    ("covariance", "covariance_mm2", np.eye(3).tolist(), (2 * np.eye(3)).tolist()),
+])
+def test_ambiguous_point_fields_are_refused(tmp_path, reverse, earlier, current, value, conflict):
+    """A point's coordinates and covariance each have a single stored field."""
+    path = photogrammetry_path(tmp_path)
+    path.parent.mkdir()
+    body = encode_payload(PHOTOGRAMMETRY, {"points": [{"name": "A", "xyz": [1, 2, 3]}]})
+    row = body["points"][0]
+    row.pop(current, None)
+    aliases = [(earlier, conflict), (current, value)]
+    row.update(reversed(aliases) if reverse else aliases)
+    source = json.dumps(record_document(PHOTOGRAMMETRY, body)).encode()
+    path.write_bytes(source)
+
+    with pytest.raises(UnsupportedRecord, match=f"both '{earlier}' and '{current}'"):
+        load_photogrammetry(tmp_path)
+    with pytest.raises(UnsupportedRecord, match=f"both '{earlier}' and '{current}'"):
+        calculation_input_version(tmp_path, path.relative_to(tmp_path).as_posix(), source)
+    with pytest.raises(UnsupportedRecord, match=f"both '{earlier}' and '{current}'"):
+        store_payload(path, PHOTOGRAMMETRY, {"points": [row]})
+    assert path.read_bytes() == source
+
+
+@pytest.mark.parametrize(("points", "reason"), [
+    ([{"name": "A", "xyz": [1, 2, 3], "sigma_mm": -1}], "positive number"),
+    ([{"name": "A", "xyz": [1, 2, 3], "covariance": np.zeros((3, 3)).tolist()}], "positive definite"),
+    ([{"name": "A", "xyz": [1, 2, 3]}, {"name": "A", "xyz": [4, 5, 6]}], "listed twice"),
+])
+def test_point_provenance_requires_valid_photo_values(tmp_path, points, reason):
+    path = photogrammetry_path(tmp_path)
+    write_project_record(path, PHOTOGRAMMETRY, {"points": points})
+
+    with pytest.raises(ValueError, match=reason):
+        load_photogrammetry(tmp_path)
+    version = input_versions(tmp_path)["photogrammetry"]
+    assert reason in version["error"] and "sha256" not in version
+
+
+def test_point_provenance_prefers_captured_file_over_live_directory(tmp_path):
+    path = save_photogrammetry(tmp_path, PhotoSet([PhotoPoint("A", (1, 2, 3))]))
+    captured = {path.resolve(): path.read_bytes()}
+    path.unlink()
+    path.mkdir()
+
+    version = input_versions(tmp_path)["photogrammetry"]
+    assert "error" in version and "sha256" not in version
+    current = input_versions(tmp_path, recorded=captured)["photogrammetry"]
+    assert current["sha256"] == content_digest(captured[path.resolve()])
+    assert path.is_dir()
 
 
 @pytest.mark.parametrize("bad, why", [

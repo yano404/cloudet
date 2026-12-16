@@ -6,6 +6,8 @@ import json
 import pytest
 
 from cloudet.data import formats
+from cloudet.data.markers import MarkerSet, Observation, save_markers
+from cloudet.data.scans import Scan, ScanSet, save_scans
 from cloudet.data.formats import cache_document, load_cache, load_payload, payload_versions, store_payload
 from cloudet.data.records import RecordFormat, UnsupportedRecord, read_record, record_input, write_record
 
@@ -14,13 +16,13 @@ KIND = RecordFormat("cloudet.example", 1)
 MOMENT = "2026-01-02T04:30:00+02:00"
 
 
-def test_flat_record_needs_conversion(tmp_path):
+def test_flat_record_is_refused(tmp_path):
     path = tmp_path / "example.json"
     original = b'{"version":1,"point":[1,2,3]}\n'
     path.write_bytes(original)
     stamp = path.stat().st_mtime_ns
 
-    with pytest.raises(UnsupportedRecord, match="cloudet migrate"):
+    with pytest.raises(UnsupportedRecord, match="missing record header"):
         read_record(path, KIND)
     assert path.read_bytes() == original and path.stat().st_mtime_ns == stamp
     assert list(tmp_path.iterdir()) == [path]
@@ -96,7 +98,7 @@ def test_load_refuses_flat_record(flat_payload):
     path, kind, original, _ = flat_payload
     path.write_bytes(original)
     before = path.stat().st_mtime_ns
-    with pytest.raises(UnsupportedRecord, match="cloudet migrate"):
+    with pytest.raises(UnsupportedRecord, match="missing record header"):
         load_payload(path, kind)
     assert path.read_bytes() == original
     assert path.stat().st_mtime_ns == before
@@ -106,7 +108,7 @@ def test_load_refuses_flat_record(flat_payload):
 def test_save_refuses_flat_record(flat_payload):
     path, kind, original, current = flat_payload
     path.write_bytes(original)
-    with pytest.raises(UnsupportedRecord, match="cloudet migrate"):
+    with pytest.raises(UnsupportedRecord, match="missing record header"):
         store_payload(path, kind, current)
     assert path.read_bytes() == original
 
@@ -128,10 +130,15 @@ def cache_file(tmp_path, request):
     return tmp_path / "cache.json", request.param, {"content_sha1": "hash", "voxel_mm": 0.5}
 
 
-def test_cache_reads_legacy_conditions(cache_file):
+def test_cache_refuses_a_flat_header(cache_file):
     path, name, payload = cache_file
     path.write_text(json.dumps(payload))
-    assert load_cache(path, name, 1) == payload
+    before = path.read_bytes()
+
+    with pytest.raises(ValueError, match="cache version is unsupported"):
+        load_cache(path, name, 1)
+
+    assert path.read_bytes() == before
 
 
 @pytest.fixture
@@ -154,3 +161,66 @@ def test_cache_rejects_an_unknown_version(current_cache):
     path, name, _, _ = current_cache
     with pytest.raises(ValueError, match="cache version"):
         load_cache(path, name, 2)
+
+
+
+@pytest.mark.parametrize(("kind", "payload"), [
+    (formats.SCANS, {"scans": []}),
+    (formats.MARKERS, {"observations": []}),
+    (formats.RECIPE, {"version": 2, "faces": {}, "construct": [], "measures": []}),
+    (formats.RECIPE, {"version": 3, "faces": {}, "construct": [], "measures": []}),
+])
+@pytest.mark.parametrize("body_version", [0, "invalid"])
+def test_record_body_cannot_define_format_version(tmp_path, kind, payload, body_version):
+    path = tmp_path / "record.json"
+    store_payload(path, kind, payload)
+    expected = payload.get("version", kind.version)
+    assert load_payload(path, kind)["version"] == expected
+    document = json.loads(path.read_bytes())
+    assert "version" not in document["body"]
+    document["body"]["version"] = body_version
+    path.write_text(json.dumps(document))
+    original = path.read_bytes()
+
+    with pytest.raises(UnsupportedRecord, match="version belongs in the header"):
+        load_payload(path, kind)
+
+    assert path.read_bytes() == original
+
+
+
+@pytest.mark.parametrize(("field", "value"), [("version", 0), ("units", "mm"), ("legacy_units", "m")])
+@pytest.mark.parametrize("kind", [formats.SCANS, formats.MARKERS])
+def test_writer_keeps_a_record_with_invalid_body_metadata(tmp_path, field, value, kind):
+    def save():
+        if kind == formats.SCANS:
+            return save_scans(tmp_path, ScanSet([Scan("a", "a.ply")]))
+        return save_markers(tmp_path, MarkerSet([Observation("a", "cone", (1., 2., 3.))]))
+
+    path = save()
+    scanned = path.read_bytes()
+    assert save() == path
+    document = json.loads(scanned)
+    document["body"][field] = value
+    path.write_text(json.dumps(document))
+    before = path.read_bytes()
+    modification = path.stat().st_mtime_ns
+
+    with pytest.raises(UnsupportedRecord, match="belongs in the header|require mm units in the record header"):
+        save()
+
+    assert path.read_bytes() == before and path.stat().st_mtime_ns == modification
+    assert not path.with_name(path.name + ".bak").exists()
+
+
+def test_header_metadata_policy_preserves_format_identity():
+    kind = RecordFormat(formats.SCANS.name, formats.SCANS.version)
+    assert kind == formats.SCANS and hash(kind) == hash(formats.SCANS)
+
+
+def test_external_envelope_accepts_payload_version_and_units(tmp_path):
+    kind = RecordFormat("cloudet.export.example", 1)
+    body = {"version": 2, "units": "mm", "faces": {}}
+    path = write_record(tmp_path / "portable.json", kind, body)
+
+    assert read_record(path, kind)["body"] == body

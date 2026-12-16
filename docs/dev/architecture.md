@@ -10,7 +10,6 @@ Cloudet separates point and pose calculations, persistent project data, the thre
 | `cloudet.mark` | Picking and fitting scan features, plane edits and sticker export |
 | `cloudet.register` | Observations, overlaps, adjustment, and diagnostic comparisons |
 | `cloudet.measure` | Face fitting and source comparison, geometry construction, uncertainty propagation and quantity export |
-| `cloudet.migrate` | Explicit project format and Mark record conversion, with recovery copies. Replays Register inputs to verify conversions. |
 | `cloudet.gui` | Windows, workspaces, shared views and dispatch of user operations |
 | `cloudet.cli` | Argument parsing and dispatch to application or project operations |
 
@@ -23,7 +22,7 @@ core → data → surfaces → mark, register, measure → gui, cli
                           mark → register (sticker export diagnostics)
 ```
 
-Each workspace can use Core, Data and Surfaces. Register also uses Mark’s sticker calculations to diagnose export. The conversion tools use Core and Data. The GUI asks those tools for the opening notice, and regular record readers depend only on the data layer's availability check. Calculation and data modules do not import GUI widgets. The CLI calls the operations directly; it imports GUI code when launching a window. `tests/test_layers.py` checks these boundaries.
+Each workspace can use Core, Data and Surfaces. Register also uses Mark’s sticker calculations to diagnose export. The GUI uses the data layer to check that the project's scan and Mark records can be opened. Calculation and data modules do not import GUI widgets. The CLI calls the operations directly; it imports GUI code when launching a window. `tests/test_layers.py` checks these boundaries.
 
 ## State and records
 
@@ -33,13 +32,13 @@ An adjustment records the inputs and exclusions that produced it, including the 
 
 ### Saved actions and derived records
 
-The inputs include the scan point files, photogrammetry measurements, saved Mark planes and an adjustment. The project keeps its ordered actions in `operations.json`. Each action has a permanent identity, a kind, the identities it targets or creates, and the values needed to apply it. `project.seed` captures the initial state when the first action is saved. Explicit imported values can be recorded as project inputs. Opening a project reads its files; conversion is an explicit operation.
+The inputs include the scan point files, photogrammetry measurements, saved Mark planes and an adjustment. The project keeps its ordered actions in `operations.json`. Each action has a permanent identity, a kind, the identities it targets or creates, and the values needed to apply it. `project.seed` captures the initial state when the first action is saved. Explicit imported values can be recorded as project inputs. Opening a project reads its records through the current format validators.
 
 Use `data.operations.operation_updates.record_operation` to create an action and `publish_project_actions` to save it alongside the files it changes. Use `publish_operations` when the operation already read the history and needs to publish against that version. Both paths commit their changes under the project writer and roll back a partial update.
 
 `data.operations.operation_replay.replay_operations` applies the current steps in order. The object catalogue, Build recipe, photo table, sticker matches and individual observation decisions use replay to reproduce their state. Position edits use `register.position_history`. Cone imports, moves and decisions on individual readings use the same projection of the recorded readings. Saved Register calculations keep the input versions for comparison with the current project.
 
-Build records the command, its result or target ID and the operands and values the operator chose. The command definition in `data.survey.build_commands` supplies both recipe replay and the worksheet used to edit a Timeline row. Load recipe records one complete recipe. Project conversion resolves older recipe differences to commands and refreshes survey input receipts when the recipe values are preserved.
+Build records the command, its result or target ID and the operands and values the operator chose. The command definition in `data.survey.build_commands` supplies both recipe replay and the worksheet used to edit a Timeline row. Load recipe records one complete recipe.
 
 Find records the selected faces and calculation inputs. It stores point regions and the index that gives the Timeline its face count under the result key. If the first explicit Find replaces an acquisition, the history retains that earlier result as an input for the preceding state. A solution's automatic Find can inherit an edited selection from another solution and become outdated when that selection changes. Result keys use the calculation kind, its values, its input versions and its calculation version. Measure uses the same fit, comparison and assembly sequence for a saved run, a Build edit and a Timeline preview. A preview reads the recorded state at the selected step without publishing it.
 
@@ -106,4 +105,3 @@ Every worker callback receives one `JobContext`. The callback may query `cancell
 | Adjust and Review | `gui.register.commands`, `register.adjust`, `gui.register.review_operations` |
 | Measure assignments, inspection and results | `gui.measure.catalogue_loading`, `gui.measure.face_search`, `gui.measure.inspection_edits`, `gui.measure.build_operations` |
 | Restoring a project edit | `gui.common.undo_stack`, `gui.project_undo`, `data.project_updates` |
-| Explicit conversion of earlier records | `migrate.mark_plane_conversion`, `migrate.project_formats` |

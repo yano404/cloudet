@@ -103,7 +103,7 @@ def _geometry_entries(document):
     plane = fit.get("plane")
     if plane is not None:
         if isinstance(plane, dict) and "abcd" in plane:
-            raise UnsupportedRecord("This plane uses earlier coefficients. Run cloudet migrate to convert it.")
+            raise UnsupportedRecord("This plane uses an unsupported coefficient format.")
         plane_from_json(plane)
         entries.append(("plane", None, plane))
     circles = fit.get("circles", [])

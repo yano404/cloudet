@@ -10,7 +10,6 @@ from cloudet.data.objects import Objects
 from cloudet.data.photo_matches import MatchResult, load_matches, matches_path
 from cloudet.data.photogrammetry import PhotoSet, load_photogrammetry, photogrammetry_path
 from cloudet.data.references import references_path
-from cloudet.data.scans import ScanSet, load_scans
 from cloudet.register.reference_points import ReferenceState, read_reference_snapshot
 
 
@@ -57,18 +56,14 @@ def catalogue_records_written(root, paths):
     return records
 
 
-def read_open_catalogue(root, read_for_view, note_read_problem):
-    """Read the project's scans and shared observations together."""
-    with project_reader(root):
-        scans = read_for_view("scans.json", lambda: load_scans(root))
-        scans = ScanSet() if scans is None else scans
-        markers = read_for_view("markers.json", lambda: load_markers(root, scans=scans), keep_last=False)
-        _, reference_state, error = _reference_records(root, markers, scans=scans)
-        note_read_problem("references.json", error)
-        catalogue = ProjectCatalogue(markers=markers, references=reference_state,
-                                     reference_error=_reference_error(error), mark_planes=saved_mark_planes(root, scans))
-        catalogue = read_project_catalogue(root, read_for_view, catalogue, CATALOGUE_RECORDS.keys() - {"markers"})
-    return scans, catalogue
+def read_open_catalogue(root, scans, read_for_view, note_read_problem):
+    """Read the project's shared observations for its opened scan catalogue."""
+    markers = read_for_view("markers.json", lambda: load_markers(root, scans=scans), keep_last=False)
+    _, reference_state, error = _reference_records(root, markers, scans=scans)
+    note_read_problem("references.json", error)
+    catalogue = ProjectCatalogue(markers=markers, references=reference_state,
+                                 reference_error=_reference_error(error), mark_planes=saved_mark_planes(root, scans))
+    return read_project_catalogue(root, read_for_view, catalogue, CATALOGUE_RECORDS.keys() - {"markers"})
 
 
 def read_project_catalogue(root, read_for_view, previous, records):

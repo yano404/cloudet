@@ -21,7 +21,7 @@ from cloudet.data.solutions import record_solution, save_solution
 from cloudet.data.operations.operation_replay import OperationStatus
 from cloudet.data.survey.editable_recipe import available_geometry
 from cloudet.measure.measure_records import load_active_survey
-from cloudet.measure.survey_workflow import refit_after_switch, refit_stale, run_survey
+from cloudet.measure.survey_workflow import refit_stale_survey, refit_switched_survey, run_survey
 from cloudet.data.survey.measurement_errors import InvalidMeasurement
 from cloudet.measure.history.rows import measure_timeline
 from cloudet.measure.history.changes import retarget_measure_action
@@ -144,7 +144,8 @@ def edited_inactive_search(recorded_search):
     run_survey(root)
     request = _latest_request(root)
     use_in_measure(root, "s0002")
-    refit_after_switch(root, "shifted", "placed")
+    switched = refit_switched_survey(root, "shifted", "placed")
+    assert not switched.refit_block and switched.record.is_current
     history = measure_timeline(root)[0]
     retarget_measure_action(root, history.history_version, request[2], ("find",), ("unused",))
     return root, original
@@ -168,9 +169,9 @@ def test_other_solution_is_outdated(edited_inactive_search):
 def test_refit_uses_the_revised_selection(edited_inactive_search):
     root, _ = edited_inactive_search
 
-    record = refit_stale(root, "shifted")
+    state = refit_stale_survey(root, "shifted")
 
-    assert record.is_current
+    assert not state.refit_block and state.record.is_current
     assert tuple(load_face_acquisition(root, "shifted").faces) == ("unused",)
 
 
@@ -179,13 +180,14 @@ def test_undo_drops_the_inherited_search(recorded_search):
     request = _latest_request(root)
     _saved_search_poses(root)
     use_in_measure(root, "s0002")
-    refit_after_switch(root, "shifted", "placed")
+    switched = refit_switched_survey(root, "shifted", "placed")
+    assert not switched.refit_block and switched.record.is_current
     assert load_face_acquisition(root, "shifted").faces["top"].sources
 
     delete_measure_step(root, request[2])
-    record = refit_stale(root, "shifted")
+    state = refit_stale_survey(root, "shifted")
 
-    assert record.is_current
+    assert not state.refit_block and state.record.is_current
     assert load_face_acquisition(root, "shifted").faces == {}
 
 
@@ -194,8 +196,9 @@ def test_scope_survives_a_solution_switch(edited_inactive_search):
     adopt_cached_face_acquisition(root, original.solution, original.result_key)
 
     use_in_measure(root, "s0001")
-    refit_after_switch(root, "placed", "shifted")
+    switched = refit_switched_survey(root, "placed", "shifted")
 
+    assert not switched.refit_block and switched.record.is_current
     assert tuple(load_face_acquisition(root, original.solution).faces) == ("unused",)
 
 
@@ -217,10 +220,12 @@ def inherited_side(search_project):
     _, _, original = _latest_request(root)
 
     use_in_measure(root, "s0002")
-    refit_after_switch(root, "shifted", "placed")
+    switched = refit_switched_survey(root, "shifted", "placed")
+    assert not switched.refit_block and switched.record.is_current
     history = read_operation_history(root)
     retarget_measure_action(root, history.history_version, original, ("find",), ("side",))
-    assert refit_stale(root, "shifted").is_current
+    state = refit_stale_survey(root, "shifted")
+    assert not state.refit_block and state.record.is_current
     return root
 
 
@@ -231,9 +236,9 @@ def test_undo_restores_the_inherited_plane(inherited_side):
     _, _, local = _latest_request(root)
 
     delete_measure_step(root, local)
-    restored = refit_stale(root, "shifted")
+    restored = refit_stale_survey(root, "shifted")
 
-    assert restored.face("side").plane is not None
+    assert not restored.refit_block and restored.record.face("side").plane is not None
 
 
 def test_refit_accepts_restored_selection(inherited_side):
@@ -243,6 +248,6 @@ def test_refit_accepts_restored_selection(inherited_side):
     _, _, local = _latest_request(root)
 
     delete_measure_step(root, local)
-    restored = refit_stale(root, "shifted")
+    restored = refit_stale_survey(root, "shifted")
 
-    assert restored.is_current
+    assert not restored.refit_block and restored.record.is_current

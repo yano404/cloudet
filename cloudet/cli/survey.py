@@ -5,6 +5,7 @@ import sys
 
 import numpy as np
 
+from cloudet.data.survey.assembly_rows import covariance_standard_errors
 from cloudet.measure.face_covariance import FACE_COMPONENTS, covariance_parts_of_source, face_standard_errors
 from cloudet.measure.measure_export import export_measure, geometry_summary_path
 from cloudet.measure.measure_records import compare_measure_results
@@ -80,7 +81,7 @@ def _print_uncertainty(entry):
         part = entry.get("uncertainty", {}).get(name)
         if part is not None:
             label = "δ assumed" if name == "assumed_error" else name
-            print(f"  {label} 1σ: {_vector(part['sigma'])}")
+            print(f"  {label} 1σ: {_vector(covariance_standard_errors(part['covariance']))}")
 
 
 def _print_entities(planes, lines, points, *, uncertainty):

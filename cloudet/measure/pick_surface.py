@@ -6,7 +6,9 @@ from math import degrees
 
 import numpy as np
 
-from cloudet.core.se3 import transform_rows, untransform_rows
+from cloudet.core.neighbors import points_along_ray
+from cloudet.core.point_distances import nearest_point_index
+from cloudet.core.se3 import transform_rows
 from cloudet.data.block_cache import load_blocks, prepare_source_blocks
 from cloudet.data.files import capture_reads, project_reader
 from cloudet.data.pose_files import read_project_pose_snapshot
@@ -40,20 +42,10 @@ class PickedSurface:
     point_files: AcquisitionScans | None = None
 
 
-def _points_near_ray(points, matrix, origin, direction, radius):
-    local_origin = untransform_rows(matrix, np.asarray(origin).reshape(1, 3))[0]
-    local_direction = direction @ matrix[:3, :3]
-    difference = points - local_origin
-    depth = difference @ local_direction
-    distance_squared = np.einsum("ij,ij->i", difference, difference) - depth ** 2
-    nearby = (depth > 0) & (distance_squared <= radius ** 2)
-    return transform_rows(matrix, points[nearby])
-
-
 def find_ray_surfaces(display, transforms, origin, direction, radius_mm):
     """Use already displayed points to locate the candidate surfaces in depth order."""
     reach = depth_search_radius(radius_mm)
-    candidates = {scan: _points_near_ray(points, transforms[scan], origin, direction, reach)
+    candidates = {scan: points_along_ray(points, origin, direction, reach, placement=transforms[scan])[0]
                   for scan, points in display.items() if scan in transforms}
     if not any(len(points) for points in candidates.values()):
         return ()
@@ -63,7 +55,7 @@ def find_ray_surfaces(display, transforms, origin, direction, radius_mm):
     scans = tuple(candidates)
     surfaces = []
     for layer in layers:
-        closest = np.argmin(np.sum((points - layer.seed) ** 2, axis=1))
+        closest = nearest_point_index(points, layer.seed)
         scan = scans[boundaries.searchsorted(closest, side="right")]
         surfaces.append(RaySurface(scan, layer.seed))
     return tuple(surfaces)
@@ -94,7 +86,7 @@ def collect_pick(project, surface, visible, display, direction, up, *, cancelled
 def surface_crops(cancelled):
     """Reuse original scan crops and prepare missing point blocks when needed."""
     return CropCache(
-        exact_blocks=True, read_blocks=partial(load_blocks, exact=True, hash_source=False),
+        exact_blocks=True, read_blocks=partial(load_blocks, hash_source=False),
         prepare_blocks=partial(_require_blocks, cancelled=cancelled), cancelled=cancelled,
     )
 

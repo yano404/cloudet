@@ -10,6 +10,7 @@ import numpy as np
 from cloudet.data.files import json_digest
 from cloudet.data.records import previous_record_path
 from cloudet.data.formats import PHOTOGRAMMETRY, load_payload, store_payload
+from cloudet.data.record_validation import require_observation_sigma, require_photo_point_types
 
 
 
@@ -47,6 +48,7 @@ class PhotoPoint:
     def __post_init__(self) -> None:
         if not isinstance(self.name, str) or not self.name.strip():
             raise ValueError("a photogrammetry point needs a name")
+        require_photo_point_types(vars(self), self.name)
         if len(self.xyz) != 3:
             raise ValueError(f"{self.name}: xyz must have 3 values")
         xyz = tuple(float(coordinate) for coordinate in self.xyz)
@@ -78,6 +80,7 @@ class PhotoSet:
             if point.name in seen:
                 raise ValueError(f"point {point.name!r} is listed twice")
             seen.add(point.name)
+        require_observation_sigma(self.sigma_mm, "photogrammetry.sigma_mm")
         if self.sigma_mm is not None and not (math.isfinite(self.sigma_mm) and self.sigma_mm > 0):
             raise ValueError("sigma_mm must be a positive number")
 
@@ -106,7 +109,8 @@ def photogrammetry_path(root: str | Path) -> Path:
     return Path(root) / "registration" / PHOTOGRAMMETRY_FILE
 
 
-def _point_to_json(point: PhotoPoint) -> dict:
+def _point_to_json(point: PhotoPoint, where: str) -> dict:
+    require_photo_point_types(vars(point), where)
     document: dict = {"name": point.name, "xyz": [float(coordinate) for coordinate in point.xyz]}
     if not point.use:
         document["use"] = False
@@ -133,7 +137,8 @@ def _point_from_json(payload: dict, index: int, unit_mm: float) -> PhotoPoint:
             xyz=tuple(xyz),
             use=bool(payload.get("use", True)),
             sigma_mm=None if sigma is None else float(sigma),
-            covariance=None if payload.get("covariance") is None else tuple(tuple(row) for row in payload["covariance"]),
+            covariance=None if payload.get("covariance") is None else tuple(tuple(map(float, row))
+                                                                           for row in payload["covariance"]),
             note=str(payload.get("note", "")),
         )
     except (TypeError, ValueError) as error:
@@ -154,9 +159,10 @@ def photogrammetry_values_version(points: PhotoSet | None) -> str | None:
 def photogrammetry_payload(points: PhotoSet, *, edits: list | None = None) -> dict:
     """Encode the photo points and their optional edit records in millimetres."""
     doc = {"version": PHOTOGRAMMETRY_VERSION, "units": "mm"}
+    require_observation_sigma(points.sigma_mm, "photogrammetry.sigma_mm")
     if points.sigma_mm is not None:
         doc["sigma_mm"] = float(points.sigma_mm)
-    doc["points"] = [_point_to_json(point) for point in points.points]
+    doc["points"] = [_point_to_json(point, f"points[{index}]") for index, point in enumerate(points.points)]
     if edits:
         doc["edits"] = list(edits)
     return doc

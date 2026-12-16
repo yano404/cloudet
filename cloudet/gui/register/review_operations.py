@@ -178,7 +178,7 @@ class ReviewOperations:
         view.begin_calculation(request, request.placement)
         face = self._face(request.look, request.index)
         message = overlap_review.review_start_message(request.root, request.look, request.index,
-                                                      request.placement, surface=face.kind)
+                                                      request.placement)
         window.show_owned_status(inputs, message, workspace="register", immediate=True)
         queue.submit(JobName.REVIEW, request.calculate, done, options=JobOptions(
                 inputs=inputs,

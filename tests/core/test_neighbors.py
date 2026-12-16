@@ -13,6 +13,8 @@ from cloudet.core.neighbors import (
     resolve_display_backend,
     voxel_downsample_indices,
 )
+from cloudet.core.picking import PickParams
+from cloudet.mark.plane_picking import pick_mark_plane
 
 
 def test_radius_matches_bruteforce():
@@ -25,6 +27,77 @@ def test_radius_matches_bruteforce():
         actual = np.sort(grid.radius_indices(center, radius))
         expected = np.flatnonzero(np.linalg.norm(points - center, axis=1) <= radius)
         assert np.array_equal(actual, expected)
+
+
+@pytest.mark.parametrize("dtype", [np.float32, np.float64])
+def test_49_mm_cell_boundary_is_used_by_mark_pick(dtype):
+    rng = np.random.default_rng(49)
+    interior = np.c_[rng.uniform(70, 100, 250), rng.uniform(-8, 8, 250), np.zeros(250)]
+    points = np.vstack(([[0., 0., 0.], [49., 0., 0.], [98., 0., 0.]], interior)).astype(dtype)
+    center = np.array([98., 0., 0.])
+    grid = VoxelHashGrid(points, cell_size=49.)
+    expected = np.flatnonzero(np.linalg.norm(points - center, axis=1) <= 49.)
+
+    picked = grid.radius_indices(center, 49.)
+    np.testing.assert_array_equal(np.sort(picked), expected)
+    assert 1 in picked and 0 not in picked
+    if dtype is np.float64:
+        just_inside = np.nextafter(49., np.inf)
+        just_outside = np.nextafter(49., 0.)
+        extended = np.vstack((points, [[just_inside, 0., 0.], [just_outside, 0., 0.]]))
+        edge = VoxelHashGrid(extended, cell_size=49.).radius_indices(center, 49.)
+        assert len(points) in edge and len(points) + 1 not in edge
+
+    indices, plane, timings = pick_mark_plane(points, center, grid, PickParams(local_radius_mm=49.), "numpy", 0.)
+    assert len(indices) > 100
+    assert abs(plane.normal[2]) == pytest.approx(1.)
+    assert timings["n_neighbors"] == len(expected)
+
+
+@pytest.mark.parametrize("coordinates,center,radius,expected", [
+    ([[0, 0, 0], [4194304, 0, 0], [0, 2097151, 2097151]], [4194304, 0, 0], .25, [1]),
+    ([[0, 0, 0], [1, 0, 0], [0, 4294967295, 4294967295]], [.5, 0, 0], .6, [0, 1]),
+])
+def test_wide_grid_returns_each_nearby_point_once_and_keeps_display_sources(coordinates, center, radius, expected):
+    points = np.array(coordinates, dtype=float)
+    grid = VoxelHashGrid(points, cell_size=1.)
+    assert not grid.cacheable and grid.index_arrays() is None
+    assert grid.radius_indices(center, radius).tolist() == expected
+    assert voxel_downsample_indices(points, 1., compute_backend="numpy").tolist() == [0, 1, 2]
+    np.testing.assert_array_equal(display_xyz(points, 1., 10, backend="numpy"), points)
+
+
+def test_sparse_query_over_a_huge_box_compares_occupied_points_in_chunks(monkeypatch):
+    points = np.array([[0., 0., 0.], [1., 1., 1.], [100_000_000., 100_000., 10.]])
+    grid = VoxelHashGrid(points, cell_size=1.)
+    assert grid.cacheable
+
+    def no_unoccupied_box(*_args, **_kwargs):
+        pytest.fail("The large sparse query must not enumerate its unoccupied cells")
+
+    monkeypatch.setattr(np, "meshgrid", no_unoccupied_box)
+    assert grid.radius_indices([0., 0., 0.], 1_000_000.).tolist() == [0, 1]
+
+
+def test_query_bounds_keep_points_that_pass_the_float_distance_test():
+    radius = .8
+    lower = 1. - radius
+    just_below = np.nextafter(lower, -np.inf)
+    cell = lower - just_below
+    points = np.array([[just_below, 0., 0.], [lower, 0., 0.], [lower - 8 * cell, 0., 0.]])
+    center = np.array([1., 0., 0.])
+    expected = np.flatnonzero(np.linalg.norm(points - center, axis=1) <= radius)
+    assert expected.tolist() == [0, 1]
+    grid = VoxelHashGrid(points, cell_size=cell)
+    assert grid.cacheable
+    assert sorted(grid.radius_indices(center, radius)) == expected.tolist()
+
+
+def test_direct_radius_comparison_does_not_overflow_when_the_box_cannot_be_indexed():
+    points = np.array([[0., 0., 0.], [1e200, 0., 0.], [1.5e200, 0., 0.]])
+    grid = VoxelHashGrid(points, cell_size=1.)
+    assert not grid.cacheable
+    assert grid.radius_indices([0., 0., 0.], 1e200).tolist() == [0, 1]
 
 
 def test_large_radius_matches_brute_force():

@@ -75,7 +75,7 @@ def load_solutions(root: str | Path) -> list[SavedSolution]:
     current = solutions_dir(root)
     paths = {path.name: path for path in _solution_records(current)}
     if any(path.name not in paths for path in _solution_records(Path(root) / "objects" / "runs")):
-        raise UnsupportedRecord("Some solutions need conversion. Run cloudet migrate before opening them.")
+        raise UnsupportedRecord("Some solutions use an unsupported record layout.")
     solutions = [_decode_solution_record(paths[name]) for name in sorted(paths)]
     return sorted(solutions, key=lambda entry: entry.created)
 
@@ -97,7 +97,7 @@ def load_solution_entry(root, identity):
             raise ValueError(f"{path.name}: the solution ID differs from its filename")
         return entry
     if (Path(root) / "objects" / "runs" / filename).is_file():
-        raise UnsupportedRecord(f"{filename}: run cloudet migrate before opening this solution.")
+        raise UnsupportedRecord(f"{filename}: unsupported solution record layout.")
     return None
 
 
@@ -143,7 +143,7 @@ def check_solution(root: str | Path, run: SavedSolution) -> tuple[bool, list[Inp
 
 def _require_solution_observations(payload, label):
     if payload.get("inputs") and payload.get("observation_versions") is None and not payload.get("inputs_unknown"):
-        raise UnsupportedRecord(f"{label}: convert the solution's input versions with cloudet migrate.")
+        raise UnsupportedRecord(f"{label}: unsupported solution input versions.")
 
 
 def _check_calculation_inputs(root, observations):

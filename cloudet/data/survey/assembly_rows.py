@@ -1,6 +1,7 @@
 """Read the values, units and uncertainty components of a recorded assembly."""
 
 from dataclasses import dataclass, replace
+from math import sqrt
 
 import numpy as np
 
@@ -11,9 +12,7 @@ from cloudet.data.object_faces import qualified_face_name
 from cloudet.data.survey.editable_recipe import GeometryChoice, bind_choice, operation_identity, recipe_from_result
 from cloudet.data.survey.frame_ids import ALIGNED_LABELS
 from cloudet.data.survey.ops import CONSTRUCTION_BY_OP, RECIPE_OPERAND_KEYS
-
-
-ASSEMBLY_COMPONENTS = ("combined", "connection", "fit", "photogrammetry", "assumed_error")
+from cloudet.data.survey.result_format import ASSEMBLY_COMPONENTS
 
 
 @dataclass(frozen=True)
@@ -40,14 +39,23 @@ class AssemblyRow:
         return self.kind in ("distance", "angle")
 
 
+def covariance_standard_errors(covariance, components=None):
+    """Read the axis standard uncertainties in the covariance's native units."""
+    indices = range(len(covariance)) if components is None else components
+    return tuple(sqrt(covariance[index][index]) for index in indices)
+
+
 def _scalar_errors(result, scale, component=0):
-    return {name: (float(part["sigma"][component]) * scale,) for name in ASSEMBLY_COMPONENTS
-            if (part := result.get("uncertainty", {}).get(name)) is not None}
+    return {
+        name: (covariance_standard_errors(part["covariance"], (component,))[0] * scale,)
+        for name in ASSEMBLY_COMPONENTS
+        if (part := result.get("uncertainty", {}).get(name)) is not None
+    }
 
 
 def _largest_direction_error(covariance):
     symmetric = (covariance + covariance.T) / 2
-    return float(np.sqrt(max(0, np.linalg.eigvalsh(symmetric)[-1]))) * MICRORADIANS_PER_RADIAN
+    return sqrt(np.linalg.eigvalsh(symmetric)[-1]) * MICRORADIANS_PER_RADIAN
 
 
 def _geometry_errors(kind, result, components):
@@ -56,7 +64,8 @@ def _geometry_errors(kind, result, components):
         part = result.get("uncertainty", {}).get(name)
         if part is None:
             continue
-        sigma = tuple(float(part["sigma"][index]) * MICROMETRES_PER_MILLIMETRE for index in components)
+        native_errors = covariance_standard_errors(part["covariance"], components)
+        sigma = tuple(value * MICROMETRES_PER_MILLIMETRE for value in native_errors)
         if kind != "point":
             directions = (slice(0, 3) if kind == "plane" else slice(3, 6))
             covariance = np.asarray(part["covariance"], dtype=float)

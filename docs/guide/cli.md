@@ -95,7 +95,6 @@ For `faces`, `compare`, `build` and `export`, omit `--solution` to use the curre
 | `check-overlap` | Compare registered clouds in local blocks. Choose `--pair A B` or `--all-edges`, and give an output directory with `--out`. |
 | `face-gap` | Evaluate a local surface gap at a registered pick. Supply `--scan`, `--at`, `--view-dir`, `--scans` and `--out` for a plot and data. |
 | `evaluate-faces` | Report the relative uncertainty of saved Mark planes using the adjustment. Use `--json FILE` to save the full report. |
-| `migrate` | Convert saved Mark planes, project records and operation history. Start with `cloudet migrate project --dry-run`. |
 | `version` | Print the installed version. |
 
 JSON exports have a `cloudet.export.*` format, version, units, creation time and inputs. The result is under `body`.

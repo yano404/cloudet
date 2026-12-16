@@ -44,12 +44,13 @@ import os
 import re
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
-from uuid import NAMESPACE_URL, uuid4, uuid5
+from uuid import uuid4
 from pathlib import Path, PurePath
 from typing import Iterable, Sequence
 from unicodedata import decimal
 
 from cloudet.core.calculation_errors import CalculationRefused
+from cloudet.data.record_validation import require_position_entry, require_position_link
 from cloudet.data.records import UnsupportedRecord
 from cloudet.data.formats import SCANS, load_payload, store_payload
 
@@ -90,7 +91,6 @@ class DevicePosition:
     id: str
     name: str
     history: tuple[dict, ...] = ()
-    legacy_name: str = ""
 
     def __post_init__(self):
         if not is_valid_scan_id(self.id) or not isinstance(self.name, str) or not self.name.strip():
@@ -98,15 +98,15 @@ class DevicePosition:
         object.__setattr__(self, "history", tuple(self.history))
 
     @classmethod
-    def create(cls, name, event, *, actor="default accepted", legacy=False):
+    def from_values(cls, values):
+        """Read a device position with its current ID and recorded name."""
+        require_position_entry(values, "position")
+        return cls(**values)
+
+    @classmethod
+    def create(cls, name, event, *, actor="default accepted"):
         """Create a position and record how its starting name was chosen."""
-        position_id = legacy_position_id(name) if legacy else "pos-" + uuid4().hex
-        return cls(position_id, name, (position_event(event, actor),), name if legacy else "")
-
-
-def legacy_position_id(name: str) -> str:
-    """Return the stable ID assigned to a position stored by name."""
-    return "pos-" + uuid5(NAMESPACE_URL, "cloudet:device-position:" + name).hex
+        return cls("pos-" + uuid4().hex, name, (position_event(event, actor),))
 
 
 def position_event(event, actor="edited"):
@@ -117,13 +117,12 @@ def position_event(event, actor="edited"):
 class PositionMembership:
     """Identify a scan or observation's optional device position."""
 
-    position: str
     position_id: str
 
     @property
     def position_key(self) -> str:
-        """Prefer the recorded ID, falling back to the name in older records."""
-        return self.position_id or self.position
+        """Return the assigned device position ID, if present."""
+        return self.position_id
 
 
 @dataclass(frozen=True)
@@ -136,7 +135,6 @@ class Scan(PositionMembership):
     fixed: bool = False
     enabled: bool = True
     n_points: int | None = None
-    position: str = ""  # legacy input
     position_id: str = ""
 
     def __post_init__(self) -> None:
@@ -148,9 +146,6 @@ class Scan(PositionMembership):
             raise ValueError(f"scan {self.id!r}: 'cloud' must be a non-empty path")
         if self.n_points is not None and self.n_points < 0:
             raise ValueError(f"scan {self.id!r}: n_points must be >= 0")
-        if not isinstance(self.position, str):
-            raise ValueError(f"scan {self.id!r}: position must be a string")
-        object.__setattr__(self, "position", self.position.strip())
 
 
 @dataclass
@@ -204,9 +199,8 @@ class ScanSet:
         return {s.id: s.position_key for s in self if s.position_key}
 
     def matches_position_bindings(self, saved):
-        """Compare the assignments, resolving position names in older records."""
-        aliases = {p.legacy_name: p.id for p in self.positions if p.legacy_name}
-        return self.position_bindings() == {sid: aliases.get(key, key) for sid, key in (saved or {}).items()}
+        """Compare the recorded assignments using position IDs."""
+        return self.position_bindings() == ({} if saved is None else saved)
 
     def position_representatives(self) -> dict[str, str]:
         """Map each enabled scan to the scan used to label its shared pose."""
@@ -259,8 +253,6 @@ def _scan_to_json(scan: Scan) -> dict:
         payload["n_points"] = int(scan.n_points)
     if scan.position_id:
         payload["position_id"] = scan.position_id
-    elif scan.position:
-        payload["position"] = scan.position
     return payload
 
 
@@ -270,6 +262,7 @@ def _scan_from_json(payload: dict, index: int) -> Scan:
     for key in ("id", "cloud"):
         if key not in payload:
             raise ValueError(f"scans[{index}] is missing '{key}'")
+    require_position_link(payload, f"scans[{index}]")
     n_points = payload.get("n_points")
     return Scan(
         id=str(payload["id"]),
@@ -278,7 +271,6 @@ def _scan_from_json(payload: dict, index: int) -> Scan:
         fixed=payload.get("fixed", False),
         enabled=payload.get("enabled", True),
         n_points=None if n_points is None else int(n_points),
-        position=payload.get("position", ""),
         position_id=payload.get("position_id", ""),
     )
 
@@ -311,10 +303,10 @@ def load_scans(project_dir: str | Path) -> ScanSet | None:
     Raises ``ValueError`` for a malformed file or an unsupported version.
     """
     path = scans_path(project_dir)
-    if not path.is_file():
-        return None
     try:
         payload = load_payload(path, SCANS)
+    except FileNotFoundError:
+        return None
     except UnsupportedRecord as error:
         raise UnsupportedRecord(f"{path}: unsupported scans version or format ({error})") from error
     return scans_from_payload(path, payload)
@@ -342,7 +334,7 @@ def scans_from_payload(path: Path, doc: dict) -> ScanSet:
     if not isinstance(scan_rows, list):
         raise ValueError(f"{path}: 'scans' must be a list")
     return ScanSet([_scan_from_json(row, index) for index, row in enumerate(scan_rows)],
-                   tuple(DevicePosition(**position) for position in doc.get("positions", ())))
+                   tuple(DevicePosition.from_values(position) for position in doc.get("positions", ())))
 
 
 def cloud_path_for_record(project_dir: str | Path, cloud: str | Path, *, pathmod=os.path) -> str:

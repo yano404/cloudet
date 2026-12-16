@@ -1,23 +1,23 @@
 """Stable positions and explicit project naming and suggestion rules."""
 
-import json
 from dataclasses import replace
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
 
 from cloudet.gui.register.objects_ops import name_rule_marker_rows
+from cloudet.gui.register.solutions import SolutionsTab
 from cloudet.data.object_edits import apply_marker_rows
 from cloudet.surfaces.catalogue_edits import edit_objects
 from cloudet.register.position_edits import edit_position, move_scans
 from cloudet.data.objects import Objects
 from cloudet.data.object_faces import Face
 from cloudet.data.object_storage import load_objects, save_objects
-from cloudet.data.formats import MARKERS, SCANS
+from cloudet.data.formats import SCANS, TRANSFORMS, store_payload
 from tests.support.project_records import sample_name_rules
-from tests.support.project_records import read_project_json
-from cloudet.data.records import UnsupportedRecord
-from cloudet.migrate.project_formats import migrate_project
+from cloudet.data.records import UnsupportedRecord, read_record
+from cloudet.data.registration_files import load_registration, transforms_path
 from cloudet.measure.history.rows import measure_timeline
 from cloudet.measure.history.changes import TimelineCommand, change_measure_action
 from cloudet.data.input_versions import input_versions
@@ -25,95 +25,126 @@ from cloudet.data.name_rules import FaceRule, NameRules, ObjectRule, PATTERN
 from cloudet.data.rules import RuleValues
 from cloudet.data.settings import CloudetSettings, RegistrationParams, load_settings, save_settings
 from cloudet.register.adjust import PairEdge, adjust
-from cloudet.data.markers import MarkerSet, Observation, load_markers, markers_doc, save_markers
+from cloudet.register.loo import leave_one_out
+from cloudet.register.results import adjust_project, restore_previous
+from cloudet.data.markers import MarkerSet, Observation, load_markers, save_markers
 from cloudet.data.photo_edits import photogrammetry_digest
 from cloudet.data.photogrammetry import PhotoPoint, PhotoSet, load_photogrammetry, save_photogrammetry
 from cloudet.data.observation_ownership import resolve_position_cones
-from cloudet.data.scans import Scan, ScanSet, legacy_position_id, load_scans
+from cloudet.data.scans import DevicePosition, Scan, ScanSet, load_scans, save_scans
 from tests.support.project_records import write_project_record
+from tests.support.reference_testbed import HELD, saved_reference_project
 
 
 @pytest.fixture
-def migrated_positions(tmp_path):
-    scans = ScanSet([Scan("a", "a.ply", fixed=True, position="位置 1"),
-                     Scan("b", "b.ply", position="位置 1"), Scan("c", "c.ply", position="位置 2")])
-    records = [{"id": scan.id, "cloud": scan.cloud, "fixed": scan.fixed, "position": scan.position} for scan in scans]
-    write_project_record(tmp_path / "scans.json", SCANS, {"scans": records})
+def current_positions(tmp_path):
+    scans = ScanSet([
+        Scan("a", "a.ply", fixed=True, position_id="left"),
+        Scan("b", "b.ply", position_id="left"),
+        Scan("c", "c.ply", position_id="right"),
+    ], (DevicePosition("left", "位置 1"), DevicePosition("right", "位置 2"),
+        DevicePosition("unused", "位置 15")))
+    save_scans(tmp_path, scans)
     xyz = (1, 2, 3)
-    markers = MarkerSet([Observation("a", "T4", xyz, position="位置 1"),
-                         Observation("c", "T4", xyz, position="位置 2"),
-                         Observation("no_scan", "T8", xyz, position="位置 15")], sigma_mm=.02)
-    write_project_record(tmp_path / "registration" / "markers.json", MARKERS, markers_doc(markers))
-    edge = np.eye(4)
-    edges = [PairEdge("c", "b", edge, np.eye(6)), PairEdge("b", "a", edge, np.eye(6))]
-    initial = adjust(scans, resolve_position_cones(markers, scans), edges)
-    original = (tmp_path / "scans.json").read_bytes()
-
-    assert migrate_project(tmp_path)
-    return original, initial, edges, load_scans(tmp_path)
+    save_markers(tmp_path, MarkerSet([
+        Observation("a", "T4", xyz, position_id="left"),
+        Observation("c", "T4", xyz, position_id="right"),
+        Observation("no_scan", "T8", xyz, position_id="unused"),
+    ], sigma_mm=.02))
+    return scans
 
 
-def test_migration_keeps_the_input_files(tmp_path, migrated_positions):
-    original, *_ = migrated_positions
-    assert (tmp_path / "scans.json.before-positions").read_bytes() == original
-    assert (tmp_path / "registration/markers.json.before-positions").exists()
-    assert not migrate_project(tmp_path)
-
-
-def test_migration_keeps_membership(tmp_path, migrated_positions):
-    """Migration preserves position membership."""
-    _, initial, _, migrated = migrated_positions
-    pid = migrated.get("a").position_id
-    assert migrated.get("b").position_id == pid
-    assert len(migrated.positions) == 3
-    assert migrated.matches_position_bindings(initial.device_positions)
-    assert not any("position" in scan for scan in read_project_json(tmp_path / "scans.json")["scans"])
-
-
-@pytest.fixture
-def renamed_positions(tmp_path, migrated_positions):
-    *_, migrated = migrated_positions
-    pid = migrated.get("a").position_id
+def test_rename_changes_only_label(tmp_path, current_positions):
+    """Renaming a position changes only its label."""
+    pid = current_positions.get("a").position_id
     keys = input_versions(tmp_path)
     edit_position(tmp_path, pid, "Left arm")
-    return load_scans(tmp_path), pid, keys
+    renamed = load_scans(tmp_path)
 
-
-def test_rename_changes_only_label(tmp_path, migrated_positions, renamed_positions):
-    """Renaming a position changes only its label."""
-    *_, migrated = migrated_positions
-    renamed, pid, keys = renamed_positions
     assert renamed.position_name(pid) == "Left arm"
-    assert renamed.position_bindings() == migrated.position_bindings()
+    assert renamed.position_bindings() == current_positions.position_bindings()
     assert input_versions(tmp_path) == keys
 
 
-def test_cones_follow_renamed_position_id(tmp_path, renamed_positions):
+def test_cones_follow_renamed_position_id(tmp_path, current_positions):
     """Cones follow the position id after renaming."""
-    renamed, pid, _ = renamed_positions
-    assert load_markers(tmp_path).observations[0].position_id == pid
-    resolved = resolve_position_cones(load_markers(tmp_path), renamed)
-    assert [row.marker for row in resolved] == ["T4", "T4"]
+    pid = current_positions.get("a").position_id
+    edit_position(tmp_path, pid, "Left arm")
+    markers = load_markers(tmp_path)
+    assert markers.observations[0].position_id == pid
+    resolved = resolve_position_cones(markers, load_scans(tmp_path))
+    assert [(row.scan, row.marker) for row in resolved] == [("a", "T4"), ("c", "T4")]
 
 
-def test_migration_keeps_solution(tmp_path, migrated_positions, renamed_positions):
-    """Migrating positions preserves the solution."""
-    _, initial, edges, _ = migrated_positions
-    renamed, _, _ = renamed_positions
+def test_position_rename_keeps_edges_and_transforms(tmp_path, current_positions):
+    markers = load_markers(tmp_path)
+    edge = np.eye(4)
+    edge[0, 3] = .25
+    edges = [PairEdge("c", "b", edge, np.eye(6)), PairEdge("b", "a", edge, np.eye(6))]
+    initial = adjust(current_positions, resolve_position_cones(markers, current_positions), edges)
+
+    edit_position(tmp_path, current_positions.get("a").position_id, "Left arm")
+    renamed = load_scans(tmp_path)
     resolved = resolve_position_cones(load_markers(tmp_path), renamed)
     final = adjust(renamed, resolved, edges)
-    assert [(e.source, e.target) for e in final.edges] == [("c", "b")]
+    assert [(e.source, e.target) for e in initial.edges] == [("c", "b")]
+    assert [(e.source, e.target) for e in final.edges] == [(e.source, e.target) for e in initial.edges]
     for scan in renamed.ids():
         np.testing.assert_array_equal(final.transforms[scan], initial.transforms[scan])
 
 
-def test_position_edit_requires_conversion(tmp_path):
+def test_position_edit_refuses_name_based_membership(tmp_path):
     record = write_project_record(tmp_path / "scans.json", SCANS,
                                   {"scans": [{"id": "a", "cloud": "a.ply", "position": "Position 1"}]})
     before = record.read_bytes()
-    with pytest.raises(UnsupportedRecord, match="cloudet migrate"):
-        move_scans(tmp_path, legacy_position_id("Position 1"), {"a"}, replace_members=True)
+    with pytest.raises(UnsupportedRecord, match="positions still use names") as failure:
+        move_scans(tmp_path, "left", {"a"}, replace_members=True)
+    assert "migrate" not in str(failure.value)
     assert record.read_bytes() == before
+
+
+def test_check_and_solution_status_compare_the_saved_position_ids(tmp_path):
+    root = saved_reference_project(tmp_path, match_stickers=False)
+    scans = load_scans(root)
+    left = DevicePosition("left", "Left arm")
+    right = DevicePosition("right", "left")
+    assigned = [replace(row, position_id=key) for row, key in zip(scans, ("left", "right", ""))]
+    save_scans(root, ScanSet(assigned, (left, right)))
+    adjust_project(root, HELD)
+    document = load_registration(root)
+    assert document["device_positions"] == {"a": "left", "b": "right"}
+
+    def displayed_change():
+        view = SimpleNamespace(scans=load_scans(root))
+        tab = SimpleNamespace(window=SimpleNamespace(project_state=SimpleNamespace(view=view)))
+        return SolutionsTab._position_staleness(tab, load_registration(root), False, [])
+
+    assert leave_one_out(root, HELD, save=False)["adjustment_id"] == document["adjustment_id"]
+    assert displayed_change() == (False, [])
+    edit_position(root, "left", "Renamed left arm")
+    assert leave_one_out(root, HELD, save=False)["adjustment_id"] == document["adjustment_id"]
+    assert displayed_change() == (False, [])
+    assert load_scans(root).get("c").position_key == ""
+
+    path = transforms_path(root)
+    envelope = read_record(path, TRANSFORMS)
+    older = {**document, "device_positions": {"a": "old-left", "b": "right"}}
+    store_payload(path, TRANSFORMS, older, root=root, inputs=envelope["inputs"])
+    archived = path.read_bytes()
+    adjust_project(root, HELD)
+    assert restore_previous(root)["device_positions"] == older["device_positions"]
+    assert path.read_bytes() == archived
+    with pytest.raises(ValueError, match="device positions changed"):
+        leave_one_out(root, HELD, save=False)
+    assert displayed_change() == (True, ["device positions"])
+
+    restore_previous(root)
+    assert displayed_change() == (False, [])
+    current = load_scans(root)
+    save_scans(root, replace(current, scans=[replace(row, position_id="") if row.id == "a" else row for row in current]))
+    with pytest.raises(ValueError, match="device positions changed"):
+        leave_one_out(root, HELD, save=False)
+    assert displayed_change() == (True, ["device positions"])
 
 
 @pytest.mark.parametrize("name, expected", [

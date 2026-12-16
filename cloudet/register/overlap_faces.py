@@ -24,9 +24,10 @@ from cloudet.register.constants import (
 from cloudet.data.constants import ICP_NORMAL_RADIUS_MM, ICP_ROBUST_K_MM, OVERLAP_RADIUS_MM
 from cloudet.core.cylinder import Cylinder, refine_cylinder_geometric
 from cloudet.core.se3 import transform_rows
-from cloudet.core.local_planes import fit_voxel_moments, voxel_coordinate_moments, voxel_key
+from cloudet.core.local_planes import fit_voxel_moments, voxel_coordinate_moments
 from cloudet.core.open3d_backend import load_open3d
 from cloudet.core.plane_geometry import plane_uv_basis
+from cloudet.core.voxel_index import VoxelIndex, group_voxels, voxel_coordinates
 __all__ = ["FacesFound", "LABELS", "OverlapFace", "OverlapFaceOptions", "cell_planes",
            "directions", "face_description", "face_direction", "face_hint",
            "icp_points", "named_faces", "overlap_faces"]
@@ -85,13 +86,12 @@ def icp_points(src_xyz, tgt_xyz, icp_transform, *, overlap_mm: float = OVERLAP_R
 
 
 def cell_planes(pts, cell_mm: float = CELL_MM):
-    """Per ``cell_mm`` cell of ``pts`` alone: (keys, centroid, normal, RMS about the plane, count)."""
+    """Per ``cell_mm`` cell of ``pts`` alone: (voxel groups, centroid, normal, RMS, count)."""
     points = np.asarray(pts, float)
-    point_keys = voxel_key(np.floor(points / cell_mm).astype(np.int64))
-    keys, point_cells, counts = np.unique(point_keys, return_inverse=True, return_counts=True)
-    sums, products = voxel_coordinate_moments(points, point_cells, len(keys))
-    centres, normals, rms = fit_voxel_moments(counts, sums, products)
-    return keys, centres, normals, rms, counts
+    groups = group_voxels(voxel_coordinates(points, cell_mm))
+    moments = voxel_coordinate_moments(points, groups.membership, groups.first_rows)
+    centres, normals, rms = fit_voxel_moments(moments)
+    return groups, centres, normals, rms, moments.counts
 
 
 @dataclass(frozen=True)
@@ -144,7 +144,7 @@ def overlap_faces(
     grid = _make_grid(points, src_xyz, tgt_xyz, icp_transform, options.cell_mm, options.max_deg)
     faces = _separate_shapes(grid, points, options.cell_mm, options.grow_deg, options.plane_deg, options.cylinder_deg)
     faces.sort(key=lambda part: -part[1].n_points)
-    labels_by_cell = np.full(len(grid.keys), -1, int)
+    labels_by_cell = np.full(len(grid.index), -1, int)
     for rank, (members, _face) in enumerate(faces):
         labels_by_cell[members] = rank
     return FacesFound(
@@ -154,8 +154,7 @@ def overlap_faces(
 
 @dataclass(frozen=True)
 class _OverlapGrid:
-    keys: np.ndarray
-    coordinates: np.ndarray
+    index: VoxelIndex
     planar: np.ndarray
     normals: np.ndarray
     centers: np.ndarray
@@ -173,30 +172,28 @@ def _make_grid(points, source, target, transform, cell_mm, max_deg):
     placement = np.asarray(transform, float)
     target_points = np.asarray(target, float)
     source_points = transform_rows(placement, np.asarray(source, float))
-    point_coordinates = np.floor(points / cell_mm).astype(np.int64)
-    point_keys = voxel_key(point_coordinates)
-    cells, first_rows, point_cells, counts = np.unique(point_keys, return_index=True, return_inverse=True, return_counts=True)
+    groups = group_voxels(voxel_coordinates(points, cell_mm))
+    cells = groups.index
     minimum_cosine = np.cos(np.radians(max_deg))
     fits = []
     # Each scan contributes its own points to the cells occupied by ICP inliers.
     for scan_points in (target_points, source_points):
-        scan_keys = voxel_key(np.floor(scan_points / cell_mm).astype(np.int64))
-        selected = np.isin(scan_keys, cells)
+        selected = cells.locate(voxel_coordinates(scan_points, cell_mm)) >= 0
         fits.append(cell_planes(scan_points[selected], cell_mm) if selected.any() else None)
     n_cells = len(cells)
     planar = np.zeros(n_cells, bool)
     normals = np.zeros((n_cells, 3))
     centres = np.zeros((n_cells, 3))
     if fits[0] is not None and fits[1] is not None:
-        target_rows = np.clip(np.searchsorted(fits[0][0], cells), 0, len(fits[0][0]) - 1)
-        source_rows = np.clip(np.searchsorted(fits[1][0], cells), 0, len(fits[1][0]) - 1)
-        has_both_scans = (fits[0][0][target_rows] == cells) & (fits[1][0][source_rows] == cells)
+        target_rows = fits[0][0].index.locate(cells.coordinates)
+        source_rows = fits[1][0].index.locate(cells.coordinates)
+        has_both_scans = (target_rows >= 0) & (source_rows >= 0)
         target_normals, source_normals = fits[0][2][target_rows], fits[1][2][source_rows]
         planar = (has_both_scans & (fits[0][3][target_rows] <= PLANAR_RMS_MM) & (fits[1][3][source_rows] <= PLANAR_RMS_MM)
                   & (fits[0][4][target_rows] >= MIN_CELL_POINTS) & (fits[1][4][source_rows] >= MIN_CELL_POINTS)
                   & (np.abs(np.einsum("ij,ij->i", target_normals, source_normals)) >= minimum_cosine))
         normals, centres = target_normals, fits[0][1][target_rows]
-    return _OverlapGrid(cells, point_coordinates[first_rows], planar, normals, centres, counts, point_cells)
+    return _OverlapGrid(cells, planar, normals, centres, np.bincount(groups.membership, minlength=n_cells), groups.membership)
 
 
 def _connected_cells(grid, members, angle):
@@ -204,7 +201,7 @@ def _connected_cells(grid, members, angle):
     members = np.asarray(sorted(members), int)
     if not len(members):
         return []
-    n_cells = len(grid.keys)
+    n_cells = len(grid.index)
     in_group = np.zeros(n_cells, bool)
     in_group[members] = True
     parent = {int(i): int(i) for i in members}
@@ -217,9 +214,8 @@ def _connected_cells(grid, members, angle):
 
     minimum_cosine = np.cos(np.radians(angle))
     for offset in _NEIGHBOR_OFFSETS:
-        neighbor_keys = voxel_key(grid.coordinates[members] + offset)
-        neighbor_indices = np.clip(np.searchsorted(grid.keys, neighbor_keys), 0, n_cells - 1)
-        matched = (grid.keys[neighbor_indices] == neighbor_keys) & in_group[neighbor_indices]
+        neighbor_indices = grid.index.adjacent(offset, members)
+        matched = (neighbor_indices >= 0) & in_group[neighbor_indices]
         for i, j in zip(members[matched], neighbor_indices[matched]):
             if abs(float(grid.normals[i] @ grid.normals[j])) >= minimum_cosine:
                 first_root, second_root = find(int(i)), find(int(j))

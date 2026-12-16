@@ -8,9 +8,10 @@ import numpy as np
 
 from cloudet.core.se3 import transform_similarity_rows
 from cloudet.data.constants import PHOTO_SAME_POINT_MM
-from cloudet.data.files import json_digest, project_writer
+from cloudet.data.files import json_digest
 from cloudet.data.formats import MATCHES, load_payload, store_payload
 from cloudet.data.photogrammetry import PhotoPoint, PhotoSet
+from cloudet.data.record_validation import require_current_matching_fields
 
 
 @dataclass(frozen=True)
@@ -80,7 +81,6 @@ class MatchResult:
     # every change made by hand, appended, never rewritten ({"at", "op", "photo", "marker", "before", "reason"});
     # every matching carries it over (a pair's note says only why it is as it is now)
     edits: list = field(default_factory=list)
-    original_pair_version: str | None = None
 
     def __post_init__(self) -> None:
         """One point, one sticker: a result that breaks it is never made (nor written)."""
@@ -122,17 +122,8 @@ def matches_path(root: str | Path) -> Path:
 
 
 def save_matches(root: str | Path, res: MatchResult, *, inputs=()) -> Path:
-    """Publish the matching record while retaining its original pair version."""
-    path = matches_path(root)
-    with project_writer(root):
-        document = match_document(res)
-        try:
-            original_version = load_payload(path, MATCHES).get("original_pair_version")
-        except FileNotFoundError:
-            original_version = None
-        if original_version is not None:
-            document["original_pair_version"] = original_version
-        return store_payload(path, MATCHES, document, root=root, inputs=inputs)
+    """Publish the current matching record."""
+    return store_payload(matches_path(root), MATCHES, match_document(res), root=root, inputs=inputs)
 
 
 def match_document(res: MatchResult) -> dict:
@@ -186,6 +177,7 @@ def load_matches(root: str | Path) -> MatchResult | None:
 
 def matches_from_document(doc):
     """Decode the matching and its placement from saved fields."""
+    require_current_matching_fields(doc)
     if int(doc.get("version", 1)) > MATCHES_VERSION:
         raise ValueError(f"unsupported version {doc.get('version')}")
     placement = doc["similarity"]
@@ -204,20 +196,26 @@ def matches_from_document(doc):
         unmatched_photo=list(doc.get("unmatched_photo", [])), unmatched_markers=list(doc.get("unmatched_markers", [])),
         warnings=list(doc.get("warnings", [])), best_matches=int(counts.get("best", 0)), second_matches=int(counts.get("second", 0)),
         edits=[dict(edit) for edit in doc.get("edits") or []],
-        original_pair_version=doc.get("original_pair_version"),
     )
 
 
 def pair_input_problem(pair, point, usable_stickers) -> str | None:
     """Explain why the saved link no longer identifies a usable measurement."""
-    if point is None:
-        return f"point {pair.photo} is not in photogrammetry.json"
-    if not point.use:
-        return f"point {pair.photo} is not used"
-    if pair.photo_xyz is not None and np.max(np.abs(np.asarray(point.xyz) - pair.photo_xyz)) > PHOTO_SAME_POINT_MM:
-        return f"point {pair.photo} is not the point it was matched for"
+    if problem := matched_photo_problem(pair.photo, point, pair.photo_xyz):
+        return problem
     if pair.marker not in usable_stickers:
         return f"sticker {pair.marker} is not a used sticker of markers.json"
+    return None
+
+
+def matched_photo_problem(name, point, recorded_xyz) -> str | None:
+    """Check that a photo link refers to an enabled measurement at the given position."""
+    if point is None:
+        return f"point {name} is not in photogrammetry.json"
+    if not point.use:
+        return f"point {name} is not used"
+    if recorded_xyz is not None and np.max(np.abs(np.asarray(point.xyz) - recorded_xyz)) > PHOTO_SAME_POINT_MM:
+        return f"point {name} is not the point it was matched for"
     return None
 
 

@@ -5,12 +5,12 @@ from dataclasses import replace
 
 from cloudet.data.object_face_records import face_from_record, source_to_record
 from cloudet.data.operations.catalogue_changes import catalogue_face_rows
+from cloudet.data.operations.inspection_commands import REGION_SPLIT
 from cloudet.data.operations.operation_updates import record_operation
 
 
 REJECT_SPLIT = "catalogue.reject_split"
 LEVEL_SPLIT = "catalogue.apply_split"
-REGION_SPLIT = "catalogue.split"
 RESTORE_SPLIT = "catalogue.undo_split"
 SPLIT_COMMANDS = (REJECT_SPLIT, LEVEL_SPLIT, REGION_SPLIT, RESTORE_SPLIT)
 

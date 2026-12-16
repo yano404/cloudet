@@ -21,8 +21,6 @@ def _changes_project(command, args) -> bool:
         return args.action != "list"
     if command == "photogrammetry":
         return args.action != "compare-centres"
-    if command == "migrate":
-        return not args.dry_run
     return command == "cache"
 
 
@@ -33,8 +31,6 @@ def _outputs(command, args) -> tuple[Path, ...]:
     if command == "register" and args.report:
         output = Path(args.report)
         return output, output.with_suffix(".json")
-    if command == "migrate" and not args.dry_run:
-        return tuple(Path(value) for value in (args.recipe, args.geometry) if value)
     if command in ("face-gap", "check-overlap"):
         directory = Path(args.out)
         redirected = tuple(child for child in list_dir(directory) if child.is_symlink()) if directory.is_dir() else ()
