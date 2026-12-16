@@ -2,8 +2,7 @@
 
 from dataclasses import dataclass
 
-from cloudet.data.formats import OBJECTS, load_payload
-from cloudet.data.operations.catalogue_records import objects_path
+from cloudet.data.operations.catalogue_records import objects_path, read_catalogue_projection
 
 
 @dataclass(frozen=True)
@@ -34,9 +33,8 @@ def photo_objects_from_assignments(objects):
 
 def read_photo_objects(root):
     """Read object labels and photogrammetry membership from the project."""
-    try:
-        document = load_payload(objects_path(root), OBJECTS)
-    except FileNotFoundError:
+    document, _ = read_catalogue_projection(objects_path(root))
+    if document is None:
         return ()
     return photo_objects_from_document(document)
 

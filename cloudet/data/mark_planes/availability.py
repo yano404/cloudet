@@ -3,10 +3,9 @@
 import re
 from pathlib import Path
 
-from cloudet.data.formats import OBJECTS, load_payload
 from cloudet.data.layout import SCANS_SUBDIR
 from cloudet.data.object_face_records import face_source_records, stored_object_faces
-from cloudet.data.operations.catalogue_records import objects_path
+from cloudet.data.operations.catalogue_records import objects_path, read_catalogue_projection
 from cloudet.data.osfiles import glob_files, list_dir
 from cloudet.data.records import UnsupportedRecord
 
@@ -45,7 +44,9 @@ def old_mark_work(root, *, scan=None):
 
 def _has_previous_object_sources(root):
     try:
-        document = load_payload(objects_path(root), OBJECTS)
+        document, _ = read_catalogue_projection(objects_path(root))
+        if document is None:
+            return False
         return any((source.get("kind") == "mark" and "group_id" in source and "plane_id" not in source)
                    or any("group" in reference and "plane" not in reference for reference in source.get("refs") or ())
                    for face in stored_object_faces(document) for source in face_source_records(face))
