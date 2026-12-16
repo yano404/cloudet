@@ -34,8 +34,8 @@ class PickView:
                 and self.radius_mm == previous.radius_mm and self.display.keys() == previous.display.keys()
                 and all(points is previous.display[scan] for scan, points in self.display.items())
                 and all(np.array_equal(matrix, previous.poses[scan]) for scan, matrix in self.poses.items())
-                and np.allclose(self.ray.origin, previous.ray.origin)
-                and np.allclose(self.ray.direction, previous.ray.direction))
+                and np.array_equal(self.ray.origin, previous.ray.origin)
+                and np.array_equal(self.ray.direction, previous.ray.direction))
 
 
 class PickOperations:
