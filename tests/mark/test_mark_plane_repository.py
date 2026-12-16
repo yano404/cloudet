@@ -3,6 +3,7 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
+import cloudet.data.mark_planes.reader as plane_reader
 import cloudet.data.mark_planes.storage as store
 import cloudet.mark.plane_repository as repository
 from cloudet.core.picking import PickParams
@@ -53,6 +54,26 @@ def write_saved_groups(tmp_path, n_groups=3):
         m.add_plane(np.arange(10 * k, 10 * k + 10))
     m.save()
     return points, tmp_path / "scans" / "s1" / "planes"
+
+
+def test_edit_reads_plane_indices_without_buffering_attachment_bytes(tmp_path, monkeypatch):
+    points, folder = write_saved_groups(tmp_path, n_groups=1)
+    repo = DiskPlaneRepository(tmp_path, points_for=lambda _scan: points)
+    path = folder / "plane_000_s1_indices.npy"
+    original = plane_reader.read_bytes
+
+    def read_other_inputs(source):
+        assert source != path
+        return original(source)
+
+    monkeypatch.setattr(plane_reader, "read_bytes", read_other_inputs)
+    loaded, = repo.load("s1").planes
+    np.testing.assert_array_equal(loaded.indices, np.arange(10))
+
+    np.save(path, np.arange(10) - 1)
+    damaged = repo.load("s1")
+    assert not damaged.planes
+    assert "plane 0: vertex rows outside" in damaged.unreadable[0]
 
 
 def test_preview_reloads_after_rename(tmp_path, monkeypatch):

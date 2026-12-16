@@ -11,6 +11,7 @@ from cloudet.core.picking import PickParams
 from cloudet.core.plyio import vertex_row_indices, write_ply_xyz
 from cloudet.data.mark_planes.fit_records import fit_entries, fit_summary_record, source_inlier_rows
 from cloudet.data.mark_planes.files import PlaneFiles, PlaneWriter, plane_files_for_id
+from cloudet.data.mark_planes.reader import read_vertex_attachment
 
 
 def stage_plane(
@@ -75,7 +76,7 @@ def load_plane_indices(project_dir: str | Path, plane_id: int, files: PlaneFiles
     files = files if files is not None else plane_files_for_id(project_dir, plane_id)
     if files is None or files.indices is None:
         return None
-    return vertex_row_indices(np.load(files.indices, allow_pickle=False), label=f"plane {plane_id}")
+    return read_vertex_attachment(files.indices, capture=False, label=f"plane {plane_id}")
 
 
 def _write_fit_inlier_files(writer, plane_indices, fits):

@@ -91,10 +91,8 @@ def read_mark_guides(root, transforms, *, surfaces=None):
 
 def _local_mark_outline(record):
     fit = (record.doc.get("fit") or {}).get("plane")
-    if record.ply is None or record.indices is None or not fit:
-        return None
-    count = len(np.load(record.indices, allow_pickle=False, mmap_mode="r"))
-    if not count:
+    count = record.index_count
+    if record.ply is None or record.indices is None or not fit or not count:
         return None
     rows = np.linspace(0, count - 1, min(count, MAX_OUTLINE_SAMPLES), dtype=np.int64)
     return outline(read_ply_xyz_rows(record.ply, rows))

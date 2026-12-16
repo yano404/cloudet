@@ -1,5 +1,7 @@
 """Use the saved plane's point files when displaying its outline."""
 
+from pathlib import Path
+
 import numpy as np
 import pytest
 
@@ -58,3 +60,32 @@ def test_ignores_replaced_attachment(saved_square, monkeypatch):
 
     monkeypatch.setattr(mark_guides, "read_ply_xyz_rows", replace_during_read)
     assert MarkGuideCache().place_guides(original, {"scan": np.eye(4)}) == ()
+
+
+def test_outline_reuses_the_checked_count_to_select_rows(saved_square, monkeypatch):
+    root, scans, _ = saved_square
+    saved, = saved_mark_planes(root, scans)
+    original_open = Path.open
+    sample_rows = mark_guides.read_ply_xyz_rows
+    sampled = []
+
+    def open_other_files(path, *args, **kwargs):
+        assert path != saved.record.indices
+        return original_open(path, *args, **kwargs)
+
+    def sample(path, rows):
+        sampled.extend(rows.tolist())
+        return sample_rows(path, rows)
+
+    def unexpected_array_read(*args, **kwargs):
+        pytest.fail("The outline reread the verified point index file.")
+
+    monkeypatch.setattr(Path, "open", open_other_files)
+    monkeypatch.setattr(mark_guides.np, "load", unexpected_array_read)
+    monkeypatch.setattr(mark_guides, "MAX_OUTLINE_SAMPLES", 3)
+    monkeypatch.setattr(mark_guides, "read_ply_xyz_rows", sample)
+
+    guide, = MarkGuideCache().place_guides((saved,), {"scan": np.eye(4)})
+    assert saved.record.index_count == 4
+    assert sampled == [0, 1, 3]
+    assert np.ptp(guide.outline[:, 0]) == 10

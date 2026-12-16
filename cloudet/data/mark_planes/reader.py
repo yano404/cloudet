@@ -53,6 +53,7 @@ class PlaneFiles:
     indices: Path | None
     version: PlaneFileVersion
     inliers: Mapping[tuple[str, int | None], Path] = field(default_factory=dict)
+    index_count: int | None = None
 
     def outline_files_match(self) -> bool:
         """Whether the saved outline still has the same record and point files."""
@@ -81,11 +82,11 @@ def read_plane_record(folder: Path, plane_id: int, source: Path | None = None, *
         version = PlaneFileVersion.capture_plane_files(source, ply, indices)
         if version.source != source_version:
             raise ValueError("plane record changed while reading its attachments")
-        _check_points(ply, indices, document.get("num_points"), editable)
+        index_count = _check_points(ply, indices, document.get("num_points"), editable)
         inliers = _read_inliers(folder, plane_id, generation, entries, document.get("name", f"p{plane_id}"))
     except (KeyError, TypeError, AttributeError, IndexError) as error:
         raise ValueError(f"cannot read plane record ({type(error).__name__}: {error})") from error
-    return PlaneFiles(plane_id, document, source, generation, ply, indices, version, inliers)
+    return PlaneFiles(plane_id, document, source, generation, ply, indices, version, inliers, index_count=index_count)
 
 
 def read_plane_generation(source: Path, plane_id: int) -> int | None:
@@ -193,9 +194,10 @@ def _read_inliers(folder, plane_id, generation, entries, plane_name):
     return inliers
 
 
-def read_vertex_attachment(path: Path) -> np.ndarray:
-    """Read an attachment with the project read set and validate its vertex numbers."""
-    return vertex_row_indices(np.load(BytesIO(read_bytes(path)), allow_pickle=False), label=path.name)
+def read_vertex_attachment(path: Path, *, capture=True, label=None) -> np.ndarray:
+    """Read and validate vertex numbers, capturing the input bytes when requested."""
+    source = BytesIO(read_bytes(path)) if capture else path
+    return vertex_row_indices(np.load(source, allow_pickle=False), label=path.name if label is None else label)
 
 
 def read_plane_inlier_region(plane: PlaneFiles) -> tuple[np.ndarray, np.ndarray] | None:
@@ -236,8 +238,12 @@ def _npy_length(path: Path) -> int:
 def _check_points(ply, indices, point_count, editable):
     if indices is None and editable:
         raise ValueError("point indices file is missing; the plane cannot be edited")
+    index_count = None
     for path, count_points in ((indices, _npy_length), (ply, check_ply)):
         if path is not None:
             count = count_points(path)
             if isinstance(point_count, int) and count != point_count:
                 raise ValueError(f"{path.name} holds {count} points, the plane {point_count}")
+            if path == indices:
+                index_count = count
+    return index_count
