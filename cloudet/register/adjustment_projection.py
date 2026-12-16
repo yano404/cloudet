@@ -5,6 +5,7 @@ from dataclasses import replace
 import numpy as np
 from scipy.stats import chi2
 
+from cloudet.core.covariance_numerics import largest_covariance_sigma
 from cloudet.core.pose_uncertainty import largest_point_sigma
 from cloudet.core.se3 import inverse_transform, pose_from_shifted_frames, so3_log, transform_point
 from cloudet.register.adjustment_diagnostics import Adjustment, ScanDiagnostics
@@ -158,8 +159,7 @@ def _scan_diagnostics(scan, transform, problem, covariance) -> ScanDiagnostics:
         column = solution.scan_col[scan]
         block = covariance[column : column + 6, column : column + 6]
         translation_sigma, direction = largest_point_sigma(block, placed_centre, origin)
-        rotation_variances = np.linalg.eigvalsh(block[:3, :3])
-        rotation_sigma = float(np.sqrt(max(rotation_variances[-1], 0.0)))
+        rotation_sigma = largest_covariance_sigma(block[:3, :3])
     fixed = solution.position_of[scan] in problem.fixed_poses
     return ScanDiagnostics(scan=scan, fixed=fixed, hops=problem.hops[scan], center=centre,
                            displacement=placed_centre - centre, rotation_rad=rotation,

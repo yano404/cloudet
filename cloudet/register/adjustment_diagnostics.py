@@ -6,6 +6,7 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
+from cloudet.core.covariance_numerics import largest_covariance_sigma
 from cloudet.core.plane_geometry import normal_component, split_normal_component
 from cloudet.core.pose_uncertainty import point_covariance
 from cloudet.core.se3 import transform_point
@@ -87,12 +88,12 @@ class PhotoResult:
     @property
     def rotation_std_rad(self) -> float:
         """Return the largest principal rotation uncertainty in radians."""
-        return float(np.sqrt(max(np.linalg.eigvalsh(self.covariance[:3, :3])[-1], 0.0)))
+        return largest_covariance_sigma(self.covariance[:3, :3])
 
     @property
     def translation_std_mm(self) -> float:
         """Return the largest principal translation uncertainty at the centroid in mm."""
-        return float(np.sqrt(max(np.linalg.eigvalsh(self.covariance[3:6, 3:6])[-1], 0.0)))
+        return largest_covariance_sigma(self.covariance[3:6, 3:6])
 
     @property
     def scale_std(self) -> float | None:

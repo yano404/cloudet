@@ -5,8 +5,25 @@ import pytest
 
 from cloudet.core.calculation_errors import CalculationRefused
 from cloudet.core.covariance_numerics import (
-    compose_derivatives, prepare_derivative_composition, propagate_covariance, propagate_variances,
+    compose_derivatives, largest_covariance_eigenvalue, largest_covariance_sigma,
+    prepare_derivative_composition, propagate_covariance, propagate_variances,
 )
+
+
+@pytest.mark.parametrize("dtype", [np.float32, np.float64])
+@pytest.mark.parametrize(("covariance", "variance"), [
+    ([[0., 0.], [0., 0.]], 0.),
+    ([[1., 2.], [2., 4.]], 5.),
+    ([[2., .5], [.5, 2.]], 2.5),
+    ([[2., 9.], [0., 1.]], 2.),
+    ([[-1., 0.], [0., -2.]], -1.),
+], ids=["zero", "singular", "correlated", "lower-triangle", "negative"])
+def test_largest_covariance_sigma_preserves_spectrum_precision(dtype, covariance, variance):
+    matrix = np.array(covariance, dtype=dtype)
+    eigenvalue = largest_covariance_eigenvalue(matrix)
+    assert eigenvalue.dtype == np.dtype(dtype)
+    assert eigenvalue == variance
+    assert largest_covariance_sigma(matrix).hex() == float(np.sqrt(dtype(max(variance, 0.)))).hex()
 
 
 def test_composed_derivatives_keep_small_shared_effect():

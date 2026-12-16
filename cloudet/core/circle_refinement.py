@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 import numpy as np
 from cloudet.core.circle_geometry import circle_from_three_points
+from cloudet.core.covariance_numerics import largest_covariance_sigma
 from cloudet.core.radial_surface import RadialSurface
 from cloudet.core.fit_support import FitSupport
 from cloudet.core.plane_geometry import (
@@ -166,7 +167,7 @@ def marker_circle_stats(
     sigma = None
     if len(centers) >= 3:
         covariance = np.cov(np.asarray(centers).T)
-        sigma = float(np.sqrt(max(float(np.linalg.eigvalsh(covariance)[-1]), 0.0)))
+        sigma = largest_covariance_sigma(covariance)
 
     height_samples = samples if height_points is None else height_points
     height = sticker_height(

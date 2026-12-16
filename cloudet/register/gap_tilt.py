@@ -4,7 +4,8 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from cloudet.core.constants import GAUSSIAN_MAD_SCALE
+from cloudet.core.constants import GAUSSIAN_MAD_SCALE, MICRORADIANS_PER_RADIAN
+from cloudet.core.covariance_numerics import largest_covariance_sigma
 from cloudet.core.pose_uncertainty import scan_pose_covariance
 
 MAX_REJECTIONS = 3  # Limit the rounds of outlying-bin rejection.
@@ -80,4 +81,5 @@ def gap_tilt_sigmas(fit, grid, uncertainty, scan_weights, *, median_pose_weights
 
 
 def _max_slope_sigma(covariance):
-    return float(np.sqrt(max(np.linalg.eigvalsh((covariance + covariance.T) * 0.5)[-1], 0.0))) * 1e6
+    symmetric = (covariance + covariance.T) * 0.5
+    return largest_covariance_sigma(symmetric) * MICRORADIANS_PER_RADIAN

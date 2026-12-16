@@ -24,6 +24,8 @@ from __future__ import annotations
 
 import csv
 
+from cloudet.core.constants import MICRORADIANS_PER_RADIAN
+from cloudet.core.covariance_numerics import largest_covariance_sigma
 from cloudet.core.local_planes import local_planes
 from cloudet.core.plane_geometry import mad_sigma, median_and_mad_sigma, plane_uv_basis
 from cloudet.core.plyio import read_ply_xyz
@@ -260,8 +262,8 @@ def _tilt(cells: list[OverlapCell], pose: PoseCovariance, reference_id: str, com
         "tilt_urad": float(np.hypot(coefficients[1], coefficients[2])) * 1e6,
         "tilt_u_urad": float(coefficients[1]) * 1e6,
         "tilt_v_urad": float(coefficients[2]) * 1e6,
-        "tilt_sigma_urad": float(np.sqrt(max(np.linalg.eigvalsh(tilt_covariance).max(), 0.0))) * 1e6,
-        "tilt_sigma_delta_urad": float(np.sqrt(max(np.linalg.eigvalsh(tilt_with_surface).max(), 0.0))) * 1e6,
+        "tilt_sigma_urad": largest_covariance_sigma(tilt_covariance) * MICRORADIANS_PER_RADIAN,
+        "tilt_sigma_delta_urad": largest_covariance_sigma(tilt_with_surface) * MICRORADIANS_PER_RADIAN,
         "offset_um": float(coefficients[0]) * 1e6 * 1e-3,
     }
 

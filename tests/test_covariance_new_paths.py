@@ -76,6 +76,57 @@ def _find_direct_expressions(root):
     return found
 
 
+def _uses_direct_eigenvalues(expression, values, aliases, visited):
+    for node in ast.walk(expression):
+        if isinstance(node, ast.Call) and _called_name(node, aliases) == "eigvalsh":
+            return True
+        if isinstance(node, ast.Name) and node.id in values and node.id not in visited:
+            if _uses_direct_eigenvalues(values[node.id], values, aliases, visited | {node.id}):
+                return True
+    return False
+
+
+def _direct_spectral_sigmas(root):
+    for path in python_sources(root):
+        module = ast.parse(path.read_text(encoding="utf-8"))
+        aliases = {alias.asname or alias.name: alias.name for node in ast.walk(module)
+                   if isinstance(node, ast.ImportFrom) for alias in node.names}
+        for function in ast.walk(module):
+            if not isinstance(function, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                continue
+            values = _assignments(function)
+            for node in ast.walk(function):
+                if isinstance(node, ast.Call) and _called_name(node, aliases) == "sqrt" and node.args:
+                    if _uses_direct_eigenvalues(node.args[0], values, aliases, set()):
+                        yield str(path.relative_to(root)), function.name
+
+
+def test_spectral_standard_deviations_use_the_shared_covariance_spectrum():
+    """A new calculation should reuse the shared covariance spectral functions."""
+    assert not list(_direct_spectral_sigmas(ROOT))
+
+
+def test_spectral_scanner_follows_split_expressions_without_reporting_rank(tmp_path):
+    (tmp_path / "new_comparison.py").write_text(dedent("""
+        from math import sqrt as root
+        from numpy.linalg import eigvalsh as spectrum
+
+        def raw(covariance):
+            values = spectrum(covariance)
+            highest = max(values[-1], 0.)
+            return root(highest)
+
+        def rank(information):
+            values = spectrum(information)
+            return sum(values > 0.)
+
+        def independent(covariance, variance):
+            values = spectrum(covariance)
+            return values[-1], root(variance)
+    """), encoding="utf-8")
+    assert list(_direct_spectral_sigmas(tmp_path)) == [("new_comparison.py", "raw")]
+
+
 # Record only the reviewed operations outside this change. The expression
 # digest and count ensure a new operation is detected even in these functions.
 EXISTING_EXPRESSIONS = {

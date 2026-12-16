@@ -8,6 +8,7 @@ import numpy as np
 from cloudet.core.constants import (
     MICROMETRES_PER_MILLIMETRE, MICRORADIANS_PER_DEGREE, MICRORADIANS_PER_RADIAN,
 )
+from cloudet.core.covariance_numerics import largest_covariance_eigenvalue
 from cloudet.data.object_faces import qualified_face_name
 from cloudet.data.survey.editable_recipe import GeometryChoice, bind_choice, operation_identity, recipe_from_result
 from cloudet.data.survey.frame_ids import ALIGNED_LABELS
@@ -55,7 +56,7 @@ def _scalar_errors(result, scale, component=0):
 
 def _largest_direction_error(covariance):
     symmetric = (covariance + covariance.T) / 2
-    return sqrt(np.linalg.eigvalsh(symmetric)[-1]) * MICRORADIANS_PER_RADIAN
+    return sqrt(largest_covariance_eigenvalue(symmetric)) * MICRORADIANS_PER_RADIAN
 
 
 def _geometry_errors(kind, result, components):

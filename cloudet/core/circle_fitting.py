@@ -9,6 +9,7 @@ from scipy.spatial import cKDTree
 
 from cloudet.core.circle import Circle
 from cloudet.core.constants import ANNULUS_RADIAL_CELLS, ANNULUS_SECTORS, GAUSSIAN_MAD_SCALE
+from cloudet.core.covariance_numerics import largest_covariance_sigma
 
 
 SIGMA_FLOOR_MM = 0.01
@@ -388,9 +389,8 @@ def _split_center_sigma(location: _FeatureLocation, radius, split_count, random)
     if len(center_differences) >= 3:
         differences = np.asarray(center_differences)
         # Var(half_a - half_b) = 4 Var(full) per axis for an n^-1/2 estimator.
-        sigma = float(0.5 * np.sqrt(max(
-            float(np.linalg.eigvalsh(differences.T @ differences / len(differences))[-1]), 0.0,
-        )))
+        second_moment = differences.T @ differences / len(differences)
+        sigma = 0.5 * largest_covariance_sigma(second_moment)
     return sigma
 
 

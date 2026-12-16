@@ -34,6 +34,16 @@ def symmetric_covariance(covariance: np.ndarray) -> np.ndarray:
     return 0.5 * covariance + 0.5 * covariance.T
 
 
+def largest_covariance_eigenvalue(covariance: np.ndarray) -> np.floating:
+    """Read the highest eigenvalue from the lower triangle of the covariance."""
+    return np.linalg.eigvalsh(covariance)[-1]
+
+
+def largest_covariance_sigma(covariance: np.ndarray) -> float:
+    """Return the largest principal standard deviation in its original units."""
+    return float(np.sqrt(max(largest_covariance_eigenvalue(covariance), 0.0)))
+
+
 def require_positive_covariance(matrix: np.ndarray, location: str) -> None:
     """Check a calculated covariance using correlation and eigenvalue bounds."""
     correlations = _correlation_matrix(matrix, location, saved=False)
