@@ -17,7 +17,7 @@ from cloudet.data.files import publish_generation
 from cloudet.data.layout import SCANS_SUBDIR
 from cloudet.data.mark_planes.availability import require_mark_planes
 from cloudet.data.osfiles import list_dir
-from cloudet.data.formats import MARK_PLANE, encode_payload, load_payload
+from cloudet.data.formats import MARK_PLANE, encode_payload
 from cloudet.data.records import record_document
 
 __all__ = [
@@ -38,7 +38,7 @@ __all__ = [
 
 
 from cloudet.data.mark_planes.paths import Name, plane_record_name, file_name, parse_name, planes_dir
-from cloudet.data.mark_planes.reader import FILES_VERSION, PlaneFiles, UnreadablePlaneInliers, read_plane_record
+from cloudet.data.mark_planes.reader import FILES_VERSION, PlaneFiles, UnreadablePlaneInliers, read_plane_generation, read_plane_record
 
 log = logging.getLogger(__name__)
 
@@ -84,8 +84,7 @@ class _Folder:
         newest_generation = max(name.gen for name in pending_files)
         try:
             plane = read_plane_record(self.gdir, plane_id, self.gdir / file_name(plane_id, newest_generation, "tmp"))
-            with open(plane.source, encoding="utf-8") as stream:
-                replaces = load_payload(Path(stream.name), MARK_PLANE).get("replaces")
+            replaces = plane.doc.get("replaces")
         except (OSError, ValueError):
             plane, replaces = None, "incomplete"
         if plane is not None and replaces is None:
@@ -360,17 +359,6 @@ def _remove_old_files(gdir: Path, writers: Mapping[int, PlaneWriter], deleted: s
         log.warning("%s: old files are left for the next save (%s: %s)", gdir, type(e).__name__, e)
 
 
-def _json_gen(path: Path) -> int | None:
-    """The generation a json names files of (by their names only), or None when that cannot be told."""
-    try:
-        document = load_payload(path, MARK_PLANE)
-        names = [document.get("ply_file"), document.get("indices_file")]
-        generations = {parse_name(filename).gen for filename in names if isinstance(filename, str) and parse_name(filename) is not None}
-        return generations.pop() if len(generations) == 1 else None
-    except Exception:
-        return None
-
-
 @dataclass
 class _DiskState:
     committed: set[int] = field(default_factory=set)
@@ -390,7 +378,7 @@ def _on_disk(gdir: Path, writers: Mapping[int, PlaneWriter], deleting: set[int])
     for plane_id, writer in writers.items():
         try:
             if folder.has(plane_id, "json"):
-                generation = _json_gen(gdir / plane_record_name(plane_id))
+                generation = read_plane_generation(gdir / plane_record_name(plane_id), plane_id)
                 if generation == writer.gen:
                     disk_state.committed.add(plane_id)
                 elif generation is None or generation != writer.replaces:

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import numpy as np
@@ -19,6 +20,7 @@ from tests.support.plane_storage_testbed import (
     write_plane_records,
     file_snapshot,
 )
+
 
 
 def test_write_error_preserves_files(tmp_path, monkeypatch):
@@ -303,6 +305,58 @@ def test_post_rename_error_keeps_commit(tmp_path, monkeypatch):
     assert not m.is_dirty()
 
 
+@pytest.mark.parametrize("damage", ["foreign plane", "inlier generation"])
+def test_conflicting_attachment_names_leave_generations_untouched(tmp_path, monkeypatch, damage):
+    directory = write_plane_records(tmp_path)
+    model = open_saved_scan(tmp_path)
+    model.update_plane(0, indices=np.arange(30, 45))
+    path = directory / "plane_000.json"
+    old_attachment = plane_record(directory, 0)["indices_file"]
+    replace_file = plane_files.os.replace
+    at_failure = None
+
+    def replace_then_fail(source, destination):
+        nonlocal at_failure
+        replace_file(source, destination)
+        if Path(destination) != path:
+            return
+        document = json.loads(path.read_bytes())
+        body = document["body"]
+        generation = plane_files.parse_name(body["indices_file"]).gen
+        if damage == "foreign plane":
+            body["indices_file"] = plane_files.file_name(1, generation, "indices")
+        else:
+            body["fit"] = {"plane": {
+                "normal_xyz": [0., 0., 1.], "offset_mm": 0.,
+                "inlier_indices_file": plane_files.file_name(0, generation + 1, "plane"),
+            }}
+        path.write_text(json.dumps(document))
+        at_failure = file_snapshot(directory)
+        raise OSError("interrupted after publication")
+
+    monkeypatch.setattr(plane_files.os, "replace", replace_then_fail)
+    with pytest.raises(plane_files.PartialCommit) as error:
+        model.save()
+
+    assert at_failure is not None
+    assert error.value.unknown == {0}
+    assert not error.value.committed
+    assert old_attachment in at_failure
+    assert file_snapshot(directory) == at_failure
+
+
+def test_committed_generation_can_be_identified_without_its_attachment(tmp_path):
+    directory = write_plane_records(tmp_path)
+    path = directory / "plane_000.json"
+    attachment = plane_record(directory, 0)["indices_file"]
+    generation = plane_files.parse_name(attachment).gen
+    (directory / attachment).unlink()
+
+    assert plane_files.read_plane_generation(path, 0) == generation
+    with pytest.raises(ValueError, match="missing"):
+        plane_files.read_plane_record(directory, 0)
+
+
 @pytest.fixture
 def save_without_a_directory_sync(tmp_path, monkeypatch):
     group_dir = write_plane_records(tmp_path)
@@ -362,7 +416,7 @@ def test_unreadable_commit_keeps_files(tmp_path, monkeypatch):
     m = open_saved_scan(tmp_path)
     m.update_plane(0, indices=np.arange(30, 45))
     m.update_plane(1, indices=np.arange(50, 70))
-    real_replace, real_gen = plane_files.os.replace, plane_files._json_gen
+    real_replace, real_gen = plane_files.os.replace, plane_files.read_plane_generation
 
     def flaky(a, b):
         if Path(b).name == "plane_001.json":
@@ -370,7 +424,12 @@ def test_unreadable_commit_keeps_files(tmp_path, monkeypatch):
         return real_replace(a, b)
 
     monkeypatch.setattr(plane_files.os, "replace", flaky)
-    monkeypatch.setattr(plane_files, "_json_gen", lambda p: None if Path(p).name == "plane_000.json" else real_gen(p))
+    def unreadable_generation(path, plane_id):
+        if plane_id == 0:
+            raise OSError("EIO")
+        return real_gen(path, plane_id)
+
+    monkeypatch.setattr(plane_files, "read_plane_generation", unreadable_generation)
     with pytest.raises(plane_files.PartialCommit) as e:
         m.save()
     monkeypatch.undo()

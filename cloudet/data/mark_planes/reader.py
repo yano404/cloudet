@@ -75,12 +75,7 @@ def read_plane_record(folder: Path, plane_id: int, source: Path | None = None, *
     source = Path(source) if source is not None else folder / plane_record_name(plane_id)
     try:
         source_version = FileVersion.from_stat(source.stat())
-        if document is None:
-            document = load_payload(source, MARK_PLANE)
-        if document["plane_id"] != plane_id or document.get("files") != FILES_VERSION:
-            raise ValueError("invalid plane number or storage generation")
-        entries = _geometry_entries(document)
-        generation = _generation(document, entries, source)
+        document, entries, generation = _plane_record_details(source, plane_id, document)
         ply = _named(folder, plane_id, generation, document.get("ply_file"), "ply")
         indices = _named(folder, plane_id, generation, document.get("indices_file"), "indices")
         version = PlaneFileVersion.capture_plane_files(source, ply, indices)
@@ -91,6 +86,25 @@ def read_plane_record(folder: Path, plane_id: int, source: Path | None = None, *
     except (KeyError, TypeError, AttributeError, IndexError) as error:
         raise ValueError(f"cannot read plane record ({type(error).__name__}: {error})") from error
     return PlaneFiles(plane_id, document, source, generation, ply, indices, version, inliers)
+
+
+def read_plane_generation(source: Path, plane_id: int) -> int | None:
+    """Identify the committed generation from the record without opening attachments."""
+    document, entries, generation = _plane_record_details(source, plane_id)
+    if not generation:
+        return None
+    for role, index, value in _attachment_names(document, entries):
+        _attachment_name(plane_id, generation, value, role, index)
+    return generation
+
+
+def _plane_record_details(source, plane_id, document=None):
+    if document is None:
+        document = load_payload(source, MARK_PLANE)
+    if document["plane_id"] != plane_id or document.get("files") != FILES_VERSION:
+        raise ValueError("invalid plane number or storage generation")
+    entries = _geometry_entries(document)
+    return document, entries, _generation(document, entries, source)
 
 
 def _geometry_entries(document):
@@ -120,10 +134,15 @@ def _geometry_entries(document):
     return entries
 
 
+def _attachment_names(document, entries):
+    yield "ply", None, document.get("ply_file")
+    yield "indices", None, document.get("indices_file")
+    for role, index, entry in entries:
+        yield role, index, entry.get("inlier_indices_file")
+
+
 def _generation(document, entries, source):
-    names = [document.get("ply_file"), document.get("indices_file")]
-    names.extend(entry.get("inlier_indices_file") for _, _, entry in entries)
-    generations = {parts.gen for name in names if isinstance(name, str)
+    generations = {parts.gen for _, _, name in _attachment_names(document, entries) if isinstance(name, str)
                    and (parts := parse_name(name)) is not None}
     if len(generations) > 1:
         raise ValueError("names attachments of different generations")
@@ -136,13 +155,20 @@ def _generation(document, entries, source):
     return generation
 
 
-def _named(folder, plane_id, generation, value, role, index=None):
+def _attachment_name(plane_id, generation, value, role, index):
     if value is None:
         return None
     name = parse_name(value) if isinstance(value, str) else None
     if name is None or (name.plane_id, name.gen, name.role, name.index) != (plane_id, generation, role, index):
         raise ValueError(f"names {value!r}, not its own {role} attachment")
-    path = folder / value
+    return value
+
+
+def _named(folder, plane_id, generation, value, role, index=None):
+    name = _attachment_name(plane_id, generation, value, role, index)
+    if name is None:
+        return None
+    path = folder / name
     if not path.is_file() or path.is_symlink():
         raise ValueError(f"{value} is missing or points outside the plane")
     return path
