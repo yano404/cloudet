@@ -17,7 +17,7 @@ from cloudet.data.operations.catalogue_changes import catalogue_face_rows
 from cloudet.data.operations.catalogue_operations import is_catalogue_command, replay_catalogue_operations, retained_catalogue_regions
 from cloudet.data.operations.catalogue_records import object_catalogue_payload
 from cloudet.data.operations.catalogue_scan_moves import MOVE_SCAN_SOURCES
-from cloudet.data.operations.catalogue_splits import LEVEL_SPLIT
+from cloudet.data.operations.catalogue_splits import LEVEL_SPLIT, record_level_split
 from cloudet.data.operations.find_history import find_result_key
 from cloudet.data.operations import inspection_evidence
 from cloudet.data.operations.inspection_commands import (
@@ -503,7 +503,14 @@ def test_vertex_version_allows_an_explicit_empty_prefix():
 
 @pytest.mark.parametrize("kind", [MOVE_SCAN_SOURCES, LEVEL_SPLIT])
 def test_nonvertex_commands_need_no_point_version(kind):
-    history = OperationHistory((record_operation(kind),))
+    if kind == LEVEL_SPLIT:
+        catalogue = Objects(unassigned=[Face("top", "Top", photo=("P1", "P2"))])
+        proposal = {"face": "top", "levels": [{"photo": ["P1"]}, {"photo": ["P2"]}]}
+        operation, _ = record_level_split(catalogue, "top", proposal)
+    else:
+        operation = record_operation(kind)
+    assert POINT_STEPS not in operation.values
+    history = OperationHistory((operation,))
     assert history_from_values(history.record_values()) == history
 
 

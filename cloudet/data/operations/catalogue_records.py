@@ -3,7 +3,9 @@
 from functools import partial
 from pathlib import Path
 
-from cloudet.data.catalogue_record_rules import require_current_catalogue_edits
+from cloudet.data.catalogue_record_rules import (
+    require_current_catalogue_edits, require_current_catalogue_fields, require_current_catalogue_proposals,
+)
 from cloudet.data.formats import OBJECTS, validate_current_payload
 from cloudet.data.object_face_records import face_from_record, face_source_records, face_to_record, stored_object_faces
 from cloudet.data.object_faces import Obj
@@ -19,6 +21,7 @@ def objects_path(root: str | Path) -> Path:
 def object_catalogue_payload(objects: Objects, regions: dict | None = None, *, preserve_attachments=False) -> dict:
     """Encode assignments and collect their Pick regions."""
     require_current_catalogue_edits(objects.edits)
+    require_current_catalogue_proposals(objects.proposals)
     if not preserve_attachments and regions is None:
         regions = {}
     write_face = partial(face_to_record, regions=regions, preserve_attachments=preserve_attachments)
@@ -47,7 +50,7 @@ def projected_catalogue_regions(path, document, available):
 
 def objects_from_payload(document: dict, base: Path, *, listing=False, regions=None) -> Objects:
     """Read the saved objects and validate their faces and source assignments."""
-    require_current_catalogue_edits(document.get("edits"))
+    require_current_catalogue_fields(document)
     if int(document.get("version", 1)) > OBJECTS.version:
         raise ValueError(f"objects.json version {document.get('version')} is newer than this cloudet reads")
     objects = Objects(
@@ -73,10 +76,10 @@ def _catalogue_envelope(path):
 
 
 def require_replaceable_catalogue(path):
-    """Check embedded history before replacement without decoding unrelated assignments."""
+    """Check an existing catalogue's supported fields before replacing it."""
     envelope = _catalogue_envelope(path)
     if envelope is not None:
-        require_current_catalogue_edits(envelope["body"].get("edits"))
+        require_current_catalogue_fields(envelope["body"])
 
 
 def read_catalogue_projection(path):

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from copy import deepcopy
 from dataclasses import replace
 
 import numpy as np
@@ -10,11 +11,16 @@ pytest.importorskip("PySide6")
 from cloudet.core.plane_levels import split_by_height
 from cloudet.data.name_rules import FaceRule, NameRules, ObjectRule, PATTERN
 from cloudet.data.object_faces import Face
-from cloudet.data.object_storage import load_objects, objects_path, save_objects
+from cloudet.data.object_storage import load_objects, object_catalogue_payload, objects_path, save_objects
 from cloudet.data.objects import Objects
-from cloudet.data.operations.catalogue_splits import apply_split_command, record_level_split
-from cloudet.data.operations.operation_history import operation_history_path, read_operation_history
+from cloudet.data.operations.catalogue_operations import replay_catalogue_operations
+from cloudet.data.operations.catalogue_splits import apply_split_command, record_level_split, record_split_rejection
+from cloudet.data.operations.operation_history import (
+    OPERATION_HISTORY, operation_history_path, read_operation_history, save_operation_history,
+)
+from cloudet.data.operations.operation_replay import OperationStatus
 from cloudet.data.photogrammetry import PhotoPoint, PhotoSet, photogrammetry_path, save_photogrammetry
+from cloudet.data.records import InvalidRecord, UnsupportedRecord, write_record
 from cloudet.data.rules import RuleValues
 from cloudet.data.scans import ScanSet
 from cloudet.data.settings import load_settings
@@ -297,19 +303,145 @@ def test_split_records_both_parts(tmp_path, applied_split):
         assert f"{len(group)} ({', '.join(group[:3])}" in proposal_text(proposal)
 
 
-def test_replay_keeps_a_previously_recorded_partition():
+@pytest.mark.parametrize("form", ["parts only", "same parts", "reordered parts"])
+def test_old_parts_are_refused_in_level_proposal_display_edit_and_replay(form):
     points = named_photo_points()
-    original = sample_objects(points)
-    proposal = original.proposal("BL1_D")
-    recorded = [level["photo"] for level in reversed(proposal["levels"])]
-    earlier_proposal = {**proposal, "parts": recorded}
-    operation, regions = record_level_split(original, "BL1_D", earlier_proposal)
+    current = sample_objects(points)
+    proposal = current.proposal("BL1_D")
+    levels = [level["photo"] for level in proposal["levels"]]
+    previous = {**proposal, "parts": levels[::-1] if form == "reordered parts" else levels}
+    if form == "parts only":
+        del previous["levels"]
+    before = object_catalogue_payload(current)
+    reason = "unsupported parts list"
+    for display in (proposal_flag, proposal_text, proposal_words):
+        with pytest.raises(UnsupportedRecord, match=reason):
+            display(previous)
+    for change in (record_level_split, record_split_rejection):
+        with pytest.raises(UnsupportedRecord, match=reason):
+            change(current, "BL1_D", previous)
+        assert object_catalogue_payload(current) == before
 
+    operation, regions = record_level_split(current, "BL1_D", proposal)
+    altered = replace(operation, values={**operation.values, "proposal": previous})
     replayed = sample_objects(points)
-    apply_split_command(replayed, operation, "BL1_D", base=None, regions=regions, split_receipts={})
+    with pytest.raises(UnsupportedRecord, match=reason):
+        apply_split_command(replayed, altered, "BL1_D", base=None, regions=regions, split_receipts={})
+    assert object_catalogue_payload(replayed) == before
 
+    apply_split_command(replayed, operation, "BL1_D", base=None, regions=regions, split_receipts={})
     face_ids = operation.values["receipt"]["after"]["faces"]
-    assert [list(replayed.face(face_id).photo) for face_id in face_ids] == recorded
+    assert [list(replayed.face(face_id).photo) for face_id in face_ids] == levels
+
+
+@pytest.mark.parametrize("command", ["apply split", "reject split"])
+def test_level_split_command_refuses_an_old_displayed_proposal(levels_with_a_moved_photo_point, command):
+    project, objects = levels_with_a_moved_photo_point
+    proposal = objects.proposal("BL1_D")
+    old = {**proposal, "parts": [level["photo"] for level in proposal["levels"]]}
+    files = objects_path(project), operation_history_path(project)
+    before = tuple(file.read_bytes() for file in files)
+    with pytest.raises(UnsupportedRecord, match="unsupported parts list"):
+        edit_objects(project, command, "BL1_D", old)
+    assert tuple(file.read_bytes() for file in files) == before
+
+
+@pytest.mark.parametrize("field", [
+    "old parts order", "level order", "part order", "record identity", "record points", "duplicated point",
+    "duplicated face", "case-colliding face", "missing face", "created face order", "pick destination",
+    "operation source", "proposal source", "receipt source", "original record source",
+])
+def test_saved_level_split_rejects_disagreement_before_replay(tmp_path, applied_split, field):
+    history = read_operation_history(tmp_path)
+    action = history.operations[-1]
+    values = deepcopy(action.values)
+    proposal = values["proposal"]
+    after = values["receipt"]["after"]
+    first, second = after["faces"]
+    creates, targets = action.creates, action.targets
+    reason = "does not match its proposed faces and photogrammetry points"
+    if field == "old parts order":
+        proposal["parts"] = [level["photo"] for level in reversed(proposal["levels"])]
+        reason = "unsupported parts list"
+    elif field == "level order":
+        proposal["levels"].reverse()
+    elif field == "part order":
+        after["parts"].reverse()
+    elif field == "record identity":
+        after["records"][first]["id"] = second
+    elif field == "record points":
+        after["records"][first]["photo"] = after["records"][second]["photo"]
+    elif field == "duplicated point":
+        after["parts"][0].append(after["parts"][0][0])
+    elif field == "duplicated face":
+        after["faces"][1] = first
+    elif field == "case-colliding face":
+        collision = first.upper()
+        after["faces"][1] = collision
+        after["records"][collision] = {**after["records"].pop(second), "id": collision}
+        creates = creates[0], f"face:{collision}"
+    elif field == "missing face":
+        after["faces"].pop()
+    elif field == "created face order":
+        creates = creates[::-1]
+    elif field == "pick destination":
+        after["picks_to"] = second
+        reason = "must assign the scan sources to its first face"
+    else:
+        other = "BOX_L"
+        assert applied_split.face(other).id == other
+        if field == "operation source":
+            targets = (f"face:{other}", *targets[1:])
+        elif field == "proposal source":
+            proposal["face"] = other
+        elif field == "receipt source":
+            values["receipt"]["target"] = other
+        else:
+            values["receipt"]["before"]["original"]["face"]["id"] = other
+        reason = "inconsistent original face identities"
+    malformed = history.replacing(action.identity, replace(action, values=values, creates=creates, targets=targets))
+    path, operations = objects_path(tmp_path), operation_history_path(tmp_path)
+    original = path.read_bytes(), operations.read_bytes()
+    picks = {file: file.read_bytes() for file in (path.parent / "picks").glob("*.npy")}
+
+    with pytest.raises(InvalidRecord, match=reason):
+        save_operation_history(tmp_path, malformed, expected_version=history.history_version)
+    with pytest.raises(InvalidRecord, match=reason):
+        replay_catalogue_operations(malformed, base=path.parent)
+    assert (path.read_bytes(), operations.read_bytes()) == original
+    assert load_objects(tmp_path).face(first).photo == applied_split.face(first).photo
+
+    write_record(operations, OPERATION_HISTORY, malformed.record_values(), root=tmp_path)
+    unsupported = operations.read_bytes()
+    with pytest.raises(InvalidRecord, match=reason):
+        read_operation_history(tmp_path)
+    original_projection = path.rename(tmp_path / "original-catalogue.json")
+    with pytest.raises(InvalidRecord, match=reason):
+        load_objects(tmp_path)
+    assert not path.exists() and original_projection.read_bytes() == original[0]
+    assert operations.read_bytes() == unsupported
+    assert {file: file.read_bytes() for file in (path.parent / "picks").glob("*.npy")} == picks
+
+
+def test_level_split_accepts_different_point_orders_inside_the_same_level(tmp_path, applied_split):
+    history = read_operation_history(tmp_path)
+    action = history.operations[-1]
+    values = deepcopy(action.values)
+    receipt = values["receipt"]["after"]
+    first, second = receipt["faces"]
+    values["proposal"]["levels"][0]["photo"].reverse()
+    receipt["parts"][1].reverse()
+    receipt["records"][first]["photo"].reverse()
+    revised = history.replacing(action.identity, replace(action, values=values))
+    path = objects_path(tmp_path)
+    save_operation_history(tmp_path, revised, expected_version=history.history_version)
+    reloaded = read_operation_history(tmp_path)
+    replayed = replay_catalogue_operations(reloaded, base=path.parent)
+    assert replayed.outcomes[-1].status is OperationStatus.APPLIED
+    path.rename(tmp_path / "original-catalogue.json")
+    reconstructed = load_objects(tmp_path)
+    for identity in (first, second):
+        assert reconstructed.face(identity).photo == applied_split.face(identity).photo
 
 
 @pytest.fixture

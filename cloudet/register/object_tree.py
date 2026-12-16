@@ -20,6 +20,7 @@ __all__ = [
 
 from cloudet.core.calculation_errors import CalculationRefused
 from cloudet.surfaces.face_links import sticker_faces
+from cloudet.data.catalogue_record_rules import require_current_level_proposal
 from cloudet.data.constants import PHOTO_NEAR_MM as NEAR_LIMIT_MM, PHOTO_MATCH_MM
 from cloudet.data.files import FileVersion, project_reader
 from cloudet.data.mark_planes.catalogue import SavedMarkPlane
@@ -100,6 +101,7 @@ def catalogue_label_changes(previous, current):
 
 def proposal_words(pr: dict) -> tuple[str, str]:
     """Describe a proposed split and list the photo points in each level."""
+    require_current_level_proposal(pr)
     levels = pr.get("levels", [])
     offsets = [level["offset_mm"] for level in levels]
     separation = max(offsets) - min(offsets) if offsets else 0.0

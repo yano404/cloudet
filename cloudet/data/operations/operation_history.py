@@ -7,8 +7,8 @@ from pathlib import Path
 
 from cloudet.core.calculation_errors import CalculationRefused
 from cloudet.data.catalogue_record_rules import (
-    RESTORE_SPLIT, require_catalogue_command_values, require_current_catalogue_difference,
-    require_current_catalogue_edits, require_current_split_restore,
+    LEVEL_SPLIT, REJECT_SPLIT, RESTORE_SPLIT, require_catalogue_command_values, require_current_catalogue_difference,
+    require_current_catalogue_fields, require_current_level_proposal, require_current_split_restore, require_recorded_level_split,
 )
 from cloudet.data.files import json_digest, project_reader, project_writer
 from cloudet.data.operations.inspection_commands import require_inspection_commands
@@ -230,14 +230,18 @@ def require_current_catalogue_history(operations):
         if operation.kind.startswith("catalogue."):
             require_current_catalogue_difference(values)
             require_catalogue_command_values(values)
-            if operation.kind == RESTORE_SPLIT:
+            if operation.kind == LEVEL_SPLIT:
+                require_recorded_level_split(operation)
+            elif operation.kind == RESTORE_SPLIT:
                 require_current_split_restore(values)
+            elif operation.kind == REJECT_SPLIT:
+                require_current_level_proposal(values.get("proposal"))
             continue
         if operation.kind not in (PROJECT_SEED, PROJECT_INPUT):
             continue
         catalogue = values.get("catalogue")
         if isinstance(catalogue, dict):
-            require_current_catalogue_edits(catalogue.get("edits"))
+            require_current_catalogue_fields(catalogue)
         require_current_catalogue_difference(values.get("catalogue_changes"))
 
 

@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections import Counter
 from dataclasses import dataclass
 
+from cloudet.data.catalogue_record_rules import require_current_level_proposal
 from cloudet.data.name_rules import NameMatch
 from cloudet.data.operations.catalogue_photos import methods_from_photo_edits
 from cloudet.data.operations.catalogue_splits import proposal_photo_groups
@@ -18,6 +19,7 @@ OPS = ("rename object", "rename face", "move photo", "move face", "apply split",
 
 def proposal_flag(pr: dict) -> str:
     """Describe a possible split in the face tree."""
+    require_current_level_proposal(pr)
     levels = pr.get("levels", [])
     offsets = [level["offset_mm"] for level in levels]
     count = len(offsets)

@@ -1,9 +1,11 @@
 """Reject unsupported representations of catalogue commands and split history."""
 
-from cloudet.data.records import UnsupportedRecord
+from cloudet.data.records import InvalidRecord, UnsupportedRecord
 
 
 RESTORE_SPLIT = "catalogue.undo_split"
+LEVEL_SPLIT = "catalogue.apply_split"
+REJECT_SPLIT = "catalogue.reject_split"
 
 
 def require_catalogue_command_values(values):
@@ -20,12 +22,84 @@ def require_current_catalogue_edits(edits):
         raise UnsupportedRecord("The object catalogue contains unsupported embedded split history.")
 
 
+def require_current_level_proposal(proposal):
+    """Use the proposed levels as the only format for their photo groups."""
+    if isinstance(proposal, dict) and "parts" in proposal:
+        raise UnsupportedRecord("The level proposal contains an unsupported parts list.")
+
+
+def _ordered_photo_group(names):
+    if isinstance(names, list) and names and all(isinstance(name, str) and name for name in names):
+        return sorted(names)
+    return None
+
+
+def require_recorded_level_split(operation):
+    """Check that the accepted levels match the identities and photo groups recorded for replay."""
+    proposal = operation.values.get("proposal")
+    require_current_level_proposal(proposal)
+    source_error = "The recorded level split has inconsistent original face identities."
+    try:
+        receipt = operation.values["receipt"]
+        source = receipt["target"]
+        original = receipt["before"]["original"]["face"]["id"]
+        target, proposed = operation.targets[0], proposal["face"]
+    except (IndexError, KeyError, TypeError):
+        raise InvalidRecord(source_error) from None
+    if (not isinstance(source, str) or not source.strip() or source != original or source != proposed
+            or target != f"face:{source}"):
+        raise InvalidRecord(source_error)
+    reason = "The recorded level split does not match its proposed faces and photogrammetry points."
+    try:
+        levels = proposal["levels"]
+        after = receipt["after"]
+        faces, parts, records = after["faces"], after["parts"], after["records"]
+    except (KeyError, TypeError):
+        raise InvalidRecord(reason) from None
+    if (not isinstance(levels, list) or not isinstance(faces, list) or not isinstance(parts, list)
+            or not isinstance(records, dict) or len(faces) < 2 or len(faces) != len(levels) or len(faces) != len(parts)
+            or not all(isinstance(face, str) and face.strip() for face in faces)
+            or len({face.casefold() for face in (source, *faces)}) != len(faces) + 1
+            or records.keys() != set(faces)
+            or operation.creates != tuple(f"face:{face}" for face in faces)):
+        raise InvalidRecord(reason)
+    if after.get("picks_to") != faces[0]:
+        raise InvalidRecord("The recorded level split must assign the scan sources to its first face.")
+    for level, part, identity in zip(levels, parts, faces, strict=True):
+        record = records[identity]
+        if not isinstance(level, dict) or not isinstance(record, dict) or record.get("id") != identity:
+            raise InvalidRecord(reason)
+        proposed = _ordered_photo_group(level.get("photo"))
+        if proposed is None or proposed != _ordered_photo_group(part) or proposed != _ordered_photo_group(record.get("photo")):
+            raise InvalidRecord(reason)
+
+
+def require_current_catalogue_proposals(proposals):
+    """Check any proposals saved alongside the objects."""
+    if isinstance(proposals, (list, tuple)):
+        for proposal in proposals:
+            require_current_level_proposal(proposal)
+
+
+def require_current_catalogue_fields(document):
+    """Reject unsupported catalogue edits or proposals in a saved snapshot."""
+    require_current_catalogue_edits(document.get("edits"))
+    require_current_catalogue_proposals(document.get("proposals"))
+
+
 def require_current_catalogue_difference(changes):
-    """Check each saved side of a catalogue's edit history difference."""
-    edits = changes.get("edits") if isinstance(changes, dict) else None
+    """Check edits and proposals saved in a catalogue difference."""
+    if not isinstance(changes, dict):
+        return
+    edits = changes.get("edits")
     if isinstance(edits, dict):
         for entries in edits.values():
             require_current_catalogue_edits(entries)
+    fields = changes.get("fields")
+    if isinstance(fields, dict):
+        for side in (fields.get("before"), fields.get("after")):
+            if isinstance(side, dict):
+                require_current_catalogue_proposals(side.get("proposals"))
 
 
 def require_current_split_restore(values):

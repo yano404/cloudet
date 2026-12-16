@@ -376,6 +376,27 @@ def test_unsaved_embedded_split_does_not_create_pick_or_catalogue_files(tmp_path
     assert not objects_path(tmp_path).parent.exists()
 
 
+def test_catalogue_refuses_old_level_proposal_before_writing_picks(tmp_path):
+    objects = Objects(unassigned=[Face("top", "Top", photo=("P1", "P2"),
+                                      sources=[Source("pick", "scan", region=np.arange(3))])])
+    path = save_objects(tmp_path, objects)
+    current = read_record(path, OBJECTS)["body"]
+    proposal = {"face": "top", "levels": [{"photo": ["P1"]}, {"photo": ["P2"]}], "parts": [["P1"], ["P2"]]}
+    write_record(path, OBJECTS, {**current, "proposals": [proposal]}, root=tmp_path)
+    before = {file: file.read_bytes() for file in path.parent.rglob("*") if file.is_file()}
+    replacement = Objects(unassigned=[Face("different", "Different", sources=[Source("pick", "scan", region=np.arange(3, 6))])])
+
+    for read in (load_objects, load_object_listing):
+        with pytest.raises(UnsupportedRecord, match="unsupported parts list"):
+            read(tmp_path)
+    with pytest.raises(UnsupportedRecord, match="unsupported parts list"):
+        save_objects(tmp_path, replacement)
+    replacement.proposals = [proposal]
+    with pytest.raises(UnsupportedRecord, match="unsupported parts list"):
+        save_objects(tmp_path, replacement)
+    assert {file: file.read_bytes() for file in path.parent.rglob("*") if file.is_file()} == before
+
+
 def test_direct_catalogue_replacement_can_repair_unreadable_current_face(tmp_path):
     objects = Objects(unassigned=[Face("top", "Top")])
     path = save_objects(tmp_path, objects)

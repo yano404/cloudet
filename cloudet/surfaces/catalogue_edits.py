@@ -7,6 +7,7 @@ from copy import deepcopy
 from dataclasses import replace
 from pathlib import Path
 
+from cloudet.data.catalogue_record_rules import require_current_level_proposal
 from cloudet.data.files import project_writer
 from cloudet.data.object_edits import require_current_photo_points, shared_photo_owner
 from cloudet.data.objects import Objects
@@ -78,6 +79,7 @@ def _add_selected_photo_links(root, objects, names, created, notices):
 
 
 def _current_split_proposal(root, objects, identity, expected):
+    require_current_level_proposal(expected)
     points = load_photogrammetry(root)
     photo = {point.name: point.xyz for point in points.points} if points is not None else {}
     settings = load_settings(root)

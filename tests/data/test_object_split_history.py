@@ -5,7 +5,7 @@ from dataclasses import replace
 
 import pytest
 
-from cloudet.data.catalogue_record_rules import RESTORE_SPLIT
+from cloudet.data.catalogue_record_rules import LEVEL_SPLIT, REJECT_SPLIT, RESTORE_SPLIT
 from cloudet.data.object_faces import Face
 from cloudet.data.object_storage import load_object_listing, load_objects, objects_path
 from cloudet.data.objects import Objects
@@ -67,3 +67,26 @@ def test_restore_rejects_alternate_history_and_missing_split_reference(tmp_path,
     history = OperationHistory((replace(action, suppressed=suppressed),))
     reason = "catalogue command cannot contain a catalogue face difference" if "faces" in values else "must refer to its original operation"
     _require_rejection(tmp_path, history, reason)
+
+
+@pytest.mark.parametrize("kind", [LEVEL_SPLIT, REJECT_SPLIT])
+@pytest.mark.parametrize("suppressed", [False, True])
+def test_level_history_refuses_old_proposal_parts(tmp_path, kind, suppressed):
+    proposal = {"levels": [{"photo": ["P1"]}, {"photo": ["P2"]}], "parts": [["P1"], ["P2"]]}
+    operation = record_operation(kind, targets=("face:top",), values={"proposal": proposal})
+    history = OperationHistory((replace(operation, suppressed=suppressed),))
+    _require_rejection(tmp_path, history, "unsupported parts list")
+
+
+@pytest.mark.parametrize("carrier", ["seed", "input snapshot", "input difference"])
+def test_catalogue_inputs_refuse_old_proposal_parts(tmp_path, carrier):
+    before = object_catalogue_payload(Objects(unassigned=[Face("top", "Top", photo=("P1", "P2"))]))
+    after = deepcopy(before)
+    after["proposals"] = [{"face": "top", "parts": [["P1"], ["P2"]]}]
+    seed = record_operation(PROJECT_SEED, values={"catalogue": before, "catalogue_saved": True})
+    if carrier == "seed":
+        history = OperationHistory((replace(seed, values={**seed.values, "catalogue": after}),))
+    else:
+        values = {"catalogue": after} if carrier == "input snapshot" else {"catalogue_changes": catalogue_changes(before, after)}
+        history = OperationHistory((seed, record_operation(PROJECT_INPUT, values=values)))
+    _require_rejection(tmp_path, history, "unsupported parts list")

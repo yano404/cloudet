@@ -3,22 +3,21 @@
 from copy import deepcopy
 from dataclasses import replace
 
-from cloudet.data.catalogue_record_rules import RESTORE_SPLIT, require_current_split_restore
+from cloudet.data.catalogue_record_rules import (
+    LEVEL_SPLIT, REJECT_SPLIT, RESTORE_SPLIT, require_current_level_proposal, require_current_split_restore, require_recorded_level_split,
+)
 from cloudet.data.object_face_records import face_from_record, source_to_record
 from cloudet.data.operations.catalogue_changes import catalogue_face_rows
 from cloudet.data.operations.inspection_commands import REGION_SPLIT
 from cloudet.data.operations.operation_updates import record_operation
 
 
-REJECT_SPLIT = "catalogue.reject_split"
-LEVEL_SPLIT = "catalogue.apply_split"
 SPLIT_COMMANDS = (REJECT_SPLIT, LEVEL_SPLIT, REGION_SPLIT, RESTORE_SPLIT)
 
 
 def proposal_photo_groups(proposal):
-    """Read the partition to apply, including the partition recorded by earlier edits."""
-    if "parts" in proposal:
-        return proposal["parts"]
+    """Read the photo groups from the proposed levels."""
+    require_current_level_proposal(proposal)
     return [level["photo"] for level in proposal.get("levels", ())]
 
 
@@ -127,6 +126,7 @@ def apply_split_command(objects, operation, identity, *, base, regions, split_re
     if operation.kind == REJECT_SPLIT:
         replace_split_proposal(objects, identity, values["proposal"], status="rejected")
     elif operation.kind == LEVEL_SPLIT:
+        require_recorded_level_split(operation)
         _apply_level_split(objects, identity, values)
     elif operation.kind == REGION_SPLIT:
         _apply_region_split(objects, identity, values, base, regions)
