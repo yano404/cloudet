@@ -54,6 +54,32 @@ def write_saved_groups(tmp_path, n_groups=3):
     return points, tmp_path / "scans" / "s1" / "planes"
 
 
+def test_preview_reads_again_after_an_interrupted_version(tmp_path, monkeypatch):
+    points, _ = write_saved_groups(tmp_path, n_groups=1)
+    writer = DiskPlaneRepository(tmp_path, points_for=lambda _scan: points)
+    model = ProjectModel(writer)
+    model.open_scan("s1")
+    original = repository.scan_plane_files
+    scans = []
+
+    def read_then_save(folder, *, editable=False):
+        version = original(folder, editable=editable)
+        if editable:
+            scans.append(folder)
+            if len(scans) == 1:
+                model.update_plane(0, name="renamed")
+                model.save()
+        return version
+
+    monkeypatch.setattr(repository, "scan_plane_files", read_then_save)
+    reader = DiskPlaneRepository(tmp_path)
+
+    assert [plane.name for plane in reader.peek("s1")] == ["p0"]
+    assert [plane.name for plane in reader.peek("s1")] == ["renamed"]
+    assert [plane.name for plane in reader.peek("s1")] == ["renamed"]
+    assert scans == [reader.folder("s1")] * 2
+
+
 def file_snapshot(gdir):
     return {p.name: p.read_bytes() for p in sorted(gdir.iterdir())}
 

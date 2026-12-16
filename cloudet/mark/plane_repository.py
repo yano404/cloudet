@@ -8,13 +8,14 @@ from pathlib import Path
 from typing import Any, Protocol
 import numpy as np
 from cloudet.core.plyio import vertex_row_indices
-from cloudet.data.files import reserve_number
+from cloudet.data.files import FileVersion, reserve_number
 from cloudet.data.mark_planes.files import commit_planes, scan_plane_files, warn_unreadable
 from cloudet.data.mark_planes.fits import load_plane_fit
+from cloudet.data.mark_planes.paths import parse_name, planes_dir
 from cloudet.data.mark_planes.storage import load_plane_indices, stage_plane
 from cloudet.data.manifest import SourceInfo, save_manifest
 from cloudet.data.layout import scan_dir
-from cloudet.data.osfiles import glob_files
+from cloudet.data.osfiles import list_dir
 from cloudet.mark.plane_state import (PlaneRegion, PlaneSummary, LoadedScan, log, thaw)
 
 
@@ -31,22 +32,32 @@ class PlaneRepository(Protocol):
         """Write ``planes`` (new or changed) and remove the planes ``delete``; leave every other plane alone."""
 
 
-def _dir_signature(directory: Path) -> tuple[tuple[str, int, int], ...]:
-    """Detect changes to the entries used to show a scan's plane summaries."""
+_PlaneDirectoryVersion = tuple[FileVersion | None, tuple[tuple[str, FileVersion], ...]]
+
+
+def _dir_signature(directory: Path) -> _PlaneDirectoryVersion | None:
+    """Identify a stable set of saved plane and attachment files."""
     try:
-        return tuple(
-            (path.name, path.stat().st_mtime_ns, path.stat().st_size)
-            for path in sorted(glob_files(directory, "plane_*"))
+        version = FileVersion.from_stat(directory.stat())
+    except FileNotFoundError:
+        return None, ()
+    except OSError:
+        return None
+    try:
+        entries = tuple(
+            (path.name, FileVersion.from_stat(path.stat()))
+            for path in list_dir(directory) if parse_name(path.name) is not None
         )
     except OSError:
-        return ()
+        return None
+    return (version, entries) if FileVersion.at_path(directory) == version else None
 
 
 @dataclass(frozen=True)
 class _SavedPlanePreview:
     """Keep the plane summaries and read failures from one directory state."""
 
-    signature: tuple[tuple[str, int, int], ...]
+    signature: _PlaneDirectoryVersion | None
     summaries: tuple[PlaneSummary, ...]
     unreadable: dict[int, str]
 
@@ -109,14 +120,18 @@ class DiskPlaneRepository:
         return dict(self._saved_plane_preview(self.folder(sid)).unreadable)
 
     def _saved_plane_preview(self, folder: Path) -> _SavedPlanePreview:
-        signature = _dir_signature(folder / "planes")
+        directory = planes_dir(folder)
+        signature = _dir_signature(directory)
         cached = self._peek_cache.get(folder)
-        if cached is not None and cached.signature == signature:
+        if signature is not None and cached is not None and cached.signature == signature:
             return cached
         saved_planes, unreadable = scan_plane_files(folder, editable=True)
         summaries = tuple(PlaneSummary.from_doc(plane.doc) for plane in saved_planes)
-        preview = _SavedPlanePreview(_dir_signature(folder / "planes"), summaries, dict(unreadable))
-        self._peek_cache[folder] = preview
+        preview = _SavedPlanePreview(signature, summaries, dict(unreadable))
+        if signature is not None and signature == _dir_signature(directory):
+            self._peek_cache[folder] = preview
+        else:
+            self._peek_cache.pop(folder, None)
         return preview
 
     def save(self, sid: str, planes: Sequence[PlaneRegion], *, delete: Iterable[int] = ()) -> None:
