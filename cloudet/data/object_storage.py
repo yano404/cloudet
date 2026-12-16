@@ -117,12 +117,14 @@ def catalogue_region_paths(root, regions):
     return tuple(picks / name for name in regions if not (picks / name).is_file())
 
 
-def store_catalogue_projection(root, document, *, inputs, regions=None):
-    """Publish replayed assignments together with newly combined Pick regions."""
+def store_catalogue_projection(root, document, *, expected_version: FileVersion | None, inputs, regions=None):
+    """Publish replayed assignments only for the catalogue version already read by the caller."""
     path = objects_path(root)
     regions = {} if regions is None else regions
-    objects_from_payload(document, path.parent, regions=regions)
-    _store_objects(root, path, document, regions, inputs=inputs)
+    with project_writer(root):
+        require_saved_object_version(root, expected_version)
+        objects_from_payload(document, path.parent, regions=regions)
+        _store_objects(root, path, document, regions, inputs=inputs)
 
 
 def _unused_regions(picks, retained):

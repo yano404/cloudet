@@ -188,7 +188,8 @@ def _commit_timeline_change(root, history, revised, *, acquisition=None, regions
         if retained is not None:
             retained.store(root, inputs=(provenance,))
         if save_catalogue:
-            store_catalogue_projection(root, after.document, inputs=(provenance,), regions=regions)
+            store_catalogue_projection(root, after.document, expected_version=objects.saved_version,
+                                       inputs=(provenance,), regions=regions)
         if recipe_changed:
             location.require_current()
             store_recipe_projection(root, location.target, after.recipe, provenance)
