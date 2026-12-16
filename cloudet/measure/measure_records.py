@@ -14,7 +14,7 @@ from cloudet.data.operations.operation_history import OperationHistoryChanged, r
 from cloudet.data.survey.paths import SURVEY_RECIPE, result_path
 from cloudet.data.survey.point_inputs import POINT_CONTENT_RECEIPT, capture_point_files, point_content_version
 from cloudet.data.files import capture_reads, project_reader, project_writer, track_publications
-from cloudet.data.input_versions import measurement_version_changes
+from cloudet.data.input_versions import measurement_version_changes, require_measurement_value_versions
 from cloudet.data.object_storage import load_object_listing
 from cloudet.data.pose_files import lone_scan, read_project_pose_snapshot
 from cloudet.data.project_updates import project_update
@@ -309,6 +309,7 @@ def _read_measure_record(project, solution):
         raise InvalidMeasurement(f"no Measure result for {solution.identity!r}; measure that solution first") from None
     try:
         body = validate_survey_record(document["body"], solution.identity)
+        require_measurement_value_versions(document["inputs"])
         record = RecordedSurvey(solution, body, tuple(document["inputs"]))
         with capture_reads(isolated=True):
             choices = read_export_preferences(project, solution.identity)

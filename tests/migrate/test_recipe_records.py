@@ -11,7 +11,7 @@ from cloudet.data.files import content_digest, project_writer
 from cloudet.data.survey.paths import FACE_RECIPE_EXPORT
 from cloudet.data.formats import RECIPE, store_payload
 from cloudet.data.input_versions import measurement_version_changes
-from cloudet.data.records import conversion_backup_path, previous_record_path, read_record
+from cloudet.data.records import UnsupportedRecord, conversion_backup_path, previous_record_path, read_record
 from cloudet.data.survey.result_format import MEASURE_RESULTS
 from cloudet.data.survey.measurement_errors import InvalidMeasurement
 from cloudet.data.survey.recipe_checks import check_recipe
@@ -35,6 +35,10 @@ def test_saved_measurement_keeps_input(project_root, former_recipe, measurement_
     path = project_root / "design.json"
     path.write_text(json.dumps(former_recipe), encoding="utf-8")
     measured = measurement_record([{"path": path.name, "digest": content_digest(path.read_bytes())}])
+    source = measured.read_bytes()
+    with pytest.raises(UnsupportedRecord, match="cloudet migrate"):
+        measurement_version_changes(project_root, read_record(measured, MEASURE_RESULTS)["inputs"])
+    assert measured.read_bytes() == source
     migrate_project(project_root, recipe_path=path)
     provenance = read_record(measured, MEASURE_RESULTS)["inputs"]
 
@@ -46,6 +50,25 @@ def test_saved_measurement_keeps_input(project_root, former_recipe, measurement_
     store_payload(path, RECIPE, updated)
 
     assert measurement_version_changes(project_root, provenance) == {path.name: "changed"}
+
+
+def test_replaced_input_stays_unverified(project_root, measurement_record):
+    path = project_root / "points.bin"
+    path.write_bytes(b"different bytes")
+    digest = content_digest(b"original bytes")
+    measured = measurement_record([{"path": path.name, "digest": digest}])
+
+    migrate_project(project_root)
+
+    provenance = read_record(measured, MEASURE_RESULTS)["inputs"]
+    assert measurement_version_changes(project_root, provenance) == {path.name: "changed"}
+    assert not migrate_project(project_root)
+
+    path.write_bytes(b"original bytes")
+    migrate_project(project_root)
+
+    verified = read_record(measured, MEASURE_RESULTS)["inputs"]
+    assert not measurement_version_changes(project_root, verified)
 
 
 def test_keeps_both_restoration_copies(project_root, former_recipe):

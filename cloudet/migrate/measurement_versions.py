@@ -23,6 +23,9 @@ def migrate_measurement_document(root, document, *, preview=None):
 def _migrate_input(root, entry, preview):
     relative = entry["path"]
     path = root / relative
+    recorded_values = entry.get("values")
+    was_present = entry.get("present", True)
+    unverified = f"unverified:{entry['digest']}"
     try:
         planned = None if preview is None else preview.get(path.resolve())
         try:
@@ -30,22 +33,26 @@ def _migrate_input(root, entry, preview):
         except FileNotFoundError:
             data = None
         current = measurement_input_version(root, entry, data)
-        if current is None or current == entry.get("values"):
-            return entry
-        if not entry.get("present", True) and "values" not in entry:
-            equivalent = current == measurement_input_version(root, entry, None)
-        else:
-            equivalent = data is not None and _same_measurement_input(root, entry, path, data, current, preview)
-        return {**entry, "values": current} if equivalent else entry
+        if current is not None and current != recorded_values:
+            if not was_present and recorded_values is None:
+                equivalent = current == measurement_input_version(root, entry, None)
+            else:
+                evidence = recorded_values if isinstance(recorded_values, str) and recorded_values != unverified else None
+                equivalent = data is not None and _same_measurement_input(root, entry, data, current,
+                                                                           evidence=evidence, preview=preview)
+            if equivalent:
+                return {**entry, "values": current}
     except (OSError, ValueError, KeyError, TypeError):
-        return entry
+        pass
+    return {**entry, "values": unverified} if was_present and not isinstance(recorded_values, str) else entry
 
 
-def _same_measurement_input(root, entry, path, data, current, preview):
+def _same_measurement_input(root, entry, data, current, *, evidence, preview):
     relative = entry["path"]
+    path = root / relative
     raw = entry["digest"]
-    expected = entry.get("values", raw)
-    if "values" not in entry and content_digest(data) == raw:
+    expected = evidence if evidence is not None else raw
+    if evidence is None and content_digest(data) == raw:
         return True
     if same_converted_position_input(root, relative, data, expected,
                                      acquisition=entry.get("face_acquisition") is True, preview=preview):

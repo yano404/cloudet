@@ -15,7 +15,7 @@ from cloudet.data.files import content_digest, json_bytes, json_digest, read_byt
 from cloudet.data.formats import EDGES
 from cloudet.data.osfiles import glob_files
 from cloudet.data.photogrammetry import load_photogrammetry, photogrammetry_path
-from cloudet.data.records import InvalidRecord, record_inputs, record_json
+from cloudet.data.records import InvalidRecord, UnsupportedRecord, record_inputs, record_json
 
 
 # input -> the file (or folder) it is read from
@@ -186,12 +186,19 @@ def measurement_input_version(root, entry, data, *, byte_digest=None):
 
 def measurement_version_changes(root, provenance):
     """Find changes that can invalidate a saved measurement."""
+    require_measurement_value_versions(provenance)
     entries = {entry["path"]: entry for entry in provenance}
-    versions = {path: entry.get("values", entry["digest"] if entry.get("present", True) else None)
-                for path, entry in entries.items()}
+    versions = {path: entry.get("values") for path, entry in entries.items()}
 
     return _version_changes(root, versions, lambda relative, data:
                             measurement_input_version(root, entries[relative], data))
+
+
+def require_measurement_value_versions(provenance):
+    """Refuse saved measurements that still describe inputs only by their file bytes."""
+    for entry in provenance:
+        if entry.get("present", True) and not isinstance(entry.get("values"), str):
+            raise UnsupportedRecord("Run cloudet migrate to convert the saved measurement's input versions.")
 
 
 class AdjustmentInputsUnavailable(CalculationRefused):
