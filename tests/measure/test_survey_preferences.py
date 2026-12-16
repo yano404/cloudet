@@ -5,7 +5,7 @@ import pytest
 from cloudet.cli import main
 from cloudet.core.calculation_errors import CalculationRefused
 from cloudet.data.formats import RECIPE, store_payload
-from cloudet.data.records import read_record, write_record
+from cloudet.data.records import conversion_backup_path, read_record, write_record
 from cloudet.data.survey.export_preferences import export_preferences_path, read_export_preferences
 from cloudet.data.survey.result_format import MEASURE_RESULTS
 from cloudet.measure import measure_records, survey_calculation
@@ -89,7 +89,8 @@ def test_conversion_preserves_marks(measured_project, marked):
     before = run.saved.read_bytes()
     preferences = export_preferences_path(project)
 
-    assert export_selection(load_active_survey(project)) == tuple(marked)
+    with pytest.raises(CalculationRefused, match="cloudet migrate"):
+        load_active_survey(project)
     assert not preferences.exists()
     with pytest.raises(CalculationRefused, match="cloudet migrate"):
         run_survey(project)
@@ -99,17 +100,19 @@ def test_conversion_preserves_marks(measured_project, marked):
     assert main(["migrate", str(project)]) == 0
 
     assert read_export_preferences(project, run.measurement.solution.identity) is not None
-    assert run.saved.read_bytes() == before
-    assert export_selection(load_active_survey(project)) == tuple(marked)
-    assert str(preferences) not in migrate_project(project)
+    assert conversion_backup_path(run.saved, before).read_bytes() == before
+    reopened = load_active_survey(project)
+    assert "export" not in reopened.body["assembly"]["recipe"]
+    assert export_selection(reopened) == tuple(marked)
+    assert not migrate_project(project)
 
 
 def test_conversion_keeps_explicit_marks(measured_project):
     project = measured_project
     migrate_project(project)
     run = run_survey(project)
-    _embed_saved_marks(project, run.saved, ["face:left"])
     save_survey_export(project, load_active_survey(project), ("face:right",))
+    _embed_saved_marks(project, run.saved, ["face:left"])
     preferences = export_preferences_path(project)
     before = preferences.read_bytes()
 
