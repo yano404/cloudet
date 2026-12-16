@@ -224,6 +224,21 @@ def test_projection_keeps_plane_coordinates():
     assert np.allclose(foot, [5.0, 6.0, 10.0])
 
 
+@pytest.mark.parametrize("sign", [1., -1.])
+@pytest.mark.parametrize("dtype", [np.float32, np.float64])
+def test_projection_accepts_a_column_and_keeps_the_rounded_coordinates(sign, dtype):
+    plane = Plane(sign * np.array([.6, 0., .8]), -7. * sign)
+    point = np.array([[5.125], [-6.5], [12.25]], dtype=dtype)
+    vector = point.astype(np.float64).reshape(3)
+    offset = float(plane.signed_distances(vector.reshape(1, 3))[0])
+    expected = vector - offset * plane.normal
+
+    projected = project_point_to_plane(point, plane)
+
+    assert projected.shape == (3,) and projected.dtype == np.float64
+    assert projected.tobytes() == expected.tobytes()
+
+
 def test_distance_to_a_line():
     line = Line(np.array([0.0, 0.0, 0.0]), np.array([0.0, 0.0, 1.0]))
     assert distance_point_line(np.array([3.0, 4.0, 10.0]), line) == pytest.approx(5.0)

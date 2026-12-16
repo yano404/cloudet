@@ -267,7 +267,7 @@ def rotate_plane_about_line(plane: Plane, axis: Line, angle_deg: float) -> Plane
     a = np.asarray(axis.point, dtype=np.float64).reshape(3)
     theta = float(np.deg2rad(angle_deg))
     n_rot = _rotate_vector_about_axis(plane.normal, k, theta)
-    p0 = a - plane.signed_distances(a.reshape(1, 3))[0] * plane.normal
+    p0 = plane.project_point(a)
     p_rot = _rotate_point_about_axis(p0, a, k, theta)
     return Plane(n_rot, -float(n_rot @ p_rot))
 
@@ -305,7 +305,7 @@ def plane_patch_corners(
     else:
         # Project onto plane so the patch is coplanar.
         center = np.asarray(center, dtype=np.float64).reshape(3)
-        center = center - plane.signed_distances(center.reshape(1, 3))[0] * plane.normal
+        center = plane.project_point(center)
     u, v = plane_uv_basis(plane.normal)
     h = 0.5 * float(size_mm)
     return np.stack([
@@ -383,8 +383,7 @@ def angle_line_plane_deg(line: Line, plane: Plane) -> float:
 def project_point_to_plane(point, plane: Plane) -> np.ndarray:
     """Closest point on ``plane`` to ``point``."""
     p = np.asarray(point, dtype=np.float64).reshape(3)
-    r = float(plane.signed_distances(p.reshape(1, 3))[0])
-    return p - r * plane.normal
+    return plane.project_point(p)
 
 
 def project_point_to_line(point, line: Line) -> np.ndarray:

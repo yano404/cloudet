@@ -348,7 +348,7 @@ def _project_circle_seed(initial: Circle, options: _CircleFitOptions) -> Circle:
     """Place the supplied centre and diameter on the supporting plane."""
     plane = options.plane
     center = np.asarray(initial.center, dtype=np.float64).reshape(3)
-    center = center - plane.signed_distances(center.reshape(1, 3))[0] * plane.normal
+    center = plane.project_point(center)
     diameter = options.diameter_mm if options.diameter_fixed and options.diameter_mm is not None else initial.diameter_mm
     return Circle(center=center, normal=plane.normal, diameter_mm=float(diameter), diameter_fixed=options.diameter_fixed)
 
@@ -380,7 +380,7 @@ def _circle_hypothesis(sample, plane, fixed, fixed_diameter, diameter_tolerance)
         if abs(diameter - fixed_diameter) > diameter_tolerance:
             return None
         diameter = fixed_diameter
-    center = center - plane.signed_distances(center.reshape(1, 3))[0] * plane.normal
+    center = plane.project_point(center)
     return Circle(center=center, normal=plane.normal, diameter_mm=diameter, diameter_fixed=fixed)
 
 
