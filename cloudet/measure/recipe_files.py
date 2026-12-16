@@ -8,12 +8,12 @@ from cloudet.data.files import capture_reads, json_digest
 from cloudet.data.formats import RECIPE, encode_payload, store_payload, validate_current_payload
 from cloudet.data.object_storage import load_objects
 from cloudet.data.operations.operation_history import PROJECT_SEED, read_operation_history
-from cloudet.data.records import read_record
 from cloudet.data.schema import RECIPE_VERSION, require_current_recipe_fields, require_recipe_version
 from cloudet.data.survey.paths import FACE_RECIPE_EXPORT
 from cloudet.data.survey.recipe_faces import bind_recipe_faces
 from cloudet.data.survey.measurement_errors import InvalidMeasurement
 from cloudet.data.survey.recipe_operations import replay_recipe
+from cloudet.data.survey.recipe_record import read_recipe_record
 
 
 def replay_project_recipe(root):
@@ -43,7 +43,7 @@ def _checked_recipe_document(doc):
 def require_recipe_projection(path, expected, history):
     """Reject overwriting a recipe that no longer represents the recorded actions."""
     try:
-        envelope = read_record(path, RECIPE)
+        envelope = read_recipe_record(path)
         saved = validate_current_payload(path, RECIPE, envelope)
     except FileNotFoundError as error:
         raise InvalidMeasurement("The saved recipe is missing. The operation would replace outside changes.") from error

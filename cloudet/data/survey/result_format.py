@@ -11,6 +11,7 @@ from cloudet.data.records import RecordFormat, read_record
 from cloudet.data.survey.paths import result_path
 
 from cloudet.data.survey.investigations import Investigation
+from cloudet.data.survey.measurement_errors import InvalidMeasurement
 from cloudet.data.survey.ops import MEASURE_OPERAND_FIELDS
 
 
@@ -287,13 +288,21 @@ def validate_survey_record(body, identity):
 MEASURE_RESULTS = RecordFormat("cloudet.measure_results", 2)
 
 
+def read_measurement_record(project, adjustment):
+    """Read and validate a measurement stored for an adjustment."""
+    record = read_record(result_path(project, adjustment), MEASURE_RESULTS)
+    try:
+        validate_survey_record(record["body"], adjustment)
+    except ValueError as error:
+        raise InvalidMeasurement(str(error)) from error
+    return record
+
+
 def read_saved_measurement(project, adjustment):
     """Read the saved result available when an operation is recorded."""
     if adjustment is None:
         return None
     try:
-        record = read_record(result_path(project, adjustment), MEASURE_RESULTS)
-        validate_survey_record(record["body"], adjustment)
-        return record
+        return read_measurement_record(project, adjustment)
     except (OSError, ValueError):
         return None

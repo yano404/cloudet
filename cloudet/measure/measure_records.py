@@ -8,7 +8,6 @@ import numpy as np
 
 from cloudet.core.plane import Plane
 from cloudet.data.face_acquisition import AcquisitionIndex, face_acquisition_path, read_acquisition_index
-from cloudet.data.formats import RECIPE
 from cloudet.data.operations.find_history import automatic_find_block, FIND_SELECTION_CHANGED
 from cloudet.data.operations.operation_history import OperationHistory, OperationHistoryChanged, read_operation_history
 from cloudet.data.survey.paths import SURVEY_RECIPE, result_path
@@ -20,13 +19,14 @@ from cloudet.data.input_versions import measurement_version_changes, require_mea
 from cloudet.data.object_storage import load_object_listing
 from cloudet.data.pose_files import lone_scan, read_project_pose_snapshot
 from cloudet.data.project_updates import project_update
-from cloudet.data.records import InvalidRecord, read_record, write_record
+from cloudet.data.records import InvalidRecord, write_record
 from cloudet.data.registration_files import load_registration
 from cloudet.measure.acquisition_inputs import acquisition_find_selection_changed
 from cloudet.data.survey.export_preferences import (
     ExportPreferences, export_preferences_path, read_export_preferences, revised_export_preferences, write_export_preferences,
 )
 from cloudet.data.survey.recipe_operations import recipe_projection_differs, replay_recipe
+from cloudet.data.survey.recipe_record import read_recipe_record
 from cloudet.data.survey.result_sources import recorded_row_sources, selected_recipe_name
 from cloudet.core.block_plane_fit import FaceChart, MIN_NORMAL_PROJECTION
 from cloudet.measure.export_selection import eligible_export_rows, export_preferences
@@ -34,7 +34,7 @@ from cloudet.measure.face_selection_frame import FaceSelectionFrame
 from cloudet.data.survey.measurement_errors import InvalidMeasurement
 from cloudet.measure.face_covariance import covariance_parts_of_source, face_standard_errors
 from cloudet.measure.survey_reads import SurveyReadSet
-from cloudet.data.survey.result_format import MEASURE_RESULTS, validate_survey_record
+from cloudet.data.survey.result_format import MEASURE_RESULTS, read_measurement_record, validate_survey_record
 from cloudet.measure.survey_solution import (
     SurveySolution, identify_adjustment, recorded_photogrammetry_frame, resolve_survey_solution,
 )
@@ -251,7 +251,7 @@ def _saved_build_recipe_changed(project, record, history):
         return False
     if history is None:
         recipe = Path(project) / SURVEY_RECIPE
-        if recipe.is_file() and any(entry["role"] == "operations" for entry in read_record(recipe, RECIPE)["inputs"]):
+        if recipe.is_file() and any(entry["role"] == "operations" for entry in read_recipe_record(recipe)["inputs"]):
             raise OperationHistoryChanged("The saved recipe refers to a missing operation history.")
         return False
     objects = load_object_listing(project)
@@ -345,11 +345,11 @@ def _measurement_point_files_match(root, record, registration, find_index):
 
 def _read_measure_record(project, solution):
     try:
-        document = read_record(result_path(project, solution.identity), MEASURE_RESULTS)
+        document = read_measurement_record(project, solution.identity)
     except FileNotFoundError:
         raise InvalidMeasurement(f"no Measure result for {solution.identity!r}; measure that solution first") from None
     try:
-        body = validate_survey_record(document["body"], solution.identity)
+        body = document["body"]
         inputs = tuple(document["inputs"])
         require_measurement_value_versions(inputs)
         record = RecordedSurvey(solution, body, inputs)
