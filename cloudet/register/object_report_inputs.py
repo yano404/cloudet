@@ -2,12 +2,17 @@
 
 from __future__ import annotations
 
+from collections import defaultdict
 from dataclasses import dataclass, field
 from datetime import datetime
+from fractions import Fraction
 from pathlib import Path
 
 import numpy as np
+from scipy.optimize import linear_sum_assignment
 
+from cloudet.core.constants import MICROMETRES_PER_MILLIMETRE
+from cloudet.data.marker_types import STICKER_CLASS
 from cloudet.data.markers import load_markers
 from cloudet.data.photo_tables import read_photogrammetry_csv
 from cloudet.data.photogrammetry import load_photogrammetry
@@ -26,6 +31,8 @@ from cloudet.data.solutions import check_solution, load_solutions, runs_left_beh
 from cloudet.surfaces.mark_surfaces import mark_planes
 
 __all__ = ["ObjectReportInputs", "object_report_inputs"]
+
+_ONE_MICROMETRE_MM = Fraction(1, MICROMETRES_PER_MILLIMETRE)
 
 
 @dataclass
@@ -61,6 +68,43 @@ def _photo(root: Path, csv: str | Path | None) -> tuple[dict, str]:
         "registration/photogrammetry.json"
 
 
+def _within_reference_distance(first, second):
+    # Compare the recorded decimal coordinates to keep the fixed boundary at translated origins.
+    return all(abs(Fraction(str(left)) - Fraction(str(right))) <= _ONE_MICROMETRE_MM
+               for left, right in zip(first, second))
+
+
+def _matching_cone_readings(cones, readings):
+    identified = defaultdict(list)
+    for reading in readings:
+        if reading.reading_id:
+            identified[reading.reading_id].append(reading)
+    paired_ids = {cone.reading_id for cone in cones if cone.reading_id in identified}
+    same = sum(any(_within_reference_distance(cone.xyz, reading.xyz) for reading in identified[cone.reading_id])
+               for cone in cones if cone.reading_id in paired_ids)
+    remaining_cones = [cone for cone in cones if cone.reading_id not in paired_ids]
+    remaining_readings = [reading for reading in readings if reading.reading_id not in paired_ids]
+    if not remaining_cones or not remaining_readings:
+        return same
+    eligible = np.array([[(not cone.reading_id or not reading.reading_id)
+                          and _within_reference_distance(cone.xyz, reading.xyz)
+                          for reading in remaining_readings] for cone in remaining_cones])
+    rows, columns = linear_sum_assignment(eligible, maximize=True)
+    return same + int(eligible[rows, columns].sum())
+
+
+def _matching_reference_count(cones, references):
+    markers_by_point = defaultdict(list)
+    readings_by_point = defaultdict(list)
+    for cone in cones:
+        markers_by_point[cone.scan, cone.marker].append(cone)
+    for point in references.points:
+        for reading in point.observations:
+            if reading.kind != STICKER_CLASS and isinstance(reading.reading_id, str):
+                readings_by_point[reading.scan, point.name].append(reading)
+    return sum(_matching_cone_readings(markers, readings_by_point[key]) for key, markers in markers_by_point.items())
+
+
 def _read_object_report_inputs(root: str | Path, *, photo_csv: str | Path | None = None) -> ObjectReportInputs:
     """Read the persisted objects, points and solutions for the report."""
 
@@ -88,10 +132,8 @@ def _read_object_report_inputs(root: str | Path, *, photo_csv: str | Path | None
         v.references, v.reference_checks = import_table(root / "cones_import.csv", scans=scan_ids, known_ids=known)
         v.reference_source = "cones_import.csv (no objects/references.json yet)"
     if markers is not None and v.references is not None:
-        cones = [o for o in markers.observations if o.kind != "sticker"]
-        have = {(o.scan, p.name): o.xyz for p in v.references.points for o in p.observations}
-        same = sum(1 for o in cones if (o.scan, o.marker) in have
-                   and np.allclose(have[(o.scan, o.marker)], o.xyz, atol=1e-6))
+        cones = [observation for observation in markers.observations if observation.kind != STICKER_CLASS]
+        same = _matching_reference_count(cones, v.references)
         v.reference_notes.append(f"markers.json has {len(cones)} cone observations; {same} are the same as here "
                                  f"(1 µm), {len(cones) - same} not here or different")
     # solutions
