@@ -5,6 +5,7 @@ from copy import deepcopy
 from cloudet.data.operations.operation_history import PROJECT_INPUT, PROJECT_SEED, OperationHistory, is_project_input
 from cloudet.data.operations.operation_replay import OperationOutcome, OperationStatus, OperationUnavailable, replay_operations
 from cloudet.data.operations.operation_updates import record_operation
+from cloudet.data.schema import RECIPE_VERSION, require_recipe_version
 from cloudet.data.survey.recipe_faces import bind_recipe_faces, catalogue_face_names, recipe_geometry
 from cloudet.data.survey.build_commands import BUILD_ACTION, read_build_command
 from cloudet.data.survey.editable_recipe import change_operation, operation_dependents, recipe_from_result
@@ -108,12 +109,19 @@ def replay_recipe(history, available_faces, *, sources=None):
     skipped = {}
 
     def apply_edit(recipe, operation):
-        if operation.kind == PROJECT_SEED or (is_recipe_input(operation) and "recipe" in operation.values):
+        starts_recipe = operation.kind == PROJECT_SEED or is_recipe_input(operation)
+        loads_recipe = is_recipe_load(operation)
+        if starts_recipe or loads_recipe:
+            try:
+                require_recipe_version(operation.values["recipe"].get("version", RECIPE_VERSION))
+            except ValueError as error:
+                raise OperationUnavailable(str(error)) from error
+        if starts_recipe:
             updated = starting_recipe(operation, available_faces)
             if sources is not None:
                 sources.note_produced_rows(recipe, updated, operation)
             return updated
-        updated = deepcopy(operation.values["recipe"]) if is_recipe_load(operation) else _apply_build(recipe, operation)
+        updated = deepcopy(operation.values["recipe"]) if loads_recipe else _apply_build(recipe, operation)
         index = positions[operation.identity]
         unavailable = {**skipped, **{identity: reason for order, identity, reason in missing_steps if order < index}}
         added = build_added_steps(operation)

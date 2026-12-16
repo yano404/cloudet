@@ -24,6 +24,7 @@ from cloudet.data.pose_files import active_adjustment_id
 from cloudet.data.references import references_path
 from cloudet.data.registration_files import load_registration
 from cloudet.data.scans import scans_path
+from cloudet.data.schema import RECIPE_VERSION, require_recipe_version
 from cloudet.data.survey.paths import SURVEY_RECIPE, SURVEY_RESULTS
 from cloudet.data.survey.recipe_faces import recipe_geometry, saved_recipe_for_seed
 from cloudet.data.survey.result_format import read_saved_measurement
@@ -86,10 +87,11 @@ def _project_seed(root, measured_recipe, adjustment):
     catalogue = object_catalogue_payload(Objects() if projected is None else objects_from_payload(projected, path.parent))
     measurement = read_saved_measurement(root, adjustment)
     survey_inputs = tuple(entry for entry in (measurement or {}).get("inputs", ()) if "scan_input_version" in entry)
-    recipe, recipe_bindings, recipe_problems = (
-        saved_recipe_for_seed(root / SURVEY_RECIPE, catalogue, measurement)
-        if measured_recipe is None else (measured_recipe, {}, {})
-    )
+    if measured_recipe is None:
+        recipe, recipe_bindings, recipe_problems = saved_recipe_for_seed(root / SURVEY_RECIPE, catalogue, measurement)
+    else:
+        require_recipe_version(measured_recipe.get("version", RECIPE_VERSION))
+        recipe, recipe_bindings, recipe_problems = measured_recipe, {}, {}
     values = {
         "catalogue": catalogue, "catalogue_saved": projected is not None, "recipe": recipe_geometry(recipe),
         "acquisitions": _saved_find_results(root),

@@ -1,6 +1,7 @@
 """Create survey geometry from explicit saved face choices."""
 
 from dataclasses import replace
+import json
 
 import pytest
 
@@ -177,6 +178,28 @@ def test_undo_keeps_selected_recipe(fitted_survey, has_catalogue_action):
     restored = load_active_survey(root)
 
     assert restored.body["assembly"]["planes"] == before.body["assembly"]["planes"]
+
+
+@pytest.mark.parametrize("version", [2.9, "3", True])
+def test_first_build_refuses_invalid_recipe_in_selected_result(fitted_survey, version):
+    root, record, choices = fitted_survey
+    selected = root / "selected-recipe.json"
+    recipe = add_operation(recipe_from_result(record), action="offset", name="Existing",
+                           choices={"plane": choices["left"]}, values={"distance_mm": 4.5})
+    store_payload(selected, RECIPE, recipe, root=root)
+    saved = run_survey(root, recipe_path=selected).saved
+    body = json.loads(saved.read_bytes())
+    body["body"]["assembly"]["recipe"]["version"] = version
+    saved.write_text(json.dumps(body))
+    before = load_active_survey(root)
+    original = (saved.read_bytes(), selected.read_bytes())
+
+    with pytest.raises(ValueError, match="recipe version must be an integer"):
+        save_offset_plane(root, before, choices["left"], "Added")
+
+    assert not operation_history_path(root).exists()
+    assert not (root / SURVEY_RECIPE).exists()
+    assert (saved.read_bytes(), selected.read_bytes()) == original
 
 
 def test_undo_refuses_outside_changes(fitted_survey):

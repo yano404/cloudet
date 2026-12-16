@@ -8,11 +8,22 @@ import pytest
 
 from cloudet.data.exports import export_record_format
 from cloudet.data.formats import RECIPE, store_payload
+from cloudet.data.object_faces import Face
+from cloudet.data.object_storage import save_objects
+from cloudet.data.objects import Objects
+from cloudet.data.operations.catalogue_records import object_catalogue_payload
+from cloudet.data.operations.operation_history import (
+    PROJECT_INPUT, PROJECT_SEED, OperationHistory, operation_history_path, save_operation_history,
+)
+from cloudet.data.operations.operation_replay import OperationStatus
+from cloudet.data.operations.operation_updates import record_operation
 from cloudet.data.records import write_record
 from cloudet.data.survey.measurement_errors import InvalidMeasurement
-from cloudet.data.survey.paths import FACE_RECIPE_EXPORT
+from cloudet.data.survey.paths import FACE_RECIPE_EXPORT, SURVEY_RECIPE
 from cloudet.data.survey.recipe_checks import check_recipe
-from cloudet.measure.recipe_files import load_recipe
+from cloudet.data.survey.recipe_operations import unavailable_recipe_edits
+from cloudet.measure.recipe_files import load_recipe, replay_project_recipe
+from cloudet.surfaces.catalogue_edits import edit_objects
 
 _EXAMPLES = Path(__file__).resolve().parents[2] / "examples" / "recipes"
 
@@ -83,3 +94,58 @@ def test_integer_version_is_preserved(tmp_path, version):
         check_recipe(loaded)
         assert loaded == recipe
         assert type(loaded["version"]) is int
+
+
+@pytest.mark.parametrize("version", [2.0, 2.9, "3", True])
+@pytest.mark.parametrize("portable", [False, True])
+def test_first_catalogue_edit_preserves_invalid_recipe(tmp_path, version, portable):
+    payload = {"version": version, "faces": {}}
+    kind = export_record_format(FACE_RECIPE_EXPORT) if portable else RECIPE
+    if not portable:
+        payload["recipe_version"] = payload.pop("version")
+    recipe = write_record(tmp_path / SURVEY_RECIPE, kind, payload, root=tmp_path)
+    catalogue = save_objects(tmp_path, Objects(unassigned=[Face("base", "Base")]))
+    original = (recipe.read_bytes(), catalogue.read_bytes())
+
+    with pytest.raises(ValueError, match="recipe version must be an integer"):
+        edit_objects(tmp_path, "rename face", "base", "Boundary", workspace="measure")
+
+    assert not operation_history_path(tmp_path).exists()
+    assert (recipe.read_bytes(), catalogue.read_bytes()) == original
+
+
+@pytest.mark.parametrize("version", [2, 3])
+def test_first_catalogue_edit_seeds_integer_recipe(tmp_path, version):
+    store_payload(tmp_path / SURVEY_RECIPE, RECIPE, _recipe(version), root=tmp_path)
+    save_objects(tmp_path, Objects(unassigned=[Face("base", "Base")]))
+
+    edit_objects(tmp_path, "rename face", "base", "Boundary", workspace="measure")
+    history, replayed = replay_project_recipe(tmp_path)
+
+    assert history.operations[0].values["recipe"]["version"] == version
+    assert replayed.state["version"] == version
+
+
+@pytest.mark.parametrize("kind", [PROJECT_SEED, PROJECT_INPUT, "measure.recipe.load"])
+@pytest.mark.parametrize("version", [2.9, "3", True])
+def test_replay_reports_invalid_recipe_versions_without_rewriting_history(tmp_path, kind, version):
+    objects = Objects(unassigned=[Face("base", "Base")])
+    save_objects(tmp_path, objects)
+    catalogue = object_catalogue_payload(objects)
+    valid = {"units": "mm", "faces": {"base": {"face_id": "base"}}}
+    initial = record_operation(PROJECT_SEED, values={"recipe": valid, "catalogue": catalogue})
+    values = {"recipe": {"version": version, "faces": {}}}
+    if kind == PROJECT_SEED:
+        values["catalogue"] = catalogue
+    invalid = record_operation(kind, values=values)
+    operations = (invalid,) if kind == PROJECT_SEED else (initial, invalid)
+    path = save_operation_history(tmp_path, OperationHistory(operations), expected_version=None)
+    original = path.read_bytes()
+
+    history, replayed = replay_project_recipe(tmp_path)
+
+    assert replayed.state == ({} if kind == PROJECT_SEED else valid)
+    assert replayed.outcomes[-1].status is OperationStatus.UNAVAILABLE
+    assert "recipe version must be an integer" in replayed.outcomes[-1].reason
+    assert any("recipe version must be an integer" in notice for notice in unavailable_recipe_edits(history, replayed))
+    assert path.read_bytes() == original
