@@ -3,12 +3,13 @@
 from dataclasses import dataclass, field
 from collections import defaultdict
 
+from cloudet.data.mark_planes.identity import MarkPlaneReference
 from cloudet.data.objects import Objects
 from cloudet.data.object_faces import Source
 
 
 @dataclass(frozen=True)
-class MarkPlane:
+class MarkPlane(MarkPlaneReference):
     """A marked plane and what is known of its stickers: ``circles`` found on it, ``markers`` the
     sticker names those circles carry in markers.json, ``photo`` the photogrammetry names matched to them."""
 
@@ -20,11 +21,6 @@ class MarkPlane:
     photo: tuple = ()
     circle_indices: tuple[int, ...] = ()
     fingerprint: str = ""
-
-    @property
-    def key(self):
-        """Identify the Mark plane by its scan and persistent plane ID."""
-        return self.scan, self.plane_id
 
 
 @dataclass

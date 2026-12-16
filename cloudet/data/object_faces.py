@@ -7,6 +7,7 @@ from dataclasses import dataclass, field
 import numpy as np
 
 from cloudet.data.face_decisions import FaceDecisions
+from cloudet.data.mark_planes.identity import mark_plane_key
 
 
 def qualified_face_name(owner_name: str | None, face_name: str) -> str:
@@ -34,8 +35,19 @@ class PickAttachment:
     sha256: str | None
 
 
+class _MarkSource:
+    kind: str
+    scan: str | None
+    plane_id: int | None
+
+    @property
+    def mark_key(self) -> tuple | None:
+        """Identify the saved plane when this source refers to Mark."""
+        return mark_plane_key(self.scan, self.plane_id) if self.kind == "mark" else None
+
+
 @dataclass(frozen=True)
-class SourceIdentity:
+class SourceIdentity(_MarkSource):
     """A Mark plane, an assigned Pick in a scan, or one photo point."""
 
     kind: str
@@ -57,14 +69,9 @@ class SourceIdentity:
         """Locate this input in the current assignments, if it is still there."""
         return next((index for index, source in enumerate(sources) if self.attached(source) == self), None)
 
-    @property
-    def mark_key(self):
-        """Return the key used to leave a Mark plane out of this face."""
-        return (self.scan, self.plane_id) if self.kind == "mark" else None
-
 
 @dataclass(frozen=True)
-class Source:
+class Source(_MarkSource):
     """Locate a full or clipped Mark plane or the saved vertices of a Pick."""
 
     kind: str
@@ -90,11 +97,6 @@ class Source:
             points = np.asarray(self.region)
             validate_pick_indices(self.scan, points)
             object.__setattr__(self, "region", np.unique(points.astype(np.int64)))
-
-    @property
-    def mark_key(self) -> tuple | None:
-        """Identify the saved Mark plane referred to by this source."""
-        return (self.scan, self.plane_id) if self.kind == "mark" else None
 
     @property
     def point_count(self) -> int | None:

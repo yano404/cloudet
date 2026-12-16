@@ -9,6 +9,7 @@ from cloudet.core.plane_geometry import Plane
 from cloudet.core.plane_outline import outline
 from cloudet.core.plyio import read_ply_xyz_rows
 from cloudet.core.se3 import transform_rows
+from cloudet.data.mark_planes.identity import MarkPlaneReference, mark_plane_key
 from cloudet.data.files import capture_reads, content_digest, project_writer
 from cloudet.data.object_storage import load_objects, save_objects
 from cloudet.data.operations.catalogue_marks import record_mark_removal, remove_mark_link
@@ -21,7 +22,7 @@ MAX_OUTLINE_SAMPLES = 2048  # Retain the extent without adding a second display 
 
 
 @dataclass(frozen=True, eq=False)
-class MarkGuide:
+class MarkGuide(MarkPlaneReference):
     """The displayed outline and version of a stored Mark plane."""
 
     scan: str
@@ -31,11 +32,6 @@ class MarkGuide:
     files_version: PlaneFileVersion
     outline: np.ndarray
     plane: Plane
-
-    @property
-    def key(self):
-        """Identify the Mark plane independently of its displayed name."""
-        return self.scan, self.plane_id
 
 
 class MarkGuideCache:
@@ -55,7 +51,7 @@ class MarkGuideCache:
             if transform is None:
                 continue
             record = saved.record
-            key = saved.scan, record.plane_id
+            key = mark_plane_key(saved.scan, record.plane_id)
             with self._reading:
                 contour = self._outline_for(key, record)
             if contour is not None:
