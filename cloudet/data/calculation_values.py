@@ -1,11 +1,10 @@
 """Project records as the values Register and Measure read for calculations."""
 
 from dataclasses import asdict
-from pathlib import Path
 
 from cloudet.data.files import content_digest, json_digest
 from cloudet.data.formats import EDGES, MARKERS, MATCHES, OBJECTS, PHOTOGRAMMETRY, REFERENCES, SCANS, SETTINGS, TRANSFORMS
-from cloudet.data.formats import load_payload
+from cloudet.data.input_records import read_calculation_record
 from cloudet.data.object_face_records import measured_object_values
 from cloudet.data.photo_exclusions import photo_objects_from_document
 from cloudet.data.settings import CloudetSettings
@@ -119,38 +118,33 @@ def registration_settings_values(document):
     return {key: value for key, value in document.items() if key not in ("view", "name_rules", "rules")}
 
 
-def _is_pose(relative):
-    return relative.startswith("registration/transforms") and relative.endswith(".json")
-
-
 def _pose(document):
     return _fields(document, ("adjustment_id", "coordinate_convention", "reference", "converged", "transforms",
                               "photogrammetry"))
 
 
 _PROJECTED = {
-    "scans.json": (SCANS, _scans),
-    "registration/markers.json": (MARKERS, _markers),
-    "registration/photogrammetry.json": (PHOTOGRAMMETRY, _photo),
-    "objects/references.json": (REFERENCES, _references),
-    "registration/edges/index.json": (EDGES, _overlap_index),
+    SCANS: _scans,
+    MARKERS: _markers,
+    PHOTOGRAMMETRY: _photo,
+    REFERENCES: _references,
+    EDGES: _overlap_index,
+    TRANSFORMS: _pose,
 }
 
 
-def _calculation_record(relative, measurement, acquisition):
-    if relative == "registration/photogrammetry_matches.json":
-        return MATCHES, lambda document: _matches(document, measurement=measurement)
-    if relative == "objects/objects.json":
-        return OBJECTS, lambda document: _objects(document, measurement=measurement)
-    if acquisition and relative == "registration/markers.json":
-        return MARKERS, lambda document: _markers(document, measurement=True)
-    if measurement and relative == "settings.json":
-        return SETTINGS, lambda document: _settings(document, acquisition=acquisition)
-    if relative == "settings.json":
-        return SETTINGS, registration_settings_values
-    if measurement and _is_pose(relative):
-        return TRANSFORMS, _pose
-    return _PROJECTED.get(relative)
+def _calculation_projection(kind, measurement, acquisition):
+    if kind is MATCHES:
+        return lambda document: _matches(document, measurement=measurement)
+    if kind is OBJECTS:
+        return lambda document: _objects(document, measurement=measurement)
+    if kind is MARKERS and acquisition:
+        return lambda document: _markers(document, measurement=True)
+    if kind is SETTINGS and measurement:
+        return lambda document: _settings(document, acquisition=acquisition)
+    if kind is SETTINGS:
+        return registration_settings_values
+    return _PROJECTED[kind]
 
 
 def calculation_input_version(root, relative, data, *, measurement=False, byte_digest=None,
@@ -160,12 +154,11 @@ def calculation_input_version(root, relative, data, *, measurement=False, byte_d
         if measurement and relative == "settings.json":
             return _digest_values(_settings({}, acquisition=acquisition))
         return None
-    record = _calculation_record(relative, measurement, acquisition)
+    record = read_calculation_record(root, relative, data, measurement=measurement)
     if record is None:
         return VALUE_VERSION + (byte_digest or content_digest(data))
-    kind, projection = record
-    path = Path(root) / relative
-    document = load_payload(path, kind, contents=data)
+    kind, document = record
+    projection = _calculation_projection(kind, measurement, acquisition)
     return _projected_input_version(relative, document, projection)
 
 

@@ -12,37 +12,11 @@ from cloudet.data.photo_exclusions import photo_objects_from_document
 from cloudet.core.calculation_errors import CalculationRefused
 from cloudet.data.calculation_values import calculation_input_version, fitted_photo_input_version, registration_settings_values
 from cloudet.data.files import content_digest, json_bytes, json_digest, read_bytes
-from cloudet.data.formats import (
-    EXCLUSIONS, MARKERS, MATCHES, OBJECTS, PHOTOGRAMMETRY, REFERENCES, SCANS, SETTINGS, validate_current_payload,
-)
+from cloudet.data.input_records import INPUTS, read_fingerprint_fields
 from cloudet.data.osfiles import glob_files
 from cloudet.data.overlap_files import read_overlap_index
-from cloudet.data.photogrammetry import load_photogrammetry, photogrammetry_from_payload, photogrammetry_path
-from cloudet.data.records import UnsupportedRecord, read_record, record_inputs
-
-
-# input -> the file (or folder) it is read from
-INPUTS = {
-    "scans": "scans.json",
-    "markers": "registration/markers.json",
-    "overlaps": "registration/edges",
-    "photogrammetry": "registration/photogrammetry.json",
-    "photogrammetry_matches": "registration/photogrammetry_matches.json",
-    "settings": "settings.json",
-    "references": "objects/references.json",
-    "photo_objects": "objects/objects.json",
-    "edge_exclusions": "registration/excluded_edges.json",
-}
-
-_VALUE_FINGERPRINT_FORMATS = {"scans": SCANS, "photo_objects": OBJECTS, "settings": SETTINGS}
-_FINGERPRINT_FORMATS = {
-    **_VALUE_FINGERPRINT_FORMATS,
-    "markers": MARKERS,
-    "photogrammetry": PHOTOGRAMMETRY,
-    "photogrammetry_matches": MATCHES,
-    "references": REFERENCES,
-    "edge_exclusions": EXCLUSIONS,
-}
+from cloudet.data.photogrammetry import load_photogrammetry, photogrammetry_path
+from cloudet.data.records import UnsupportedRecord, record_inputs
 
 
 def overlap_folder_fingerprint(folder: Path, captured) -> str:
@@ -63,14 +37,8 @@ def overlap_folder_fingerprint(folder: Path, captured) -> str:
 def _digest(path: Path, kind: str, captured) -> str:
     record_path = path.resolve()
     data = captured[record_path] if record_path in captured else path.read_bytes()
-    record_format = _FINGERPRINT_FORMATS.get(kind)
-    if record_format is None:
-        return content_digest(data)
-    document = read_record(path, record_format, contents=data)
-    payload = validate_current_payload(path, record_format, document)
-    if kind == "photogrammetry":
-        photogrammetry_from_payload(path, payload)
-    return _record_input_fingerprint(data, kind, {**document["body"], "version": document["version"], "units": document["units"]})
+    fields = read_fingerprint_fields(path, kind, data)
+    return _record_input_fingerprint(data, kind, fields)
 
 
 def file_states_version(files):
@@ -81,11 +49,11 @@ def file_states_version(files):
 def _record_input_fingerprint(data, kind, document):
     if kind == "scans":
         if "positions" in document:
-            document["positions"] = sorted(
+            positions = sorted(
                 position["id"] for position in document["positions"]
                 if any(scan.get("position_id") == position["id"] for scan in document["scans"])
             )
-            data = json_bytes(document, separators=(",", ":"), ensure_ascii=False)
+            data = json_bytes({**document, "positions": positions}, separators=(",", ":"), ensure_ascii=False)
     if kind == "photo_objects":
         objects = photo_objects_from_document(document)
         assignments = sorted((object_group.id, sorted(object_group.points)) for object_group in objects)

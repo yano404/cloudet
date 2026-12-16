@@ -5,9 +5,8 @@ from pathlib import Path
 
 from cloudet.data.face_acquisition import load_face_acquisition
 from cloudet.data.files import project_writer, require_committed_update
-from cloudet.data.formats import EXCLUSIONS, MARKERS, MATCHES, PHOTOGRAMMETRY, REFERENCES, SCANS, SETTINGS, load_payload
+from cloudet.data.input_records import read_register_seed_records
 from cloudet.data.input_versions import input_versions
-from cloudet.data.markers import markers_path
 from cloudet.data.objects import Objects
 from cloudet.data.operations.catalogue_records import (
     object_catalogue_payload, objects_from_payload, objects_path, read_catalogue_projection,
@@ -17,13 +16,8 @@ from cloudet.data.operations.operation_history import (
 )
 from cloudet.data.operations.operation_updates import publish_operations, record_operation
 from cloudet.data.osfiles import glob_files
-from cloudet.data.overlap_exclusions import exclusions_path
-from cloudet.data.photo_matches import matches_path
-from cloudet.data.photogrammetry import photogrammetry_path
 from cloudet.data.pose_files import active_adjustment_id
-from cloudet.data.references import references_path
 from cloudet.data.registration_files import load_registration
-from cloudet.data.scans import scans_path
 from cloudet.data.schema import RECIPE_VERSION, require_recipe_version
 from cloudet.data.survey.paths import SURVEY_RECIPE, SURVEY_RESULTS
 from cloudet.data.survey.point_inputs import records_survey_points
@@ -69,7 +63,7 @@ def _project_seed(root, measured_recipe, adjustment):
         "catalogue": catalogue, "catalogue_saved": projected is not None, "recipe": recipe_geometry(recipe),
         "acquisitions": _saved_find_results(root),
         "adjustment": adjustment, "survey_inputs": survey_inputs,
-        "register": _register_baseline(root),
+        "register": read_register_seed_records(root),
         "input_versions": input_versions(root, index_only=True, photo_objects=True),
     }
     if recipe_problems:
@@ -77,14 +71,6 @@ def _project_seed(root, measured_recipe, adjustment):
     if recipe_bindings:
         values["recipe_face_ids"] = recipe_bindings
     return record_operation(PROJECT_SEED, values=values)
-
-
-def _register_baseline(root):
-    """Capture the Register inputs known at the start of a history."""
-    records = ((scans_path(root), SCANS), (markers_path(root), MARKERS), (references_path(root), REFERENCES),
-               (root / "settings.json", SETTINGS), (photogrammetry_path(root), PHOTOGRAMMETRY),
-               (matches_path(root), MATCHES), (exclusions_path(root), EXCLUSIONS))
-    return {kind.name: load_payload(path, kind) for path, kind in records if path.is_file()}
 
 
 def _saved_find_results(root):

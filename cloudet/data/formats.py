@@ -199,7 +199,14 @@ def _validate_payload(path: Path, kind: RecordFormat, contents: dict) -> dict:
 
 def load_payload(path: Path, kind: RecordFormat, *, contents: bytes | None = None) -> dict:
     """Read a project record and check its domain values."""
-    return validate_current_payload(path, kind, read_record(path, kind, contents=contents))
+    _, payload = read_validated_record(path, kind, contents=contents)
+    return payload
+
+
+def read_validated_record(path: Path, kind: RecordFormat, *, contents: bytes | None = None) -> tuple[dict, dict]:
+    """Read one current envelope and return it alongside its decoded values."""
+    document = read_record(path, kind, contents=contents)
+    return document, validate_current_payload(path, kind, document)
 
 
 def validate_current_payload(path: Path, kind: RecordFormat, document: dict) -> dict:
