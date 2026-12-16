@@ -77,12 +77,6 @@ def _inspection_face(context, identity):
     return adjustment, objects, face, effective
 
 
-def _selected_split_regions(action):
-    changes = action.values["faces"]
-    return tuple(part for key, row in changes["after"].items() if changes["before"][key] is None
-                 for part in row["face"].get("sources", ()))
-
-
 def _require_vertices(context, face, selected):
     sources = tuple(source_from_record(region, context.base, face.name, context.regions) for region in selected)
     if not contains_recorded_vertices(context.root, face, sources):
@@ -90,15 +84,14 @@ def _require_vertices(context, face, selected):
     return sources
 
 
-def _require_exclusions(before, after, face):
-    previous_scans = before.get("excluded_scans", {})
-    scans = {scan for scan, reason in after.get("excluded_scans", {}).items() if previous_scans.get(scan) != reason}
+def _require_exclusions(decision, face):
+    scans = set(decision.get("excluded_scans", {}))
     if not scans <= {item.scan for item in face.sources}:
         raise InvalidMeasurement(f"{face.name} does not contain the scan being excluded.")
-    marks = {tuple(mark) for mark in after.get("excluded_marks", ()) if mark not in before.get("excluded_marks", ())}
+    marks = {tuple(mark) for mark in decision.get("excluded_marks", ())}
     if not marks <= {item.mark_key for item in face.sources}:
         raise InvalidMeasurement(f"{face.name} does not contain the Mark plane being excluded.")
-    if not set(after.get("scope_photo", ())) <= set(face.photo):
+    if not set(decision.get("scope_photo", ())) <= set(face.photo):
         raise InvalidMeasurement(f"{face.name} does not contain the photogrammetry points in the recorded region.")
 
 
@@ -121,7 +114,7 @@ def retarget_region_split(context, destination):
         raise InvalidMeasurement("Choose one part of the face and leave points in the other part.")
     identity = original.creates[0].removeprefix("face:")
     saved = receipt["after"]["records"][identity]
-    _require_exclusions({}, {"scope_photo": saved["photo"]}, effective)
+    _require_exclusions({"scope_photo": saved["photo"]}, effective)
     sibling = face_from_record({**saved, "direction": owned.direction, "made": {"by": "split", "of": destination}},
                                context.base, regions=context.regions)
     changed, regions = prepare_region_split(context.root, objects, owned, sibling)
@@ -145,7 +138,7 @@ def inspection_replacement(context, location, destination):
         return None
     if kind in {"move_scan_sources", "move_measured_points", "assign_mark_plane", "remove_mark_plane"}:
         require_timeline_point_versions(context)
-    if decision is None and kind != "split":
+    if decision is None:
         return None
     adjustment, objects, owned, face = _inspection_face(context, destination)
     if action.kind == APPROVAL:
@@ -154,16 +147,8 @@ def inspection_replacement(context, location, destination):
         if fitted is None or fitted.plane is None:
             raise InvalidMeasurement(f"{face.name} has no fitted plane to approve.")
         return InspectionReplacement(approval=asdict(FaceApproval(adjustment, face_point_digest(context.root, face))))
-    if decision is not None:
-        before, after = {}, decision
-        selected = tuple(decision_attachments(after))
-    else:
-        source = location[1]
-        changes = action.values["faces"]
-        before = changes["before"][source]["face"].get("decisions", {})
-        after = changes["after"][source]["face"].get("decisions", {})
-        selected = _selected_split_regions(action)
-    _require_exclusions(before, after, face)
+    selected = tuple(decision_attachments(decision))
+    _require_exclusions(decision, face)
     if selected:
         sources = _require_vertices(context, face, selected)
         if action.kind in POINT_INSPECTIONS:

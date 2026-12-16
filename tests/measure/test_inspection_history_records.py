@@ -13,8 +13,8 @@ from cloudet.data.object_face_records import source_to_record
 from cloudet.data.object_faces import Face, Source
 from cloudet.data.object_storage import load_objects, objects_path, objects_version, save_objects
 from cloudet.data.objects import Objects
-from cloudet.data.operations.catalogue_changes import catalogue_changes
-from cloudet.data.operations.catalogue_operations import replay_catalogue_operations, retained_catalogue_regions
+from cloudet.data.operations.catalogue_changes import catalogue_changes, catalogue_face_rows
+from cloudet.data.operations.catalogue_operations import is_catalogue_command, replay_catalogue_operations, retained_catalogue_regions
 from cloudet.data.operations.catalogue_records import object_catalogue_payload
 from cloudet.data.operations.catalogue_scan_moves import MOVE_SCAN_SOURCES
 from cloudet.data.operations.catalogue_splits import LEVEL_SPLIT
@@ -353,6 +353,142 @@ def test_saved_vertex_edits_require_evidence(saved_vertex_edit, change_name, inv
         with pytest.raises(ValueError, match=reason):
             change_measure_action(root, changed.history_version, earlier.identity, command, change)
     assert tuple(file.read_bytes() for file in files) == before
+
+
+@pytest.mark.parametrize("form", ["mixed", "difference only"])
+@pytest.mark.parametrize("suppressed", [False, True])
+def test_point_edits_reject_catalogue_differences_before_replay(saved_vertex_edit, form, suppressed):
+    root, history, earlier, selected = saved_vertex_edit
+    catalogue, path = objects_path(root), operation_history_path(root)
+    saved = catalogue.read_bytes(), path.read_bytes()
+    prefix = history.timeline_prefix(selected.identity, include_selected=False)
+    original = replay_catalogue_operations(prefix, base=catalogue.parent).state
+    changed = deepcopy(original)
+    catalogue_face_rows(changed)["other"]["face"]["name"] = "Name from the difference"
+    difference = catalogue_changes(original, changed)
+    values = {**selected.values, **difference} if form == "mixed" else difference
+    altered = replace(selected, values=values, suppressed=suppressed)
+    malformed = history.replacing(selected.identity, altered)
+    reason = "point edit cannot contain a catalogue face difference"
+
+    assert is_catalogue_command(altered)
+    with pytest.raises(InvalidRecord, match=reason):
+        save_operation_history(root, malformed, expected_version=history.history_version)
+    with pytest.raises(InvalidRecord, match=reason):
+        replay_catalogue_operations(malformed, base=catalogue.parent)
+    assert load_objects(root).face("other").name == "Other"
+    assert (catalogue.read_bytes(), path.read_bytes()) == saved
+
+    write_record(path, OPERATION_HISTORY, malformed.record_values(), root=root)
+    damaged = path.read_bytes()
+    with pytest.raises(InvalidRecord, match=reason):
+        read_operation_history(root)
+    with pytest.raises(ValueError, match=reason):
+        change_measure_action(root, malformed.history_version, earlier.identity, TimelineCommand.SUPPRESS, {"suppressed": True})
+    assert (catalogue.read_bytes(), path.read_bytes()) == (saved[0], damaged)
+    projection = catalogue.rename(root / "saved-catalogue.json")
+    with pytest.raises(InvalidRecord, match=reason):
+        load_objects(root)
+    assert not catalogue.exists() and projection.read_bytes() == saved[0] and path.read_bytes() == damaged
+
+
+@pytest.mark.parametrize("saved_vertex_edit", [REGION_SPLIT], indirect=True)
+@pytest.mark.parametrize("field", [
+    "operation target", "receipt target", "original record", "retained face",
+    "retained record", "sibling record", "created face", "empty retained face",
+])
+@pytest.mark.parametrize("suppressed", [False, True])
+def test_region_split_identity_mismatches_preserve_saved_faces(saved_vertex_edit, field, suppressed):
+    root, history, _, split = saved_vertex_edit
+    catalogue, path = objects_path(root), operation_history_path(root)
+    saved = catalogue.read_bytes(), path.read_bytes()
+    values = deepcopy(split.values)
+    receipt = values["receipt"]
+    after = receipt["after"]
+    retained, sibling = after["faces"]
+    targets, creates = split.targets, split.creates
+    if field == "operation target":
+        targets = ("face:other", *targets[1:])
+    elif field == "receipt target":
+        receipt["target"] = "other"
+    elif field == "original record":
+        receipt["before"]["original"]["face"]["id"] = "other"
+    elif field in {"retained face", "empty retained face"}:
+        identity = "other" if field == "retained face" else ""
+        after["faces"][0] = identity
+        after["records"][identity] = {**after["records"].pop(retained), "id": identity}
+    elif field == "retained record":
+        after["records"][retained]["id"] = "other"
+    elif field == "sibling record":
+        after["records"][sibling]["id"] = "other"
+    else:
+        creates = ("face:other",)
+    if suppressed:
+        values[POINT_STEPS] = "0" * 64
+    altered = replace(split, values=values, targets=targets, creates=creates, suppressed=suppressed)
+    malformed = history.replacing(split.identity, altered)
+    reason = "split face identities do not match"
+
+    with pytest.raises(InvalidRecord, match=reason):
+        save_operation_history(root, malformed, expected_version=history.history_version)
+    with pytest.raises(InvalidRecord, match=reason):
+        replay_catalogue_operations(malformed, base=catalogue.parent)
+    assert (catalogue.read_bytes(), path.read_bytes()) == saved
+
+    write_record(path, OPERATION_HISTORY, malformed.record_values(), root=root)
+    damaged = path.read_bytes()
+    with pytest.raises(InvalidRecord, match=reason):
+        read_operation_history(root)
+    with pytest.raises(InvalidRecord, match=reason):
+        edit_objects(root, "undo split", retained, workspace="measure")
+    assert catalogue.read_bytes() == saved[0]
+    projection = catalogue.rename(root / "saved-catalogue.json")
+    with pytest.raises(InvalidRecord, match=reason):
+        load_objects(root)
+    assert not catalogue.exists() and projection.read_bytes() == saved[0] and path.read_bytes() == damaged
+
+
+def test_region_split_can_change_presentation_retarget_and_restore(tmp_path):
+    root = tmp_path
+    picked_project(root)
+    objects = load_objects(root)
+    original = objects.face("front").picks()[0]
+    objects.add_face(Face("other", "Other", sources=[original]))
+    save_objects(root, objects)
+    owner, = edit_objects(root, "new object", None, "Parts", workspace="measure").objects
+    run_survey(root)
+    result = separate_face(root, "front", load_active_survey(root), _half, expected_version=objects_version(root))
+    history = read_operation_history(root)
+    sibling = result.face_to_select
+    retarget_measure_action(root, history.history_version, result.operation_id, ("name", "faces", sibling), "Renamed part")
+    assert load_objects(root).face(sibling).name == "Renamed part"
+    history = read_operation_history(root)
+    retarget_measure_action(root, history.history_version, result.operation_id, ("owner", sibling), owner.id)
+    assert load_objects(root).owner(sibling).id == owner.id
+
+    history = read_operation_history(root)
+    retarget_measure_action(root, history.history_version, result.operation_id, ("faces", "front"), "other")
+    split = read_operation_history(root).operations[-1]
+    receipt = split.values["receipt"]
+    assert split.targets[0] == "face:other"
+    assert receipt["target"] == receipt["before"]["original"]["face"]["id"] == receipt["after"]["faces"][0] == "other"
+    assert receipt["after"]["records"]["other"]["id"] == "other"
+    assert receipt["after"]["records"][sibling]["id"] == sibling
+    projected = load_objects(root)
+    np.testing.assert_array_equal(projected.face("front").picks()[0].region, original.region)
+    np.testing.assert_array_equal(np.union1d(projected.face("other").picks()[0].region,
+                                             projected.face(sibling).picks()[0].region), original.region)
+    assert projected.face(sibling).name == "Renamed part"
+    assert projected.owner(sibling).id == owner.id
+    with pytest.raises(ValueError, match="its parts are in different objects"):
+        edit_objects(root, "undo split", "other", workspace="measure")
+    history = read_operation_history(root)
+    retarget_measure_action(root, history.history_version, result.operation_id, ("owner", sibling), None)
+    edit_objects(root, "undo split", "other", workspace="measure")
+    restored = load_objects(root)
+    assert {face.id for _, face in restored.faces()} == {"front", "other"}
+    for identity in ("front", "other"):
+        np.testing.assert_array_equal(restored.face(identity).picks()[0].region, original.region)
 
 
 def test_vertex_version_allows_an_explicit_empty_prefix():

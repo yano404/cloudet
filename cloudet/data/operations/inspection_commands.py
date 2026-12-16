@@ -12,6 +12,7 @@ EXCLUDE_REGION = "catalogue.region_exclusion"
 MOVE_MEASURED_POINTS = "catalogue.move_measured_points"
 REGION_SPLIT = "catalogue.split"
 POINT_INSPECTIONS = frozenset((SCOPE, EXCLUDE_REGION))
+POINT_EDITS = frozenset((MOVE_MEASURED_POINTS, REGION_SPLIT))
 POINT_STEPS = "preceding_point_steps"
 
 _DECISION_FIELDS = {
@@ -95,7 +96,7 @@ def require_inspection_decision(operation):
 
 def uses_point_steps(operation):
     """Identify operations that depend on the assignment of earlier vertices."""
-    return operation.kind in POINT_INSPECTIONS or operation.kind in (MOVE_MEASURED_POINTS, REGION_SPLIT)
+    return operation.kind in POINT_INSPECTIONS or operation.kind in POINT_EDITS
 
 
 def _require_point_steps(operation):
@@ -113,20 +114,29 @@ def _matches_moved_scans(operation, selected):
     return bool(scans) and len(scans) == len(selected) and scans == targets == {source["scan"] for source in moved}
 
 
-def _matches_split_sources(operation, selected):
+def _require_region_split(operation, selected):
+    identity_error = f"{operation.kind}: the recorded split face identities do not match."
     try:
-        after = operation.values["receipt"]["after"]
+        target = operation.targets[0]
+        receipt = operation.values["receipt"]
+        after = receipt["after"]
         faces = after["faces"]
-        if not isinstance(faces, list):
-            return False
-        original, sibling = faces
+        retained, sibling = faces
         created, = operation.creates
-        assigned = after["records"][sibling]["sources"]
+        original = receipt["before"]["original"]["face"]["id"]
+        records = after["records"]
+        retained_id = records[retained]["id"]
+        sibling_id = records[sibling]["id"]
     except (KeyError, IndexError, TypeError, ValueError):
-        return False
-    return (isinstance(original, str) and isinstance(sibling, str) and original != sibling
-            and created == f"face:{sibling}" and isinstance(assigned, list)
-            and all(map(_region, assigned)) and assigned == selected)
+        raise InvalidRecord(identity_error) from None
+    if (not isinstance(faces, list) or not _text(retained) or not _text(sibling) or retained == sibling
+            or target != f"face:{retained}" or retained != receipt.get("target")
+            or retained != original or retained != retained_id
+            or created != f"face:{sibling}" or sibling != sibling_id):
+        raise InvalidRecord(identity_error)
+    assigned = records[sibling].get("sources")
+    if not isinstance(assigned, list) or not all(map(_region, assigned)) or assigned != selected:
+        raise InvalidRecord(f"{operation.kind}: the selected vertices do not match the recorded sources.")
 
 
 def require_inspection_commands(operations):
@@ -134,11 +144,14 @@ def require_inspection_commands(operations):
     for operation in operations:
         if operation.kind in INSPECTION_COMMANDS:
             require_inspection_decision(operation)
-        elif uses_point_steps(operation):
+        elif operation.kind in POINT_EDITS:
+            if "faces" in operation.values:
+                raise InvalidRecord(f"{operation.kind}: a recorded point edit cannot contain a catalogue face difference.")
             _require_point_steps(operation)
             selected = operation.values.get("selected_vertices")
             if not isinstance(selected, list) or not all(map(_region, selected)):
                 raise InvalidRecord(f"{operation.kind}: the selected vertices were not recorded correctly.")
-            matches = _matches_moved_scans if operation.kind == MOVE_MEASURED_POINTS else _matches_split_sources
-            if not matches(operation, selected):
+            if operation.kind == REGION_SPLIT:
+                _require_region_split(operation, selected)
+            elif not _matches_moved_scans(operation, selected):
                 raise InvalidRecord(f"{operation.kind}: the selected vertices do not match the recorded sources.")

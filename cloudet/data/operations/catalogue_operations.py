@@ -16,7 +16,7 @@ from cloudet.data.operations.catalogue_scan_moves import (
 )
 from cloudet.data.operations.catalogue_splits import SPLIT_COMMANDS, apply_split_command, split_receipt_faces, track_replayed_split
 from cloudet.data.operations.inspection_commands import (
-    INSPECTION_COMMANDS, SCOPE, require_inspection_commands, require_inspection_decision,
+    INSPECTION_COMMANDS, POINT_EDITS, SCOPE, require_inspection_commands, require_inspection_decision,
 )
 from cloudet.data.operations.inspection_evidence import (
     inspection_replay_evidence, record_inspection_point_steps, verify_inspection_vertices,
@@ -71,7 +71,9 @@ def _command_kind(name):
 def is_catalogue_command(operation):
     """Recognize an action that is applied by the catalogue model."""
     kind = operation.kind
-    return kind in INSPECTION_COMMANDS or "faces" not in operation.values and (kind in _COMMANDS or kind in _CREATIONS
+    if kind in INSPECTION_COMMANDS or kind in POINT_EDITS:
+        return True
+    return "faces" not in operation.values and (kind in _COMMANDS or kind in _CREATIONS
                                                 or kind in (*MARK_COMMANDS, *PICK_COMMANDS, *SCAN_MOVE_COMMANDS,
                                                             *SPLIT_COMMANDS, MOVE_PHOTO, APPLY_NAME_RULES))
 

@@ -106,7 +106,7 @@ def prepare_timeline_replacement(root, history, action, location, destination):
         values = build_operand_edit(action, context.preceding_recipe(), context.build_geometry(), location, destination)
         return values, {}
     if is_catalogue_edit(action):
-        if action.kind == REGION_SPLIT and is_catalogue_command(action) and location[0] == "faces":
+        if action.kind == REGION_SPLIT and location[0] == "faces":
             return retarget_region_split(context, destination)
         if location[0] == "pick_destination":
             require_timeline_point_versions(context)
