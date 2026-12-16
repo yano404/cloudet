@@ -7,8 +7,6 @@ from dataclasses import dataclass, field, replace
 import math
 from uuid import uuid4
 
-import numpy as np
-
 from cloudet.data.constants import MAX_ASSUMED_FACE_ERROR_MM
 from cloudet.data.face_decisions import FaceDecisions
 from cloudet.data.files import FileVersion
@@ -81,8 +79,6 @@ class Objects:
     proposals: list = field(default_factory=list)  # stepped faces' splits proposed, not applied
     edits: list = field(default_factory=list)  # every hand-made change: {"at", "op", "target", "before", "after"}
     origin: dict = field(default_factory=dict)  # document provenance
-    # Attachments referenced by saved split history, including faces since removed.
-    split_regions: dict[str, np.ndarray] = field(default_factory=dict, repr=False, compare=False)
     saved_version: FileVersion | None = field(default=None, repr=False, compare=False)
     photo_assignment_methods: dict[str, str] = field(default_factory=dict, init=False, repr=False, compare=False)
 
@@ -337,20 +333,6 @@ class Objects:
         """The split proposed for face ``fid`` and not decided (None: none)."""
         return next((p for p in self.proposals if p.get("face") == fid and p.get("status") == "proposed"), None)
 
-    def saved_split_receipt(self, fid):
-        """Read the pending split from a catalogue that stored its own edits."""
-        pending = []
-        for edit in self.edits:
-            if edit.get("target") != fid:
-                continue
-            if edit.get("op") == "split face":
-                pending.append(edit)
-            elif edit.get("op") == "undo split" and pending:
-                pending.pop()
-        if not pending:
-            raise ValueError(f"{fid} was not split")
-        return pending[-1]
-
     def restore_split_parts(self, receipt, *, base=None, regions=None):
         """Restore a split without changing unrelated faces or their choices."""
         fid = receipt["target"]
@@ -383,12 +365,7 @@ class Objects:
     def _split_origin(self, edit, parts, *, base, regions):
         original = edit["before"].get("original")
         if original is None:
-            whole = Face(edit["target"], edit["before"]["name"], parts[0].direction, tuple(edit["before"]["photo"]),
-                         [source for part in parts for source in part.sources],
-                         {"by": "undo split", "of": [part.id for part in parts]})
-            source_owner = self.owner(parts[0].id)
-            source_home = source_owner.faces if source_owner is not None else self.unassigned
-            return whole, source_owner, min(source_home.index(part) for part in parts)
+            raise ValueError("the split history does not record the original face")
         ordinal = original["ordinal"]
         if type(ordinal) is not int or ordinal < 0 or original["face"]["id"] != edit["target"]:
             raise ValueError("the split history does not identify the original face and its position")

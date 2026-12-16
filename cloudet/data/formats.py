@@ -5,6 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from cloudet.data.adjustment_ids import require_adjustment_id
+from cloudet.data.catalogue_record_rules import require_current_catalogue_edits
 from cloudet.data.files import read_json, write_json_atomic
 from cloudet.data.record_validation import (
     require_current_registration_fields, require_current_setting_fields, require_marker_value_types,
@@ -219,6 +220,8 @@ def validate_current_payload(path: Path, kind: RecordFormat, document: dict) -> 
 
 
 def _require_current_values(path, kind, payload):
+    if kind is OBJECTS:
+        require_current_catalogue_edits(payload.get("edits"))
     if kind is SETTINGS:
         require_current_setting_fields(payload)
     if kind is TRANSFORMS:

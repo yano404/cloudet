@@ -4,6 +4,7 @@ from dataclasses import dataclass, replace
 from functools import partial
 from pathlib import Path, PurePosixPath
 
+from cloudet.data.catalogue_record_rules import RESTORE_SPLIT
 from cloudet.data.operations.catalogue_changes import apply_catalogue_changes, catalogue_changes
 from cloudet.data.face_decision_records import decision_attachments
 from cloudet.data.operations.catalogue_inspection import FIT_SCOPE_LABEL, apply_inspection_decision
@@ -14,20 +15,23 @@ from cloudet.data.operations.catalogue_rule_assignments import apply_rule_assign
 from cloudet.data.operations.catalogue_scan_moves import (
     MOVE_MEASURED_POINTS, SCAN_MOVE_COMMANDS, apply_measured_point_move, apply_scan_source_move,
 )
-from cloudet.data.operations.catalogue_splits import SPLIT_COMMANDS, apply_split_command, split_receipt_faces, track_replayed_split
+from cloudet.data.operations.catalogue_splits import (
+    LEVEL_SPLIT, SPLIT_COMMANDS, apply_split_command, split_receipt_faces, track_replayed_split,
+)
 from cloudet.data.operations.inspection_commands import (
-    INSPECTION_COMMANDS, POINT_EDITS, SCOPE, require_inspection_commands, require_inspection_decision,
+    INSPECTION_COMMANDS, POINT_EDITS, REGION_SPLIT, SCOPE, require_inspection_commands, require_inspection_decision,
 )
 from cloudet.data.operations.inspection_evidence import (
     inspection_replay_evidence, record_inspection_point_steps, verify_inspection_vertices,
 )
 from cloudet.data.files import json_digest
-from cloudet.data.object_face_records import face_source_records, split_face_records, stored_object_faces
+from cloudet.data.object_face_records import face_source_records, stored_object_faces
 from cloudet.data.object_faces import Face
 from cloudet.data.objects import Objects, assumed_face_error
 from cloudet.data.operations.catalogue_records import object_catalogue_payload, objects_from_payload
 from cloudet.data.operations.operation_history import (
     CATALOGUE_START_RECORD, CATALOGUE_UPDATE_RECORD, PROJECT_SEED, Operation, is_project_input,
+    require_current_catalogue_history,
 )
 from cloudet.data.operations.operation_replay import OperationUnavailable, replay_operations
 from cloudet.data.operations.operation_updates import record_operation
@@ -71,7 +75,7 @@ def _command_kind(name):
 def is_catalogue_command(operation):
     """Recognize an action that is applied by the catalogue model."""
     kind = operation.kind
-    if kind in INSPECTION_COMMANDS or kind in POINT_EDITS:
+    if kind in INSPECTION_COMMANDS or kind in POINT_EDITS or kind == RESTORE_SPLIT:
         return True
     return "faces" not in operation.values and (kind in _COMMANDS or kind in _CREATIONS
                                                 or kind in (*MARK_COMMANDS, *PICK_COMMANDS, *SCAN_MOVE_COMMANDS,
@@ -232,6 +236,7 @@ def replay_catalogue_operations(history, *, base=None, regions=None, acquisition
     """Rebuild the catalogue at the history's current or selected version."""
     catalogue = catalogue_operation_history(history)
     require_inspection_commands(catalogue.operations)
+    require_current_catalogue_history(catalogue.operations)
     available = {} if regions is None else regions
     evidence = {} if base is None else inspection_replay_evidence(history, acquisitions or {})
     actions = dict.fromkeys((operation.kind for operation in catalogue.operations),
@@ -320,8 +325,6 @@ def _historical_delta_faces(changes):
     for side in ("before", "after"):
         yield from (entry["face"] for entry in changes.get("faces", {}).get(side, {}).values()
                     if entry is not None)
-    for edits in changes.get("edits", {}).values():
-        yield from split_face_records(edits)
 
 
 def retained_catalogue_regions(history, additions=()):
@@ -339,12 +342,13 @@ def _historical_catalogue_sources(operation):
         yield from face_source_records(face)
     if operation.kind in INSPECTION_COMMANDS:
         yield from decision_attachments(require_inspection_decision(operation))
+    if operation.kind in (LEVEL_SPLIT, REGION_SPLIT):
+        for face in split_receipt_faces(operation.values):
+            yield from face_source_records(face)
     yield from _command_region_sources(operation.values)
 
 
 def _command_region_sources(values):
-    for face in split_receipt_faces(values):
-        yield from face_source_records(face)
     yield from (source for source in values.get("mark_support", {}).values() if source is not None)
     yield from values.get("scan_sources", ())
     yield from values.get("selected_vertices", ())

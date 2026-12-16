@@ -3,6 +3,7 @@
 from copy import deepcopy
 from dataclasses import replace
 
+from cloudet.data.catalogue_record_rules import RESTORE_SPLIT, require_current_split_restore
 from cloudet.data.object_face_records import face_from_record, source_to_record
 from cloudet.data.operations.catalogue_changes import catalogue_face_rows
 from cloudet.data.operations.inspection_commands import REGION_SPLIT
@@ -11,7 +12,6 @@ from cloudet.data.operations.operation_updates import record_operation
 
 REJECT_SPLIT = "catalogue.reject_split"
 LEVEL_SPLIT = "catalogue.apply_split"
-RESTORE_SPLIT = "catalogue.undo_split"
 SPLIT_COMMANDS = (REJECT_SPLIT, LEVEL_SPLIT, REGION_SPLIT, RESTORE_SPLIT)
 
 
@@ -88,11 +88,9 @@ def record_split_restore(objects, identity, applied_splits, base, regions, *, wo
     key, receipt = next(((key, receipt) for key, receipt in reversed(tuple(applied_splits.items()))
                          if receipt["target"] == identity), (None, None))
     if receipt is None:
-        receipt = objects.saved_split_receipt(identity)
-        values = {"receipt": receipt}
-    else:
-        values = {"split": key}
-    objects.restore_split_parts(receipt, base=base, regions={**objects.split_regions, **regions})
+        raise ValueError(f"{identity} was not split")
+    values = {"split": key}
+    objects.restore_split_parts(receipt, base=base, regions=regions)
     if workspace is not None:
         values["workspace"] = workspace
     targets = (f"face:{identity}", *(f"face:{part}" for part in receipt["after"]["faces"] if part != identity))
@@ -133,7 +131,8 @@ def apply_split_command(objects, operation, identity, *, base, regions, split_re
     elif operation.kind == REGION_SPLIT:
         _apply_region_split(objects, identity, values, base, regions)
     else:
-        receipt = values.get("receipt") if "split" not in values else split_receipts.get(values["split"])
+        require_current_split_restore(values)
+        receipt = split_receipts.get(values["split"])
         if receipt is None or receipt["target"] != identity:
             raise ValueError("The split is no longer available to restore.")
         objects.restore_split_parts(receipt, base=base, regions=regions)
@@ -142,7 +141,7 @@ def apply_split_command(objects, operation, identity, *, base, regions, split_re
 def track_replayed_split(receipts, operation, before, after):
     """Remember what this replay actually divided so its inverse restores that state."""
     if operation.kind == RESTORE_SPLIT:
-        receipts.pop(operation.values.get("split"), None)
+        receipts.pop(operation.values["split"], None)
     if operation.kind not in (LEVEL_SPLIT, REGION_SPLIT):
         return
     recorded = operation.values["receipt"]

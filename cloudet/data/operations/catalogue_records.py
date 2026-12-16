@@ -3,10 +3,9 @@
 from functools import partial
 from pathlib import Path
 
+from cloudet.data.catalogue_record_rules import require_current_catalogue_edits
 from cloudet.data.formats import OBJECTS, validate_current_payload
-from cloudet.data.object_face_records import (
-    face_from_record, face_source_records, face_to_record, split_face_records, stored_object_faces,
-)
+from cloudet.data.object_face_records import face_from_record, face_source_records, face_to_record, stored_object_faces
 from cloudet.data.object_faces import Obj
 from cloudet.data.objects import Objects
 from cloudet.data.records import read_record
@@ -18,10 +17,10 @@ def objects_path(root: str | Path) -> Path:
 
 
 def object_catalogue_payload(objects: Objects, regions: dict | None = None, *, preserve_attachments=False) -> dict:
-    """Encode assignments and collect the live and historical Pick regions."""
-    if not preserve_attachments:
-        regions = {} if regions is None else regions
-        regions.update(objects.split_regions)
+    """Encode assignments and collect their Pick regions."""
+    require_current_catalogue_edits(objects.edits)
+    if not preserve_attachments and regions is None:
+        regions = {}
     write_face = partial(face_to_record, regions=regions, preserve_attachments=preserve_attachments)
     return {
         "version": OBJECTS.version, "units": "mm",
@@ -48,6 +47,7 @@ def projected_catalogue_regions(path, document, available):
 
 def objects_from_payload(document: dict, base: Path, *, listing=False, regions=None) -> Objects:
     """Read the saved objects and validate their faces and source assignments."""
+    require_current_catalogue_edits(document.get("edits"))
     if int(document.get("version", 1)) > OBJECTS.version:
         raise ValueError(f"objects.json version {document.get('version')} is newer than this cloudet reads")
     objects = Objects(
@@ -59,19 +59,30 @@ def objects_from_payload(document: dict, base: Path, *, listing=False, regions=N
         [] if listing else [dict(edit) for edit in document.get("edits") or ()],
         dict(document.get("origin") or {}),
     )
-    for face in split_face_records(objects.edits):
-        face_to_record(face_from_record(face, base, regions=regions), objects.split_regions)
     problems = objects.problems()
     if problems:
         raise ValueError("objects.json: " + "; ".join(problems))
     return objects
 
 
+def _catalogue_envelope(path):
+    try:
+        return read_record(path, OBJECTS)
+    except FileNotFoundError:
+        return None
+
+
+def require_replaceable_catalogue(path):
+    """Check embedded history before replacement without decoding unrelated assignments."""
+    envelope = _catalogue_envelope(path)
+    if envelope is not None:
+        require_current_catalogue_edits(envelope["body"].get("edits"))
+
+
 def read_catalogue_projection(path):
     """Read the projected assignments and the operation they were published with."""
-    try:
-        envelope = read_record(path, OBJECTS)
-    except FileNotFoundError:
+    envelope = _catalogue_envelope(path)
+    if envelope is None:
         return None, None
     projected = validate_current_payload(path, OBJECTS, envelope)
     inputs = next((item for item in envelope["inputs"] if item["role"] == "operations"), None)

@@ -10,21 +10,26 @@ import pytest
 
 from cloudet.cli import main
 from cloudet.data.face_decisions import FaceDecisions, FaceExclusion
+from cloudet.data.formats import OBJECTS, load_payload
 from cloudet.data.input_versions import INPUTS, InputSnapshot
 from cloudet.data.layout import scan_dir
 from cloudet.data.mark_assignment import MarkPlane
 from cloudet.data.object_faces import Face, Source
-from cloudet.data.object_storage import load_objects, object_catalogue_payload, save_objects
+from cloudet.data.object_storage import load_object_listing, load_objects, object_catalogue_payload, objects_path, save_objects
 from cloudet.data.objects import Objects
 from cloudet.data.operations.catalogue_operations import record_catalogue_command
+from cloudet.data.operations.catalogue_splits import record_level_split
+from cloudet.data.operations.operation_history import operation_history_path, read_operation_history
 from cloudet.data.osfiles import glob_files
-from cloudet.data.records import UnsupportedRecord, edit_entry
+from cloudet.data.project_updates import capture_project_edit
+from cloudet.data.records import UnsupportedRecord, edit_entry, previous_record_path, read_record, write_record
 from cloudet.data.reference_tables import import_table
 from cloudet.data.references import References, World, load_references, save_references
 from cloudet.data.scans import Scan, ScanSet, save_scans
 from cloudet.data.solutions import check_solution, load_solutions, record_solution, save_solution
 from cloudet.measure.pick_routing import PickInfo, add_pick, route_pick
-from tests.support.object_samples import named_photo_points, sample_objects, stored_photo_split
+from cloudet.surfaces.catalogue_edits import edit_objects
+from tests.support.object_samples import named_photo_points, sample_objects
 from tests.support.project_records import read_project_json, save_plane
 
 
@@ -333,6 +338,57 @@ def test_invalid_split_keeps_original():
         assert object_catalogue_payload(objs) == before, kw
 
 
+def _split_top(objects):
+    proposal = {"face": "top", "levels": [{"photo": ["pic-a"]}, {"photo": ["pic-b"]}]}
+    return record_level_split(objects, "top", proposal)
+
+
+@pytest.mark.parametrize("command", ["split face", "undo split"])
+def test_embedded_split_history_refuses_reads_and_overwrites_before_touching_picks(tmp_path, command):
+    catalogue = Objects(unassigned=[Face("other", "Other", sources=[Source("pick", "scan", region=np.arange(3))])])
+    path = save_objects(tmp_path, catalogue)
+    body = read_record(path, OBJECTS)["body"]
+    obsolete = edit_entry(command, "top", {"original": {"face": body["unassigned"][0]}}, {})
+    write_record(path, OBJECTS, {**body, "edits": [obsolete]}, root=tmp_path, backup_previous=True)
+    assert previous_record_path(path).is_file()
+    files = {file: file.read_bytes() for file in path.parent.rglob("*") if file.is_file()}
+    replacement = Objects(unassigned=[Face("new", "New", sources=[Source("pick", "scan", region=np.arange(3, 6))])])
+    reason = "unsupported embedded split history"
+
+    for read in (load_objects, load_object_listing):
+        with pytest.raises(UnsupportedRecord, match=reason):
+            read(tmp_path)
+    with pytest.raises(UnsupportedRecord, match=reason):
+        load_payload(path, OBJECTS)
+    with pytest.raises(UnsupportedRecord, match=reason):
+        save_objects(tmp_path, replacement)
+    with pytest.raises(UnsupportedRecord, match=reason):
+        edit_objects(tmp_path, "undo split", "top")
+    assert {file: file.read_bytes() for file in path.parent.rglob("*") if file.is_file()} == files
+
+
+def test_unsaved_embedded_split_does_not_create_pick_or_catalogue_files(tmp_path):
+    objects = Objects(unassigned=[Face("top", "Top", sources=[Source("pick", "scan", region=np.arange(3))])],
+                      edits=[edit_entry("split face", "top", {}, {})])
+    with pytest.raises(UnsupportedRecord, match="unsupported embedded split history"):
+        save_objects(tmp_path, objects)
+    assert not objects_path(tmp_path).parent.exists()
+
+
+def test_direct_catalogue_replacement_can_repair_unreadable_current_face(tmp_path):
+    objects = Objects(unassigned=[Face("top", "Top")])
+    path = save_objects(tmp_path, objects)
+    document = read_record(path, OBJECTS)["body"]
+    document["unassigned"].append({**document["unassigned"][0], "name": "Duplicate identity"})
+    write_record(path, OBJECTS, document, root=tmp_path, backup_previous=True)
+    backup = previous_record_path(path).read_bytes()
+    with pytest.raises(ValueError, match="two faces with one id"):
+        load_objects(tmp_path)
+    save_objects(tmp_path, objects)
+    assert load_objects(tmp_path).face("top").name == "Top"
+    assert previous_record_path(path).read_bytes() == backup
+
+
 def test_undo_split_restores_original(tmp_path):
     """Undo split restores the original face."""
     objects = Objects()
@@ -342,12 +398,24 @@ def test_undo_split_restores_original(tmp_path):
                     sources=[Source("pick", "scan", region=np.array([1, 2, 8]))],
                     made={"by": "measured"}, assumed_error_mm=0.05, excluded_photo=("pic-b",))
     objects.add_face(original, left.id)
-    parts = stored_photo_split(objects, "top", [["pic-a"], ["pic-b"]])
-    for part in parts:
-        objects.move_face(part.id, right.id)
     save_objects(tmp_path, objects)
+    split, regions = _split_top(objects)
+    save_objects(tmp_path, objects, action=split, additional_regions=regions)
+    for identity in split.values["receipt"]["after"]["faces"]:
+        edit_objects(tmp_path, "move face", identity, right.id)
+    records = objects_path(tmp_path), operation_history_path(tmp_path)
+    split_bytes = tuple(path.read_bytes() for path in records)
+    with capture_project_edit(tmp_path) as captured:
+        edit_objects(tmp_path, "undo split", "top")
+    restored_bytes = tuple(path.read_bytes() for path in records)
+    captured.restore_records(undo=True)
+    assert tuple(path.read_bytes() for path in records) == split_bytes
+    captured.restore_records(undo=False)
+    assert tuple(path.read_bytes() for path in records) == restored_bytes
     loaded = load_objects(tmp_path)
-    restored = loaded.restore_split_parts(loaded.saved_split_receipt("top"), regions=loaded.split_regions)
+    restored = loaded.face("top")
+    operation = read_operation_history(tmp_path).operations[-1]
+    assert operation.values["split"] == split.identity and "receipt" not in operation.values
     assert (loaded.owner("top").id, restored.made, restored.assumed_error_mm, restored.excluded_photo) == (
         left.id, original.made, original.assumed_error_mm, original.excluded_photo)
     np.testing.assert_array_equal(restored.sources[0].region, original.sources[0].region)
@@ -356,13 +424,15 @@ def test_undo_split_restores_original(tmp_path):
 def test_undo_split_refuses_a_changed_pick(tmp_path):
     objects = Objects(unassigned=[Face("top", "Top", photo=("pic-a", "pic-b"),
                                       sources=[Source("pick", "scan", region=np.array([1, 2, 8]))])])
-    first, second = stored_photo_split(objects, "top", [["pic-a"], ["pic-b"]])
-    first.sources = [Source("pick", "scan", region=np.array([9, 10, 11]))]
     save_objects(tmp_path, objects)
-    loaded = load_objects(tmp_path)
+    split, regions = _split_top(objects)
+    save_objects(tmp_path, objects, action=split, additional_regions=regions)
+    first, second = split.values["receipt"]["after"]["faces"]
+    objects.face(first).sources = [Source("pick", "scan", region=np.array([9, 10, 11]))]
+    save_objects(tmp_path, objects, action="fixture change pick")
     with pytest.raises(ValueError, match="sources changed"):
-        loaded.restore_split_parts(loaded.saved_split_receipt("top"), regions=loaded.split_regions)
-    assert [face.id for face in loaded.unassigned] == [first.id, second.id]
+        edit_objects(tmp_path, "undo split", "top")
+    assert [face.id for face in load_objects(tmp_path).unassigned] == [first, second]
     assert len(list(glob_files(tmp_path / "objects" / "picks", "*.npy"))) == 2
 
 
@@ -383,22 +453,32 @@ def restricted_photo_split():
     choices = FaceDecisions(excluded_scans={"scan": restriction}, scope=(source,), scope_photo=("pic-a",))
     original = Face("top", "Top", photo=("pic-a", "pic-b"), sources=[source], decisions=choices)
     catalogue = Objects(unassigned=[original])
-    first, second = stored_photo_split(catalogue, "top", [["pic-a"], ["pic-b"]])
-    return catalogue, first, second
+    split, regions = _split_top(catalogue)
+    receipt = split.values["receipt"]
+    first, second = map(catalogue.face, receipt["after"]["faces"])
+    return catalogue, first, second, receipt, regions
 
 
 def test_photo_split_keeps_scan_exclusion(restricted_photo_split):
-    _, first, second = restricted_photo_split
+    _, first, second, _, _ = restricted_photo_split
     assert tuple(first.decisions.excluded_scans) == ("scan",)
     assert not second.decisions.excluded_scans
 
 
 def test_undo_split_keeps_later_decisions(restricted_photo_split):
-    catalogue, first, _ = restricted_photo_split
+    catalogue, first, _, receipt, regions = restricted_photo_split
     first.decisions = replace(first.decisions, scope_photo=())
 
     with pytest.raises(ValueError, match="Measure options changed"):
-        catalogue.restore_split_parts(catalogue.saved_split_receipt("top"), regions=catalogue.split_regions)
+        catalogue.restore_split_parts(receipt, regions=regions)
+
+
+def test_restore_requires_the_original_face_record(restricted_photo_split):
+    catalogue, first, second, receipt, regions = restricted_photo_split
+    del receipt["before"]["original"]
+    with pytest.raises(ValueError, match="does not record the original face"):
+        catalogue.restore_split_parts(receipt, regions=regions)
+    assert catalogue.unassigned == [first, second]
 
 
 @pytest.fixture

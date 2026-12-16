@@ -19,7 +19,7 @@ from cloudet.data.operations.catalogue_operations import (
 )
 from cloudet.data.operations.catalogue_photos import photo_assignment_methods
 from cloudet.data.operations.catalogue_records import (
-    object_catalogue_payload, objects_from_payload, objects_path, read_catalogue_projection,
+    object_catalogue_payload, objects_from_payload, objects_path, read_catalogue_projection, require_replaceable_catalogue,
 )
 from cloudet.data.operations.operation_history import (
     PROJECT_SEED, Operation, OperationHistory, OperationHistoryChanged, read_operation_history,
@@ -66,6 +66,7 @@ def save_objects(root: str | Path, objs: Objects, *, action: str | Operation | N
         if action is not None:
             _record_objects(root, path, doc, regions, action, history)
         else:
+            require_replaceable_catalogue(path)
             _store_objects(root, path, doc, regions)
             _discard_unused_regions(_unused_regions(picks, set(regions) | retained_catalogue_regions(history)))
         objs.saved_version = objects_version(root)

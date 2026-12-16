@@ -82,24 +82,7 @@ def _retarget_rows(changes, target, current):
     changes["order"] = list(dict.fromkeys(map(target.rebound_id, changes["order"])))
 
 
-def _retarget_split(log, target, current, changes, document):
-    before = log["before"]
-    earlier = before["original"]
-    owner = current["owner"]
-    siblings = (document["unassigned"] if owner is None else
-                next(row["faces"] for row in document["objects"] if row["id"] == owner))
-    ordinal = next(index for index, face in enumerate(siblings) if face["id"] == target.destination)
-    earlier.update(object_id=owner, ordinal=ordinal, face=current["face"])
-    before.update(photo=current["face"]["photo"], name=current["face"]["name"])
-    after = log["after"]
-    after["faces"] = [target.rebound_id(identity) for identity in after["faces"]]
-    after["records"] = {identity: changes["after"][identity]["face"] for identity in after["faces"]}
-    after["parts"] = [record["photo"] for record in after["records"].values()]
-    if "picks_to" in after:
-        after["picks_to"] = target.rebound_id(after["picks_to"])
-
-
-def _retarget_journal(values, target, current, document):
+def _retarget_journal(values, target, current):
     for edit in values["edits"].get("append", ()):
         action = edit["op"]
         if action in ("move photogrammetry point", "assign photogrammetry from Mark plane"):
@@ -109,9 +92,7 @@ def _retarget_journal(values, target, current, document):
             edit["before"] = target.destination
         elif edit["target"] == target.source:
             edit["target"] = target.destination
-            if action == "split face":
-                _retarget_split(edit, target, current, values["faces"], document)
-            elif action == "move face":
+            if action == "move face":
                 edit["before"] = current["owner"]
             elif action in ("rename face", "delete face", "rename object"):
                 edit["before"] = current.get("face", current)["name"]
@@ -130,5 +111,5 @@ def rebase_catalogue_target(document, operation, target):
         for identity, row in changes["after"].items():
             if identity != target.destination:
                 changes["after"][identity] = _linked_face(row, target, current["owner"])
-    _retarget_journal(values, target, current, document)
+    _retarget_journal(values, target, current)
     return values

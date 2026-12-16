@@ -4,7 +4,6 @@ import numpy as np
 
 from cloudet.data.object_faces import Face, Obj
 from cloudet.data.objects import Objects
-from cloudet.data.records import edit_entry
 from cloudet.data.rules import RuleValues
 from cloudet.surfaces.level_proposals import level_proposals
 
@@ -41,12 +40,3 @@ def sample_objects(points):
     ]) for oid, label, faces in layouts])
     objects.proposals = list(level_proposals(objects, points, RuleValues()).values())
     return objects
-
-
-def stored_photo_split(objects, identity, photo_groups):
-    """Build a fixture whose split is recorded in the catalogue's editing table."""
-    parts = objects.photo_split_parts(identity, photo_groups)
-    receipt = objects.split_receipt(identity, parts, objects.split_regions, picks_to=parts[0].id)
-    objects.install_split_parts(identity, parts)
-    objects.edits.append(edit_entry("split face", identity, receipt["before"], receipt["after"], "saved"))
-    return parts
