@@ -284,7 +284,7 @@ def build_sticker_panel_rows(
     for observation in observations:
         if observation.use:
             scans_of.setdefault(observation.marker, set()).add(observation.scan)
-    by_reading, by_circle = _observation_residuals(transforms or {}, merged)
+    by_reading, by_name, by_circle = _observation_residuals(transforms or {}, merged)
     name_counts = Counter((obs.scan, obs.marker, obs.kind) for obs in observations)
 
     def with_residual(row: MarkerPanelRow, residual) -> MarkerPanelRow:
@@ -306,9 +306,11 @@ def build_sticker_panel_rows(
     for observation in observations:
         if observation.kind != STICKER_CLASS:
             name = (observation.scan, observation.marker, observation.kind)
-            residuals = by_reading.get((*name, observation.reading_id), ()) if observation.reading_id else ()
+            residuals = by_reading.get(observation.reading_id, ())
             if not residuals and name_counts[name] == 1:
-                residuals = by_reading.get((*name, ""), ())
+                old_rows = by_name.get(name, ())
+                if len(old_rows) == 1 and not old_rows[0].get("reading_id"):
+                    residuals = old_rows
             residual = residuals[0] if observation.use and len(residuals) == 1 else None
             panel_rows.append(with_residual(MarkerPanelRow(
                 kind=observation.kind, scan=observation.scan, name=observation.marker,
@@ -319,14 +321,16 @@ def build_sticker_panel_rows(
 
 
 def _observation_residuals(document, merged):
-    by_reading, by_circle = defaultdict(list), {}
+    by_reading, by_name, by_circle = defaultdict(list), defaultdict(list), {}
     candidates = defaultdict(list)
     for observation in merged.by_circle.values():
         candidates[observation.scan, observation.marker].append(observation)
     for row in document.get("observations") or ():
         scan, marker, kind = (row.get(key) for key in ("scan", "marker", "kind"))
         if kind != STICKER_CLASS:
-            by_reading[scan, marker, kind, row.get("reading_id") or ""].append(row)
+            if reading_id := row.get("reading_id"):
+                by_reading[reading_id].append(row)
+            by_name[scan, marker, kind].append(row)
             continue
         key = circle_key(scan, row.get("plane_id"), row.get("circle_index"))
         if key is not None:
@@ -336,7 +340,7 @@ def _observation_residuals(document, merged):
         observed = [observation for observation in options if _is_residual_of_point(document, row, observation)]
         if len(observed) == 1:
             by_circle[observed[0].circle_key] = row
-    return by_reading, by_circle
+    return by_reading, by_name, by_circle
 
 
 def _is_residual_of_point(document, row, observation):

@@ -133,6 +133,30 @@ def test_repeated_cones_do_not_guess_old_residuals(repeated_cones):
     assert all(row.residual_mm is None for row in rows)
 
 
+def test_cone_residual_can_belong_to_its_position_scan(repeated_cones):
+    adjustment = {"observations": [
+        {"scan": "scan_6", "marker": "T1", "kind": "cone", "reading_id": "second",
+         "residual_mm": [0.289, 0., 0.]},
+    ]}
+
+    rows = build_sticker_panel_rows(*repeated_cones, adjustment)
+
+    assert {row.xyz[0]: row.residual_mm for row in rows} == {1.: None, 2.: pytest.approx(.289), 3.: None}
+
+
+def test_old_cone_residual_requires_one_saved_reading(tmp_path):
+    root = write_scan_project(tmp_path)
+    save_markers(root, MarkerSet([Observation("scan_5", "T1", (1., 0., 0.), reading_id="current")]))
+    adjustment = {"observations": [
+        {"scan": "scan_5", "marker": "T1", "kind": "cone", "residual_mm": [0.123, 0., 0.]},
+        {"scan": "scan_5", "marker": "T1", "kind": "cone", "reading_id": "previous", "residual_mm": [0.25, 0., 0.]},
+    ]}
+
+    row, = build_sticker_panel_rows(*sticker_table(root, ["scan_5"]), adjustment)
+
+    assert row.residual_mm is None
+
+
 def test_identical_labels_keep_separate_rows(tmp_path):
     """Identical plane labels do not mix sticker records."""
     root = write_scan_project(tmp_path)
