@@ -1,5 +1,6 @@
 """Locations of derived files in a project or a scan folder."""
 
+from math import isfinite
 from pathlib import Path
 
 from cloudet.data.layout import scan_dir
@@ -23,7 +24,16 @@ def registration_points_paths(project: str | Path, scan: str, voxel_mm: float) -
     return directory / f"{name}.npy", directory / f"{name}.json"
 
 
-def registration_points_files(project: str | Path, scan: str) -> list[Path]:
-    """List cached point sets of a scan ordered by name."""
+def registration_points_voxels(project: str | Path, scan: str) -> list[float]:
+    """List candidate voxel sizes whose point and metadata files are both present."""
     directory = scan_cache_dir(project, scan)
-    return sorted(path for path in glob_files(directory, "register_v*.npy") if not path.name.endswith(".tmp.npy"))
+    voxels = []
+    for path in sorted(glob_files(directory, "register_v*.npy")):
+        try:
+            voxel = float(path.stem.removeprefix("register_v"))
+        except ValueError:
+            continue
+        points, metadata = registration_points_paths(project, scan, voxel)
+        if isfinite(voxel) and path == points and metadata.is_file():
+            voxels.append(voxel)
+    return voxels

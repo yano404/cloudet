@@ -18,8 +18,10 @@ from pathlib import Path
 import numpy as np
 from scipy.spatial.transform import Rotation
 from cloudet.core.calculation_errors import DegenerateGeometry
-from cloudet.data.cache_paths import registration_points_files, registration_points_paths
 from cloudet.core.se3 import rotate_vector, transform_point, transform_rows
+from cloudet.data.cache_paths import registration_points_voxels
+from cloudet.data.scans import load_scans
+from cloudet.register.overlap_cache import read_overlap_points
 
 __all__ = ["ALIGN_ALL", "ALIGN_FIXED", "Aligned", "AlignmentLimit", "aligned_moves", "alignment_reference", "kabsch", "scan_box_points"]
 
@@ -35,29 +37,37 @@ class AlignmentLimit(Enum):
     NO_COMMON_SCAN = "no_common_scan"
 
 
-def scan_box_points(root: str | Path, scan_ids, centres: dict | None = None) -> dict:
+def scan_box_points(root: str | Path, scan_ids, centres: dict | None = None, *, cancelled=None) -> dict:
     """{scan: 9×3 points}: the corners and centre of the box around the scan's cloud (exported frame), from the
-    ICP's thinned cloud as cached (scans/<id>/cache/register_v*.npy); a scan without one: its centre only (1×3,
-    from ``centres``), or left out."""
+    ICP's thinned cloud verified against the current point file; a scan without a verified box uses its recorded
+    centre (1×3, from ``centres``) when available."""
     root = Path(root)
+    scans = {scan.id: scan for scan in load_scans(root) or ()}
     out = {}
     for sid in scan_ids:
-        files = registration_points_files(root, sid)
-        files.sort(key=lambda f: f != registration_points_paths(root, sid, 2.0)[0])  # the ICP's (2 mm) first; a box only: any will do
-        P = None
-        for f in files:
-            try:
-                P = np.load(f, mmap_mode="r")
-                break
-            except (OSError, ValueError):
-                P = None
-        if P is not None and len(P):
-            lo, hi = np.asarray(P.min(axis=0), float), np.asarray(P.max(axis=0), float)
+        if cancelled is not None and cancelled():
+            break
+        scan = scans.get(sid)
+        points = None if scan is None else _verified_box_source(root, scan, cancelled)
+        if points is not None:
+            lo, hi = np.asarray(points.min(axis=0), float), np.asarray(points.max(axis=0), float)
             corners = np.array([[x, y, z] for x in (lo[0], hi[0]) for y in (lo[1], hi[1]) for z in (lo[2], hi[2])])
             out[sid] = np.vstack([corners, (lo + hi) / 2])
         elif centres and centres.get(sid) is not None:
             out[sid] = np.asarray(centres[sid], float).reshape(1, 3)
     return out
+
+
+def _verified_box_source(root, scan, cancelled):
+    voxels = registration_points_voxels(root, scan.id)
+    voxels.sort(key=lambda voxel: voxel != 2.)
+    for voxel in voxels:
+        available = read_overlap_points(root, scan, voxel, should_stop=cancelled)
+        if cancelled is not None and cancelled():
+            break
+        if available.points is not None:
+            return available.points
+    return None
 
 
 def kabsch(P: np.ndarray, Q: np.ndarray) -> np.ndarray:

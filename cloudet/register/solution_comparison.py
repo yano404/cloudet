@@ -311,7 +311,7 @@ def _test_omitted_marker(prediction, inputs, omitted, adjusted_markers):
     return test, "" if test is not None else "not predicted"
 
 
-def _alignment_inputs(root, first: dict, second: dict) -> dict:
+def _alignment_inputs(root, first: dict, second: dict, *, cancelled=None) -> dict:
     """Load the poses and scan bounds, and find a shared reference scan."""
     first_poses = {scan: np.asarray(transform, float) for scan, transform in (first.get("transforms") or {}).items()}
     second_poses = {scan: np.asarray(transform, float) for scan, transform in (second.get("transforms") or {}).items()}
@@ -324,23 +324,27 @@ def _alignment_inputs(root, first: dict, second: dict) -> dict:
     if fixed not in first_poses or fixed not in second_poses:
         fixed = next((scan for scans in (first_scans, second_scans) for scan, data in scans.items()
                       if data.get("fixed") and scan in first_poses and scan in second_poses), None)
-    return {"Ta": first_poses, "Tb": second_poses, "points": scan_box_points(root, sorted(scan_ids), centres),
+    points = scan_box_points(root, sorted(scan_ids), centres, cancelled=cancelled)
+    return {"Ta": first_poses, "Tb": second_poses, "points": points,
             "centres": centres, "fixed": fixed}
 
 
-def compare_solutions(root: str | Path, params, a: str, b: str, *, cancelled=None) -> dict:
+def compare_solutions(root: str | Path, params, a: str, b: str, *, cancelled=None) -> dict | None:
     """Two solutions (ids; ``ACTIVE_SOLUTION`` for the one in use without a record). Returns, in the order shown:
     {"differs": [(what, in a, in b)], "moves": Aligned (each scan's difference after the two are put on each
     other by all scans; "align": what to align them again another way), "left_out": [{"leaver", "keeper", "rows":
     [(what, test, why)], "note"}], "sigmas": {word: (a, b)}, "inputs": [...]}.
     The observations one uses and the other leaves out are tested against the one that leaves them out (its
     prediction, Baarda), that solution adjusted again from its inputs and settings as Check does. The weights
-    used for an overlap's prediction when the solution leaving them out uses none are the other's."""
+    used for an overlap's prediction when the solution leaving them out uses none are the other's.
+    Return None if cancelled while preparing the alignment."""
     solutions = {record.id: record for record in load_solutions(root)}
     first = solution_doc(root, a, solutions=solutions.values())
     second = solution_doc(root, b, solutions=solutions.values())
     report = {"a": a, "b": b, "differs": _differs(first, second), "left_out": []}
-    report["align"] = _alignment_inputs(root, first, second)
+    report["align"] = _alignment_inputs(root, first, second, cancelled=cancelled)
+    if cancelled is not None and cancelled():
+        return None
     report["moves"] = aligned_moves(**report["align"])
     first_record, second_record = solutions.get(a), solutions.get(b)
     report["inputs"] = _compared_input_differences(first_record, second_record)
