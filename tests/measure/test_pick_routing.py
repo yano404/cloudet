@@ -114,22 +114,24 @@ def test_matching_destination_needs_no_tip(pick_surfaces):
     assert not route_pick(objects, _left_pick(indices=range(100)), faces, add_to="BOX_L").notices
 
 
-def test_mixed_stickers_refuse_auto_pick(pick_surfaces):
+@pytest.mark.parametrize("extra,count", [((), 2), (("ZFRD11",), 3)])
+def test_mixed_stickers_refuse_auto_pick(pick_surfaces, extra, count):
     """Automatic pick refuses stickers on different faces."""
     objects, _ = pick_surfaces
-    pick = _left_pick(indices=[1], stickers=("ZBOXL11", "ZBOXU11"))
+    pick = _left_pick(indices=[1], stickers=("ZBOXL11", "ZBOXL12", "ZBOXU11", *extra))
     geometry = iter(lambda: pytest.fail("a refused pick does not require face geometry"), None)
     routed = route_pick(objects, pick, geometry)
-    assert routed.rule == "refused" and routed.face is None and "two faces" in routed.why
+    assert routed.rule == "refused" and routed.face is None and f"{count} faces" in routed.why
     assert add_pick(objects, routed, pick) == (None, 0)
 
 
-def test_mixed_stickers_warn_manual_pick(pick_surfaces):
+@pytest.mark.parametrize("extra,count", [((), 2), (("ZFRD11",), 3)])
+def test_mixed_stickers_warn_manual_pick(pick_surfaces, extra, count):
     """Manual pick notifies about stickers on different faces."""
     objects, faces = pick_surfaces
-    pick = _left_pick(indices=[1], stickers=("ZBOXL11", "ZBOXU11"))
+    pick = _left_pick(indices=[1], stickers=("ZBOXL11", "ZBOXL12", "ZBOXU11", *extra))
     routed = route_pick(objects, pick, faces, add_to="BOX_L")
-    assert routed.face == "BOX_L" and "two faces" in routed.notices[0]
+    assert routed.face == "BOX_L" and f"{count} faces" in routed.notices[0]
 
 
 def test_repeat_pick_deduplicates_points():

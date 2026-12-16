@@ -58,7 +58,7 @@ class PickInfo:
 @dataclass
 class Routing:
     face: str | None  # the face it goes to; None: a new Unassigned face (rule 4) or refused
-    rule: int | str  # 1, 2, 3, 4, or "refused" (stickers on two faces)
+    rule: int | str  # 1, 2, 3, 4, or "refused"
     why: str
     notices: list = field(default_factory=list)
 
@@ -109,14 +109,16 @@ def route_pick(objs: Objects, pick: PickInfo, geoms: Mapping[str, FaceGeom] | It
         face = objs.face_of_photo(point_name)
         if face is not None:
             by_face.setdefault(face.id, []).append(point_name)
-    several_faces = len(by_face) > 1
+    face_count = len(by_face)
     stickers = ", ".join(f"{face_id} ({', '.join(names)})" for face_id, names in sorted(by_face.items()))
+
+    sticker_message = f"the stickers in the range point to {face_count} faces: {stickers}"
 
     if add_to is not None:
         objs.face(add_to)  # it exists
         routing = Routing(add_to, 1, f"the selected face {add_to}")
-        if several_faces:
-            routing.notices.append(f"the stickers in the range point to two faces: {stickers}")
+        if face_count > 1:
+            routing.notices.append(sticker_message)
         elif by_face and next(iter(by_face)) != add_to:
             routing.notices.append(f"the stickers in the range point to {stickers}, not {add_to}")
         elif not by_face:
@@ -127,8 +129,8 @@ def route_pick(objs: Objects, pick: PickInfo, geoms: Mapping[str, FaceGeom] | It
                     f"it overlaps {face_id} ({distance:.1f} mm, {np.radians(angle) * 1000:.2f} mrad), not {add_to}"
                 )
         return routing
-    if several_faces:
-        return Routing(None, "refused", f"the stickers in the range point to two faces: {stickers}; not added")
+    if face_count > 1:
+        return Routing(None, "refused", f"{sticker_message}; not added")
     if shared_faces and len(shared_faces) > 1:
         names = ", ".join(sorted(f"{catalogue_face_title(objs, identity)} ({', '.join(scans)})"
                                  for identity, scans in shared_faces.items()))
