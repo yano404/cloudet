@@ -7,12 +7,14 @@ import pytest
 
 from cloudet.core.plyio import read_ply_xyz
 from cloudet.data.face_acquisition import face_acquisition_path, load_face_acquisition, save_face_acquisition
-from cloudet.data.files import json_digest
+from cloudet.data.files import capture_reads, json_digest
 from cloudet.data.layout import scan_dir
 from cloudet.data.markers import MarkerSet, Observation, save_markers
 from cloudet.data.photo_matches import MatchPair, MatchResult, Similarity, save_matches
-from cloudet.data.object_storage import load_objects
+from cloudet.data.object_faces import Source
+from cloudet.data.object_storage import load_objects, save_objects
 from cloudet.measure.face_guides import read_face_guides
+from cloudet.measure.face_source_points import read_source_points, source_vertex_numbers
 from cloudet.measure.find_faces import find_faces, revise_find
 from cloudet.data.operations.find_history import find_result_key
 from cloudet.data.survey.measurement_errors import InvalidMeasurement
@@ -20,6 +22,7 @@ from cloudet.measure.survey_workflow import run_survey
 from cloudet.measure.history.rows import measure_timeline
 from tests.measure.test_find_faces import find, manually_claimed_mark, search_project
 from tests.support.project_records import read_project_json, save_plane
+from tests.support.survey_testbed import picked_project
 
 
 def _inlier_attachment(root):
@@ -56,6 +59,37 @@ def test_unreadable_source_keeps_other_fit(manually_claimed_mark):
     measured = {face.face_id: face for face in result.measurement.faces}
     assert any("not integers" in note for note in measured["other"].warnings)
     assert any(sample["face"] == "top" for sample in result.measurement.point_samples)
+
+
+@pytest.mark.parametrize("duplicate,restricted", [(True, False), (True, True), (False, True)])
+def test_measure_refuses_repeated_mark_rows(tmp_path, duplicate, restricted):
+    picked_project(tmp_path)
+    points = read_ply_xyz(tmp_path / "sample.ply")
+    rows = np.arange(200)
+    if duplicate:
+        rows[-1] = rows[-2]
+    plane = {"normal": [0., 0., 1.], "d": 0., "inlier_local": np.arange(len(rows))}
+    save_plane(scan_dir(tmp_path, "scan"), 1, "Panel", points[rows], rows, None, None,
+               fit_summary={"plane": plane})
+    source = Source("mark", "scan", 1, region=np.arange(100) if restricted else None)
+    objects = load_objects(tmp_path)
+    objects.face("front").sources.append(source)
+    save_objects(tmp_path, objects)
+
+    with capture_reads() as reads:
+        if duplicate:
+            with pytest.raises(InvalidMeasurement, match="repeated inlier vertex"):
+                source_vertex_numbers(tmp_path, source, reads)
+            with pytest.raises(InvalidMeasurement, match="repeated inlier vertex"):
+                read_source_points(tmp_path, source, {}, reads)
+        else:
+            np.testing.assert_array_equal(source_vertex_numbers(tmp_path, source, reads), rows[:100])
+            np.testing.assert_array_equal(read_source_points(tmp_path, source, {}, reads), points[rows[:100]])
+
+    result = run_survey(tmp_path)
+    face, = result.measurement.faces
+    assert bool(any("repeated inlier vertex" in warning for warning in face.warnings)) is duplicate
+    assert face.value is not None
 
 
 def test_reuse_checks_claim_vertices(manually_claimed_mark):

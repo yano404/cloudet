@@ -16,6 +16,7 @@ from cloudet.core.plane_uncertainty import delta_from_gaps, region_offsets
 from cloudet.core.se3 import apply, make_transform, so3_exp
 from cloudet.data.formats import MARK_PLANE, TRANSFORMS
 from cloudet.data.layout import scan_dir
+from cloudet.data.mark_planes.files import plane_files_for_id
 from cloudet.data.overlap_files import IcpResult
 from cloudet.data.registration_files import load_registration, load_transforms, transforms_path
 from cloudet.register.fitted_face_inputs import FacePlane, load_face_planes
@@ -37,6 +38,31 @@ def test_loads_planes_from_saved_groups(tmp_path):
     np.testing.assert_allclose(p.center, [300.0, 1000.0, 700.0], atol=3.0)
     assert p.corners.shape == (4, 3) and p.n_points == 4000 and p.sigma_point_mm == pytest.approx(0.03)
     assert np.ptp(p.corners[:, 0]) == pytest.approx(200.0, rel=0.1)
+
+
+@pytest.mark.parametrize(("damage", "reason"), [
+    ("negative", "vertex rows outside"),
+    ("foreign", "inliers do not belong"),
+    ("count", "n_points"),
+])
+def test_unreadable_face_inliers(tmp_path, caplog, damage, reason):
+    root = write_fitted_face_project(tmp_path)
+    plane = plane_files_for_id(scan_dir(root, "a"), 0)
+    attachment = plane.inliers["plane", None]
+    if damage == "count":
+        payload = read_project_json(plane.source)
+        payload["fit"]["plane"]["n_points"] -= 1
+        write_project_record(plane.source, MARK_PLANE, payload)
+    else:
+        rows = np.load(attachment, allow_pickle=False)
+        rows[-1] = -1 if damage == "negative" else rows.max() + 1
+        np.save(attachment, rows)
+
+    planes = load_face_planes(root)
+
+    assert sorted(p.label for p in planes) == ["a/F_a2", "b/F_b1", "c/F_c1"]
+    assert "plane 0 is not loaded" in caplog.text
+    assert reason in caplog.text
 
 
 def test_one_scan_keeps_only_surface_error(tmp_path):

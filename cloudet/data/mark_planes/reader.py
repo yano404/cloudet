@@ -21,6 +21,10 @@ from .paths import parse_name, plane_record_name
 FILES_VERSION = 2
 
 
+class UnreadablePlaneInliers(ValueError):
+    """A declared fitted-plane inlier attachment could not be opened."""
+
+
 @dataclass(frozen=True)
 class PlaneFileVersion:
     """The record and point attachments that belonged to one saved plane."""
@@ -83,7 +87,7 @@ def read_plane_record(folder: Path, plane_id: int, source: Path | None = None, *
         if version.source != source_version:
             raise ValueError("plane record changed while reading its attachments")
         _check_points(ply, indices, document.get("num_points"), editable)
-        inliers = _read_inliers(folder, plane_id, generation, entries)
+        inliers = _read_inliers(folder, plane_id, generation, entries, document.get("name", f"p{plane_id}"))
     except (KeyError, TypeError, AttributeError, IndexError) as error:
         raise ValueError(f"cannot read plane record ({type(error).__name__}: {error})") from error
     return PlaneFiles(plane_id, document, source, generation, ply, indices, version, inliers)
@@ -144,19 +148,50 @@ def _named(folder, plane_id, generation, value, role, index=None):
     return path
 
 
-def _read_inliers(folder, plane_id, generation, entries):
+def _read_inliers(folder, plane_id, generation, entries, plane_name):
     inliers = {}
     for role, index, record in entries:
-        path = _named(folder, plane_id, generation, record.pop("inlier_indices_file", None), role, index)
-        if path is not None:
-            _npy_length(path)
-            inliers[(role, index)] = path
+        reported = record.pop("inlier_indices_file", None)
+        try:
+            path = _named(folder, plane_id, generation, reported, role, index)
+            if path is not None:
+                _npy_length(path)
+                inliers[(role, index)] = path
+        except (OSError, ValueError, EOFError) as error:
+            if role == "plane":
+                reason = str(error)
+                if isinstance(reported, str) and reported not in reason:
+                    reason = f"{reported}: {reason}"
+                raise UnreadablePlaneInliers(f"{plane_name}: {reason}") from error
+            raise
     return inliers
 
 
 def read_vertex_attachment(path: Path) -> np.ndarray:
     """Read an attachment with the project read set and validate its vertex numbers."""
     return vertex_row_indices(np.load(BytesIO(read_bytes(path)), allow_pickle=False), label=path.name)
+
+
+def read_plane_inlier_region(plane: PlaneFiles) -> tuple[np.ndarray, np.ndarray] | None:
+    """Return the picked region's scan rows and the fitted plane's validated inlier mask."""
+    path = plane.inliers.get(("plane", None))
+    if path is None:
+        return None
+    if plane.indices is None:
+        raise ValueError(f"{path.name}: the plane has no saved region vertex numbers")
+    indices = read_vertex_attachment(plane.indices)
+    inliers = read_vertex_attachment(path)
+    mask = np.isin(indices, inliers)
+    if not np.array_equal(np.sort(indices[mask]), np.sort(inliers)):
+        raise ValueError(f"{path.name}: inliers do not belong to the saved plane region")
+    geometry = plane.doc["fit"]["plane"]
+    for field in ("inlier_n", "n_points"):
+        count = geometry.get(field)
+        if count is not None and (type(count) is not int or count != len(inliers)):
+            raise ValueError(f"{path.name}: {field} does not match the saved inlier count")
+    if not len(inliers):
+        raise ValueError(f"{path.name}: the fitted plane has no inliers")
+    return indices, mask
 
 
 def _npy_length(path: Path) -> int:

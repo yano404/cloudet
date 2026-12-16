@@ -38,7 +38,7 @@ __all__ = [
 
 
 from cloudet.data.mark_planes.paths import Name, plane_record_name, file_name, parse_name, planes_dir
-from cloudet.data.mark_planes.reader import FILES_VERSION, PlaneFiles, read_plane_record
+from cloudet.data.mark_planes.reader import FILES_VERSION, PlaneFiles, UnreadablePlaneInliers, read_plane_record
 
 log = logging.getLogger(__name__)
 
@@ -112,8 +112,9 @@ def plane_files_for_id(project_dir: str | Path, plane_id: int) -> PlaneFiles | N
     return planes[0] if planes else None
 
 
-def scan_planes_folder(gdir: Path, *, editable: bool = False, plane_ids: set[int] | None = None) -> tuple[list[PlaneFiles], dict[int, str]]:
-    """Readable planes of the planes folder ``gdir`` itself (any name), and the others."""
+def scan_planes_folder(gdir: Path, *, editable: bool = False, plane_ids: set[int] | None = None,
+                       inlier_errors: dict[int, str] | None = None) -> tuple[list[PlaneFiles], dict[int, str]]:
+    """List readable planes and their errors, optionally identifying unreadable fitted inliers."""
     gdir = Path(gdir)
     scan = gdir.parent
     root = scan.parent.parent if scan.parent.name == SCANS_SUBDIR else scan
@@ -126,6 +127,8 @@ def scan_planes_folder(gdir: Path, *, editable: bool = False, plane_ids: set[int
                 planes.append(read_plane_record(gdir, plane_id, editable=editable))
             except Exception as error:  # Keep other planes readable when one is broken.
                 unreadable[plane_id] = f"{plane_record_name(plane_id)}: {type(error).__name__}: {error}"
+                if inlier_errors is not None and isinstance(error, UnreadablePlaneInliers):
+                    inlier_errors[plane_id] = str(error)
         elif not folder.has(plane_id, "deleted"):
             state, plane = folder.without_json(plane_id)
             if state == "pending":

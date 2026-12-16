@@ -7,7 +7,7 @@ from cloudet.data.files import content_digest
 from cloudet.data.formats import MARK_PLANE
 from cloudet.data.layout import scan_dir
 from cloudet.data.mark_planes.paths import PLANE_CONVERSION_ORIGIN, planes_dir
-from cloudet.data.mark_planes.reader import read_plane_record, read_vertex_attachment
+from cloudet.data.mark_planes.reader import read_plane_inlier_region, read_plane_record
 from cloudet.data.records import original_record_digest
 
 
@@ -27,10 +27,10 @@ def recorded_source_vertices(root, source, records):
 
 def mark_source_rows(root, source, records):
     """Return the rows in the Mark plane and their indices in the source scan."""
-    plane, inliers, indices = _mark_region(root, source, records)
-    rows = np.flatnonzero(np.isin(indices, inliers))
-    if len(rows) != len(np.unique(inliers)):
-        raise FaceSourceUnavailable("Mark plane inliers do not match its point indices")
+    plane, mask, indices = _mark_region(root, source, records)
+    rows = np.flatnonzero(mask)
+    if len(np.unique(indices[rows])) != len(rows):
+        raise FaceSourceUnavailable("Mark plane has repeated inlier vertex numbers.")
     if source.region is not None:
         rows = rows[np.isin(indices[rows], source.region)]
         if len(rows) != len(source.region):
@@ -49,12 +49,11 @@ def _mark_region(root, source, records):
         original = original_record_digest(plane.source, MARK_PLANE, contents, PLANE_CONVERSION_ORIGIN)
         if source.fingerprint != original:
             raise FaceSourceUnavailable("Mark plane changed after assignment. Check the assignment in Mark.")
-    inliers_path = plane.inliers.get(("plane", None))
-    if plane.ply is None or plane.indices is None or inliers_path is None:
-        raise FaceSourceUnavailable("Mark plane has no saved inlier points")
     try:
-        inliers = read_vertex_attachment(inliers_path)
-        indices = read_vertex_attachment(plane.indices)
+        region = read_plane_inlier_region(plane)
     except (ValueError, IndexError, EOFError) as error:
         raise FaceSourceUnavailable(str(error)) from error
-    return plane, inliers, indices
+    if plane.ply is None or region is None:
+        raise FaceSourceUnavailable("Mark plane has no saved inlier points")
+    indices, mask = region
+    return plane, mask, indices

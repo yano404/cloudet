@@ -9,6 +9,8 @@ import pytest
 
 from cloudet.core.plyio import write_ply_xyz
 from cloudet.data import cloud_identity
+from cloudet.data.mark_planes.catalogue import register_planes
+from cloudet.data.mark_planes.files import plane_files_for_id
 from cloudet.data.object_faces import Face
 from cloudet.data.object_storage import load_objects, save_objects
 from cloudet.data.objects import Objects
@@ -135,6 +137,80 @@ def test_pick_does_not_duplicate_mark_face(two_scans):
 
     assert assignment.face_id is None
     assert "Already marked on first" in assignment.reason
+
+
+def test_pick_refuses_invalid_mark_inliers(two_scans):
+    project, display = two_scans
+    picked = _pick(project, display)
+    rows = picked.face.index
+    scan = project / "scans" / "first"
+    plane = {"normal": [0., 0., 1.], "d": 0., "n_points": len(rows),
+             "inlier_local": np.arange(len(rows))}
+    save_plane(scan, 1, "Panel", display["first"][rows], rows, None, None, fit_summary={"plane": plane})
+    saved = plane_files_for_id(scan, 1)
+    np.save(saved.inliers["plane", None], np.r_[rows[:-1], -1])
+
+    with pytest.raises(InvalidMeasurement, match="first.*Panel.*vertex rows outside"):
+        save_pick(project, picked)
+
+    assert load_objects(project) is None
+    face = Face("surface", "Surface")
+    save_objects(project, Objects(unassigned=[face]))
+    assigned = save_pick(project, picked, destination=face.id)
+    assert assigned.face_id == face.id
+
+
+@pytest.mark.parametrize("damage", ["missing", "truncated", "noninteger"])
+def test_pick_reports_unreadable_mark(two_scans, damage):
+    project, display = two_scans
+    picked = _pick(project, display)
+    rows = picked.face.index
+    scan = project / "scans" / "first"
+    plane = {"normal": [0., 0., 1.], "d": 0., "inlier_local": np.arange(len(rows))}
+    save_plane(scan, 1, "Panel", display["first"][rows], rows, None, None, fit_summary={"plane": plane})
+    path = plane_files_for_id(scan, 1).inliers["plane", None]
+    if damage == "missing":
+        path.unlink()
+    elif damage == "truncated":
+        path.write_bytes(path.read_bytes()[:32])
+    else:
+        np.save(path, rows.astype(float))
+    save_plane(scan, 2, "Other panel", display["first"][rows], rows, None, None, fit_summary={"plane": plane})
+
+    assert [(name, record.plane_id) for name, record in register_planes(project)] == [("first", 2)]
+
+    with pytest.raises(InvalidMeasurement) as raised:
+        save_pick(project, picked)
+
+    assert "first" in str(raised.value) and "Panel" in str(raised.value)
+    assert path.name in str(raised.value)
+    assert load_objects(project) is None
+    face = Face("surface", "Surface")
+    save_objects(project, Objects(unassigned=[face]))
+    assert save_pick(project, picked, destination=face.id).face_id == face.id
+
+
+def test_pick_ignores_unseen_bad_mark(two_scans):
+    project, display = two_scans
+    picked = _pick(project, {"first": display["first"]})
+    rows = np.arange(100)
+    scan = project / "scans" / "second"
+    plane = {"normal": [0., 0., 1.], "d": 0., "inlier_local": rows}
+    save_plane(scan, 1, "Other scan", display["second"][rows], rows, None, None, fit_summary={"plane": plane})
+    plane_files_for_id(scan, 1).inliers["plane", None].unlink()
+
+    assert save_pick(project, picked).face_id is not None
+
+
+def test_pick_ignores_region_without_inliers(two_scans):
+    project, display = two_scans
+    picked = _pick(project, display)
+    rows = picked.face.index
+    scan = project / "scans" / "first"
+    save_plane(scan, 1, "Unfitted region", display["first"][rows], rows, None, None)
+    plane_files_for_id(scan, 1).indices.unlink()
+
+    assert save_pick(project, picked).face_id is not None
 
 
 def test_surfaces_are_ordered_on_the_ray():

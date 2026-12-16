@@ -24,6 +24,7 @@ from cloudet.data.survey.measurement_errors import InvalidMeasurement
 from cloudet.measure.pick_routing import PickInfo, Routing, add_pick, face_geom, route_pick
 from cloudet.measure.survey_solution import identify_adjustment
 from cloudet.data.mark_planes.catalogue import register_planes
+from cloudet.data.mark_planes.reader import UnreadablePlaneInliers, read_plane_inlier_region
 
 
 SHARED_REGION_FRACTION = 0.5  # Original rows shared with the smaller of two matching regions.
@@ -59,10 +60,20 @@ def _shared_region_rows(selected, recorded):
 
 
 def _covered_mark(project, parts):
-    for scan, saved in register_planes(project, plane_ids=dict.fromkeys(parts)):
-        path = saved.inliers.get(("plane", None))
-        if path is not None and _shared_region_rows(parts[scan], np.load(path, allow_pickle=False)):
-            return f"{scan} › {saved.doc.get('name', f'p{saved.plane_id}')}"
+    try:
+        candidates = tuple(register_planes(project, plane_ids=dict.fromkeys(parts), require_inliers=True))
+    except UnreadablePlaneInliers as error:
+        raise InvalidMeasurement(str(error)) from error
+    for scan, saved in candidates:
+        name = f"{scan} › {saved.doc.get('name', f'p{saved.plane_id}')}"
+        try:
+            region = read_plane_inlier_region(saved)
+        except (OSError, ValueError, IndexError, EOFError) as error:
+            raise InvalidMeasurement(f"{name}: {error}") from error
+        if region is not None:
+            indices, mask = region
+            if _shared_region_rows(parts[scan], indices[mask]):
+                return name
     return None
 
 
@@ -150,8 +161,7 @@ def save_pick(project, picked, *, destination=None, expected_version=ANY_OBJECTS
             before = tuple(chosen.sources)
         face = picked.face
         parts = _parts(face)
-        mark = _covered_mark(project, parts)
-        if mark and destination is None:
+        if destination is None and (mark := _covered_mark(project, parts)):
             return PickAssignment(objects, None, f"Already marked on {mark}. Click its outline in Measure to assign it.", {})
         rules = load_settings(project).rules
         names = _sticker_names(project, face, snapshot.pose.transforms, parts, rules.circle_plane_mm)

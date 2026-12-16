@@ -10,6 +10,7 @@ from cloudet.core.plyio import read_ply_xyz
 from cloudet.data.mark_planes.files import scan_plane_files, warn_unreadable
 from cloudet.data.layout import scan_dir
 from cloudet.data.mark_planes.availability import require_mark_planes
+from cloudet.data.mark_planes.reader import read_plane_inlier_region
 from cloudet.data.scans import load_scans
 
 
@@ -51,19 +52,20 @@ def face_planes(root: str | Path) -> list[tuple[FacePlane, np.ndarray, bool]]:
     for scan in scans.enabled():
         directory = scan_dir(root, scan.id)
         planes, unreadable = scan_plane_files(directory)
-        warn_unreadable(directory, unreadable)
         for saved in planes:
             geometry = (saved.doc.get("fit") or {}).get("plane")
             if geometry is None or saved.ply is None:
                 continue
-            points = read_ply_xyz(saved.ply)
-            inliers = saved.inliers.get(("plane", None))
-            mask = (
-                np.isin(np.load(saved.indices), np.load(inliers))
-                if saved.indices is not None and inliers is not None else None
-            )
+            try:
+                region = read_plane_inlier_region(saved)
+                points = read_ply_xyz(saved.ply)
+            except (OSError, ValueError, IndexError, EOFError) as error:
+                unreadable[saved.plane_id] = str(error)
+                continue
+            mask = None if region is None else region[1]
             name = str(saved.doc.get("name", f"p{saved.plane_id}"))
             out.append(entry_face_plane(scan.id, name, saved.plane_id, geometry, points, mask))
+        warn_unreadable(directory, unreadable)
     return out
 
 
