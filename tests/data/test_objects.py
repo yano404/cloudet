@@ -323,7 +323,7 @@ def test_invalid_split_keeps_original():
     objs = sample_objects(named_photo_points())
     objs.add_face(Face("BL1_existing", "existing"), "BL1")
     add_pick(objs, route_pick(objs, PickInfo("s1", np.arange(5)), {}, add_to="BL1_D"), PickInfo("s1", np.arange(5)))
-    parts = objs.proposals[0]["parts"]
+    parts = [level["photo"] for level in objs.proposals[0]["levels"]]
     before = object_catalogue_payload(objs)
     for kw in ({"names": ["only"]}, {"picks_to": 2}, {"picks_to": -1}, {"names": ["a", "a"]},
                {"names": ["existing", "x"]}):  # a name another face of Block One has

@@ -15,10 +15,17 @@ RESTORE_SPLIT = "catalogue.undo_split"
 SPLIT_COMMANDS = (REJECT_SPLIT, LEVEL_SPLIT, REGION_SPLIT, RESTORE_SPLIT)
 
 
+def proposal_photo_groups(proposal):
+    """Read the partition to apply, including the partition recorded by earlier edits."""
+    if "parts" in proposal:
+        return proposal["parts"]
+    return [level["photo"] for level in proposal.get("levels", ())]
+
+
 def replace_split_proposal(objects, identity, proposal, *, status="proposed"):
     """Keep the proposal the operator saw, checking its original membership."""
     face = objects.face(identity)
-    members = [name for part in proposal["parts"] for name in part]
+    members = [name for part in proposal_photo_groups(proposal) for name in part]
     if sorted(members) != sorted(face.photo):
         raise ValueError(f"{face.name}: the photogrammetry points have changed since the proposal.")
     current = objects.proposal(identity)
@@ -38,19 +45,20 @@ def record_split_rejection(objects, identity, proposal, *, workspace=None):
     values = {"proposal": proposal}
     if workspace is not None:
         values["workspace"] = workspace
-    targets = (f"face:{identity}", *(f"photo:{name}" for part in proposal["parts"] for name in part))
+    targets = (f"face:{identity}", *(f"photo:{name}" for part in proposal_photo_groups(proposal) for name in part))
     return record_operation(REJECT_SPLIT, targets=targets, values=values)
 
 
 def record_level_split(objects, identity, proposal, *, workspace=None):
     """Archive the accepted partition and the identities of the resulting faces."""
-    parts = objects.photo_split_parts(identity, proposal["parts"])
+    photo_groups = proposal_photo_groups(proposal)
+    parts = objects.photo_split_parts(identity, photo_groups)
     regions = {}
     receipt = objects.split_receipt(identity, parts, regions, picks_to=parts[0].id)
     replace_split_proposal(objects, identity, proposal)
     objects.install_split_parts(identity, parts)
     objects.proposal(identity)["status"] = "applied"
-    targets = (f"face:{identity}", *(f"photo:{name}" for part in proposal["parts"] for name in part))
+    targets = (f"face:{identity}", *(f"photo:{name}" for part in photo_groups for name in part))
     values = {"proposal": proposal, "receipt": receipt}
     if workspace is not None:
         values["workspace"] = workspace
@@ -96,7 +104,7 @@ def _apply_level_split(objects, identity, values):
     identities = receipt["faces"]
     names = [receipt["records"][part]["name"] for part in identities]
     proposal = values["proposal"]
-    parts = objects.photo_split_parts(identity, proposal["parts"], names=names,
+    parts = objects.photo_split_parts(identity, proposal_photo_groups(proposal), names=names,
                                       picks_to=identities.index(receipt["picks_to"]), identities=identities)
     replace_split_proposal(objects, identity, proposal)
     objects.install_split_parts(identity, parts)

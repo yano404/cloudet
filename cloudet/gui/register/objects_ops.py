@@ -7,6 +7,7 @@ from dataclasses import dataclass
 
 from cloudet.data.name_rules import NameMatch
 from cloudet.data.operations.catalogue_photos import methods_from_photo_edits
+from cloudet.data.operations.catalogue_splits import proposal_photo_groups
 from cloudet.surfaces.level_proposals import largest_level_angle
 
 __all__ = ["OPS", "name_rule_marker_rows", "proposal_flag", "proposal_text"]
@@ -31,7 +32,8 @@ def proposal_flag(pr: dict) -> str:
 
 def proposal_text(pr: dict) -> str:
     """Describe the proposed level groups and any that only determine a line."""
-    parts = " · ".join(f"{len(p)} ({', '.join(p[:3])}{'…' if len(p) > 3 else ''})" for p in pr.get("parts", []))
+    parts = " · ".join(f"{len(p)} ({', '.join(p[:3])}{'…' if len(p) > 3 else ''})"
+                       for p in proposal_photo_groups(pr))
     flat = [lv for lv in pr.get("levels", []) if lv.get("line")]
     line = f"; {len(flat)} level(s) along a line: no plane, no angle" if flat else ""
     return f"{proposal_flag(pr)} ({parts}){line}"

@@ -33,6 +33,7 @@ from cloudet.data.photo_matches import current_matches, MatchPair, MatchResult, 
 from cloudet.data.photogrammetry import PhotoSet, load_photogrammetry, photogrammetry_path
 from cloudet.data.references import references_path
 from cloudet.data.registration_files import load_transforms, transforms_path
+from cloudet.data.rules import RuleValues
 from cloudet.data.scans import load_scans, scans_path
 from cloudet.data.settings import load_settings
 from cloudet.data.mark_assignment import assign_mark_planes, mark_links
@@ -169,9 +170,7 @@ def objects_tree(objects, photos, *, assigned_sources=None, matches=None, marker
     seen: dict[str, list[str]] = {}
     for observation in markers.used() if markers is not None else ():
         seen.setdefault(observation.marker, []).append(observation.scan)
-    proposed = proposals if proposals is not None else {
-        proposal["face"]: proposal for proposal in objects.proposals if proposal.get("status") == "proposed"
-    }
+    proposed = level_proposals(objects, photos, RuleValues()) if proposals is None else proposals
     scans_by_face = {}
     for face_id, sources in (assigned_sources or {}).items():
         scans_by_face[face_id] = sorted({source.scan for source in sources}, key=lambda scan: (len(scan), scan))

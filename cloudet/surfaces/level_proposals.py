@@ -5,6 +5,7 @@ from functools import lru_cache
 import numpy as np
 
 from cloudet.core.plane_levels import height_reference_plane, split_by_height
+from cloudet.data.operations.catalogue_splits import proposal_photo_groups
 from cloudet.data.rules import RuleValues
 
 
@@ -63,7 +64,7 @@ def propose_levels(face_id: str, names: list[str], points: np.ndarray, *, values
                               else height_reference_plane(level_points))
             rec["flatness_mm"] = round(float(np.abs((level_points - centre) @ normal).max()), 3)
             cosine = min(1.0, abs(float(normal @ reference_normal)))
-            rec["angle_deg"] = round(float(np.degrees(np.arccos(cosine))), 2)
+            rec["angle_deg"] = float(np.degrees(np.arccos(cosine)))
         else:
             # one or two points, or points along one line: no plane of their own, so no
             # angle (a plane through a line takes any tilt about it: an angle shown would be an artefact)
@@ -71,11 +72,14 @@ def propose_levels(face_id: str, names: list[str], points: np.ndarray, *, values
             rec["angle_deg"] = None
         out.append(rec)
     angle = largest_level_angle(out)
+    for level in out:
+        if level["angle_deg"] is not None:
+            level["angle_deg"] = round(level["angle_deg"], 2)
     return {
         "face": face_id, "status": "proposed", "rule": f"split_by_height (levels {gap:g} mm apart, each within {rules.step_plane_mm:g} mm)",
         "parallel": angle is not None and angle <= rules.step_parallel_deg,
         "levels_without_plane": [r["photo"] for r in out if r["n"] < 3 or r["line"]],
-        "parts": [r["photo"] for r in out], "levels": out,
+        "levels": out,
         "distance_mm": {name: round(float((points[index] - reference_centre) @ reference_normal), 3)
                         for index, name in enumerate(names)},
     }
@@ -91,28 +95,23 @@ def _name_rule_evidence(proposal, names, rules):
             return {}
         by_face.setdefault((match.object_name, match.face_name), []).append(name)
     groups = sorted(sorted(points) for points in by_face.values())
-    return {"follows_name_rules": sorted(sorted(part) for part in proposal["parts"]) == groups}
+    return {"follows_name_rules": sorted(sorted(part) for part in proposal_photo_groups(proposal)) == groups}
 
 
 def level_proposals(objects, photo, values, *, only=None, name_rules=None):
-    """Current suggestions, retaining saved decisions and the legacy proposal when coordinates are absent."""
+    """Compute current suggestions for faces with all of their photo coordinates."""
     decided = {p["face"] for p in objects.proposals if p.get("status") != "proposed"}
     proposals = {}
     for _, face in objects.faces():
         if only is not None and face.id != only:
             continue
-        current = objects.proposal(face.id)
-        if current is None and face.id in decided:
+        if face.id in decided and objects.proposal(face.id) is None:
             continue
-        has_coordinates = all(name in photo for name in face.photo)
-        if has_coordinates:
-            points = np.asarray([photo[name] for name in face.photo], float)
-            current = propose_levels(face.id, face.photo, points, values=values)
+        if any(name not in photo for name in face.photo):
+            continue
+        points = np.asarray([photo[name] for name in face.photo], float)
+        current = propose_levels(face.id, face.photo, points, values=values)
         if current is not None:
-            current = {key: value for key, value in current.items()
-                       if key not in ("face_numbers", "follows_face_numbers", "follows_name_rules")}
-            if current.get("parallel") and largest_level_angle(current.get("levels", ())) is None:
-                current["parallel"] = False
             current.update(_name_rule_evidence(current, face.photo, name_rules))
             proposals[face.id] = current
     return proposals
