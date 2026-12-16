@@ -18,6 +18,7 @@ from cloudet.data.pose_files import read_project_pose_snapshot
 from cloudet.data.scans import load_scans
 from cloudet.data.settings import load_settings
 from cloudet.core.block_plane_fit import FaceChart, MIN_RELIABLE_BLOCKS, fit_block_plane
+from cloudet.measure.compute_backend import measure_compute_backend
 from cloudet.measure.face_covariance import FaceSourceEstimate, SharedFaceErrors, combine_face
 from cloudet.measure.acquisition_scans import AcquisitionScans
 from cloudet.measure.face_inputs import FaceInputAudit, measured_faces
@@ -63,6 +64,7 @@ class _SurveyInputs:
     photo: object
     shared: SharedFaceErrors
     records: dict
+    compute_backend: str
 
 
 def _scan_source(sample, fitted, chart, inputs):
@@ -94,7 +96,8 @@ def _face_measurement(face, inputs, point_samples, owner, initial_warnings=()):
     for sample in samples:
         label = sample.fit_label
         try:
-            fitted = fit_block_plane(transform_rows(pose.transforms[sample.source_scan], sample.points))
+            fitted = fit_block_plane(transform_rows(pose.transforms[sample.source_scan], sample.points),
+                                     compute_backend=inputs.compute_backend)
         except CalculationRefused as error:
             warnings.append(f"{label}: {error}")
             continue
@@ -110,7 +113,8 @@ def _face_measurement(face, inputs, point_samples, owner, initial_warnings=()):
         warnings.append("No assigned scan source is usable. Review the assignments before measuring.")
     elif face.photo and inputs.photo is not None:
         try:
-            photo = fit_photo_plane(face, inputs.photo, inputs.pose.transforms, owner)
+            photo = fit_photo_plane(face, inputs.photo, inputs.pose.transforms, owner,
+                                    compute_backend=inputs.compute_backend)
         except CalculationRefused as error:
             warnings.append(f"photogrammetry: {error}")
     elif face.photo:
@@ -166,7 +170,7 @@ def _measure_saved_survey(root, suffix, cancelled, progress, catalogue, only, po
             adjusted_photos = resolve_adjusted_photogrammetry(root, snapshot)
         photo, shared = survey_photo_inputs(snapshot, adjusted_photos, [face for _, face in pairs],
                                             settings.registration, load_matches(root), load_markers(root))
-        values = _SurveyInputs(root, snapshot.pose, clouds.cloud_paths, photo, shared, records)
+        values = _SurveyInputs(root, snapshot.pose, clouds.cloud_paths, photo, shared, records, measure_compute_backend())
         samples = []
         estimate = []
         if progress is not None:

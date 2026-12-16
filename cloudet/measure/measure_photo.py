@@ -95,7 +95,7 @@ def _fit_heights(chart, points, covariance, rotation):
     return value, derivative
 
 
-def fit_photo_plane(face, photo, transforms, owner=None):
+def fit_photo_plane(face, photo, transforms, owner=None, *, compute_backend="auto"):
     """Fit the retained photo points and apply the known sticker correction."""
     names = tuple(name for name in unique_photo_names(face.photo)
                   if name not in face.excluded_photo and name not in photo.disabled)
@@ -105,7 +105,7 @@ def fit_photo_plane(face, photo, transforms, owner=None):
     if len(names) < 3:
         raise InvalidMeasurement("fewer than three retained photogrammetry points")
     points = np.array([photo.points[name] for name in names])
-    reference = fit_plane_lsq(points)
+    reference = fit_plane_lsq(points, compute_backend=compute_backend)
     chart = FaceChart.at(points.mean(axis=0), reference.normal)
     columns = [photo.columns[name] + axis for name in names for axis in range(3)]
     covariance = photo.covariance[np.ix_(columns, columns)]

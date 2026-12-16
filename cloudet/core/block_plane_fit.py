@@ -66,9 +66,9 @@ class BlockPlane:
     outline: np.ndarray | None = None
 
 
-def fit_block_plane(points) -> BlockPlane:
+def fit_block_plane(points, *, compute_backend="auto") -> BlockPlane:
     """Fit all points, then use independent block means to estimate height and tilt covariance."""
-    plane = fit_plane_lsq(points)
+    plane = fit_plane_lsq(points, compute_backend=compute_backend)
     centroid = points.mean(axis=0)
     plane_center = centroid - (centroid @ plane.normal + plane.d) * plane.normal
     chart = FaceChart.at(plane_center, plane.normal)

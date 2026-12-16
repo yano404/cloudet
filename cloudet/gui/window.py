@@ -37,6 +37,7 @@ from cloudet.gui.mark.scene import MarkScene
 from cloudet.gui.common.job_queue import JobQueue
 from cloudet.gui.project_files import ProjectFiles
 from cloudet.gui.project_windows import ProjectWindows, add_application_menu, add_project_actions, add_window_menu
+from cloudet.measure.compute_backend import with_measure_compute_backend
 from cloudet.register.adjustment_inputs import reference_text
 from cloudet.gui.register.commands import RegistrationCommands
 from cloudet.gui.register.name_rules import NameRulesEditor
@@ -276,8 +277,12 @@ class ProjectWindow(QMainWindow):
         """Start a window operation with the page's guard and input revision."""
         if snapshot is None:
             snapshot = lambda: self.project_state.view.input_revision
+        wrap_calculation = None
+        if workspace == "measure":
+            wrap_calculation = partial(with_measure_compute_backend, self.preferences.compute_backend)
         self.job_queue.sequence.start(name, self.edit_history.steps(steps), snapshot=snapshot,
-                                      apply=partial(self.guard, workspace=workspace, completing=True), completed=completed)
+                                      apply=partial(self.guard, workspace=workspace, completing=True), completed=completed,
+                                      wrap_calculation=wrap_calculation)
 
     def _show_busy(self):
         self.status_line.show_busy(self.job_queue.sequence.work_title)

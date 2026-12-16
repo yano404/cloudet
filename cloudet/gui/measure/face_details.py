@@ -18,6 +18,7 @@ from cloudet.gui.measure.stages import MeasureStage
 from cloudet.gui.project_state import SolutionNotice
 from cloudet.data.solution_catalogue import adjustment_labels
 from cloudet.data.survey.assembly_rows import assembly_rows
+from cloudet.measure.compute_backend import with_measure_compute_backend
 from cloudet.measure.review_projection import read_face_plots
 from cloudet.measure.measure_records import read_active_survey
 from cloudet.measure.review_sources import review_sources
@@ -63,7 +64,7 @@ class FaceDetails:
             ),
         )
         self.map_reads = queue.latest(
-            JobPurpose.FACE_MAP, lambda request: lambda _job: read_face_plots(*request.selection),
+            JobPurpose.FACE_MAP, self._map_work,
             self._map_done, options=RequestOptions(
                 access=JobAccess.PROJECT_RECORDS,
                 current=self.project.accepts,
@@ -240,8 +241,9 @@ class FaceDetails:
 
     def _recalculate(self, request):
         root, identity, previous, _, _ = request.selection
-        return lambda job: refit_switched_survey(root, identity, previous, cancelled=job.cancelled,
-                                                progress=job.report_progress)
+        return with_measure_compute_backend(self.window.preferences.compute_backend, lambda job: refit_switched_survey(
+            root, identity, previous, cancelled=job.cancelled, progress=job.report_progress,
+        ))
 
     def _switch_current(self, request):
         return self.project.accepts(request) and self.window.workspace == "measure" and (
@@ -309,6 +311,10 @@ class FaceDetails:
         self.page.inspection.refresh(record, retain=self.retained is not None, checking_found=checking_found)
         if self.page.catalogue_selection is not None:
             self.select(self.page.catalogue_selection)
+
+    def _map_work(self, request):
+        return with_measure_compute_backend(self.window.preferences.compute_backend,
+                                            lambda _job: read_face_plots(*request.selection))
 
     def _map_done(self, request, worker):
         _, record, identity = request.selection

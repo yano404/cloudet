@@ -8,6 +8,7 @@ from scipy.ndimage import label
 
 from cloudet.core.plane_opening import PlaneOpening
 from cloudet.data.object_storage import load_objects
+from cloudet.measure.compute_backend import measure_compute_backend
 from cloudet.measure.face_inputs import measured_faces
 from cloudet.measure.face_residuals import read_face_samples
 from cloudet.data.survey.face_scope import face_point_digest
@@ -111,11 +112,11 @@ def residual_patches(residuals, rules):
     return tuple(sorted(patches, key=lambda patch: (-patch.fraction, -abs(patch.height_mm))))
 
 
-def _patch_issue(identity, samples, rules):
+def _patch_issue(identity, samples, rules, compute_backend):
     patches = residual_patches(samples.residual_field(), rules)
     frame = samples.fitted.selection_frame
     for patch in patches:
-        opening = split_opening(patch, samples, frame)
+        opening = split_opening(patch, samples, frame, compute_backend=compute_backend)
         if opening is not None and opening.lower_mm > rules.inspect_opening_mm:
             split = replace(patch, opening=opening)
             return InspectionIssue(IssueKind.SPLIT, (identity,), patch=split)
@@ -153,6 +154,7 @@ def inspect_faces(root, record, rules, *, cancelled, only=None):
     objects = load_objects(root)
     if objects is None:
         return InspectionResult()
+    compute_backend = measure_compute_backend()
     issues, approved = [], set()
     for _, face in objects.faces():
         if only is not None and face.id != only:
@@ -172,7 +174,7 @@ def inspect_faces(root, record, rules, *, cancelled, only=None):
         issues.extend(scan_issues(record, identity, rules))
         samples = read_face_samples(root, record, identity)
         if samples is not None and samples.scans:
-            issue = _patch_issue(identity, samples, rules)
+            issue = _patch_issue(identity, samples, rules, compute_backend)
             if issue is not None:
                 issues.append(issue)
     return InspectionResult(group_scan_issues(issues, rules.inspect_scan_faces), frozenset(approved), tuple(issues))

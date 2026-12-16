@@ -8,7 +8,7 @@ from cloudet.core.block_plane_fit import MIN_SURFACE_POINTS
 from cloudet.core.plane_opening import plane_opening
 
 
-def split_opening(patch, samples, frame):
+def split_opening(patch, samples, frame, *, compute_backend="auto"):
     """Compare a patch and its surroundings using adequate support from each scan."""
     by_scan = defaultdict(list)
     for index, points in samples.scans.items():
@@ -23,4 +23,4 @@ def split_opening(patch, samples, frame):
             outside.append(points[~inside])
     if not in_patch or not outside:
         return None
-    return plane_opening(np.concatenate(in_patch), np.concatenate(outside))
+    return plane_opening(np.concatenate(in_patch), np.concatenate(outside), compute_backend=compute_backend)

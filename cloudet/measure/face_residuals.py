@@ -12,6 +12,7 @@ from cloudet.data.object_storage import load_objects
 from cloudet.data.pose_files import read_project_pose_snapshot
 from cloudet.data.scans import load_scans, resolve_cloud_path
 from cloudet.measure.adjusted_photogrammetry import resolve_adjusted_photogrammetry
+from cloudet.measure.compute_backend import measure_compute_backend
 from cloudet.core.block_plane_fit import BLOCK_WIDTH_MM, SURFACE_CELL_MM
 from cloudet.measure.face_inputs import measured_faces
 from cloudet.measure.face_source_points import load_fit_points, points_digest
@@ -78,6 +79,7 @@ class FaceSamples:
             self.fitted.plane,
             options=ResidualMapOptions(bin_size_mm=RESIDUAL_CELL_MM),
             frame=ResidualMapFrame(u_axis=chart.axes[:, 0], v_axis=chart.axes[:, 1], center=chart.origin),
+            compute_backend=measure_compute_backend(),
         )
         mean = grid["mean"] if self.scans else np.full_like(grid["mean"], np.nan)
         return ResidualField(mean, grid["u_edges"], grid["v_edges"], grid["r"])

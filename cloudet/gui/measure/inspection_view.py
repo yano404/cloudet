@@ -18,6 +18,7 @@ from cloudet.gui.measure.inspection_geometry import patch_scene
 from cloudet.gui.measure.inspection_panel import InspectionPanel, issue_detail, issue_status
 from cloudet.gui.measure.scene import SceneItem, SceneItemKind
 from cloudet.gui.measure.stages import MeasureStage
+from cloudet.measure.compute_backend import with_measure_compute_backend
 from cloudet.measure.inspection import InspectionIssue, InspectionResult, IssueKind, inspect_faces
 from cloudet.measure.measure_records import RecordedSurvey
 
@@ -114,7 +115,9 @@ class InspectionView:
 
     def _calculate(self, request):
         root, record, rules, _ = request.selection
-        return lambda job: inspect_faces(root, record, rules, cancelled=job.cancelled)
+        return with_measure_compute_backend(self.window.preferences.compute_backend, lambda job: inspect_faces(
+            root, record, rules, cancelled=job.cancelled,
+        ))
 
     def _current(self, request):
         return (self.window.project_state.accepts(request) and request.selection[1] is self.record

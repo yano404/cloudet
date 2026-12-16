@@ -23,6 +23,7 @@ class _Sequence:
     snapshot: Callable
     apply: Callable
     completed: Callable | None
+    wrap_calculation: Callable | None
 
 
 class WorkSequence(QObject):
@@ -79,14 +80,14 @@ class WorkSequence(QObject):
             self._show_step("Stopping …")
         return True
 
-    def start(self, name, steps, *, snapshot, apply, completed=None):
+    def start(self, name, steps, *, snapshot, apply, completed=None, wrap_calculation=None):
         """Take input ownership until the operation ends."""
         if self._closed():
             steps.close()
             return
         if self.busy:
             raise RuntimeError("an operation is already running")
-        self._sequence = _Sequence(name, steps, snapshot, apply, completed)
+        self._sequence = _Sequence(name, steps, snapshot, apply, completed, wrap_calculation)
         self._gate.hold()
         self._resume()
 
@@ -136,6 +137,8 @@ class WorkSequence(QObject):
         cancellable = isinstance(computation, CancellableStep)
         calculate = computation.calculate if cancellable else lambda _job: computation()
         sequence = self._sequence
+        if sequence.wrap_calculation is not None:
+            calculate = sequence.wrap_calculation(calculate)
         worker = self._launch(calculate, self._computed)
         if worker is None:
             if self._sequence is sequence:

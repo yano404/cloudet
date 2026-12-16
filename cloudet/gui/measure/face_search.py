@@ -7,6 +7,7 @@ from PySide6.QtCore import QObject, Qt, Signal
 from cloudet.gui.common.errors import UserError
 from cloudet.gui.common.jobs import JobAccess, JobPurpose, RequestOptions
 from cloudet.gui.common.work_activity import ProgressLabels
+from cloudet.measure.compute_backend import with_measure_compute_backend
 from cloudet.measure.face_guides import DisplayGuideInputs, FaceGuides, read_face_guides
 from cloudet.measure.find_faces import find_faces
 from cloudet.measure.survey_workflow import run_survey
@@ -122,7 +123,9 @@ class FaceSearch(QObject):
             if acquisition is not None and not job.cancelled():
                 run_survey(root, cancelled=job.cancelled, progress=partial(self.fitting.emit, request))
             return acquisition
-        return lambda job: self.window.edit_history.run_job(request.selection[0], calculate, job)
+        return with_measure_compute_backend(compute_backend, lambda job: self.window.edit_history.run_job(
+            request.selection[0], calculate, job,
+        ))
 
     def _show_fitting(self, request, done, total):
         if self.work.accepts(request):

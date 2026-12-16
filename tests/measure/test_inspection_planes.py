@@ -88,9 +88,10 @@ def test_merge_fits_each_surface_once(monkeypatch):
     fitted = []
     original = openings.fit_block_plane
 
-    def fit(samples):
+    def fit(samples, *, compute_backend):
+        assert compute_backend == "auto"
         fitted.append(samples)
-        return original(samples)
+        return original(samples, compute_backend=compute_backend)
 
     monkeypatch.setattr(openings, "fit_block_plane", fit)
     result = measure_openings(points, supports)

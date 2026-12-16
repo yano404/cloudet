@@ -19,6 +19,7 @@ from cloudet.gui.common.action_menu import action_menu
 from cloudet.gui.common.status_marks import test_colour
 from cloudet.gui.common.work_sequence import CancellableStep
 from cloudet.measure.build_step_edit import read_build_step_edit
+from cloudet.measure.compute_backend import with_measure_compute_backend
 from cloudet.data.survey.build_commands import BUILD_ACTION, read_build_command
 from cloudet.data.survey.recipe_operations import build_added_steps, is_build_edit, is_suppressed_source
 from cloudet.data.survey.editable_recipe import operation_identity
@@ -74,7 +75,7 @@ class TimelineView(QWidget):
         grid.addLayout(heading)
         grid.addWidget(self.table)
         self.reads = self.window.job_queue.latest(
-            "Measure history", _preview_work, self._present_preview,
+            "Measure history", self._preview_work, self._present_preview,
             options=RequestOptions(access=JobAccess.PROJECT_RECORDS, current=self._accept_preview,
                                    label=lambda _request: "Reading the state after this operation"),
         )
@@ -210,6 +211,11 @@ class TimelineView(QWidget):
     def _accept_preview(self, request):
         return (self.window.workspace == "measure" and self.window.project_state.view.root == request.root
                 and self.history is not None and self.history.history_version == request.version)
+
+    def _preview_work(self, request):
+        return with_measure_compute_backend(self.window.preferences.compute_backend, lambda job: preview_measure_action(
+            request.root, request.version, request.operation, cancelled=job.cancelled,
+        ))
 
     def _present_preview(self, request, result):
         if result.error is not None:
@@ -391,12 +397,6 @@ def _read_targets(keys, job):
         return None
     targets = timeline_replacements(*keys)
     return None if job.cancelled() else targets
-
-
-def _preview_work(request):
-    def read(job):
-        return preview_measure_action(request.root, request.version, request.operation, cancelled=job.cancelled)
-    return read
 
 
 def _row_items(row):

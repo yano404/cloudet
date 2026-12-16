@@ -35,22 +35,23 @@ class OpeningSurface:
     fit: BlockPlane
 
 
-def opening_surface(points):
+def opening_surface(points, *, compute_backend="auto"):
     """Prepare the fit once when the points support an opening estimate."""
     if len(points) < MIN_SURFACE_POINTS:
         return None
     try:
-        fit = fit_block_plane(points)
+        fit = fit_block_plane(points, compute_backend=compute_backend)
     except CalculationRefused:
         return None
     return OpeningSurface(points, fit) if fit.covariance is not None else None
 
 
-def plane_opening(first, second):
+def plane_opening(first, second, *, compute_backend="auto"):
     """Compare two supported fits at the observed positions of either surface."""
     if min(len(first), len(second)) < MIN_SURFACE_POINTS:
         return None
-    return opening_between(opening_surface(first), opening_surface(second))
+    return opening_between(opening_surface(first, compute_backend=compute_backend),
+                           opening_surface(second, compute_backend=compute_backend))
 
 
 def opening_between(first, second):
