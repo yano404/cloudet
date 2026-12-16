@@ -185,14 +185,41 @@ def test_columns_cannot_join_positions(tmp_path):
         read_pose_snapshot(tmp_path)
 
 
-def test_save_refuses_bad_rigid_transform(tmp_path):
-    """Invalid rigid transform is refused before saving."""
+@pytest.mark.parametrize(("rotation_scale", "last_row_w"), ((2., 1.), (1.000003, 1.), (.999997, 1.),
+                                                           (1., 1.000003), (1., .999997)),
+                         ids=("doubled", "expanded", "shrunk", "last-row-expanded", "last-row-shrunk"))
+def test_refuses_bad_rigid_transform(tmp_path, rotation_scale, last_row_w):
     path = transforms_path(tmp_path)
-    value = np.eye(4)
-    value[1, 1] = 2.0
+    saved = {"adjustment_id": "saved", "scans": {"scan": {"fixed": True}},
+             "transforms": {"scan": np.eye(4).tolist()}}
+    store_payload(path, TRANSFORMS, saved, root=tmp_path)
+    np.savez(covariance_path(tmp_path), adjustment_id="saved", covariance=np.zeros((0, 0)), origin=np.zeros(3),
+             scan_ids=np.array([], dtype=str), scan_columns=np.array([], dtype=int))
+    assert read_pose_snapshot(tmp_path).registration["adjustment_id"] == "saved"
+    previous = path.read_bytes(), covariance_path(tmp_path).read_bytes()
+    matrix = np.diag([rotation_scale, rotation_scale, rotation_scale, last_row_w])
+    invalid = {**saved, "transforms": {"scan": matrix.tolist()}}
+
     with pytest.raises(ValueError, match="proper rigid transform"):
-        store_payload(path, TRANSFORMS, {"adjustment_id": "saved", "transforms": {"scan": value.tolist()}}, root=tmp_path)
-    assert not path.exists()
+        store_payload(path, TRANSFORMS, invalid, root=tmp_path)
+    assert (path.read_bytes(), covariance_path(tmp_path).read_bytes()) == previous
+
+    write_project_record(path, TRANSFORMS, invalid)
+    corrupted = path.read_bytes()
+    with pytest.raises(ValueError, match="proper rigid transform"):
+        load_registration(tmp_path)
+    with pytest.raises(ValueError, match="proper rigid transform"):
+        read_pose_snapshot(tmp_path)
+    assert (path.read_bytes(), covariance_path(tmp_path).read_bytes()) == (corrupted, previous[1])
+
+
+def test_rigid_transform_accepts_rounding(tmp_path):
+    path = transforms_path(tmp_path)
+    value = np.diag([1.00000002, 1., 1., 1.00000005]).tolist()
+
+    store_payload(path, TRANSFORMS, {"adjustment_id": "saved", "transforms": {"scan": value}}, root=tmp_path)
+
+    assert load_registration(tmp_path)["transforms"]["scan"] == value
 
 
 def test_save_checks_icp_block_size(tmp_path):

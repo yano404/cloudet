@@ -109,9 +109,9 @@ def _transforms(document):
     for scan, value in matrices.items():
         matrix = _numeric_array(value, (4, 4), f"transforms.{scan}")
         rotation = matrix[:3, :3]
-        if not (np.allclose(matrix[3], (0, 0, 0, 1), atol=_RIGID_TOLERANCE)
-                and np.allclose(rotation.T @ rotation, np.eye(3), atol=_RIGID_TOLERANCE)
-                and np.isclose(np.linalg.det(rotation), 1.0, atol=_RIGID_TOLERANCE)):
+        if not (np.allclose(matrix[3], (0, 0, 0, 1), rtol=0.0, atol=_RIGID_TOLERANCE)
+                and np.allclose(rotation.T @ rotation, np.eye(3), rtol=0.0, atol=_RIGID_TOLERANCE)
+                and np.isclose(np.linalg.det(rotation), 1.0, rtol=0.0, atol=_RIGID_TOLERANCE)):
             raise CalculationRefused(f"transforms.{scan}: expected a proper rigid transform")
     require_shared_device_poses(matrices, document.get("device_positions", {}))
 
