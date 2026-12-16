@@ -9,9 +9,10 @@ from cloudet.core.plane_uncertainty import delta_from_gaps
 from cloudet.core.plyio import read_ply_xyz
 from cloudet.core.pose_uncertainty import PoseCovariance, PoseStatus
 from cloudet.data.formats import SCANS, SETTINGS, TRANSFORMS, store_payload, EDGES, load_payload
-from cloudet.data.pose_files import read_pose_snapshot, validate_covariance
+from cloudet.data.pose_files import centre_sigmas, read_pose_snapshot, validate_covariance
 from cloudet.data.references import References, load_references, save_references
-from cloudet.data.registration_files import load_registration, transforms_path, covariance_path, edges_dir
+from cloudet.data.registration_files import load_registration, transforms_path, covariance_path, edges_dir, perfect_photogrammetry_path
+from cloudet.register.photo_share import load_perfect_photogrammetry_pose
 from cloudet.data.scans import load_scans
 from cloudet.data.settings import CloudetSettings, RegistrationParams, load_settings, save_settings
 from tests.support.project_records import write_project_record
@@ -109,6 +110,40 @@ def test_covariance_requires_psd():
     """Covariance must be positive semidefinite."""
     with pytest.raises(ValueError, match="not positive semidefinite"):
         validate_covariance(np.array([[1.0, 2.0], [2.0, 1.0]]), "test covariance")
+
+
+@pytest.mark.parametrize("offset", [0.00000075, .5, 1.5])
+def test_equal_adjustment_id_does_not_hide_an_origin_mismatch(tmp_path, offset):
+    origin = [100000., 0., 0.]
+    store_payload(transforms_path(tmp_path), TRANSFORMS, {
+        "adjustment_id": "same-id", "transforms": {"scan": np.eye(4).tolist()},
+        "scans": {"scan": {"center": [100001., 0., 0.]}}, "origin": origin,
+    }, root=tmp_path)
+    archive = {"adjustment_id": "same-id", "covariance": np.diag([0., 0., 1e-4, 1e-6, 1e-6, 1e-6]),
+               "scan_ids": ["scan"], "scan_columns": [0]}
+    covariance = covariance_path(tmp_path)
+    perfect_file = perfect_photogrammetry_path(tmp_path)
+    np.savez(covariance, **archive, origin=origin)
+    np.savez(perfect_file, **archive, origin=origin)
+    snapshot = read_pose_snapshot(tmp_path)
+    assert centre_sigmas(snapshot)["scan"] == pytest.approx(np.sqrt(1.01e-4))
+    perfect_pose, message = load_perfect_photogrammetry_pose(tmp_path, snapshot.registration, snapshot.pose)
+    assert perfect_pose is not None and message == ""
+
+    np.savez(perfect_file, **archive, origin=[origin[0] + offset, 0., 0.])
+    perfect_pose, message = load_perfect_photogrammetry_pose(tmp_path, snapshot.registration, snapshot.pose)
+    assert perfect_pose is None and "origins differ" in message
+
+    np.savez(covariance, **archive, origin=[origin[0] + offset, 0., 0.])
+    with pytest.raises(ValueError, match="origins differ"):
+        read_pose_snapshot(tmp_path)
+
+
+def test_missing_json_origin_uses_full_archive_origin(tmp_path):
+    store_payload(transforms_path(tmp_path), TRANSFORMS, {"adjustment_id": "saved", "transforms": {"scan": np.eye(4).tolist()}}, root=tmp_path)
+    origin = [100000.50000049, -123.12345651, .00000049]
+    np.savez(covariance_path(tmp_path), adjustment_id="saved", covariance=np.eye(6), origin=origin, scan_ids=["scan"], scan_columns=[0])
+    assert np.array_equal(read_pose_snapshot(tmp_path).pose.origin, origin)
 
 
 @pytest.fixture

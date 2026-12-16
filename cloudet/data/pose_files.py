@@ -12,7 +12,7 @@ from cloudet.core.se3 import transform_point
 from cloudet.data.files import read_bytes
 from cloudet.data.registration_files import (
     ACTIVE_SOLUTION,
-    covariance_path, load_registration, registration_identity, require_converged_solution, transforms_path,
+    covariance_path, load_registration, registration_identity, registration_origin_values, require_converged_solution, transforms_path,
 )
 from cloudet.data.scans import load_scans
 
@@ -108,7 +108,7 @@ def pose_from_covariance_archive(registration: dict, archive, source: str) -> Po
     origin = np.asarray(archive["origin"])
     if origin.shape != (3,) or origin.dtype.kind not in "fiu" or not np.all(np.isfinite(origin)):
         raise CalculationRefused(f"{source}: expected a finite 3D origin")
-    if not np.allclose(np.asarray(registration.get("origin", origin), float), origin, atol=1e-6):
+    if "origin" in registration and not np.array_equal(registration["origin"], registration_origin_values(origin)):
         raise CalculationRefused(f"transforms.json and {source} are of different adjustments (origins differ): adjust again")
     covariance = validate_covariance(archive["covariance"], source)
     columns = _scan_columns(registration, archive["scan_ids"], archive["scan_columns"], len(covariance), source)

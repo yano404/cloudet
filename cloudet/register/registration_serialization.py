@@ -19,6 +19,7 @@ from cloudet.data.registration_files import (
     ACTIVE_SOLUTION,
     covariance_path,
     perfect_photogrammetry_path,
+    registration_origin_values,
     transforms_path,
 )
 from cloudet.data.rules import RuleValues
@@ -106,7 +107,7 @@ def registration_doc(res: RegistrationResult) -> dict:
         "units": "mm",
         "created": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "params": asdict(res.params),
-        "origin": _rounded_vector(a.origin),
+        "origin": registration_origin_values(a.origin),
         "converged": bool(a.converged),
         "pose_converged": a.converged if a.pose_converged is None else a.pose_converged,
         "vce_status": a.vce_status,

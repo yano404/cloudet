@@ -262,6 +262,25 @@ def test_restore_does_not_report_rollback_when_no_recovery_was_attempted(tmp_pat
     assert read_pose_snapshot(tmp_path).registration["adjustment_id"] == expected_id
 
 
+def test_saved_adjustment_origins_survive_reading_switching_and_restore(unadjusted_project):
+    root = unadjusted_project
+    result = adjust_project(root, OVERLAP_SETTINGS, save=False)
+    current = np.array([100000.00000050001, -1.000000499999, .0078125])
+    kept = np.array([-100000.00000050001, 1.000000499999, -.0234375])
+    for name, original, rounded in (("", current, [100000.000001, -1., .007812]),
+                                    ("kept", kept, [-100000.000001, 1., -.023438])):
+        register_results.save_registration(root, replace(result, adjustment=replace(result.adjustment, origin=original)),
+                                           name=name)
+        snapshot = read_pose_snapshot(root, name)
+        assert snapshot.registration["origin"] == rounded
+        assert np.array_equal(snapshot.pose.origin, original)
+
+    use_kept(root, "kept")
+    assert np.array_equal(read_pose_snapshot(root).pose.origin, kept)
+    restore_previous(root)
+    assert np.array_equal(read_pose_snapshot(root).pose.origin, current)
+
+
 def test_restore_can_switch_back(two_adjustments):
     """Restoring again returns to the second adjustment."""
     root, first, second = two_adjustments

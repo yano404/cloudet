@@ -2,14 +2,16 @@
 
 from dataclasses import replace
 
+import numpy as np
 import pytest
 
 from cloudet.data.calculation_values import calculation_payload_version
 from cloudet.data.files import content_digest
 from cloudet.data.formats import SETTINGS, TRANSFORMS
 from cloudet.data.input_versions import input_versions, measurement_version_changes, record_input_fingerprint
+from cloudet.data.pose_files import read_pose_snapshot
 from cloudet.data.records import UnsupportedRecord, read_record
-from cloudet.data.registration_files import load_registration, registration_identity, transforms_path
+from cloudet.data.registration_files import covariance_path, load_registration, registration_identity, transforms_path
 from cloudet.data.operations.settings_edits import save_settings_changes
 from cloudet.data.settings import load_settings
 from cloudet.data.solutions import SavedSolution, check_solution, load_solution_entry, save_solution
@@ -83,11 +85,16 @@ def test_measurement_accepts_converted_rules(project_root, former_inputs):
     assert measurement_version_changes(project_root, provenance) == {"settings.json": "changed"}
 
 
-def test_saved_adjustment_keeps_identity(project_root):
+def test_conversion_preserves_saved_adjustment_origin_and_settings(project_root):
     path = transforms_path(project_root)
-    write_project_record(path, TRANSFORMS, {"params": {
+    origin = [100000.000000499, -1.000000501, -.0078125]
+    rounded = [100000., -1.000001, -.007812]
+    write_project_record(path, TRANSFORMS, {"origin": rounded, "transforms": {}, "params": {
         "block_mm": 120.0, "icp_block_mm": 80.0, "hold_sticker_sigma": True,
     }})
+    covariance = covariance_path(project_root)
+    np.savez(covariance, covariance=np.zeros((0, 0)), origin=origin, scan_ids=[], scan_columns=np.array([], dtype=int))
+    old_archive = covariance.read_bytes()
     original = content_digest(path.read_bytes())
 
     with pytest.raises(UnsupportedRecord, match="cloudet migrate"):
@@ -96,6 +103,11 @@ def test_saved_adjustment_keeps_identity(project_root):
     migrate_project(project_root)
     result = load_registration(project_root)
     assert registration_identity(project_root, result) == original
+    assert result["origin"] == rounded
+    assert np.array_equal(read_pose_snapshot(project_root).pose.origin, origin)
+    assert covariance.read_bytes() == old_archive
+    with np.load(covariance, allow_pickle=False) as archive:
+        assert np.array_equal(archive["origin"], origin)
     params, _ = in_use(project_root, load_settings(project_root).registration)
     assert (params.icp_block_mm, params.face_gap_block_mm) == (80.0, 120.0)
     assert not params.hold_sticker_normal

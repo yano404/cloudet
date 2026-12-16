@@ -21,6 +21,7 @@ __all__ = [
     "pending_previous",
     "load_registration",
     "registration_identity",
+    "registration_origin_values",
     "load_transforms",
     "require_converged_solution",
 ]
@@ -89,6 +90,11 @@ def load_registration(root: str | Path, name: str = ACTIVE_SOLUTION) -> dict | N
     if not path.is_file():
         return None
     return load_payload(path, TRANSFORMS)
+
+
+def registration_origin_values(origin) -> list[float]:
+    """Return the six-decimal JSON representation of the covariance origin."""
+    return [round(float(coordinate), 6) for coordinate in np.asarray(origin).ravel()]
 
 
 def registration_identity(root, document, name=ACTIVE_SOLUTION, *, contents=None):
