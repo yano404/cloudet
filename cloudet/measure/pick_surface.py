@@ -78,9 +78,9 @@ def _require_blocks(root, scan, path, *, cancelled):
 
 def collect_pick(project, surface, visible, display, direction, up, *, cancelled, compute_backend=None):
     """Gather the whole connected face using nearby blocks of each visible scan."""
-    with project_reader(project), capture_reads() as reads:
+    with project_reader(project), capture_reads():
         snapshot = read_project_pose_snapshot(project)
-        solution = identify_adjustment(project, "", snapshot.registration, reads)
+        solution = identify_adjustment(project, "", snapshot.registration)
         point_files = AcquisitionScans.capture_placed_files(project, load_scans(project), visible)
     settings = load_settings(project)
     crops = surface_crops(cancelled)

@@ -17,8 +17,8 @@ from cloudet.data.survey.build_commands import geometry_command, result_command
 from cloudet.data.survey.export_preferences import export_preferences_path
 from cloudet.data.project_updates import capture_project_edit
 from cloudet.data.references import RefPoint, References, World, save_references
-from cloudet.data.records import conversion_backup_path
-from cloudet.data.registration_files import transforms_path
+from cloudet.data.records import InvalidRecord, conversion_backup_path
+from cloudet.data.registration_files import covariance_path, transforms_path
 from cloudet.data.solution_catalogue import (
     keep_in_use,
     measure_solution,
@@ -34,6 +34,7 @@ from cloudet.measure.measure_export import export_measure, measure_requirements
 from cloudet.measure.measure_records import load_active_survey, save_survey_export
 from cloudet.measure.survey_workflow import run_survey, save_survey_build, save_survey_recipe
 from cloudet.migrate.project_formats import migrate_project
+from cloudet.register.results import use_in_measure
 
 from tests.support.project_records import write_project_record
 from tests.support.survey_testbed import (
@@ -453,19 +454,41 @@ def test_ambiguous_selector_is_refused(dimensions, capsys, operation):
     assert "Ambiguous solution 'first'" in capsys.readouterr().err
 
 
-def test_old_poses_stay_separate(dimensions):
+def test_kept_adjustments_with_explicit_ids_stay_separate(dimensions):
     project, _, _ = dimensions
-    path = transforms_path(project)
-    path.parent.mkdir(exist_ok=True)
+    saved = []
     for shift in (1., 2.):
-        placement = np.eye(4)
-        placement[0, 3] = shift
-        write_project_record(path, TRANSFORMS, {"version": 1, "units": "mm", "transforms": {"scan": placement.tolist()},
-                                    "scans": {"scan": {"fixed": True}}})
+        identity = f"pose-{shift}"
+        fixed_adjustment(project, identity, translations={"scan": (shift, 0., 0.)})
         assert measure_solution(project) == ""
         entry = keep_in_use(project)
         assert measure_solution(project) == entry.id
-        assert solution_doc(project, entry.id)["transforms"]["scan"][0][3] == shift
+        saved.append((entry.id, identity, shift))
+
+    for name, identity, shift in saved:
+        document = solution_doc(project, name)
+        assert document["adjustment_id"] == identity
+        assert document["transforms"]["scan"][0][3] == shift
+        assert use_in_measure(project, name) == document
+        assert measure_solution(project) == name
+
+
+def test_pose_without_id_cannot_be_kept_or_replace_a_saved_adjustment(dimensions):
+    project, _, _ = dimensions
+    fixed_adjustment(project, "saved", translations={"scan": (1., 0., 0.)})
+    kept = keep_in_use(project)
+    before = solution_doc(project, kept.id)
+    live = transforms_path(project)
+    previous_covariance = covariance_path(project).read_bytes()
+    write_project_record(live, TRANSFORMS, {key: value for key, value in before.items() if key != "adjustment_id"})
+    refused = live.read_bytes()
+
+    assert measure_solution(project) is None
+    with pytest.raises(InvalidRecord, match="adjustment ID"):
+        keep_in_use(project)
+    assert live.read_bytes() == refused
+    assert covariance_path(project).read_bytes() == previous_covariance
+    assert solution_doc(project, kept.id) == before
 
 
 def test_kept_results_ignore_active_switch(dimensions):

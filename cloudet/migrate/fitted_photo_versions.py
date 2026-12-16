@@ -3,16 +3,15 @@
 from cloudet.data.calculation_values import (
     FITTED_PHOTO_INPUT_VERSION, VALUE_VERSION, calculation_input_version, fitted_photo_input_version,
 )
-from cloudet.data.files import content_digest, json_file_bytes, read_bytes
+from cloudet.data.files import content_digest, read_bytes
 from cloudet.data.formats import PHOTOGRAMMETRY, SOLUTION, TRANSFORMS, validate_payload
 from cloudet.data.photogrammetry import load_photogrammetry, photogrammetry_path
 from cloudet.data.record_backups import backup_contents
 from cloudet.data.records import record_backup_paths
-from cloudet.data.registration_files import registration_dir, registration_identity
-from cloudet.data.solution_catalogue import saved_solution_identity
+from cloudet.data.registration_files import registration_dir, transforms_path
 from cloudet.data.solutions import solution_from_payload
 from cloudet.migrate.observation_versions import migrate_observation_document
-from cloudet.migrate.record_conversion import decode_conversion_record
+from cloudet.migrate.record_conversion import conversion_adjustment_identity, decode_conversion_record
 from cloudet.migrate.record_locations import project_records
 
 
@@ -67,16 +66,20 @@ def _recorded_photo_version(root, path, document, relative):
 
 
 def _matching_solution(root, path, body):
-    identity = body.get("adjustment_id")
-    if not identity:
-        original = read_bytes(path)
-        document, version = decode_conversion_record(TRANSFORMS, original, path)
-        contents = json_file_bytes(document) if version is not None else original
-        identity = registration_identity(root, body, contents=contents)
+    identity = body.get("adjustment_id") or conversion_adjustment_identity(path)
     preferred = path.stem.removeprefix("transforms").removeprefix("_") if path.parent == registration_dir(root) else None
     entries = (_solution_for_photo_conversion(source) for source, kind in project_records(root) if kind is SOLUTION)
-    matching = [entry for entry in entries if saved_solution_identity(root, entry) == identity]
+    matching = [entry for entry in entries if _solution_identity_for_conversion(root, entry) == identity]
     return min(matching, key=lambda entry: (entry.id != preferred, entry.created), default=None)
+
+
+def _solution_identity_for_conversion(root, entry):
+    if identity := entry.extra.get("adjustment_id"):
+        return identity
+    try:
+        return conversion_adjustment_identity(transforms_path(root, entry.id), derive_only=True)
+    except (OSError, ValueError):
+        return None
 
 
 def _solution_for_photo_conversion(path):

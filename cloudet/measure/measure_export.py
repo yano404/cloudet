@@ -27,7 +27,7 @@ BETWEEN_SOURCES_LIMIT_UM = 200.  # Maximum uncertainty across scans or between a
 def _solution(project, record):
     identity = record.solution.identity
     names = solution_names(project)
-    solution = next((entry for entry in load_solutions(project) if saved_solution_identity(project, entry) == identity), None)
+    solution = next((entry for entry in load_solutions(project) if saved_solution_identity(entry) == identity), None)
     initial = load_registration(project)
     active = active_adjustment_id(project, initial)
     suffix = record.solution.suffix if identity != active else ""

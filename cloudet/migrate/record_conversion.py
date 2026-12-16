@@ -4,7 +4,7 @@ from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 
 from cloudet.data.exports import EXPORT_CONVERSION_SOURCE, export_record_format
-from cloudet.data.files import copy_atomic, json_file_bytes, read_bytes, write_json_atomic
+from cloudet.data.files import content_digest, copy_atomic, json_file_bytes, read_bytes, write_json_atomic
 from cloudet.data.formats import MARKERS, MARK_PLANE, MATCHES, TRANSFORMS, encode_payload, payload_versions, validate_payload
 from cloudet.data.mark_planes.paths import PLANE_CONVERSION_ORIGIN
 from cloudet.data.record_backups import backup_attachments
@@ -40,6 +40,16 @@ def load_conversion_payload(path, kind, *, contents=None):
     """Read values for conversion, leaving the source file untouched."""
     document, _ = decode_conversion_record(kind, read_bytes(path) if contents is None else contents, path)
     return validate_payload(path, kind, document["body"], units=document["units"], version=document["version"])
+
+
+def conversion_adjustment_identity(path, *, derive_only=False):
+    """Identify an earlier adjustment from its preserved bytes for explicit conversion."""
+    original = read_bytes(path)
+    document, version = decode_conversion_record(TRANSFORMS, original, path)
+    if identity := document["body"].get("adjustment_id"):
+        return None if derive_only else identity
+    encoded = original if version is None else json_file_bytes(document)
+    return original_record_digest(path, TRANSFORMS, encoded, TRANSFORMS_CONVERSION_ORIGIN) or content_digest(encoded)
 
 
 def publish_conversion(path, kind, document, version, *, attachments=(), backup=None):

@@ -18,7 +18,7 @@ from cloudet.data.formats import (
 from cloudet.data.operations.operation_history import operation_history_path
 from cloudet.data.osfiles import glob_files
 from cloudet.data.record_backups import converted_backup_path, restore_record_backup
-from cloudet.data.records import edit_timestamp, format_backup_path, record_backup_paths
+from cloudet.data.records import InvalidRecord, edit_timestamp, format_backup_path, record_backup_paths
 from cloudet.data.registration_files import previous_dir, verify_previous_files
 from cloudet.data.solution_catalogue import solution_names
 from cloudet.data.solutions import load_solutions
@@ -237,11 +237,11 @@ def current_payloads(project_root):
         }),
         "registration/photogrammetry.json": (PHOTOGRAMMETRY, {"points": [{"name": "P1", "xyz": [3, 2, 1]}]}),
         "registration/photogrammetry_matches.json": (MATCHES, {"pairs": []}),
-        "registration/transforms.json": (TRANSFORMS, {"transforms": {"a": np.eye(4).tolist()}}),
+        "registration/transforms.json": (TRANSFORMS, {"adjustment_id": "saved", "transforms": {"a": np.eye(4).tolist()}}),
         "registration/edges/index.json": (EDGES, {"centers": {"a": [1, 2, 3]}}),
         "objects/references.json": (REFERENCES, {"points": []}),
         "objects/objects.json": (OBJECTS, {"objects": [], "unassigned": []}),
-        "objects/solutions/s0001.json": (SOLUTION, {"id": "s0001", "inputs": {}}),
+        "objects/solutions/s0001.json": (SOLUTION, {"id": "s0001", "inputs": {}, "adjustment_id": "saved"}),
         "objects/solutions/names.json": (SOLUTION_NAMES, {"names": {"s0001": "first"}}),
     }
     return {write_flat(project_root, name, payload): kind for name, (kind, payload) in records.items()}
@@ -350,8 +350,10 @@ def test_copies_saved_solution(project_root, earlier_solution):
     former = next(path for path in earlier_solution if path.name == "first.json")
     before = load_conversion_payload(former, SOLUTION)
     migrate_project(project_root)
-    saved, = load_solutions(project_root)
-    assert saved.solution_payload() == before
+    saved = project_root / "objects/solutions/first.json"
+    assert load_conversion_payload(saved, SOLUTION) == before
+    with pytest.raises(InvalidRecord, match="adjustment ID"):
+        load_solutions(project_root)
 
 
 def test_keeps_the_visible_solution_name(project_root, earlier_solution):
@@ -363,7 +365,8 @@ def test_keeps_the_visible_solution_name(project_root, earlier_solution):
 
 def test_current_solution_wins(project_root, earlier_solution):
     current = project_root / "objects/solutions/first.json"
-    store_payload(current, SOLUTION, {"id": "first", "created": edit_timestamp(), "inputs": {}, "transforms": "current"})
+    store_payload(current, SOLUTION, {"id": "first", "created": edit_timestamp(), "inputs": {},
+                                   "adjustment_id": "current", "transforms": "current"})
     original = current.read_bytes()
     migrate_project(project_root)
     assert current.read_bytes() == original

@@ -86,11 +86,14 @@ def flat_payload(tmp_path, request):
     kind = request.param
     path = tmp_path / "record.json"
     original = json.dumps({"version": min(payload_versions(kind)), "note": "sample"}).encode("utf-8")
-    return path, kind, original
+    current = {"note": "current"}
+    if kind in (formats.TRANSFORMS, formats.SOLUTION):
+        current["adjustment_id"] = "saved"
+    return path, kind, original, current
 
 
 def test_load_refuses_flat_record(flat_payload):
-    path, kind, original = flat_payload
+    path, kind, original, _ = flat_payload
     path.write_bytes(original)
     before = path.stat().st_mtime_ns
     with pytest.raises(UnsupportedRecord, match="cloudet migrate"):
@@ -101,22 +104,22 @@ def test_load_refuses_flat_record(flat_payload):
 
 
 def test_save_refuses_flat_record(flat_payload):
-    path, kind, original = flat_payload
+    path, kind, original, current = flat_payload
     path.write_bytes(original)
     with pytest.raises(UnsupportedRecord, match="cloudet migrate"):
-        store_payload(path, kind, {"note": "current"})
+        store_payload(path, kind, current)
     assert path.read_bytes() == original
 
 
 def test_save_refuses_future_record(flat_payload):
-    path, kind, _ = flat_payload
-    store_payload(path, kind, {"note": "current"})
+    path, kind, _, current = flat_payload
+    store_payload(path, kind, current)
     stored = json.loads(path.read_bytes())
     stored["version"] += 1
     future = json.dumps(stored).encode("utf-8")
     path.write_bytes(future)
     with pytest.raises(UnsupportedRecord):
-        store_payload(path, kind, {"note": "changed"})
+        store_payload(path, kind, {**current, "note": "changed"})
     assert path.read_bytes() == future
 
 

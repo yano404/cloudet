@@ -14,6 +14,7 @@ from cloudet.data.input_versions import InputSnapshot, input_versions
 from cloudet.data.photogrammetry import PhotoSet, load_photogrammetry, save_photogrammetry
 from cloudet.data.photo_matches import load_matches, matches_path, save_matches
 from cloudet.data.records import format_backup_path
+from cloudet.data.registration_files import load_registration
 from cloudet.data.solutions import check_solution, load_solution_entry, record_solution, save_solution
 from cloudet.register.photo_matching import PhotoMatchOptions, llp_sticker_points, match_auto, match_from_pairs
 from cloudet.data.markers import MarkerSet, Observation, load_markers, save_markers
@@ -261,7 +262,7 @@ def test_same_pairs_keep_older_solution(old_correspondences, has_observation_ver
     matched_digest = recorded["photogrammetry_matches"]["sha256"]
     extra = {"observation_versions": {str(path.relative_to(root)): matched_digest}} if (
         has_observation_versions) else {}
-    solution = record_solution("original", recorded, **extra)
+    solution = record_solution("original", recorded, adjustment_id=load_registration(root)["adjustment_id"], **extra)
     save_solution(root, solution)
 
     match_project(root, PHOTO_SETTINGS)
@@ -289,7 +290,7 @@ def test_equivalent_pairs_use_solved_frame(old_correspondences):
     """Adjust uses the solved frame for equivalent migrated pairs."""
     root, _, recorded = old_correspondences
     before = adjust_project(root, PHOTO_SETTINGS)
-    solution = record_solution("original", recorded)
+    solution = record_solution("original", recorded, adjustment_id=load_registration(root)["adjustment_id"])
     save_solution(root, solution)
     matched = load_matches(root)
     moved_frame = replace(matched.similarity, rotation=so3_exp([np.pi, 0, 0]) @ matched.similarity.rotation)

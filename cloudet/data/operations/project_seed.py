@@ -31,6 +31,19 @@ from cloudet.data.survey.result_format import read_saved_measurement
 
 def initialize_project_history(root, *, dry_run=False):
     """Record the one starting state without replacing existing project files."""
+    return _initialize_project_history(root, dry_run, starting_operations)
+
+
+def initialize_converted_project_history(root, adjustment, *, dry_run=False):
+    """Record a converted history with the adjustment reference derived by conversion."""
+    if adjustment is None:
+        return initialize_project_history(root, dry_run=dry_run)
+    return _initialize_project_history(
+        root, dry_run, lambda project, _previous: (_project_seed(project, None, adjustment),),
+    )
+
+
+def _initialize_project_history(root, dry_run, starting):
     root = Path(root)
     access = project_reader if dry_run else project_writer
     with access(root):
@@ -41,12 +54,16 @@ def initialize_project_history(root, *, dry_run=False):
         if dry_run:
             return operation_history_path(root)
         version = previous.history_version if previous is not None else None
-        return save_operation_history(root, OperationHistory(starting_operations(root, previous)), expected_version=version)
+        return save_operation_history(root, OperationHistory(starting(root, previous)), expected_version=version)
 
 
 def starting_operations(root, history, *, measured_recipe=None):
     """Prepare the initial state for publication with a project's first operation."""
-    return (_project_seed(Path(root), measured_recipe),) if history is None or not history.operations else ()
+    if history is not None and history.operations:
+        return ()
+    root = Path(root)
+    adjustment = active_adjustment_id(root, load_registration(root))
+    return (_project_seed(root, measured_recipe, adjustment),)
 
 
 @contextmanager
@@ -61,13 +78,12 @@ def publish_project_actions(root, actions, targets):
             yield provenance
 
 
-def _project_seed(root, measured_recipe):
+def _project_seed(root, measured_recipe, adjustment):
     path = objects_path(root)
     projected, provenance = read_catalogue_projection(path)
     if provenance is not None:
         raise ValueError("The catalogue's operation history is missing.")
     catalogue = object_catalogue_payload(Objects() if projected is None else objects_from_payload(projected, path.parent))
-    adjustment = active_adjustment_id(root, load_registration(root))
     measurement = read_saved_measurement(root, adjustment)
     survey_inputs = tuple(entry for entry in (measurement or {}).get("inputs", ()) if "scan_input_version" in entry)
     recipe, recipe_bindings, recipe_problems = (

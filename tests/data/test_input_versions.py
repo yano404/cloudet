@@ -87,7 +87,7 @@ def test_added_observations_block_publish(tmp_path):
 
 def test_rejects_nonconverged_pose(tmp_path):
     """Pose reader refuses nonconverged adjustment."""
-    store_payload(transforms_path(tmp_path), TRANSFORMS, {"converged": False, "transforms": {}}, root=tmp_path)
+    store_payload(transforms_path(tmp_path), TRANSFORMS, {"adjustment_id": "nonconverged", "converged": False, "transforms": {}}, root=tmp_path)
     with pytest.raises(ValueError, match="did not converge"):
         read_pose_snapshot(tmp_path)
 

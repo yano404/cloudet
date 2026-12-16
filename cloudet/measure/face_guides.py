@@ -54,10 +54,10 @@ class DisplayGuideInputs:
 
 def read_face_guides(root, *, display: DisplayGuideInputs | None = None, cancelled=None):
     """Read the acquisition and provide the geometry to display its source guides."""
-    with project_reader(root), capture_reads() as reads:
+    with project_reader(root), capture_reads():
         if display is None:
             snapshot = read_project_pose_snapshot(root)
-            identity = identify_adjustment(root, "", snapshot.registration, reads).identity
+            identity = identify_adjustment(root, "", snapshot.registration).identity
             objects = load_object_listing(root) or Objects()
             inputs = AcquisitionInputs.read(root, snapshot, objects)
             outlines = read_mark_guides(root, snapshot.pose.transforms)

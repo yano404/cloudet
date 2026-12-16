@@ -9,10 +9,13 @@ import numpy as np
 from cloudet.core.calculation_errors import CalculationRefused
 from cloudet.core.pose_uncertainty import PoseCovariance, largest_point_sigma, scan_block, symmetric_covariance
 from cloudet.core.se3 import transform_point
+from cloudet.data.adjustment_ids import open_covariance_archive, require_covariance_adjustment, valid_adjustment_id
 from cloudet.data.files import read_bytes
+from cloudet.data.formats import TRANSFORMS, load_payload
 from cloudet.data.registration_files import (
     ACTIVE_SOLUTION,
-    covariance_path, load_registration, registration_identity, registration_origin_values, require_converged_solution, transforms_path,
+    covariance_path, load_registration, registration_identity, registration_origin_values, require_converged_solution,
+    transforms_path,
 )
 from cloudet.data.scans import load_scans
 
@@ -34,9 +37,8 @@ class PoseSnapshot:
         if registration is None:
             return False
         saved_id = self.registration.get("adjustment_id")
-        if saved_id != registration.get("adjustment_id"):
-            return False
-        return bool(saved_id) or self.registration == registration
+        current_id = registration.get("adjustment_id")
+        return valid_adjustment_id(saved_id) and valid_adjustment_id(current_id) and saved_id == current_id
 
 
 # Roundoff in a correlation matrix reconstructed from the normal equations.
@@ -99,9 +101,7 @@ def _validate_pose_blocks(registration: dict, columns: dict[str, int], fixed: fr
 
 def pose_from_covariance_archive(registration: dict, archive, source: str) -> PoseCovariance:
     """Read covariance for the given registration, checking its identity and layout."""
-    version = str(archive["adjustment_id"]) if "adjustment_id" in archive else None
-    if version != registration.get("adjustment_id"):
-        raise CalculationRefused(f"transforms.json and {source} are of different adjustments (a save cut short?): adjust again")
+    require_covariance_adjustment(registration, archive, source)
     missing = {"covariance", "origin", "scan_ids", "scan_columns"} - set(archive.files)
     if missing:
         raise CalculationRefused(f"{source}: missing {', '.join(sorted(missing))}")
@@ -136,12 +136,15 @@ def _photo_covariance(archive, pose: PoseCovariance):
 
 def read_pose_snapshot(root: str | Path, name: str = ACTIVE_SOLUTION) -> PoseSnapshot:
     """Read one adjustment's poses and covariance, rejecting a mixed publication."""
-    registration = load_registration(root, name)
-    if registration is None:
-        raise FileNotFoundError(f"no readable registration ({transforms_path(root, name)})")
+    return read_pose_snapshot_files(transforms_path(root, name), covariance_path(root, name), name=name)
+
+
+def read_pose_snapshot_files(transforms, covariance, *, name=ACTIVE_SOLUTION):
+    """Validate the saved pose files, including a pair in a recovery directory."""
+    registration = load_payload(transforms, TRANSFORMS)
     require_converged_solution(registration)
-    with np.load(BytesIO(read_bytes(covariance_path(root, name))), allow_pickle=False) as archive:
-        pose = pose_from_covariance_archive(registration, archive, "covariance.npz")
+    with open_covariance_archive(BytesIO(read_bytes(covariance)), covariance.name) as archive:
+        pose = pose_from_covariance_archive(registration, archive, covariance.name)
         if "photo_cross" in archive and archive["photo_cross"].size:
             if not {"photo_names", "photo_covariance"} <= set(archive.files):
                 raise CalculationRefused("covariance.npz: incomplete photogrammetry covariance")

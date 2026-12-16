@@ -21,10 +21,9 @@ class SurveySolution:
     suffix: str | None
 
 
-def identify_adjustment(project, suffix, registration, reads):
-    """Identify a saved adjustment using the same bytes already read by its caller."""
-    contents = reads.get(transforms_path(project, suffix).resolve())
-    return SurveySolution(registration_identity(project, registration, suffix, contents=contents), suffix)
+def identify_adjustment(project, suffix, registration):
+    """Identify the saved adjustment already read by the caller."""
+    return SurveySolution(registration_identity(project, registration, suffix), suffix)
 
 
 def resolve_survey_solution(project, selection):
@@ -57,7 +56,7 @@ def _survey_aliases(project, selection, active, entries):
             candidates[identity] = SurveySolution(identity, selection)
     names = solution_names(project)
     for entry in entries:
-        identity = saved_solution_identity(project, entry)
+        identity = saved_solution_identity(entry)
         if identity and (identity == selection or entry.id == selection or names.get(entry.id) == selection):
             solution = solution_doc(project, entry.id, solutions=entries)
             identity = registration_identity(project, solution, entry.id)

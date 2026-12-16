@@ -413,34 +413,21 @@ def test_interruption_keeps_complete_sets(project, tmp_path, monkeypatch, what, 
         assert not list(reg.glob("*.tmp")), at
 
 
-def test_recovery_matches_content(project, tmp_path, monkeypatch):
-    """Adjustments saved before the id existed: a save cut after the new covariance is undone from the
-    staged copy, told by transforms.json's content.
-
-    Recovery identifies an earlier adjustment by its content.
-    """
-
+def test_recovery_distinguishes_transforms_content_even_with_the_same_id(project, tmp_path):
     root = unadjusted_copy(project_with_stickers(project, tmp_path))
     adjust_project(root, OVERLAP_SETTINGS)
     reg = root / "registration"
-    doc = read_project_json(reg / "transforms.json")
-    doc.pop("adjustment_id")
-    write_project_record(reg / "transforms.json", TRANSFORMS, doc)
-    cov_before = (reg / "covariance.npz").read_bytes()
-    t_before = (reg / "transforms.json").read_bytes()
-
-    pending = adjust_project(root, OVERLAP_SETTINGS, save=False)
+    transforms = reg / "transforms.json"
+    before = transforms.read_bytes()
+    doc = read_project_json(transforms)
     assert register_results._stage_current(root)
-    real = records.write_json_atomic
-    monkeypatch.setattr(records, "write_json_atomic",
-                        lambda path, *a, **k: (_ for _ in ()).throw(OSError("cut")) if Path(path).name == "transforms.json"
-                        else real(path, *a, **k))
-    with pytest.raises(OSError):
-        register_results.save_registration(root, pending)
-    monkeypatch.undo()
-    assert (reg / "covariance.npz").read_bytes() != cov_before  # the mix the crash left
+    write_project_record(transforms, TRANSFORMS, {**doc, "report_note": "The new document has been written."})
+    published = transforms.read_bytes()
+
     register_results.recover_previous(root)
-    assert (reg / "covariance.npz").read_bytes() == cov_before and (reg / "transforms.json").read_bytes() == t_before
+
+    assert transforms.read_bytes() == published and (previous_dir(root) / transforms.name).read_bytes() == before
+    assert read_pose_snapshot(root).registration["adjustment_id"] == doc["adjustment_id"]
 
 
 def test_a_damaged_copy_is_never_installed(project, tmp_path):

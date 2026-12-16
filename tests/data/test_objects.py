@@ -145,7 +145,7 @@ def _scanned_solution(project, identity, **metadata):
     references = project / INPUTS["references"]
     observation_files = {scans: scans.read_bytes(), references: None}
     observed = InputSnapshot(project, observation_files).observation_versions()
-    return record_solution(identity, {}, observation_versions=observed, **metadata)
+    return record_solution(identity, {}, adjustment_id=identity, observation_versions=observed, **metadata)
 
 
 def test_solution_detects_changed_inputs(tmp_path):

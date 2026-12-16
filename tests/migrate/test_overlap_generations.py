@@ -119,7 +119,7 @@ def saved_observations(saved_pair):
         converted = {**earlier, "generation": RETAINED_OVERLAP_INDEX_PREFIX + "source"}
         origin = conversion_origin(OVERLAP_CONVERSION_SOURCE, index, converted, original)
         write_record(index, EDGES, converted, root=root, inputs=(origin,))
-    store_payload(transforms_path(root), TRANSFORMS, {"transforms": {"left": np.eye(4).tolist()}}, root=root,
+    store_payload(transforms_path(root), TRANSFORMS, {"adjustment_id": "saved", "transforms": {"left": np.eye(4).tolist()}}, root=root,
                   inputs=record_inputs(root, records))
     return root, records
 

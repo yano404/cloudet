@@ -7,9 +7,9 @@ from pathlib import Path
 import numpy as np
 
 from cloudet.core.calculation_errors import CalculationRefused
-from cloudet.data.files import content_digest, file_digest, read_bytes
+from cloudet.data.adjustment_ids import require_adjustment_id
+from cloudet.data.files import file_digest
 from cloudet.data.formats import TRANSFORMS, load_payload
-from cloudet.data.records import original_record_digest
 
 __all__ = [
     "registration_dir",
@@ -97,14 +97,9 @@ def registration_origin_values(origin) -> list[float]:
     return [round(float(coordinate), 6) for coordinate in np.asarray(origin).ravel()]
 
 
-def registration_identity(root, document, name=ACTIVE_SOLUTION, *, contents=None):
-    """Identify the saved adjustment by its ID or the bytes of a record without one."""
-    identity = document.get("adjustment_id")
-    if identity:
-        return identity
-    path = transforms_path(root, name)
-    contents = read_bytes(path) if contents is None else contents
-    return original_record_digest(path, TRANSFORMS, contents, TRANSFORMS_CONVERSION_ORIGIN) or content_digest(contents)
+def registration_identity(root, document, name=ACTIVE_SOLUTION):
+    """Read the identity explicitly recorded by a saved adjustment."""
+    return require_adjustment_id(document.get("adjustment_id"), transforms_path(root, name).name)
 
 
 def photogrammetry_placement(document):

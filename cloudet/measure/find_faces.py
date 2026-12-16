@@ -44,14 +44,14 @@ class _Inputs:
 
 
 
-def _read_inputs(root, records, *, objects=None, settings=None, suffix=""):
+def _read_inputs(root, *, objects=None, settings=None, suffix=""):
     if objects is None:
         objects = load_objects(root)
     if objects is None or not objects.faces():
         raise InvalidMeasurement("Create objects and faces in Register first.")
     scans = load_scans(root)
     snapshot = read_project_pose_snapshot(root, suffix, scans=scans)
-    solution = identify_adjustment(root, suffix, snapshot.registration, records).identity
+    solution = identify_adjustment(root, suffix, snapshot.registration).identity
     if settings is None:
         settings = load_settings(root)
     acquisition = AcquisitionInputs.read(root, snapshot, objects, settings, scans=scans)
@@ -246,7 +246,7 @@ def find_faces(root, *, cancelled, progress, found=None, solution=None, reuse=Fa
     if cancelled():
         return None
     with project_reader(root), capture_reads(include_missing=True) as records:
-        inputs = _read_inputs(root, records)
+        inputs = _read_inputs(root)
         if solution is not None and solution != inputs.solution:
             raise InvalidMeasurement("The adjustment changed before acquiring faces.")
         scope, derived = _find_scope(root, inputs, reuse)
@@ -362,7 +362,7 @@ def _find_revision_inputs(root, action, objects, identities, records, options):
     if selection.suffix is None:
         raise InvalidMeasurement("The adjustment used by this Find is no longer saved.")
     settings = _recorded_find_settings(root, action)
-    inputs = _read_inputs(root, records, objects=objects, settings=settings, suffix=selection.suffix)
+    inputs = _read_inputs(root, objects=objects, settings=settings, suffix=selection.suffix)
     if inputs.solution != selection.identity:
         raise InvalidMeasurement("The saved adjustment changed since this Find was recorded.")
     selected = tuple(dict.fromkeys(identities))

@@ -12,9 +12,9 @@ from cloudet.data.formats import SCANS, SETTINGS, TRANSFORMS, store_payload, EDG
 from cloudet.data.pose_files import centre_sigmas, read_pose_snapshot, validate_covariance
 from cloudet.data.references import References, load_references, save_references
 from cloudet.data.registration_files import load_registration, transforms_path, covariance_path, edges_dir, perfect_photogrammetry_path
-from cloudet.register.photo_share import load_perfect_photogrammetry_pose
 from cloudet.data.scans import load_scans
 from cloudet.data.settings import CloudetSettings, RegistrationParams, load_settings, save_settings
+from cloudet.register.photo_share import load_perfect_photogrammetry_pose
 from tests.support.project_records import write_project_record
 
 
@@ -41,7 +41,7 @@ def test_cone_position_needs_known_reference(tmp_path):
 def test_rejects_inverse_coordinates(tmp_path):
     """Rejects the inverse coordinate convention."""
     path = transforms_path(tmp_path)
-    store_payload(path, TRANSFORMS, {"transforms": {"scan": np.eye(4).tolist()}}, root=tmp_path)
+    store_payload(path, TRANSFORMS, {"adjustment_id": "saved", "transforms": {"scan": np.eye(4).tolist()}}, root=tmp_path)
     doc = json.loads(path.read_text())
     doc["body"]["coordinate_convention"] = "registration_to_scan_export"
     path.write_text(json.dumps(doc))
@@ -52,7 +52,7 @@ def test_rejects_inverse_coordinates(tmp_path):
 def test_transforms_need_coordinate_rule(tmp_path):
     """Current transforms require a coordinate convention."""
     path = transforms_path(tmp_path)
-    store_payload(path, TRANSFORMS, {"transforms": {"scan": np.eye(4).tolist()}}, root=tmp_path)
+    store_payload(path, TRANSFORMS, {"adjustment_id": "saved", "transforms": {"scan": np.eye(4).tolist()}}, root=tmp_path)
     document = json.loads(path.read_text())
     del document["body"]["coordinate_convention"]
     path.write_text(json.dumps(document))
@@ -86,30 +86,11 @@ def test_missing_covariance_is_not_fixed():
 
 def test_covariance_columns_match_scan_ids(tmp_path):
     """Covariance columns must match the scan ids."""
-    store_payload(transforms_path(tmp_path), TRANSFORMS, {"transforms": {"scan": np.eye(4).tolist()}}, root=tmp_path)
-    np.savez(covariance_path(tmp_path), covariance=np.eye(6), origin=np.zeros(3),
+    store_payload(transforms_path(tmp_path), TRANSFORMS, {"adjustment_id": "saved", "transforms": {"scan": np.eye(4).tolist()}}, root=tmp_path)
+    np.savez(covariance_path(tmp_path), adjustment_id="saved", covariance=np.eye(6), origin=np.zeros(3),
              scan_ids=np.array(["scan"]), scan_columns=np.empty(0, dtype=np.int64))
     with pytest.raises(ValueError, match="invalid scan columns"):
         read_pose_snapshot(tmp_path)
-
-
-def test_coincident_surfaces_have_zero_error():
-    """Exact coincident faces have zero surface variance."""
-    assert delta_from_gaps([0, 0], [0, 0]) == (0, 0)
-
-
-
-def test_mixed_gap_variances_stay_finite():
-
-    variance, sigma = delta_from_gaps([np.sqrt(2), 0, 0, 0, 0, 0], [0, 2, 2, 2, 2, 2])
-    assert 0 < variance < 1
-    assert 0 < sigma < float("inf")
-
-
-def test_covariance_requires_psd():
-    """Covariance must be positive semidefinite."""
-    with pytest.raises(ValueError, match="not positive semidefinite"):
-        validate_covariance(np.array([[1.0, 2.0], [2.0, 1.0]]), "test covariance")
 
 
 @pytest.mark.parametrize("offset", [0.00000075, .5, 1.5])
@@ -146,15 +127,34 @@ def test_missing_json_origin_uses_full_archive_origin(tmp_path):
     assert np.array_equal(read_pose_snapshot(tmp_path).pose.origin, origin)
 
 
+def test_coincident_surfaces_have_zero_error():
+    """Exact coincident faces have zero surface variance."""
+    assert delta_from_gaps([0, 0], [0, 0]) == (0, 0)
+
+
+
+def test_mixed_gap_variances_stay_finite():
+
+    variance, sigma = delta_from_gaps([np.sqrt(2), 0, 0, 0, 0, 0], [0, 2, 2, 2, 2, 2])
+    assert 0 < variance < 1
+    assert 0 < sigma < float("inf")
+
+
+def test_covariance_requires_psd():
+    """Covariance must be positive semidefinite."""
+    with pytest.raises(ValueError, match="not positive semidefinite"):
+        validate_covariance(np.array([[1.0, 2.0], [2.0, 1.0]]), "test covariance")
+
+
 @pytest.fixture
 def asymmetric_covariance_archive(tmp_path):
 
-    store_payload(transforms_path(tmp_path), TRANSFORMS, {"transforms": {"scan": np.eye(4).tolist()}}, root=tmp_path)
+    store_payload(transforms_path(tmp_path), TRANSFORMS, {"adjustment_id": "saved", "transforms": {"scan": np.eye(4).tolist()}}, root=tmp_path)
 
     def write(asymmetry):
         covariance = np.eye(6)
         covariance[0, 1] = asymmetry
-        np.savez(covariance_path(tmp_path), covariance=covariance, origin=np.zeros(3),
+        np.savez(covariance_path(tmp_path), adjustment_id="saved", covariance=covariance, origin=np.zeros(3),
                  scan_ids=np.array(["scan"]), scan_columns=np.zeros(1, dtype=int))
         return tmp_path
 
@@ -178,8 +178,8 @@ def test_asymmetric_covariance_is_refused(asymmetric_covariance_archive):
 def test_columns_cannot_join_positions(tmp_path):
     """Covariance columns cannot join distinct positions."""
     store_payload(transforms_path(tmp_path), TRANSFORMS,
-                  {"transforms": {"scan_a": np.eye(4).tolist(), "scan_b": np.eye(4).tolist()}}, root=tmp_path)
-    np.savez(covariance_path(tmp_path), covariance=np.eye(6), origin=np.zeros(3),
+                  {"adjustment_id": "saved", "transforms": {"scan_a": np.eye(4).tolist(), "scan_b": np.eye(4).tolist()}}, root=tmp_path)
+    np.savez(covariance_path(tmp_path), adjustment_id="saved", covariance=np.eye(6), origin=np.zeros(3),
              scan_ids=np.array(["scan_a", "scan_b"]), scan_columns=np.zeros(2, dtype=int))
     with pytest.raises(ValueError, match="different device positions share covariance columns"):
         read_pose_snapshot(tmp_path)
@@ -191,7 +191,7 @@ def test_save_refuses_bad_rigid_transform(tmp_path):
     value = np.eye(4)
     value[1, 1] = 2.0
     with pytest.raises(ValueError, match="proper rigid transform"):
-        store_payload(path, TRANSFORMS, {"transforms": {"scan": value.tolist()}}, root=tmp_path)
+        store_payload(path, TRANSFORMS, {"adjustment_id": "saved", "transforms": {"scan": value.tolist()}}, root=tmp_path)
     assert not path.exists()
 
 

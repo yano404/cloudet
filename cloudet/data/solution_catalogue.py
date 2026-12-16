@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
+from cloudet.data.adjustment_ids import require_adjustment_id
 from cloudet.data.registration_files import (
     ACTIVE_SOLUTION,
     covariance_path,
@@ -179,8 +180,8 @@ def solution_doc(root: str | Path, sid: str, *, solutions=None) -> dict:
     registration = load_registration(root, sid)
     if registration is None:
         raise ValueError(f"solution {sid}: transforms_{sid}.json is not there")
-    expected = solution.extra.get("adjustment_id")
-    actual = registration_identity(root, registration, sid) if expected else registration.get("adjustment_id")
+    expected = saved_solution_identity(solution)
+    actual = registration_identity(root, registration, sid)
     if actual != expected:
         raise ValueError(f"solution {sid}: transforms_{sid}.json is another adjustment than its record's")
     return registration
@@ -203,16 +204,9 @@ def solution_for_registration(root, doc, solutions=None) -> str | None:
         return None
     rows = load_solutions(root) if solutions is None else solutions
     identity = registration_identity(root, doc)
-    return next((row.id for row in rows if saved_solution_identity(root, row) == identity), ACTIVE_SOLUTION)
+    return next((row.id for row in rows if saved_solution_identity(row) == identity), ACTIVE_SOLUTION)
 
 
-def saved_solution_identity(root, entry):
-    """Read the registered identity or derive it from a saved record without an ID."""
-    identity = entry.extra.get("adjustment_id")
-    if identity:
-        return identity
-    try:
-        document = load_registration(root, entry.id)
-        return registration_identity(root, document, entry.id) if document and not document.get("adjustment_id") else None
-    except (OSError, ValueError):
-        return None
+def saved_solution_identity(entry):
+    """Read the identity explicitly recorded by a kept solution."""
+    return require_adjustment_id(entry.extra.get("adjustment_id"), f"solution {entry.id}")

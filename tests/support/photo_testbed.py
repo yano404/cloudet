@@ -51,6 +51,7 @@ def write_photo_project(root):
     reg = root / "registration"
     reg.mkdir(exist_ok=True)
     store_payload(reg / "transforms.json", TRANSFORMS, {
+        "adjustment_id": "saved-photo-fixture",
         "version": 1, "created": "2026-12-01T00:00:00+00:00", "converged": True, "iterations": 5,
         "params": {"variance_components": True}, "used_observations": {"cones": True, "edges": True},
         "reference": {"kind": "scan", "scan": "scan_1"}, "excluded_edges": [],

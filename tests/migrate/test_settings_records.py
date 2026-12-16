@@ -10,14 +10,14 @@ from cloudet.data.files import content_digest
 from cloudet.data.formats import SETTINGS, TRANSFORMS
 from cloudet.data.input_versions import input_versions, measurement_version_changes, record_input_fingerprint
 from cloudet.data.pose_files import read_pose_snapshot
-from cloudet.data.records import UnsupportedRecord, read_record
-from cloudet.data.registration_files import covariance_path, load_registration, registration_identity, transforms_path
+from cloudet.data.records import InvalidRecord, UnsupportedRecord, read_record
+from cloudet.data.registration_files import covariance_path, load_registration, transforms_path
 from cloudet.data.operations.settings_edits import save_settings_changes
-from cloudet.data.settings import load_settings
+from cloudet.data.settings import load_settings, with_registration_changes
 from cloudet.data.solutions import SavedSolution, check_solution, load_solution_entry, save_solution
 from cloudet.data.survey.result_format import MEASURE_RESULTS
 from cloudet.migrate.project_formats import migrate_project
-from cloudet.register.adjustment_inputs import in_use
+from cloudet.migrate.record_conversion import conversion_adjustment_identity, load_conversion_payload
 from tests.support.project_records import write_project_record
 
 
@@ -51,7 +51,7 @@ def former_inputs(project_root, measurement_record):
     source = path.read_bytes()
     inputs = input_versions(project_root)
     assert inputs["settings"]["sha256"] == record_input_fingerprint(source, "settings")
-    run = SavedSolution("s0001", "2026-01-01", inputs)
+    run = SavedSolution("s0001", "2026-01-01", inputs, extra={"adjustment_id": "saved"})
     save_solution(project_root, run)
     measured = measurement_record([{
         "path": "settings.json", "digest": content_digest(source), "face_acquisition": True,
@@ -101,13 +101,14 @@ def test_conversion_preserves_saved_adjustment_origin_and_settings(project_root)
         load_registration(project_root)
 
     migrate_project(project_root)
-    result = load_registration(project_root)
-    assert registration_identity(project_root, result) == original
+    result = load_conversion_payload(path, TRANSFORMS)
+    assert conversion_adjustment_identity(path) == original
     assert result["origin"] == rounded
-    assert np.array_equal(read_pose_snapshot(project_root).pose.origin, origin)
+    with pytest.raises(InvalidRecord, match="adjustment ID"):
+        read_pose_snapshot(project_root)
     assert covariance.read_bytes() == old_archive
     with np.load(covariance, allow_pickle=False) as archive:
         assert np.array_equal(archive["origin"], origin)
-    params, _ = in_use(project_root, load_settings(project_root).registration)
+    params = with_registration_changes(load_settings(project_root).registration, result["params"])
     assert (params.icp_block_mm, params.face_gap_block_mm) == (80.0, 120.0)
     assert not params.hold_sticker_normal

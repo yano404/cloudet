@@ -8,7 +8,7 @@ from cloudet.data.formats import EDGES, MATCHES, PHOTOGRAMMETRY, TRANSFORMS, loa
 from cloudet.data.input_versions import INPUTS, is_observation_input, record_input_fingerprint
 from cloudet.data.record_backups import archived_input_contents
 from cloudet.data.records import read_record, record_backup_paths
-from cloudet.data.registration_files import edges_dir, load_registration
+from cloudet.data.registration_files import edges_dir, transforms_path
 from cloudet.migrate.overlap_generations import verified_overlap_origins
 from cloudet.migrate.position_input_archives import same_converted_position_input
 from cloudet.migrate.record_conversion import load_conversion_payload
@@ -84,7 +84,9 @@ def _converted_photo_matches(root, relative, current, version, expected):
     path = root / relative
     pairs = matching_pair_values(load_payload(path, MATCHES, contents=current))
     original = matching_pair_values(load_payload(path, MATCHES, contents=archived))
-    return solved_matching_frame(load_registration(root), pairs, matching_pair_version(original))
+    registration = transforms_path(root)
+    transforms = load_conversion_payload(registration, TRANSFORMS) if registration.is_file() else None
+    return solved_matching_frame(transforms, pairs, matching_pair_version(original))
 
 
 def _same_overlap_index(path, current, expected):

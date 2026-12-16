@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from cloudet.data.adjustment_ids import require_adjustment_id
+
 from cloudet.data.files import read_json, write_json_atomic
 from cloudet.data.record_validation import (
     require_current_registration_fields, require_current_setting_fields, validate_record_payload,
@@ -188,6 +190,8 @@ def _require_current_values(path, kind, payload):
         require_current_setting_fields(payload)
     if kind is TRANSFORMS:
         require_current_registration_fields(payload.get("params") or {})
+    if kind in (TRANSFORMS, SOLUTION):
+        require_adjustment_id(payload.get("adjustment_id"), path.name)
     if kind is MARKERS and payload["version"] != MARKERS.version:
         raise UnsupportedRecord(f"{path.name}: convert the observation version with cloudet migrate.")
     if kind is EDGES:

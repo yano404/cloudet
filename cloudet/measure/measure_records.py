@@ -195,13 +195,13 @@ def read_recorded_survey(project, selection, *, validate_current=False) -> Recor
 
 def load_active_survey(project) -> RecordedSurvey | None:
     """Look up the active result and check the versions it was calculated from."""
-    with project_reader(project), capture_reads() as reads:
+    with project_reader(project), capture_reads():
         registration = load_registration(project)
         if registration is None:
             if lone_scan(project) is None:
                 return None
             registration = read_project_pose_snapshot(project).registration
-        solution = identify_adjustment(project, "", registration, reads)
+        solution = identify_adjustment(project, "", registration)
         if not result_path(project, solution.identity).is_file():
             return None
         record = _read_measure_record(project, solution)

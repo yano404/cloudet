@@ -20,9 +20,9 @@ from cloudet.data.operations.operation_history import operation_history_path
 from cloudet.data.osfiles import glob_files
 from cloudet.data.photo_matches import matches_path
 from cloudet.data.photogrammetry import photogrammetry_path
-from cloudet.data.operations.project_seed import initialize_project_history
+from cloudet.data.operations.project_seed import initialize_converted_project_history
 from cloudet.data.records import conversion_backup_path
-from cloudet.data.registration_files import pending_previous
+from cloudet.data.registration_files import pending_previous, transforms_path
 from cloudet.data.scans import scans_path
 from cloudet.data.schema import recipe_needs_conversion
 from cloudet.data.settings import settings_from_document
@@ -40,7 +40,7 @@ from cloudet.migrate.position_records import migrate_position_records
 from cloudet.migrate.previous_adjustment import migrate_previous_adjustment
 from cloudet.migrate.previous_mark_records import group_doc_needs_migrate, migrate_group_doc, previous_mark_attachments
 from cloudet.migrate.record_conversion import (
-    ConversionPreview, decode_conversion_record, preview_conversion, preview_export_conversion,
+    ConversionPreview, conversion_adjustment_identity, decode_conversion_record, preview_conversion, preview_export_conversion,
     publish_conversion, publish_export_conversion,
 )
 from cloudet.migrate.record_locations import project_records, scan_record_directories
@@ -172,7 +172,10 @@ class _ProjectMigration:
         try:
             paths = migrate_operation_history(self.root, dry_run=self.dry_run, preview=self.preview)
             if not paths and allow_seed:
-                seed = initialize_project_history(self.root, dry_run=self.dry_run)
+                transforms = transforms_path(self.root)
+                adjustment = (conversion_adjustment_identity(transforms, derive_only=True)
+                              if not self.dry_run and transforms.is_file() else None)
+                seed = initialize_converted_project_history(self.root, adjustment, dry_run=self.dry_run)
                 paths = () if seed is None else (seed,)
         except (OSError, ValueError, KeyError, TypeError) as error:
             self.errors.append(f"operations.json: {error}")

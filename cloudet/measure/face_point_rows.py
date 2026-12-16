@@ -33,7 +33,7 @@ def select_point_rows(root, record, face, contains):
     with capture_reads() as reads:
         scans = load_scans(root)
         snapshot = read_project_pose_snapshot(root, record.solution.suffix or "", scans=scans)
-        if identify_adjustment(root, record.solution.suffix or "", snapshot.registration, reads) != record.solution:
+        if identify_adjustment(root, record.solution.suffix or "", snapshot.registration) != record.solution:
             raise InvalidMeasurement("The adjustment has changed. Choose the part again.")
         transforms = snapshot.pose.transforms
         clouds = {scan.id: resolve_cloud_path(root, scan) for scan in scans.enabled()}

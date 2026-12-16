@@ -11,7 +11,7 @@ from cloudet.data.solutions import record_solution, save_solution
 @pytest.mark.parametrize("contents", [b"[]", b'{"body":[]}'])
 def test_reports_unreadable_index(tmp_path, capsys, contents):
     save_scans(tmp_path, ScanSet([Scan("a", "a.ply", fixed=True)]))
-    save_solution(tmp_path, record_solution("s0001", {}, inputs_unknown=True))
+    save_solution(tmp_path, record_solution("s0001", {}, adjustment_id="saved", inputs_unknown=True))
     index = tmp_path / INPUTS["overlaps"] / "index.json"
     index.parent.mkdir(parents=True)
     index.write_bytes(contents)

@@ -136,7 +136,7 @@ def save_pick(project, picked, *, destination=None, expected_version=ANY_OBJECTS
     """Route once across all supporting scans and merge only new source indices."""
     with project_writer(project), capture_reads() as reads:
         snapshot = read_project_pose_snapshot(project)
-        if identify_adjustment(project, "", snapshot.registration, reads) != picked.solution:
+        if identify_adjustment(project, "", snapshot.registration) != picked.solution:
             raise InvalidMeasurement("The adjustment changed. Pick again in the current solution.")
         version = replace_pick.version if replace_pick is not None else expected_version
         objects = load_objects(project, expected_version=version) or Objects()

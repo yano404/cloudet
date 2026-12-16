@@ -66,7 +66,7 @@ def test_retains_all_original_records(project_root, named_position):
 
 @pytest.fixture
 def converted_solution(project_root, named_position):
-    solution = record_solution("s0001", input_versions(project_root))
+    solution = record_solution("s0001", input_versions(project_root), adjustment_id="saved")
     save_solution(project_root, solution)
     migrate_project(project_root)
     return load_solution_entry(project_root, solution.id)
@@ -81,7 +81,7 @@ def test_observation_versions_still_match(project_root, named_position):
     values = {path.relative_to(project_root).as_posix(): load_conversion_payload(path, formats[path.name])
               for path in named_position}
     recorded = {relative: calculation_payload_version(relative, payload) for relative, payload in values.items()}
-    solution = record_solution("s0001", input_versions(project_root), observation_versions=recorded)
+    solution = record_solution("s0001", input_versions(project_root), adjustment_id="saved", observation_versions=recorded)
     save_solution(project_root, solution)
     before = file_snapshot(project_root)
     planned = migrate_project(project_root, dry_run=True)

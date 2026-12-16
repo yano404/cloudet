@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import numpy as np
 from cloudet.core.se3 import skew
+from cloudet.data.adjustment_ids import CovarianceAdjustmentMismatch, open_covariance_archive
 from cloudet.data.pose_files import pose_from_covariance_archive
 from cloudet.data.registration_files import perfect_photogrammetry_path
 from pathlib import Path
@@ -57,14 +58,14 @@ def load_perfect_photogrammetry_pose(root, reg: dict, pose):
 
     path = perfect_photogrammetry_path(Path(root))
     try:
-        with np.load(path, allow_pickle=False) as archive:
-            if "adjustment_id" not in archive.files or str(archive["adjustment_id"]) != str(reg.get("adjustment_id")):
-                return None, "the saved covariance is of another registration (adjust again)"
+        with open_covariance_archive(path, path.name) as archive:
             perfect = pose_from_covariance_archive(reg, archive, path.name)
             if perfect.scan_columns != pose.scan_columns:
                 raise ValueError("its scan columns differ from the adjustment")
             return perfect, ""
     except FileNotFoundError:
         return None, "its covariance was not saved with the registration (adjust again)"
+    except CovarianceAdjustmentMismatch:
+        return None, "the saved covariance is of another registration (adjust again)"
     except (OSError, ValueError) as error:
         return None, f"the saved covariance cannot be used: {error}"

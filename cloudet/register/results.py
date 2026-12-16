@@ -15,7 +15,7 @@ from cloudet.data.settings import RegistrationParams, load_settings
 from cloudet.data.input_versions import InputSnapshot
 from cloudet.data.operations.operation_updates import record_operation
 from cloudet.data.operations.project_seed import publish_project_actions
-from cloudet.data.pose_files import active_adjustment_id, read_pose_snapshot
+from cloudet.data.pose_files import active_adjustment_id, read_pose_snapshot, read_pose_snapshot_files
 from cloudet.data.solution_catalogue import keep_in_use, measure_solution, next_solution_id, solution_doc, solution_names_path
 from cloudet.data.solutions import solutions_dir
 from cloudet.data.files import (
@@ -351,12 +351,15 @@ def _commit_previous(root: Path) -> None:
     shutil.rmtree(old, ignore_errors=True)
 
 
-def _install(src: Path, reg: Path, files: dict, *, explicit: bool = False) -> None:
+def _require_archived_pose(src, files):
+    if "covariance.npz" not in files:
+        raise ValueError("The archived adjustment does not name its covariance.")
+    read_pose_snapshot_files(src / "transforms.json", src / "covariance.npz")
+
+
+def _install(src: Path, reg: Path, files: dict) -> None:
     """Make the verified set in ``src`` the one in use (covariance files first, transforms.json last:
     readers refuse a mix until then)."""
-    if explicit:
-        load_payload(src / "transforms.json", TRANSFORMS)
-        require_current_record(reg / "transforms.json", TRANSFORMS)
     for name in ADJUSTMENT_FILES[1:] + ADJUSTMENT_FILES[:1]:
         target = reg / name
         if name in files:
@@ -386,6 +389,7 @@ def recover_previous(root: str | Path) -> None:
         return
     cur = reg / "transforms.json"
     if cur.is_file() and file_digest(cur) == files["transforms.json"]:
+        _require_archived_pose(new, files)
         if CHECK_FILENAME in files:
             retain_check(root, new / CHECK_FILENAME)
         _install(new, reg, files)  # its replacement was cut short: put back the files it may have mixed
@@ -436,10 +440,11 @@ def _restore_previous(root: str | Path) -> dict:
     if files is None:
         raise ValueError("the previous adjustment is damaged (its files do not match their record); "
                          "nothing was changed")
-    require_converged_solution(load_payload(prev / "transforms.json", TRANSFORMS))
+    _require_archived_pose(prev, files)
+    require_current_record(reg / "transforms.json", TRANSFORMS)
     try:
         staged = _stage_current(root)
-        _install(prev, reg, files, explicit=True)
+        _install(prev, reg, files)
         if staged:
             _commit_previous(root)
         else:

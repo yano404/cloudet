@@ -10,12 +10,13 @@ from cloudet.data.formats import MARKERS, PHOTOGRAMMETRY, REFERENCES, SCANS, sto
 from cloudet.data.input_versions import input_versions, observation_version_changes
 from cloudet.data.record_backups import backup_contents, converted_backup_path
 from cloudet.data.markers import load_markers, markers_path
-from cloudet.data.records import UnsupportedRecord, conversion_backup_path, format_backup_path, validate_record_document
+from cloudet.data.records import InvalidRecord, UnsupportedRecord, conversion_backup_path, format_backup_path, validate_record_document
 from cloudet.data.references import load_references, references_path
-from cloudet.data.registration_files import load_registration, registration_identity, transforms_path
+from cloudet.data.registration_files import load_registration, transforms_path
 from cloudet.data.scans import legacy_position_id, load_scans, scans_path
 from cloudet.data.solutions import check_solution, load_solution_entry, record_solution, save_solution
 from cloudet.migrate.project_formats import migrate_project
+from cloudet.migrate.record_conversion import conversion_adjustment_identity
 from tests.support.project_records import write_project_record
 
 
@@ -26,7 +27,9 @@ def converted_photo(project_root):
     path.parent.mkdir()
     original = {"points": [{"name": "P1", "xyz": [3, 2, 1]}]}
     path.write_text(json.dumps(original), encoding="utf-8")
-    solution = record_solution("s0001", input_versions(project_root))
+    versions = input_versions(project_root)
+    versions["photogrammetry"] = {"path": relative, "sha256": file_digest(path)}
+    solution = record_solution("s0001", versions, adjustment_id="saved")
     saved = save_solution(project_root, solution)
     original_solution = saved.read_bytes()
     with pytest.raises(UnsupportedRecord, match="cloudet migrate"):
@@ -91,17 +94,21 @@ def converted_transform(project_root):
     return path, identity
 
 
-def test_transform_keeps_its_identity(project_root, converted_transform):
-    _, expected = converted_transform
-    assert registration_identity(project_root, load_registration(project_root)) == expected
+def test_conversion_preserves_the_transform_origin_without_assigning_an_id(project_root, converted_transform):
+    path, expected = converted_transform
+    assert conversion_adjustment_identity(path) == expected
+    with pytest.raises(InvalidRecord, match="adjustment ID"):
+        load_registration(project_root)
 
 
-def test_changed_transform_gets_new_identity(project_root, converted_transform):
+def test_conversion_does_not_reuse_the_origin_of_a_changed_transform(project_root, converted_transform):
     path, previous = converted_transform
     document = json.loads(path.read_bytes())
     document["body"]["transforms"]["scan"][0][3] = 10.0
     path.write_text(json.dumps(document), encoding="utf-8")
-    assert registration_identity(project_root, load_registration(project_root)) != previous
+    assert conversion_adjustment_identity(path) != previous
+    with pytest.raises(InvalidRecord, match="adjustment ID"):
+        load_registration(project_root)
 
 
 def test_position_can_be_found_from_history(project_root):

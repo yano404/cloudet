@@ -135,7 +135,7 @@ def _saved_points(project, record, face_id):
     with project_reader(project), capture_reads() as reads:
         suffix = record.solution.suffix or ""
         snapshot = read_project_pose_snapshot(project, suffix)
-        if identify_adjustment(project, suffix, snapshot.registration, reads) != record.solution:
+        if identify_adjustment(project, suffix, snapshot.registration) != record.solution:
             raise InvalidMeasurement("The adjustment changed. Measure the face again.")
         objects = load_objects(project)
         if objects is None:

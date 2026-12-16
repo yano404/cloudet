@@ -7,15 +7,16 @@ from enum import Enum, auto
 from pathlib import Path
 from typing import Callable
 
+from cloudet.data.adjustment_ids import open_covariance_archive, require_covariance_adjustment
 from cloudet.data.registration_files import ACTIVE_SOLUTION
 from cloudet.data.settings import RegistrationParams, load_settings
 from cloudet.data.files import capture_reads, project_writer
 from cloudet.data.input_versions import InputSnapshot
-from cloudet.data.records import record_inputs
+from cloudet.data.records import InvalidRecord, record_inputs
 from cloudet.register.adjustment_types import AdjustmentCancelled
 
 from cloudet.data.checks import check_for_adjustment, leave_one_out_path
-from cloudet.data.registration_files import load_registration, registration_dir
+from cloudet.data.registration_files import covariance_path, load_registration, registration_dir
 from cloudet.register.adjustment_inputs import inputs_in_use
 from cloudet.register.registration_serialization import saved_test
 from cloudet.register.check_refits import (
@@ -102,6 +103,7 @@ def leave_one_out(
         adjustment = load_registration(root, name)
         if adjustment is None:
             raise ValueError("no registration to check (Adjust first)")
+        _require_check_covariance(root, name, adjustment)
         used, inputs = inputs_in_use(root, params, name)
         rules = load_settings(root).rules
     adjustment_id = adjustment.get("adjustment_id")
@@ -125,6 +127,7 @@ def leave_one_out(
         with project_writer(root):
             if (load_registration(root, name) or {}).get("adjustment_id") != result["adjustment_id"]:
                 raise ValueError("the registration changed during the check: its result is not saved")
+            _require_check_covariance(root, name, adjustment)
             snapshot.require_current()
             if cancelled():
                 return None
@@ -133,6 +136,14 @@ def leave_one_out(
             store_payload(check_path, CHECK, result, root=root, inputs=record_inputs(root, records))
     return result
 
+
+def _require_check_covariance(root, name, adjustment):
+    path = covariance_path(root, name)
+    try:
+        with open_covariance_archive(path, path.name) as archive:
+            require_covariance_adjustment(adjustment, archive, path.name)
+    except OSError as error:
+        raise InvalidRecord(f"{path.name}: cannot read the saved adjustment ID: {error}") from error
 
 
 def _nothing_cancelled():

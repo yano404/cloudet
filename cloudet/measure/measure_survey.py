@@ -152,7 +152,7 @@ def _measure_saved_survey(root, suffix, cancelled, progress, catalogue, only):
             raise InvalidMeasurement("Measure needs saved objects and scans")
         settings = load_settings(root)
         snapshot = read_project_pose_snapshot(root, suffix, scans=scans)
-        reference = identify_adjustment(root, suffix, snapshot.registration, records)
+        reference = identify_adjustment(root, suffix, snapshot.registration)
         clouds = AcquisitionScans.capture_placed_files(root, scans, snapshot.pose.transforms)
         audit = FaceInputAudit()
         pairs = measured_faces(root, reference.identity, objects, only=only, snapshot=snapshot, audit=audit)
