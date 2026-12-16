@@ -6,9 +6,13 @@ demonstrate that both backends feed the identical final estimator and
 agree at the micrometre level.
 """
 
+from types import SimpleNamespace
+
 import numpy as np
 import pytest
 
+from cloudet.core import plane_ransac
+from cloudet.core.mainplane import MainPlaneParams, extract_main_plane
 from cloudet.core.plane import PlaneFitOptions, normalize_ransac_backend, robust_fit_plane, run_ransac
 
 try:
@@ -63,6 +67,31 @@ def test_open3d_backend_missing_message():
         pytest.skip("open3d installed")
     with pytest.raises(ImportError, match="open3d"):
         run_ransac(np.random.default_rng(0).normal(size=(100, 3)), 0.1, backend="open3d")
+
+
+@pytest.mark.parametrize("coarse_plane", [False, True])
+def test_open3d_backend_without_random_seed_is_refused(monkeypatch, coarse_plane):
+    sampled = []
+
+    def segment(**_kwargs):
+        sampled.append(True)
+        return (0., 0., 1., 0.), [0, 1, 2]
+
+    dependency = SimpleNamespace(
+        utility=SimpleNamespace(random=SimpleNamespace(), Vector3dVector=np.asarray),
+        geometry=SimpleNamespace(PointCloud=lambda: SimpleNamespace(segment_plane=segment)),
+    )
+    monkeypatch.setattr(plane_ransac, "load_open3d", lambda: dependency)
+    points = np.array([(float(x), float(y), 0.) for x in range(12) for y in range(12)])
+
+    with pytest.raises(ImportError, match="open3d.*random seed"):
+        if coarse_plane:
+            params = MainPlaneParams(ransac_backend="open3d", compute_backend="numpy", skip_ransac_min_points=1000)
+            extract_main_plane(points, params, coarse_plane=np.array([0., 0., 1., 0.]))
+        else:
+            run_ransac(points, .1, backend="open3d")
+
+    assert sampled == []
 
 
 @pytest.mark.skipif(not HAS_OPEN3D, reason="open3d not installed")

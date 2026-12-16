@@ -149,9 +149,9 @@ def ransac_plane_open3d(
         raise ValueError("threshold must be positive")
 
     try:
-        o3d.utility.random.seed(int(seed))  # open3d >= 0.16
-    except AttributeError:
-        pass  # older open3d: not seedable, results not reproducible
+        o3d.utility.random.seed(int(seed))
+    except AttributeError as error:
+        raise ImportError("RANSAC backend 'open3d' cannot set a random seed in this installation") from error
 
     pcd = o3d.geometry.PointCloud()
     pcd.points = o3d.utility.Vector3dVector(points)
