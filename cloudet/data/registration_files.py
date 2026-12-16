@@ -93,9 +93,9 @@ def load_registration(root: str | Path, name: str = ACTIVE_SOLUTION) -> dict | N
     return read_registration_file(path)
 
 
-def read_registration_file(path: Path) -> dict:
-    """Read the registration record at an explicit path, including a saved copy."""
-    return load_payload(path, TRANSFORMS)
+def read_registration_file(path: Path, *, contents: bytes | None = None) -> dict:
+    """Validate a registration record at an explicit path or from prepared bytes."""
+    return load_payload(path, TRANSFORMS, contents=contents)
 
 
 def registration_origin_values(origin) -> list[float]:

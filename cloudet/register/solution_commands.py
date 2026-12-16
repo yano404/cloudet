@@ -34,11 +34,11 @@ def keep_solution(root: str | Path, res, versions: dict, *, name: str = "", note
             targets = (*targets, solution_names_path(root))
         name_failure = ""
         with publish_project_actions(root, (action,), targets) as provenance:
-            inputs = (*res.inputs, provenance)
-            prepared.publish(name=sid, inputs=inputs)
+            named_registration = prepared.for_solution(sid, provenance)
+            named_registration.publish()
             doc = load_registration(root, sid)
             sol = _kept_solution(res, doc, sid, note, transforms_path(root, sid).name)
-            save_solution(root, sol, inputs=inputs)
+            save_solution(root, sol, inputs=named_registration.record.inputs)
             if name:
                 try:
                     solution_catalogue.initialize_solution_name(root, sid, name, inputs=(provenance,))

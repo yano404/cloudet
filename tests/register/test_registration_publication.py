@@ -7,15 +7,19 @@ import pytest
 
 from cloudet.core.calculation_errors import CalculationRefused
 from cloudet.data.files import track_publications
+from cloudet.data.formats import SOLUTION, TRANSFORMS
 from cloudet.data.markers import MarkerSet, Observation, save_markers
+from cloudet.data.operations.operation_history import operation_history_path, read_operation_history
 from cloudet.data.pose_files import read_pose_snapshot
-from cloudet.data.registration_files import load_registration, previous_dir
+from cloudet.data.records import InvalidRecord, read_record, record_input
+from cloudet.data.registration_files import load_registration, previous_dir, transforms_path
 from cloudet.data.scans import Scan, ScanSet, save_scans
 from cloudet.data.settings import RegistrationParams
+from cloudet.data.solutions import solutions_dir
 from cloudet.register import registration_serialization
 from cloudet.register.photo_matching import match_project
 from cloudet.register.photo_share import load_perfect_photogrammetry_pose
-from cloudet.register.registration_serialization import save_registration
+from cloudet.register.registration_serialization import prepare_registration, save_registration
 from cloudet.register.results import adjust_project
 from cloudet.register.solution_commands import keep_solution
 from tests.support.photo_network_testbed import PHOTO_SETTINGS, write_photo_network
@@ -107,6 +111,21 @@ def test_valid_named_adjustment_and_nonconverged_diagnostic(tmp_path):
     named = read_pose_snapshot(tmp_path, kept.id)
     assert named.registration["adjustment_id"] == kept.extra["adjustment_id"]
     np.testing.assert_array_equal(named.pose.covariance, active.pose.covariance)
+    transforms = read_record(transforms_path(tmp_path, kept.id), TRANSFORMS)
+    solution = read_record(solutions_dir(tmp_path) / f"{kept.id}.json", SOLUTION)
+    assert transforms["inputs"] == solution["inputs"]
+    assert transforms["inputs"][:-1] == list(valid.inputs)
+    history = read_operation_history(tmp_path)
+    history_path = operation_history_path(tmp_path)
+    expected = record_input("operations", history_path.name, history_path.read_bytes())
+    assert transforms["inputs"][-1] == {**expected, "history_version": history.history_version,
+                                        "operation": history.operations[-1].identity}
+
+    path = save_registration(tmp_path, valid, name="comparison")
+    assert path == transforms_path(tmp_path, "comparison")
+    assert read_record(path, TRANSFORMS)["inputs"] == list(valid.inputs)
+    np.testing.assert_array_equal(read_pose_snapshot(tmp_path, "comparison").pose.covariance, active.pose.covariance)
+    assert read_pose_snapshot(tmp_path).matches(active.registration)
 
     result = adjust_project(tmp_path, params, save=False)
     diagnostic = replace(result, adjustment=replace(result.adjustment, converged=False))
@@ -115,6 +134,82 @@ def test_valid_named_adjustment_and_nonconverged_diagnostic(tmp_path):
     assert load_registration(tmp_path, kept.id)["converged"] is False
     with pytest.raises(CalculationRefused, match="did not converge"):
         read_pose_snapshot(tmp_path, kept.id)
+    assert read_pose_snapshot(tmp_path).matches(active.registration)
+
+
+@pytest.mark.parametrize("named", [False, True])
+@pytest.mark.parametrize("converged", [False, True])
+def test_invalid_provenance_cannot_change_the_project(tmp_path, named, converged):
+    params = replace(_mixed_observations(tmp_path, 1_000_000, 0), variance_components=False)
+    adjust_project(tmp_path, params)
+    result = adjust_project(tmp_path, params)
+    kept, _ = keep_solution(tmp_path, result, result.snapshot.versions(), name="Before")
+    assert kept.id and previous_dir(tmp_path).is_dir()
+    active = read_pose_snapshot(tmp_path)
+    before = _project_files(tmp_path)
+    malformed = {"role": "extra", "path": "scans.json", "algorithm": "sha256"}
+    invalid = replace(result, inputs=(*result.inputs, malformed),
+                      adjustment=replace(result.adjustment, converged=converged))
+
+    publications = []
+    with track_publications(lambda _src, target: publications.append(target)):
+        with pytest.raises(InvalidRecord, match="invalid input provenance"):
+            if named:
+                keep_solution(tmp_path, invalid, invalid.snapshot.versions(), name="Rejected")
+            else:
+                save_registration(tmp_path, invalid)
+    assert publications == []
+    assert _project_files(tmp_path) == before
+    assert read_pose_snapshot(tmp_path).matches(active.registration)
+
+
+@pytest.mark.parametrize("operation_error", ["missing digest", "not JSON"])
+def test_final_receipt_is_validated_before_replacing_covariance(tmp_path, operation_error):
+    params = replace(_mixed_observations(tmp_path, 1_000_000, 0), variance_components=False)
+    result = adjust_project(tmp_path, params)
+    prepared = prepare_registration(tmp_path, result)
+    before = _project_files(tmp_path)
+    invalid_receipt = {"role": "operations", "path": "operations.json", "algorithm": "sha256"}
+    error = InvalidRecord
+    if operation_error == "not JSON":
+        invalid_receipt = {**record_input("operations", "operations.json", b"test"), "extra": object()}
+        error = TypeError
+
+    publications = []
+    with track_publications(lambda _src, target: publications.append(target)):
+        with pytest.raises(error):
+            prepared.for_solution("alternate", invalid_receipt).publish()
+    assert publications == []
+    assert _project_files(tmp_path) == before
+
+
+@pytest.mark.parametrize("named", [False, True])
+@pytest.mark.parametrize("invalid_field", ["non-JSON provenance", "nonfinite diagnostic"])
+def test_unsavable_registration_cannot_change_the_project(tmp_path, named, invalid_field):
+    params = replace(_mixed_observations(tmp_path, 1_000_000, 0), variance_components=False)
+    adjust_project(tmp_path, params)
+    valid = adjust_project(tmp_path, params)
+    keep_solution(tmp_path, valid, valid.snapshot.versions(), name="Before")
+    active = read_pose_snapshot(tmp_path)
+    before = _project_files(tmp_path)
+
+    if invalid_field == "non-JSON provenance":
+        receipt = {**record_input("marker", "registration/markers.json", b"example"), "extra": object()}
+        invalid = replace(valid, inputs=(*valid.inputs, receipt))
+        error, message = TypeError, "is not JSON serializable"
+    else:
+        invalid = replace(valid, adjustment=replace(valid.adjustment, converged=False, sigma0_sq=float("inf")))
+        error, message = ValueError, "sigma0_sq: expected a finite value"
+    publications = []
+    with track_publications(lambda _src, target: publications.append(target)):
+        with pytest.raises(error, match=message):
+            if named:
+                keep_solution(tmp_path, invalid, invalid.snapshot.versions(), name="Unreadable")
+            else:
+                save_registration(tmp_path, invalid)
+
+    assert publications == []
+    assert _project_files(tmp_path) == before
     assert read_pose_snapshot(tmp_path).matches(active.registration)
 
 

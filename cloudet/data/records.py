@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 import json
@@ -10,7 +11,10 @@ import os
 from pathlib import Path, PurePosixPath, PureWindowsPath
 
 from cloudet.core.calculation_errors import CalculationRefused
-from cloudet.data.files import content_digest, copy_atomic, is_sha256_digest, project_writer, read_bytes, write_json_atomic
+from cloudet.data.files import (
+    content_digest, copy_atomic, is_sha256_digest, json_file_bytes, project_writer, read_bytes, write_atomic,
+    write_json_atomic,
+)
 
 
 class InvalidRecord(CalculationRefused):
@@ -146,12 +150,50 @@ def write_record(path: str | Path, kind: RecordFormat, body: dict, *, root: str 
     """Publish a current record, optionally copying the previous one first."""
     path = Path(path)
     doc = record_document(kind, body, created=created, inputs=inputs)
+    with _record_writer(path, kind, root, backup_previous):
+        return write_json_atomic(path, doc, sync=True)
+
+
+class PreparedRecord:
+    """A current record serialized for its destination before its dependencies are published."""
+
+    def __init__(self, path: Path, kind: RecordFormat, body: dict, *, root, created=None, inputs=()):
+        document = record_document(kind, body, created=created, inputs=inputs)
+        self._path = path
+        self._kind = kind
+        self._root = root
+        self._contents = json_file_bytes(document)
+
+    @property
+    def contents(self) -> bytes:
+        """Return the bytes that will be published."""
+        return self._contents
+
+    @property
+    def inputs(self) -> tuple[dict, ...]:
+        """Read the provenance from the same bytes that will be published."""
+        return tuple(validate_record_document(self._kind, self.contents, self._path)["inputs"])
+
+    def for_related_record(self, path: Path, extra_input: dict) -> PreparedRecord:
+        """Prepare the same body at a new destination with one more input receipt."""
+        document = validate_record_document(self._kind, self.contents, self._path)
+        return PreparedRecord(path, self._kind, document["body"], root=self._root,
+                              created=document["created"], inputs=(*document["inputs"], extra_input))
+
+    def publish(self) -> Path:
+        """Publish these bytes to their destination under the ordinary record writer lock."""
+        with _record_writer(self._path, self._kind, self._root, False):
+            return write_atomic(self._path, lambda handle: handle.write(self.contents), sync=True)
+
+
+@contextmanager
+def _record_writer(path, kind, root, backup_previous):
     with project_writer(root if root is not None else path.parent):
         require_current_record(path, kind)
         if backup_previous and path.is_file():
             backup = previous_record_path(path)
             copy_atomic(path, backup)
-        return write_json_atomic(path, doc, sync=True)
+        yield
 
 
 

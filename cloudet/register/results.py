@@ -121,7 +121,7 @@ def adjust_project(
             with project_update(root, _switch_targets(root, active, None)):
                 if active:
                     _retain_current_adjustment(root)
-                prepared.publish(inputs=out.inputs)
+                prepared.publish()
     return out
 
 

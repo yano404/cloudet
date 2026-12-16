@@ -9,7 +9,7 @@ from cloudet.data import formats
 from cloudet.data.markers import MarkerSet, Observation, save_markers
 from cloudet.data.scans import Scan, ScanSet, save_scans
 from cloudet.data.formats import cache_document, load_cache, load_payload, payload_versions, store_payload
-from cloudet.data.records import RecordFormat, UnsupportedRecord, read_record, record_input, write_record
+from cloudet.data.records import InvalidRecord, PreparedRecord, RecordFormat, UnsupportedRecord, read_record, record_input, write_record
 
 
 KIND = RecordFormat("cloudet.example", 1)
@@ -43,6 +43,27 @@ def test_first_save_writes_the_record_header(saved_record):
         "format": "cloudet.example", "version": 1, "units": "mm",
         "created": "2026-01-02T02:30:00+00:00", "inputs": [provenance], "body": {"point_mm": [4, 5, 6]},
     }
+
+
+def test_prepared_record_keeps_the_validated_bytes_and_provenance(saved_record):
+    path, provenance = saved_record
+    original = path.read_bytes()
+    body = {"point_mm": [7, 8, 9]}
+    prepared = PreparedRecord(path, KIND, body, root=path.parent, inputs=(provenance,))
+    expected_receipt = dict(provenance)
+    provenance["path"] = "changed-after-preparing.txt"
+    body["point_mm"][0] = 10
+    prepared.inputs[0]["path"] = "changed-at-readout.txt"
+    assert prepared.inputs == (expected_receipt,)
+    assert path.read_bytes() == original
+
+    unrelated = path.with_name("unrelated.json")
+    with pytest.raises(InvalidRecord, match="body must be an object"):
+        PreparedRecord(unrelated, KIND, b"unverified bytes", root=path.parent)
+    assert not unrelated.exists()
+    assert prepared.publish() == path
+    assert path.read_bytes() == prepared.contents
+    assert read_record(path, KIND)["body"] == {"point_mm": [7, 8, 9]}
 
 
 
