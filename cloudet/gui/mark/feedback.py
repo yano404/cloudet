@@ -40,10 +40,14 @@ class MarkFeedback:
 
     def append_fit_log(self, message: str) -> None:
         """Append one line to project ``fit.log`` (fit timings and breakdown)."""
+        path = self.state.fit_log_path
+        if path is None:
+            return
         try:
+            path.parent.mkdir(parents=True, exist_ok=True)
             stamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-            with open(self.state.fit_log_path, "a", encoding="utf-8") as f:
-                f.write(f"{stamp}  {message}\n")
+            with path.open("a", encoding="utf-8") as stream:
+                stream.write(f"{stamp}  {message}\n")
         except OSError:
             pass
 

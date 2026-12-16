@@ -10,6 +10,7 @@ pytest.importorskip("PySide6")
 
 from cloudet.core.plyio import write_ply_xyz
 from cloudet.data.layout import scan_dir
+from cloudet.data.scans import Scan, ScanSet, save_scans
 from cloudet.data.sticker_export_status import pending_scans
 from tests.support.project_records import load_scan_docs
 from tests.support.scan_project_testbed import (
@@ -47,6 +48,17 @@ def test_reopening_first_scan_is_clean(project_with_saved_sticker):
     open_scan(window, "scan_5")
     assert window.state.project_dir == scan_dir(root, "scan_5") and len(window.state.full_points) == 100
     assert window.edits.planes == () and not window.scans.has_dirty_planes()
+
+
+@pytest.mark.rendering
+def test_missing_cloud_does_not_create_scan_directory(open_mark, tmp_path, monkeypatch):
+    monkeypatch.delenv("CLOUDET_VTK_LOG", raising=False)
+    save_scans(tmp_path, ScanSet([Scan("missing", "missing.ply", fixed=True)]))
+
+    mark = open_mark(tmp_path)
+
+    assert mark.state.open_scan == "missing"
+    assert not (tmp_path / "scans").exists()
 
 
 @pytest.fixture

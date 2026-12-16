@@ -29,7 +29,10 @@ def route_vtk_messages_to_file(path: Path) -> Path | None:
     if setting not in ("", "1"):
         path = Path(setting).expanduser()
     try:
-        path.parent.mkdir(parents=True, exist_ok=True)
+        if setting not in ("", "1"):
+            path.parent.mkdir(parents=True, exist_ok=True)
+        elif not path.parent.is_dir():
+            return None
         _VTK_LOG_KEEPALIVE.extend(pv.set_error_output_file(path))
     except Exception:
         return None

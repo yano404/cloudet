@@ -309,7 +309,6 @@ class MarkScans:
         if current_scan != sid:
             page.reset_point_sizes()
         work_directory = scan_dir(self.page.window().project_state.view.root, sid)
-        work_directory.mkdir(parents=True, exist_ok=True)
         self.page.state.set_work_dir(work_directory)
         self.page.state.set_cloud_source(str(cloud))
         self.page.window().project_state.open_mark_scan(sid)
