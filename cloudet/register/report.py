@@ -132,10 +132,21 @@ def registration_report(root: str | Path, params=None, *, previous: dict | None 
     rep["sticker_only_vs_cones_edges"] = pp
     rep["centres"] = centre_differences(markers)
     if previous is not None:
-        prev = {x["pair"]: x for x in previous.get("sticker_only_vs_cones_edges", [])}
-        rep["vs_previous"] = {x["pair"]: {"before_um": prev[x["pair"]].get("at_stickers_mean_um", prev[x["pair"]].get("at_stickers_mean_norm_um")),
-                                          "after_um": x.get("at_stickers_mean_um")} for x in pp if x["pair"] in prev}
+        before = _comparable_sticker_means(previous.get("sticker_only_vs_cones_edges") or ())
+        after = _comparable_sticker_means(pp)
+        rep["vs_previous"] = {pair: {"before_um": before[pair], "after_um": value}
+                              for pair, value in after.items() if pair in before}
     return rep
+
+
+def _comparable_sticker_means(rows):
+    values = {}
+    for row in rows:
+        pair, mean = row.get("pair"), row.get("at_stickers_mean_um")
+        if ("error" not in row and isinstance(pair, str) and type(mean) in (int, float)
+                and 0 <= mean <= np.finfo(float).max):
+            values[pair] = mean
+    return values
 
 
 def _sticker_residual_summary(observations, shared):
