@@ -20,6 +20,7 @@ __all__ = [
     "previous_dir",
     "pending_previous",
     "load_registration",
+    "read_registration_file",
     "registration_identity",
     "registration_origin_values",
     "load_transforms",
@@ -89,6 +90,11 @@ def load_registration(root: str | Path, name: str = ACTIVE_SOLUTION) -> dict | N
     path = transforms_path(root, name)
     if not path.is_file():
         return None
+    return read_registration_file(path)
+
+
+def read_registration_file(path: Path) -> dict:
+    """Read the registration record at an explicit path, including a saved copy."""
     return load_payload(path, TRANSFORMS)
 
 

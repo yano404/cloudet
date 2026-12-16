@@ -14,10 +14,9 @@ from cloudet.core.se3 import transform_rows
 from cloudet.core.surface_sections import SECTION_BAND_MM, SECTION_SMOOTH_MM as SMOOTH_MM
 from cloudet.data.exports import write_export
 from cloudet.data.files import capture_reads
-from cloudet.data.formats import TRANSFORMS, load_payload
 from cloudet.data.pose_files import load_pose_covariance
 from cloudet.data.records import record_inputs
-from cloudet.data.registration_files import transforms_path
+from cloudet.data.registration_files import read_registration_file, transforms_path
 from cloudet.data.scan_colours import scan_colour
 from cloudet.data.scan_projects import scan_display_xyz
 from cloudet.data.scans import load_scans
@@ -58,7 +57,7 @@ def run_check_overlap(args) -> int:
     edge_info = {}
     try:
         with capture_reads() as reads:
-            registration = load_payload(transforms_path(root), TRANSFORMS)
+            registration = read_registration_file(transforms_path(root))
             for edge in registration.get("edges") or []:
                 edge_info[(edge["source"], edge["target"])] = edge
             if args.all_edges:

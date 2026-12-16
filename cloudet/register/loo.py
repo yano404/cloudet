@@ -16,13 +16,13 @@ from cloudet.data.records import InvalidRecord, record_inputs
 from cloudet.register.adjustment_types import AdjustmentCancelled
 
 from cloudet.data.checks import check_for_adjustment, leave_one_out_path
-from cloudet.data.registration_files import covariance_path, load_registration, registration_dir
+from cloudet.data.registration_files import covariance_path, load_registration, previous_dir, read_registration_file
 from cloudet.register.adjustment_inputs import inputs_in_use
 from cloudet.register.registration_serialization import saved_test
 from cloudet.register.check_refits import (
     CheckRefits, RefitState, fixed_weight_tests, refit_observations, testable_observations,
 )
-from cloudet.data.formats import CHECK, TRANSFORMS, load_payload, store_payload
+from cloudet.data.formats import CHECK, store_payload
 
 __all__ = [
     "leave_one_out",
@@ -232,7 +232,7 @@ def load_leave_one_out(root: str | Path, doc: dict | None, *, old: bool = False)
     if result is not None or not old:
         return result
     try:
-        previous = load_payload(registration_dir(root) / "previous" / "transforms.json", TRANSFORMS)
+        previous = read_registration_file(previous_dir(root) / "transforms.json")
     except (OSError, ValueError):
         return None
     result = check_for_adjustment(root, previous.get("adjustment_id"))

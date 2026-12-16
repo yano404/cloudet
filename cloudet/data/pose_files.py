@@ -11,11 +11,10 @@ from cloudet.core.pose_uncertainty import PoseCovariance, largest_point_sigma, s
 from cloudet.core.se3 import transform_point
 from cloudet.data.adjustment_ids import open_covariance_archive, require_covariance_adjustment, valid_adjustment_id
 from cloudet.data.files import read_bytes
-from cloudet.data.formats import TRANSFORMS, load_payload
 from cloudet.data.registration_files import (
     ACTIVE_SOLUTION,
     covariance_path, load_registration, registration_identity, registration_origin_values, require_converged_solution,
-    transforms_path,
+    read_registration_file, transforms_path,
 )
 from cloudet.data.scans import load_scans
 
@@ -141,7 +140,7 @@ def read_pose_snapshot(root: str | Path, name: str = ACTIVE_SOLUTION) -> PoseSna
 
 def read_pose_snapshot_files(transforms, covariance, *, name=ACTIVE_SOLUTION):
     """Validate the saved pose files, including a pair in a recovery directory."""
-    registration = load_payload(transforms, TRANSFORMS)
+    registration = read_registration_file(transforms)
     require_converged_solution(registration)
     with open_covariance_archive(BytesIO(read_bytes(covariance)), covariance.name) as archive:
         pose = pose_from_covariance_archive(registration, archive, covariance.name)
