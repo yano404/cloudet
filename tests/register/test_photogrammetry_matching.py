@@ -267,7 +267,9 @@ def test_same_pairs_keep_older_solution(old_correspondences, has_observation_ver
     match_project(root, PHOTO_SETTINGS)
     migrate_project(root)
 
-    assert not check_solution(root, load_solution_entry(root, solution.id))[0]
+    converted = load_solution_entry(root, solution.id)
+    assert not check_solution(root, converted)[0]
+    assert not converted.inputs
 
 
 def test_unsolved_frame_change_marks_stale(old_correspondences):

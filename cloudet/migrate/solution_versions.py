@@ -19,10 +19,17 @@ from cloudet.migrate.record_conversion import decode_conversion_record
 def migrate_solution_document(root, document, *, preview=None):
     """Record value versions for the inputs shown in the Solutions pane."""
     body = document["body"]
+    inputs = body.get("inputs")
     if "observation_versions" in body:
-        return migrate_observation_document(root, document, SOLUTION, preview=preview)
-    if body.get("inputs_unknown") or not (inputs := body.get("inputs")):
+        converted = migrate_observation_document(root, document, SOLUTION, preview=preview)
+        if not inputs:
+            return converted
+        current = converted or document
+        return {**current, "body": {**current["body"], "inputs": {}}}
+    if not inputs:
         return None
+    if body.get("inputs_unknown"):
+        return {**document, "body": {**body, "inputs": {}}}
     versions = {}
     owned = solution_owned_inputs(body)
     for kind, relative in INPUTS.items():
@@ -33,7 +40,7 @@ def migrate_solution_document(root, document, *, preview=None):
             versions.update(_overlap_versions(root, relative + "/index.json", recorded, preview))
         else:
             versions[relative] = _result_input_version(root, kind, relative, recorded, preview)
-    return {**document, "body": {**body, "observation_versions": versions}}
+    return {**document, "body": {**body, "inputs": {}, "observation_versions": versions}}
 
 
 def _result_input_version(root, kind, relative, recorded, preview):

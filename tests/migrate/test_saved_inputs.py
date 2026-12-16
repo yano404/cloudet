@@ -10,7 +10,7 @@ from cloudet.data.formats import MARKERS, PHOTOGRAMMETRY, REFERENCES, SCANS, sto
 from cloudet.data.input_versions import input_versions, observation_version_changes
 from cloudet.data.record_backups import backup_contents, converted_backup_path
 from cloudet.data.markers import load_markers, markers_path
-from cloudet.data.records import UnsupportedRecord, format_backup_path, validate_record_document
+from cloudet.data.records import UnsupportedRecord, conversion_backup_path, format_backup_path, validate_record_document
 from cloudet.data.references import load_references, references_path
 from cloudet.data.registration_files import load_registration, registration_identity, transforms_path
 from cloudet.data.scans import legacy_position_id, load_scans, scans_path
@@ -34,6 +34,8 @@ def converted_photo(project_root):
     assert saved.read_bytes() == original_solution
     migrate_project(project_root)
     converted = load_solution_entry(project_root, solution.id)
+    assert not converted.inputs
+    assert conversion_backup_path(saved, original_solution).read_bytes() == original_solution
     return path, {relative: converted.extra["observation_versions"][relative]}, converted
 
 

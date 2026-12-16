@@ -59,6 +59,9 @@ def _recorded_photo_version(root, path, document, relative):
         return None
     if entry is None:
         return None
+    observations = entry.extra.get("observation_versions") or {}
+    if relative in observations:
+        return observations[relative]
     recorded = entry.inputs.get("photogrammetry", {})
     return recorded.get("sha256") if recorded.get("path") == relative else None
 
