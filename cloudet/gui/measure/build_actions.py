@@ -82,6 +82,9 @@ class BuildActions(QWidget):
             section, _ = self._section(kind, heading, expanded, len(definitions))
             for definition in definitions:
                 button = self._command(definition.menu_label, definition)
+                description = definition.hint or f"{definition.menu_label}."
+                labels = ", ".join(operand.label for operand in definition.operands)
+                button.setToolTip(f"{description}\nChoose: {labels}.")
                 self.constructions[definition.recipe_op] = button
                 section.body_layout.addWidget(button)
 

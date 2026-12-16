@@ -82,9 +82,6 @@ def test_branch_name_has_a_tooltip(with_width):
 
 def test_uncertainty_heading_names_the_frame(with_width, qtbot):
     tree = with_width.tree
-    window = tree.window()
-    window.activateWindow()
-    qtbot.waitUntil(window.isActiveWindow)
     header = tree.header()
     assert header.model().headerData(2, Qt.Horizontal) == "uncertainty"
     tree.scrollTo(with_width.catalogue_index(ConstructionKey("centre:housing:x:size")).siblingAtColumn(2))
@@ -93,10 +90,30 @@ def test_uncertainty_heading_names_the_frame(with_width, qtbot):
     right = min(viewport.width(), header.sectionViewportPosition(2) + header.sectionSize(2))
     location = QPoint((left + right) // 2, viewport.height() // 2)
     assert header.logicalIndexAt(location) == 2
-    QTest.mouseMove(window.windowHandle(), tree.viewport().mapTo(window, tree.viewport().rect().center()))
-    QTest.mouseMove(window.windowHandle(), viewport.mapTo(window, location))
+    assert _hover_tip(qtbot, viewport, location) == "1σ standard uncertainty in the survey frame"
+
+
+def _hover_tip(qtbot, widget, position):
+    window = widget.window()
+    window.activateWindow()
+    qtbot.waitUntil(window.isActiveWindow)
+    QTest.mouseMove(window.windowHandle(), QPoint(5, window.height() - 7))
+    qtbot.waitUntil(lambda: not QToolTip.isVisible())
+    QTest.mouseMove(window.windowHandle(), widget.mapTo(window, position))
     qtbot.waitUntil(QToolTip.isVisible)
-    assert QToolTip.text() == "1σ standard uncertainty in the survey frame"
+    return QToolTip.text()
+
+
+def test_offset_hover_explains_the_operand(assembly, qtbot):
+    window, _ = assembly
+    actions = window.measure_page.assembly.actions
+    button = actions.constructions["offset"]
+    actions.scroll.ensureWidgetVisible(button)
+    assert button.isVisible()
+    assert button.isEnabled()
+    assert _hover_tip(qtbot, button, button.rect().center()) == (
+        "A plane parallel to a face, at a distance.\nChoose: Plane."
+    )
 
 
 def test_omits_a_centre_without_faces(with_width):

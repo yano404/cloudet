@@ -90,7 +90,7 @@ CONSTRUCTION_OPS: tuple[ConstructionOpDef, ...] = (
                 default=12.0,
             ),
         ),
-
+        hint="A plane parallel to a face, at a distance.",
     ),
     ConstructionOpDef(
         "intersect_planes",

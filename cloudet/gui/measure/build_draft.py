@@ -51,8 +51,6 @@ class BuildDraft:
     def description(self):
         """Explain which geometry the command will produce."""
         if self.is_construction:
-            if self.command.recipe_op == "offset":
-                return "A plane parallel to a face, at a distance."
             return self.command.hint or f"Create a {self.command.result_kind} from the chosen geometry."
         return {"centre": "Use the faces of an object to find its centre and widths.",
                 "align": "Use a line and a point for the display axes.",
