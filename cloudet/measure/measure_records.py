@@ -24,7 +24,7 @@ from cloudet.data.scans import load_scans
 from cloudet.measure.acquisition_scans import AcquisitionScans
 from cloudet.measure.acquisition_inputs import acquisition_find_selection_changed
 from cloudet.data.survey.export_preferences import (
-    ExportPreferences, decode_export_keys, read_export_preferences, write_export_preferences,
+    ExportPreferences, decode_export_keys, export_preferences_path, read_export_preferences, write_export_preferences,
 )
 from cloudet.data.survey.recipe_operations import recipe_projection_differs, replay_recipe, replayed_recipe_sources
 from cloudet.core.block_plane_fit import FaceChart, MIN_NORMAL_PROJECTION
@@ -132,7 +132,7 @@ def _face_record(face, owner, shared):
     return record
 
 
-def save_measure_results(project, solution, body, reads: SurveyReadSet, *, sources):
+def save_measure_results(project, solution, body, reads: SurveyReadSet, *, sources, initial_preferences=None):
     """Publish all outputs for one solution in a single record with the input bytes' digests."""
     path = result_path(project, solution.identity)
     validate_survey_record(body, solution.identity)
@@ -140,7 +140,10 @@ def save_measure_results(project, solution, body, reads: SurveyReadSet, *, sourc
     for entry in inputs:
         if "recipe_selection" in entry:
             entry["row_sources"] = {identity: list(source) for identity, source in sources.items()}
-    with project_update(project, (path,)), track_publications(lambda _staged, _destination: reads.require_current()):
+    targets = (path,) if initial_preferences is None else (path, export_preferences_path(project))
+    with project_update(project, targets), track_publications(lambda _staged, _destination: reads.require_current()):
+        if initial_preferences is not None:
+            write_export_preferences(project, solution.identity, initial_preferences)
         return write_record(path, MEASURE_RESULTS, body, root=project, inputs=inputs)
 
 

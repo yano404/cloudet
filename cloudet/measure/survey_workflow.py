@@ -116,15 +116,17 @@ def _save_calculation(root, calculation, records, location, *, previous):
             sources = replayed_recipe_sources(history, _catalogue_face_ids(root), assembly.recipe)
     if previous is not None and previous.export_preferences is None:
         _remember_earlier_marks(root, previous)
+    initial_preferences = None
     if "export" in assembly.recipe:
         if previous is None and read_export_preferences(root, measured.solution.identity) is None:
             body = survey_record_values(measured, calculation.comparisons, assembly)
             selection = Path(relpath(location.selected, root)).as_posix()
             supplied = RecordedSurvey(measured.solution, body, ({"recipe_selection": selection},), row_sources=sources)
-            _remember_earlier_marks(root, supplied)
+            initial_preferences = export_preferences(supplied)
         assembly = replace(assembly, recipe=recipe_geometry(assembly.recipe))
     body = survey_record_values(measured, calculation.comparisons, assembly)
-    path = save_measure_results(root, measured.solution, body, reads, sources=sources)
+    path = save_measure_results(root, measured.solution, body, reads, sources=sources,
+                                initial_preferences=initial_preferences)
     return SurveyRun(measured, calculation.comparisons, assembly, path, reads)
 
 
