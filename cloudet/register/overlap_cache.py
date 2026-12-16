@@ -5,7 +5,7 @@ After a cancelled computation, the missing pairs still need to be computed.
 
 A scan's cloud is known by its content (:mod:`cloudet.data.cloud_identity`),
 its hash remembered in ``scans/<id>/cache``. Reuse requires that content
-identity. Earlier overlap records can acquire it through explicit conversion.
+identity.
 """
 
 from __future__ import annotations

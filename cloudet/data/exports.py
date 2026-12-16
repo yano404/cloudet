@@ -19,9 +19,6 @@ _PROJECT_FOLDERS = {"cache", "groups", "measure", "objects", "planes", "ply", "r
 _PROJECT_RECORDS = {"manifest.json", "mark_plane_conversion.json", "scans.json", "settings.json"}
 
 
-EXPORT_CONVERSION_SOURCE = "export_conversion_source"
-
-
 def export_record_format(kind: str) -> RecordFormat:
     """Use the common header for the named type of export."""
     return RecordFormat(f"cloudet.export.{kind}", 1)

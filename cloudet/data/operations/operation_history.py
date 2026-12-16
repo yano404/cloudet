@@ -195,7 +195,7 @@ def operation_history_path(root):
 
 
 def operation_rows(body):
-    """Decode operation fields from a record envelope, prior to replay or conversion."""
+    """Decode the saved operation fields before validating the history."""
     if set(body) != {"operations"} or not isinstance(body["operations"], list):
         raise InvalidRecord("Operation history must contain an ordered list of operations.")
     return tuple(_read_operation(row) for row in body["operations"])
@@ -209,7 +209,7 @@ def history_from_values(body):
 
 
 def operation_has_earlier_inputs(operation):
-    """Identify a step whose inputs still need the explicit format conversion."""
+    """Identify a step with an unsupported input format."""
     kind = operation.kind
     values = operation.values
     return kind in _INPUT_KINDS_REQUIRING_CONVERSION or (
@@ -230,7 +230,7 @@ def _require_current_operations(operations):
 
 
 def read_operation_history(root) -> OperationHistory | None:
-    """Read and validate the saved history. An unconverted project has none."""
+    """Read and validate the saved history, or return None if the file is absent."""
     with project_reader(root):
         try:
             body = read_record(operation_history_path(root), OPERATION_HISTORY)["body"]

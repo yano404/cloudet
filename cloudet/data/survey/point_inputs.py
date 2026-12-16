@@ -173,14 +173,12 @@ def point_files_version(sources, *, project=None):
     return json_digest(entries)
 
 
-def point_content_version(root, sources, *, cancelled=None, remember=False, require_readable=False):
+def point_content_version(root, sources, *, cancelled=None, remember=False):
     """Identify each scan's point data independently of its path and file metadata."""
     identities = []
     for source in sources:
         if cancelled is not None and cancelled():
             raise InterruptedError("Point cloud verification was stopped")
-        if source.version is None and require_readable:
-            raise InvalidMeasurement(f"{source.scan}: the point file cannot be read for conversion.")
         identity = None
         if source.version is not None:
             memo = scan_cache_dir(root, source.scan)
@@ -190,8 +188,6 @@ def point_content_version(root, sources, *, cancelled=None, remember=False, requ
                 except InterruptedError:
                     raise
                 except OSError:
-                    if require_readable:
-                        raise
                     # An unreadable scan is a measured input state.
                     source.require_same_point_version("point cloud verification")
                 else:

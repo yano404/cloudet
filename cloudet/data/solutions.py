@@ -108,7 +108,7 @@ def _decode_solution_record(path):
 
 
 def solution_from_payload(path, payload):
-    """Decode solution metadata for opening or explicit conversion."""
+    """Decode the metadata of a saved solution."""
     if int(payload.get("version", 1)) > SOLUTION_VERSION:
         raise ValueError(f"{path.name}: solution record version {payload.get('version')} is newer than this cloudet reads")
     extra = {key: value for key, value in payload.items() if key not in _RECORD_KEYS}

@@ -33,7 +33,7 @@ def previous_mark_folders(scan):
 
 
 def old_mark_work(root, *, scan=None):
-    """Detect unconverted Mark records in a whole project or in one scan."""
+    """Detect unsupported older Mark records in a project or one scan."""
     root = Path(root)
     if scan is None:
         scan_folders = root / SCANS_SUBDIR
