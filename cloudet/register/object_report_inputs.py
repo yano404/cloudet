@@ -13,7 +13,7 @@ from cloudet.data.photo_tables import read_photogrammetry_csv
 from cloudet.data.photogrammetry import load_photogrammetry
 from cloudet.data.scans import load_scans
 from cloudet.data.settings import load_settings
-from cloudet.data.registration_files import photogrammetry_placement, transforms_path
+from cloudet.data.registration_files import load_registration
 from cloudet.data.mark_assignment import assign_mark_planes, mark_sources
 from cloudet.data.objects import Objects
 from cloudet.data.object_storage import load_objects
@@ -26,8 +26,6 @@ from cloudet.data.solutions import check_solution, load_solutions, runs_left_beh
 from cloudet.surfaces.mark_surfaces import mark_planes
 
 __all__ = ["ObjectReportInputs", "object_report_inputs"]
-
-from cloudet.data.formats import TRANSFORMS, load_payload
 
 
 @dataclass
@@ -61,14 +59,6 @@ def _photo(root: Path, csv: str | Path | None) -> tuple[dict, str]:
     ps = load_photogrammetry(root)
     return ({} if ps is None else {p.name: np.asarray(p.xyz, float) for p in ps.points}), \
         "registration/photogrammetry.json"
-
-
-def photogrammetry_similarity(root: Path):
-    """Return the linear part and translation of the saved similarity to photogrammetry."""
-    p = transforms_path(root)
-    if not p.is_file():
-        return None
-    return photogrammetry_placement(load_payload(p, TRANSFORMS))
 
 
 def _read_object_report_inputs(root: str | Path, *, photo_csv: str | Path | None = None) -> ObjectReportInputs:
@@ -139,10 +129,10 @@ def object_report_inputs(root: str | Path, *, photo_csv: str | Path | None = Non
 def _estimate(root: Path) -> dict | None:
     """No run record: the registration's transforms.json against its inputs' times — an estimate only (it holds
     no input versions)."""
-    p = transforms_path(root)
-    if not p.is_file():
+    registration = load_registration(root)
+    if registration is None:
         return None
-    created = load_payload(p, TRANSFORMS).get("created")
+    created = registration.get("created")
     if not created:
         return None
     t = datetime.fromisoformat(created).timestamp()

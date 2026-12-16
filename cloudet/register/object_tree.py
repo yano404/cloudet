@@ -32,14 +32,15 @@ from cloudet.data.osfiles import list_dir
 from cloudet.data.photo_matches import current_matches, MatchPair, MatchResult, load_matches, matches_path
 from cloudet.data.photogrammetry import PhotoSet, load_photogrammetry, photogrammetry_path
 from cloudet.data.references import references_path
-from cloudet.data.registration_files import load_transforms, transforms_path
+from cloudet.data.registration_files import (
+    load_registration, photogrammetry_placement, transforms_from_registration, transforms_path,
+)
 from cloudet.data.rules import RuleValues
 from cloudet.data.scans import load_scans, scans_path
 from cloudet.data.settings import load_settings
 from cloudet.data.mark_assignment import assign_mark_planes, mark_links
 from cloudet.surfaces.mark_guides import read_mark_guides
 from cloudet.register.match_layout import MatchLayout, match_layout
-from cloudet.register.object_report_inputs import photogrammetry_similarity
 from cloudet.surfaces.mark_surfaces import read_mark_surfaces, surfaces_from_marks
 from cloudet.surfaces.level_proposals import largest_level_angle, level_proposals
 from cloudet.register.reference_points import ReferenceState, reference_points_from_markers
@@ -326,11 +327,12 @@ def _same_plane_inputs(root, before, after, *, include):
 
 def _load_display_records(root):
     try:
-        transforms = load_transforms(root)
+        registration = load_registration(root)
+        transforms = transforms_from_registration(registration)
     except (OSError, ValueError, KeyError):
-        transforms = None
+        registration, transforms = None, None
     return ObjectDisplayRecords(load_objects(root), load_photogrammetry(root), load_markers(root), load_matches(root),
-                                load_settings(root), transforms, photogrammetry_similarity(root) if transforms else None)
+                                load_settings(root), transforms, photogrammetry_placement(registration) if transforms else None)
 
 
 def _derive_objects_browser(root, records, catalog, scans, versions, previous):

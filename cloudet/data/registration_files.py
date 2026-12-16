@@ -23,6 +23,7 @@ __all__ = [
     "registration_identity",
     "registration_origin_values",
     "load_transforms",
+    "transforms_from_registration",
     "require_converged_solution",
 ]
 
@@ -116,10 +117,14 @@ def require_converged_solution(document: dict) -> None:
         raise CalculationRefused("This solution did not converge and cannot be used in Measure.")
 
 
+def transforms_from_registration(document: dict | None) -> dict[str, np.ndarray] | None:
+    """Return the scan poses of a registration that can be used for placement."""
+    if document is None:
+        return None
+    require_converged_solution(document)
+    return {scan: np.asarray(transform, dtype=np.float64) for scan, transform in document["transforms"].items()}
+
+
 def load_transforms(root: str | Path) -> dict[str, np.ndarray] | None:
     """``{scan_id: 4×4}`` of the last saved registration, or ``None``."""
-    doc = load_registration(root)
-    if doc is None:
-        return None
-    require_converged_solution(doc)
-    return {sid: np.asarray(T, dtype=np.float64) for sid, T in doc["transforms"].items()}
+    return transforms_from_registration(load_registration(root))

@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from pathlib import Path
-
 import numpy as np
 
 from cloudet.data.files import project_writer
@@ -12,9 +10,8 @@ from cloudet.data.operations.project_seed import publish_project_actions
 from cloudet.data.markers import load_markers
 from cloudet.data.photo_matches import MatchPair, load_matches, matches_path, matching_state_version, pair_input_problem, save_matches
 from cloudet.data.photogrammetry import load_photogrammetry
-from cloudet.data.registration_files import load_transforms
+from cloudet.data.registration_files import load_registration, photogrammetry_placement, transforms_from_registration
 from cloudet.register.match_layout import pair_distance, photo_in_alignment
-from cloudet.register.object_report_inputs import photogrammetry_similarity
 from cloudet.register.pair_edits import MatchEditTime
 from cloudet.register.photo_history import apply_match_edit
 from cloudet.register.photo_matching import llp_sticker_points
@@ -61,15 +58,16 @@ def _measure_link(root, matches, pair, *, require_placement=False):
     if problem := pair_input_problem(pair, point, usable):
         raise ValueError(f"Cannot use this pair: {problem}. Check its measurements, then use Match to stickers.")
     try:
-        transforms = load_transforms(root)
+        registration = load_registration(root)
+        transforms = transforms_from_registration(registration)
     except (OSError, ValueError, KeyError):
-        transforms = None
+        registration, transforms = None, None
     placed = llp_sticker_points(markers, transforms) if transforms else {}
     if pair.marker not in placed:
         if require_placement:
             raise ValueError(f"{pair.marker} is not a registered sticker")
         return point.xyz, None
-    position = photo_in_alignment(np.asarray(point.xyz), matches, photogrammetry_similarity(Path(root)))
+    position = photo_in_alignment(np.asarray(point.xyz), matches, photogrammetry_placement(registration))
     distance = float(pair_distance(position, placed[pair.marker]))
     if not np.isfinite(distance):
         raise ValueError(f"Cannot measure the distance between {pair.photo} and {pair.marker}.")
