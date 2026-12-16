@@ -273,7 +273,7 @@ def gap_pose_variance(
     covariance_a = scan_block(pose, scan_a, scan_a, include_cross=True)
     covariance_b = scan_block(pose, scan_b, scan_b, include_cross=True)
     covariance_ab = scan_block(pose, scan_a, scan_b, include_cross=include_cross)
-    covariance_ba = covariance_ab.T if include_cross else np.zeros((6, 6))
+    covariance_ba = covariance_ab.T
     variance = (
         jacobian @ covariance_a @ jacobian.T
         + jacobian @ covariance_b @ jacobian.T

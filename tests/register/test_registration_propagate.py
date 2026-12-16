@@ -75,13 +75,14 @@ def test_registered_plane_maps_its_geometry():
     assert registered.d == pytest.approx(-float(registered.normal @ registered.center))
 
 
-def test_same_scan_pose_contribution_cancels():
+@pytest.mark.parametrize("include_cross", [True, False])
+def test_same_scan_pose_contribution_cancels(include_cross):
     pose = _two_scan_pose(corr=0.5, sigma_t=0.2)
     # Two parallel planes in the same free scan, laterally offset.
     n = np.array([0.0, 0.0, 1.0])
     a = PlaneObservation("scan_1", n, [0.0, 0.0, 0.0], fit_var_mm2=0.0)
     b = PlaneObservation("scan_1", n, [100.0, 50.0, 2.0], fit_var_mm2=0.0)
-    gap = plane_pair_gap(a, b, pose)
+    gap = plane_pair_gap(a, b, pose, include_cross=include_cross)
     assert gap.var_pose_mm2 == pytest.approx(0.0, abs=1e-18)
     assert gap.sigma_pose_mm == pytest.approx(0.0, abs=1e-9)
     # Gap itself is the z difference in the registered frame (T is pure translation).
@@ -89,7 +90,7 @@ def test_same_scan_pose_contribution_cancels():
     # Only fit terms remain when fit variance is restored.
     a2 = PlaneObservation("scan_1", n, [0.0, 0.0, 0.0], fit_var_mm2=0.01)
     b2 = PlaneObservation("scan_1", n, [100.0, 50.0, 2.0], fit_var_mm2=0.04)
-    gap2 = plane_pair_gap(a2, b2, pose)
+    gap2 = plane_pair_gap(a2, b2, pose, include_cross=include_cross)
     assert gap2.var_pose_mm2 == pytest.approx(0.0, abs=1e-18)
     assert gap2.var_fit_mm2 == pytest.approx(0.05)
     assert gap2.var_mm2 == pytest.approx(0.05)
