@@ -17,6 +17,7 @@ from cloudet.data.survey.build_commands import geometry_command, result_command
 from cloudet.data.survey.export_preferences import export_preferences_path
 from cloudet.data.project_updates import capture_project_edit
 from cloudet.data.references import RefPoint, References, World, save_references
+from cloudet.data.records import conversion_backup_path
 from cloudet.data.registration_files import transforms_path
 from cloudet.data.solution_catalogue import (
     keep_in_use,
@@ -155,18 +156,31 @@ def test_choices_leave_calculation_bytes(dimensions):
     assert (saved.read_bytes(), history.read_bytes()) == before
 
 
-def test_empty_checks_survive_open(dimensions):
+def test_empty_checks_survive_conversion(dimensions):
     project, saved, _ = dimensions
     raw = json.loads(saved.read_text())
     raw["body"]["assembly"]["recipe"]["export"] = []
     saved.write_text(json.dumps(raw))
+    source = saved.read_bytes()
 
-    assert export_selection(load_active_survey(project)) == ()
+    with pytest.raises(CalculationRefused, match="cloudet migrate"):
+        load_active_survey(project)
+    assert saved.read_bytes() == source
     assert not export_preferences_path(project).exists()
 
+    migrate_project(project)
 
-def test_refit_keeps_converted_marks(dimensions):
+    reopened = load_active_survey(project)
+    assert export_selection(reopened) == ()
+    assert "export" not in reopened.body["assembly"]["recipe"]
+    assert conversion_backup_path(saved, source).read_bytes() == source
+
+
+@pytest.mark.parametrize("has_preferences", (False, True))
+def test_refit_keeps_converted_marks(dimensions, has_preferences):
     project, saved, _ = dimensions
+    if has_preferences:
+        save_survey_export(project, load_active_survey(project), ("face:right",))
     raw = json.loads(saved.read_text())
     raw["body"]["assembly"]["recipe"]["export"] = ["face:left"]
     saved.write_text(json.dumps(raw))
@@ -174,7 +188,8 @@ def test_refit_keeps_converted_marks(dimensions):
 
     run_survey(project)
 
-    assert export_selection(load_active_survey(project)) == ("face:left",)
+    expected = ("face:right",) if has_preferences else ("face:left",)
+    assert export_selection(load_active_survey(project)) == expected
 
 
 def test_loading_recipe_excludes_checks(dimensions):

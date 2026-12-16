@@ -1,6 +1,6 @@
 """Select evaluated geometry using the current project export settings."""
 
-from cloudet.data.survey.export_preferences import ExportPreferences, revised_export_preferences, row_key
+from cloudet.data.survey.export_preferences import ExportPreferences, row_key
 from cloudet.data.survey.measurement_errors import InvalidMeasurement
 from cloudet.data.survey.assembly_rows import assembly_rows, measured_face_rows
 
@@ -25,11 +25,8 @@ def displayed_assembly_rows(record, *, solution_label=None):
 
 
 def export_preferences(record):
-    """Use settings, or interpret marks stored in an earlier result."""
-    if record.export_preferences is not None:
-        return record.export_preferences
-    marked = record.body["assembly"]["recipe"].get("export")
-    return ExportPreferences() if marked is None else revised_export_preferences(record, marked, ExportPreferences())
+    """Use saved export choices, or the defaults when none have been made."""
+    return record.export_preferences or ExportPreferences()
 
 
 def export_selection(record):

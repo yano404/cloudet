@@ -18,13 +18,12 @@ from cloudet.data.records import previous_record_path
 from cloudet.data.registration_files import load_registration
 from cloudet.data.survey.editable_recipe import recipe_from_result
 from cloudet.data.survey.export_preferences import (
-    export_preferences_path, read_export_preferences,
+    ExportPreferences, export_preferences_path, read_export_preferences, revised_export_preferences,
 )
 from cloudet.data.survey.recipe_faces import recipe_geometry
 from cloudet.measure.recipe_files import (
     load_recipe, replay_project_recipe, scoped_face_recipe, store_recipe_projection,
 )
-from cloudet.measure.export_selection import export_preferences
 from cloudet.measure.measure_records import (
     RecordedSurvey, has_recorded_survey, load_active_survey, read_recorded_survey, save_measure_results,
     survey_record_values,
@@ -114,16 +113,14 @@ def _save_calculation(root, calculation, records, location, *, previous):
         with capture_reads(isolated=True):
             history = read_operation_history(root)
             sources = replayed_recipe_sources(history, _catalogue_face_ids(root), assembly.recipe)
-    if (previous is not None and previous.export_preferences is None
-            and previous.body["assembly"]["recipe"].get("export") is not None):
-        raise InvalidMeasurement("Run cloudet migrate to preserve the saved export choices before measuring again.")
     initial_preferences = None
     if "export" in assembly.recipe:
-        if previous is None and read_export_preferences(root, measured.solution.identity) is None:
+        marked = assembly.recipe["export"]
+        if marked is not None and previous is None and read_export_preferences(root, measured.solution.identity) is None:
             body = survey_record_values(measured, calculation.comparisons, assembly)
             selection = Path(relpath(location.selected, root)).as_posix()
             supplied = RecordedSurvey(measured.solution, body, ({"recipe_selection": selection},), row_sources=sources)
-            initial_preferences = export_preferences(supplied)
+            initial_preferences = revised_export_preferences(supplied, marked, ExportPreferences())
         assembly = replace(assembly, recipe=recipe_geometry(assembly.recipe))
     body = survey_record_values(measured, calculation.comparisons, assembly)
     path = save_measure_results(root, measured.solution, body, reads, sources=sources,

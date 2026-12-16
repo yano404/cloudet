@@ -312,6 +312,8 @@ def _read_measure_record(project, solution):
         record = RecordedSurvey(solution, body, tuple(document["inputs"]))
         with capture_reads(isolated=True):
             choices = read_export_preferences(project, solution.identity)
+            if choices is None and body["assembly"]["recipe"].get("export") is not None:
+                raise InvalidMeasurement("Run cloudet migrate to convert the saved export choices.")
             sources = recorded_row_sources(project, record.body, record.inputs)
         return replace(record, row_sources=sources, export_preferences=choices)
     except ValueError as error:
