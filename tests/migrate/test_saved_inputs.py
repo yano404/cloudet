@@ -27,7 +27,11 @@ def converted_photo(project_root):
     original = {"points": [{"name": "P1", "xyz": [3, 2, 1]}]}
     path.write_text(json.dumps(original), encoding="utf-8")
     solution = record_solution("s0001", input_versions(project_root))
-    save_solution(project_root, solution)
+    saved = save_solution(project_root, solution)
+    original_solution = saved.read_bytes()
+    with pytest.raises(UnsupportedRecord, match="cloudet migrate"):
+        load_solution_entry(project_root, solution.id)
+    assert saved.read_bytes() == original_solution
     migrate_project(project_root)
     converted = load_solution_entry(project_root, solution.id)
     return path, {relative: converted.extra["observation_versions"][relative]}, converted

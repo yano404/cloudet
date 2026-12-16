@@ -17,6 +17,7 @@ from cloudet.data.registration_files import photogrammetry_placement, transforms
 from cloudet.data.mark_assignment import assign_mark_planes, mark_sources
 from cloudet.data.objects import Objects
 from cloudet.data.object_storage import load_objects
+from cloudet.data.overlap_files import read_overlap_index
 from cloudet.data.references import load_references
 from cloudet.data.reference_tables import import_table
 from cloudet.data.input_versions import INPUTS, input_versions
@@ -108,9 +109,17 @@ def _read_object_report_inputs(root: str | Path, *, photo_csv: str | Path | None
     left = runs_left_behind(root)
     if left:
         v.solution_notes.append(left)
-    for r in load_solutions(root):
-        stale, checks = check_solution(root, r)
-        v.solutions.append((r, stale, checks))
+    saved = load_solutions(root)
+    if any(entry.extra.get("observation_versions") is None for entry in saved):
+        index = root / INPUTS["overlaps"] / "index.json"
+        if index.is_file():
+            try:
+                read_overlap_index(index)
+            except (OSError, ValueError) as error:
+                v.solution_notes.append(f"overlaps: unreadable ({error})")
+    for entry in saved:
+        stale, checks = check_solution(root, entry)
+        v.solutions.append((entry, stale, checks))
     if not v.solutions:
         v.run_estimate = _estimate(root)
     return v

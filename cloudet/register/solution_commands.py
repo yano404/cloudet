@@ -26,7 +26,7 @@ def keep_solution(root: str | Path, res, versions: dict, *, name: str = "", note
         sid = next_solution_id(root)
         record_solution(sid, versions)  # its inputs readable, before anything is written
         action = record_operation("register.solution.keep", creates=(f"solution:{sid}",),
-                                  values={"name": name, "note": note, "versions": versions})
+                                  values={"name": name, "note": note})
         targets = (transforms_path(root, sid), covariance_path(root, sid), perfect_photogrammetry_path(root, sid),
                    solutions_dir(root) / f"{sid}.json")
         if name:
@@ -36,7 +36,7 @@ def keep_solution(root: str | Path, res, versions: dict, *, name: str = "", note
             published = replace(res, inputs=(*res.inputs, provenance))
             save_registration(root, published, name=sid)
             doc = load_registration(root, sid)
-            sol = _kept_solution(published, doc, sid, versions, note, transforms_path(root, sid).name)
+            sol = _kept_solution(published, doc, sid, note, transforms_path(root, sid).name)
             save_solution(root, sol, inputs=published.inputs)
             if name:
                 try:
@@ -46,11 +46,12 @@ def keep_solution(root: str | Path, res, versions: dict, *, name: str = "", note
         return sol, name_failure
 
 
-def _kept_solution(result, doc, identity, versions, note, transforms):
+def _kept_solution(result, doc, identity, note, transforms):
     markers = getattr(result, "markers", None)
     left = sorted([row.scan, row.marker, row.kind] for row in markers or () if not row.use)
-    return record_solution(identity, versions, note=note, adjustment_id=doc["adjustment_id"],
+    return record_solution(identity, {}, note=note, adjustment_id=doc["adjustment_id"],
                            transforms=transforms, settings=asdict(result.params), kinds=observation_kinds(result.params),
                            excluded_edges=exclusions_doc(result.edge_exclusions), excluded_scans=list(result.excluded),
                            left_out_markers=left,
-                           **({"observation_versions": doc["observation_versions"]} if "observation_versions" in doc else {}))
+                           **({"observation_versions": doc["observation_versions"]} if "observation_versions" in doc
+                              else {"inputs_unknown": True}))

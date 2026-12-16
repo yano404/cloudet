@@ -20,6 +20,7 @@ from cloudet.data.solutions import (
     NAMES_FILE,
     SavedSolution,
     check_solution,
+    load_solution_entry,
     load_solutions,
     record_solution,
     save_solution,
@@ -171,8 +172,8 @@ def solution_doc(root: str | Path, sid: str, *, solutions=None) -> dict:
         if registration is None:
             raise ValueError("there is no solution in use")
         return registration
-    rows = load_solutions(root) if solutions is None else solutions
-    solution = next((row for row in rows if row.id == sid), None)
+    solution = (load_solution_entry(root, sid) if solutions is None
+                else next((row for row in solutions if row.id == sid), None))
     if solution is None:
         raise ValueError(f"no solution {sid!r}")
     registration = load_registration(root, sid)

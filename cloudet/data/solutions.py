@@ -6,7 +6,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from cloudet.data.files import project_writer
-from cloudet.data.input_versions import INPUTS, input_versions, observation_version_changes
+from cloudet.data.input_versions import INPUTS, observation_version_changes
 from cloudet.data.records import UnsupportedRecord, edit_timestamp
 from cloudet.data.osfiles import glob_files
 from cloudet.data.formats import SOLUTION, load_payload, store_payload
@@ -102,11 +102,18 @@ def load_solution_entry(root, identity):
 
 
 def _decode_solution_record(path):
-    doc = load_payload(path, SOLUTION)
-    if int(doc.get("version", 1)) > SOLUTION_VERSION:
-        raise ValueError(f"{path.name}: solution record version {doc.get('version')} is newer than this cloudet reads")
-    extra = {key: value for key, value in doc.items() if key not in _RECORD_KEYS}
-    return SavedSolution(str(doc["id"]), str(doc["created"]), dict(doc["inputs"]), str(doc.get("note", "")), extra)
+    payload = load_payload(path, SOLUTION)
+    _require_solution_observations(payload, path.name)
+    return solution_from_payload(path, payload)
+
+
+def solution_from_payload(path, payload):
+    """Decode solution metadata for opening or explicit conversion."""
+    if int(payload.get("version", 1)) > SOLUTION_VERSION:
+        raise ValueError(f"{path.name}: solution record version {payload.get('version')} is newer than this cloudet reads")
+    extra = {key: value for key, value in payload.items() if key not in _RECORD_KEYS}
+    return SavedSolution(str(payload["id"]), str(payload["created"]), dict(payload["inputs"]),
+                         str(payload.get("note", "")), extra)
 
 
 @dataclass(frozen=True)
@@ -114,7 +121,7 @@ class InputCheck:
     """Compare the recorded and current versions of a single input."""
 
     input: str
-    status: str  # same | changed | gone | new | unreadable
+    status: str  # same | changed | unreadable
     then: dict
     now: dict
 
@@ -126,39 +133,30 @@ def solution_owned_inputs(metadata):
 
 
 def check_solution(root: str | Path, run: SavedSolution) -> tuple[bool, list[InputCheck]]:
-    """Whether a solution is stale (any input not the same as it used, or not readable now), and each input's
-    check."""
+    """Compare the recorded observation values with the project's current inputs."""
     observations = run.extra.get("observation_versions")
-    if observations is not None:
-        return _check_calculation_inputs(root, run, observations)
-    current_inputs = input_versions(root, photo_objects="photo_objects" in run.inputs)
-    checks = []
-    for kind in sorted(set(current_inputs) | set(run.inputs)):
-        recorded_input, current_input = run.inputs.get(kind, {"path": None}), current_inputs.get(kind, {"path": None})
-        if "error" in current_input:
-            status = "unreadable"
-        elif recorded_input.get("path") is None and current_input.get("path") is None:
-            status = "same"
-        elif recorded_input.get("path") is None:
-            status = "new"
-        elif current_input.get("path") is None:
-            status = "gone"
-        else:
-            status = "same" if recorded_input.get("sha256") == current_input.get("sha256") else "changed"
-        checks.append(InputCheck(kind, status, recorded_input, current_input))
-    return any(check.status != "same" for check in checks), checks
+    if observations is None:
+        _require_solution_observations(run.solution_payload(), f"{run.id}.json")
+        return False, []
+    return _check_calculation_inputs(root, observations)
 
 
-def _check_calculation_inputs(root, run, observations):
+def _require_solution_observations(payload, label):
+    if payload.get("inputs") and payload.get("observation_versions") is None and not payload.get("inputs_unknown"):
+        raise UnsupportedRecord(f"{label}: convert the solution's input versions with cloudet migrate.")
+
+
+def _check_calculation_inputs(root, observations):
     changes = observation_version_changes(root, observations)
     checks = []
     for kind, path in INPUTS.items():
-        if kind == "photo_objects" and "photo_objects" not in run.inputs:
+        if kind == "photo_objects" and path not in observations:
             continue
-        related_states = {state for observed, state in changes.items()
-                          if observed == path or observed.startswith(path + "/")}
+        relevant = {observed for observed in observations if observed == path or observed.startswith(path + "/")}
+        related_states = {changes[observed] for observed in relevant if observed in changes}
         status = "unreadable" if "unreadable" in related_states else "changed" if related_states else "same"
-        recorded_input = run.inputs.get(kind, {"path": None})
+        recorded_path = path if any(observations[item] is not None for item in relevant) else None
+        recorded_input = {"path": recorded_path}
         current_input = recorded_input if status == "same" else {"path": path}
         checks.append(InputCheck(kind, status, recorded_input, current_input))
     return bool(changes), checks

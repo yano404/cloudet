@@ -133,7 +133,8 @@ def _add_solution_lines(report, append):
         append(f"NOTE {n}")
     if report.solutions:
         for r, stale, checks in report.solutions:
-            append(f"{r.id} ({r.created}): {'STALE' if stale else 'up to date'}")
+            status = "inputs not recorded" if not checks else "STALE" if stale else "up to date"
+            append(f"{r.id} ({r.created}): {status}")
             for c in checks:
                 append(f"    {c.input}: {c.status} ({c.then.get('path')} → {c.now.get('path')})")
     else:

@@ -10,7 +10,7 @@ import pytest
 
 from cloudet.cli import main
 from cloudet.data.face_decisions import FaceDecisions, FaceExclusion
-from cloudet.data.input_versions import INPUTS, input_versions
+from cloudet.data.input_versions import INPUTS, InputSnapshot
 from cloudet.data.layout import scan_dir
 from cloudet.data.mark_assignment import MarkPlane
 from cloudet.data.object_faces import Face, Source
@@ -140,54 +140,36 @@ def test_warns_about_disconnected_cones(imported_cone_table):
 # ---------------------------------------------------------------------- runs
 
 
-def _run_project(tmp_path):
-    (tmp_path / "registration" / "edges").mkdir(parents=True)
-    (tmp_path / "registration" / "edges" / "index.json").write_text('{"pairs": []}')
-    (tmp_path / "registration" / "edges" / "a__b.npz").write_bytes(b"x")
-    (tmp_path / "registration" / "photogrammetry.json").write_text('{"points": []}')
-    (tmp_path / "registration" / "photogrammetry_matches.json").write_text('{"pairs": []}')
-    (tmp_path / "registration" / "markers.json").write_text('{"observations": [1]}')
-    (tmp_path / "scans.json").write_text('{"scans": ["a", "b"]}')
-    (tmp_path / "settings.json").write_text(json.dumps({"registration": {"voxel_mm": 5}, "view": {"a": 1}}))
+def _scanned_solution(project, identity, **metadata):
+    scans = project / INPUTS["scans"]
+    references = project / INPUTS["references"]
+    observation_files = {scans: scans.read_bytes(), references: None}
+    observed = InputSnapshot(project, observation_files).observation_versions()
+    return record_solution(identity, {}, observation_versions=observed, **metadata)
 
 
 def test_solution_detects_changed_inputs(tmp_path):
     """A solution knows when its inputs changed."""
-    _run_project(tmp_path)
-    run = record_solution("r1", input_versions(tmp_path), note="first")
+    save_scans(tmp_path, ScanSet([Scan("a", "input.ply")]))
+    run = _scanned_solution(tmp_path, "r1", note="first")
     save_solution(tmp_path, run)
     (back,) = load_solutions(tmp_path)
     assert check_solution(tmp_path, back)[0] is False
     with pytest.raises(FileExistsError):
         save_solution(tmp_path, run)
-    # the same content written again, and the view's settings changed: the same inputs
-    (tmp_path / "registration" / "markers.json").write_text('{"observations": [1]}')
-    (tmp_path / "settings.json").write_text(json.dumps({"view": {"a": 2}, "registration": {"voxel_mm": 5}}, indent=2))
+    path = tmp_path / INPUTS["scans"]
+    path.write_text(json.dumps(json.loads(path.read_bytes()), indent=1))
     assert not check_solution(tmp_path, back)[0]
-    # each of the adjustment's inputs changed is seen
-    for path, text in (("registration/markers.json", '{"observations": [1, 2]}'),
-                       ("registration/photogrammetry_matches.json", '{"pairs": [1]}'),
-                       ("scans.json", '{"scans": ["a"]}'),
-                       ("registration/edges/a__b.npz", "y"),
-                       ("settings.json", json.dumps({"registration": {"voxel_mm": 4}}))):
-        old = (tmp_path / path).read_bytes()
-        (tmp_path / path).write_text(text)
-        stale, checks = check_solution(tmp_path, back)
-        assert stale and [c.input for c in checks if c.status != "same"] == \
-            [next(k for k, v in INPUTS.items()
-                  if path.startswith(v))], path
-        (tmp_path / path).write_bytes(old)
-    assert not check_solution(tmp_path, back)[0]
-    # a reference table appears, the photogrammetry goes, the settings cannot be read
     save_references(tmp_path, References())
-    (tmp_path / "registration" / "photogrammetry.json").unlink()
-    (tmp_path / "settings.json").write_text("{broken")
+    path.write_text("{broken")
     st = {c.input: c.status for c in check_solution(tmp_path, back)[1]}
-    assert (st["references"], st["photogrammetry"], st["settings"]) == ("new", "gone", "unreadable")
+    assert (st["references"], st["scans"]) == ("changed", "unreadable")
     with pytest.raises(ValueError):
-        record_solution("r2", input_versions(tmp_path))  # an input not readable: no record
-    (tmp_path / "settings.json").write_text("{}")
-    other = record_solution("r2", input_versions(tmp_path), id="not this", version=99, created="nor this")
+        record_solution("r2", {"scans": {"error": "invalid record"}})
+    path.unlink()
+    save_scans(tmp_path, ScanSet([Scan("a", "input.ply")]))
+    (tmp_path / INPUTS["references"]).unlink()
+    other = _scanned_solution(tmp_path, "r2", id="not this", version=99, created="nor this")
     save_solution(tmp_path, other)
     assert [r.id for r in load_solutions(tmp_path)] == ["r1", "r2"]  # side by side: no parent
     assert not check_solution(tmp_path, load_solutions(tmp_path)[1])[0]
@@ -210,16 +192,12 @@ def test_unconverted_solutions_are_refused(tmp_path):
 
 
 def test_records_versions_as_read(tmp_path):
-    """A run records the inputs as it read them: markers.json saved while it computed makes it stale.
-
-    The versions are those read not those at the end.
-    """
-    _run_project(tmp_path)
-    read = input_versions(tmp_path)  # the run reads its inputs …
-    (tmp_path / "registration" / "markers.json").write_text('{"observations": [9]}')  # … Mark saves meanwhile
-    run = record_solution("r1", read)  # … the run ends
+    """A run keeps the observation values from its own input snapshot."""
+    save_scans(tmp_path, ScanSet([Scan("a", "input.ply")]))
+    run = _scanned_solution(tmp_path, "r1")
+    save_scans(tmp_path, ScanSet([Scan("a", "replacement.ply")]))
     stale, checks = check_solution(tmp_path, run)
-    assert stale and {c.input for c in checks if c.status == "changed"} == {"markers"}
+    assert stale and {c.input for c in checks if c.status == "changed"} == {"scans"}
 
 
 def test_cloudet_objects_shows_a_project(tmp_path, capsys):

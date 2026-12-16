@@ -8,7 +8,7 @@ from pathlib import Path
 import numpy as np
 
 from cloudet.data.files import capture_reads
-from cloudet.data.input_versions import InputSnapshot
+from cloudet.data.input_versions import INPUTS, InputSnapshot
 from cloudet.data.solutions import SavedSolution, load_solutions
 from cloudet.data.solution_catalogue import solution_doc
 from cloudet.register.adjustment_inputs import inputs_in_use, kinds_text, reference_text
@@ -337,7 +337,8 @@ def compare_solutions(root: str | Path, params, a: str, b: str, *, cancelled=Non
     prediction, Baarda), that solution adjusted again from its inputs and settings as Check does. The weights
     used for an overlap's prediction when the solution leaving them out uses none are the other's."""
     solutions = {record.id: record for record in load_solutions(root)}
-    first, second = solution_doc(root, a), solution_doc(root, b)
+    first = solution_doc(root, a, solutions=solutions.values())
+    second = solution_doc(root, b, solutions=solutions.values())
     report = {"a": a, "b": b, "differs": _differs(first, second), "left_out": []}
     report["align"] = _alignment_inputs(root, first, second)
     report["moves"] = aligned_moves(**report["align"])
@@ -364,6 +365,10 @@ def compare_solutions(root: str | Path, params, a: str, b: str, *, cancelled=Non
 def _compared_input_differences(first, second):
     if first is None or second is None:
         return []
-    return [key for key in sorted(set(first.inputs) | set(second.inputs))
-            if key not in ("settings", "edge_exclusions")
-            and first.inputs.get(key, {}).get("sha256") != second.inputs.get(key, {}).get("sha256")]
+    earlier = first.extra.get("observation_versions")
+    later = second.extra.get("observation_versions")
+    if earlier is None or later is None:
+        return []
+    changed = {path for path in earlier.keys() | later.keys() if earlier.get(path) != later.get(path)}
+    return [kind for kind, path in sorted(INPUTS.items()) if kind not in ("settings", "edge_exclusions")
+            and any(item == path or item.startswith(path + "/") for item in changed)]

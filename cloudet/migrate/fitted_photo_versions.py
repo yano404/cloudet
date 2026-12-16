@@ -4,15 +4,16 @@ from cloudet.data.calculation_values import (
     FITTED_PHOTO_INPUT_VERSION, VALUE_VERSION, calculation_input_version, fitted_photo_input_version,
 )
 from cloudet.data.files import content_digest, json_file_bytes, read_bytes
-from cloudet.data.formats import PHOTOGRAMMETRY, TRANSFORMS
+from cloudet.data.formats import PHOTOGRAMMETRY, SOLUTION, TRANSFORMS, validate_payload
 from cloudet.data.photogrammetry import load_photogrammetry, photogrammetry_path
 from cloudet.data.record_backups import backup_contents
 from cloudet.data.records import record_backup_paths
 from cloudet.data.registration_files import registration_dir, registration_identity
 from cloudet.data.solution_catalogue import saved_solution_identity
-from cloudet.data.solutions import load_solution_entry, load_solutions
+from cloudet.data.solutions import solution_from_payload
 from cloudet.migrate.observation_versions import migrate_observation_document
 from cloudet.migrate.record_conversion import decode_conversion_record
+from cloudet.migrate.record_locations import project_records
 
 
 def migrate_adjustment_document(root, path, document, *, preview=None):
@@ -69,12 +70,16 @@ def _matching_solution(root, path, body):
         document, version = decode_conversion_record(TRANSFORMS, original, path)
         contents = json_file_bytes(document) if version is not None else original
         identity = registration_identity(root, body, contents=contents)
-    if path.parent == registration_dir(root):
-        name = path.stem.removeprefix("transforms").removeprefix("_")
-        entry = load_solution_entry(root, name)
-        if entry is not None and saved_solution_identity(root, entry) == identity:
-            return entry
-    return next((entry for entry in load_solutions(root) if saved_solution_identity(root, entry) == identity), None)
+    preferred = path.stem.removeprefix("transforms").removeprefix("_") if path.parent == registration_dir(root) else None
+    entries = (_solution_for_photo_conversion(source) for source, kind in project_records(root) if kind is SOLUTION)
+    matching = [entry for entry in entries if saved_solution_identity(root, entry) == identity]
+    return min(matching, key=lambda entry: (entry.id != preferred, entry.created), default=None)
+
+
+def _solution_for_photo_conversion(path):
+    document, _ = decode_conversion_record(SOLUTION, read_bytes(path), path)
+    payload = validate_payload(path, SOLUTION, document["body"], units=document["units"], version=document["version"])
+    return solution_from_payload(path, payload)
 
 
 def _photo_sources(path, preview):

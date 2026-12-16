@@ -10,7 +10,7 @@ from cloudet.core.se3 import make_transform, so3_exp
 from cloudet.data.formats import MATCHES
 from tests.support.project_records import write_project_record
 from cloudet.data.files import content_digest
-from cloudet.data.input_versions import input_versions
+from cloudet.data.input_versions import InputSnapshot, input_versions
 from cloudet.data.photogrammetry import PhotoSet, load_photogrammetry, save_photogrammetry
 from cloudet.data.photo_matches import load_matches, matches_path, save_matches
 from cloudet.data.records import format_backup_path
@@ -272,8 +272,9 @@ def test_same_pairs_keep_older_solution(old_correspondences, has_observation_ver
 
 def test_unsolved_frame_change_marks_stale(old_correspondences):
     """Matching frame change without a solved photogrammetry frame marks the solution outdated."""
-    root, _, _ = old_correspondences
-    solution = record_solution("original", input_versions(root))
+    root, path, _ = old_correspondences
+    observed = InputSnapshot(root, {path: path.read_bytes()}).observation_versions()
+    solution = record_solution("original", {}, observation_versions=observed)
     matched = load_matches(root)
     moved_frame = replace(matched.similarity, rotation=so3_exp([np.pi, 0, 0]) @ matched.similarity.rotation)
 
@@ -329,8 +330,9 @@ def test_pair_evidence_keeps_time(old_correspondences):
 
 def test_changed_pair_marks_solution_stale(old_correspondences):
     """Changing a pair marks the older solution outdated."""
-    root, _, _ = old_correspondences
-    solution = record_solution("original", input_versions(root))
+    root, path, _ = old_correspondences
+    observed = InputSnapshot(root, {path: path.read_bytes()}).observation_versions()
+    solution = record_solution("original", {}, observation_versions=observed)
     result = load_matches(root)
     result.pairs.pop()
 

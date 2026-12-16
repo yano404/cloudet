@@ -3,13 +3,15 @@
 from dataclasses import replace
 from math import hypot
 
+import numpy as np
 import pytest
 
 from cloudet.core.calculation_errors import CalculationRefused
 from cloudet.data import project_updates
+from cloudet.data.files import json_file_bytes
 from cloudet.data.formats import SCANS, SETTINGS, SOLUTION, TRANSFORMS
 from cloudet.data.operations.operation_history import PROJECT_SEED, operation_history_path, read_operation_history
-from cloudet.data.records import read_record
+from cloudet.data.records import UnsupportedRecord, read_record
 from cloudet.data.operations.operation_updates import record_operation
 from cloudet.data.operations.project_seed import publish_project_actions
 from cloudet.data.photo_matches import load_matches, match_document
@@ -18,7 +20,9 @@ from cloudet.data.scans import DevicePosition, Scan, ScanSet, load_scans, save_s
 from cloudet.data.operations.settings_edits import save_settings_changes
 from cloudet.data.settings import load_settings, save_settings
 from cloudet.data.solution_catalogue import rename_solution
-from cloudet.data.solutions import solutions_dir
+from cloudet.data.solutions import check_solution, load_solution_entry, solutions_dir
+from cloudet.migrate.project_formats import migrate_project
+from cloudet.register.adjustment_inputs import inputs_in_use
 from cloudet.register.matching import change_project_match
 from tests.support.edit_testbed import recorded_edit
 from cloudet.register.photo_history import replay_photo_registration
@@ -144,6 +148,34 @@ def test_kept_solution_cites_its_inputs(placed_network, added_actions):
     action, = added_actions()
     assert action.kind == "register.solution.keep"
     assert {entry["path"] for entry in record["inputs"]} >= {entry["path"] for entry in pending.inputs}
+    assert record["body"]["observation_versions"] == pending.snapshot.observation_versions()
+    assert not record["body"]["inputs"]
+
+
+def test_converted_solution_can_be_replayed(placed_network):
+    pending, versions = adjustment_with_inputs(placed_network, HELD)
+    saved, _ = keep_solution(placed_network, pending, versions)
+    path = solutions_dir(placed_network) / f"{saved.id}.json"
+    record = read_record(path, SOLUTION)
+    record["body"].pop("observation_versions")
+    record["body"]["inputs"] = versions
+    path.write_bytes(json_file_bytes(record))
+    source = path.read_bytes()
+    poses = transforms_path(placed_network, saved.id)
+    original = poses.read_bytes()
+
+    with pytest.raises(UnsupportedRecord, match="cloudet migrate"):
+        load_solution_entry(placed_network, saved.id)
+    assert path.read_bytes() == source
+
+    migrate_project(placed_network)
+    converted = load_solution_entry(placed_network, saved.id)
+    assert not check_solution(placed_network, converted)[0]
+    params, inputs = inputs_in_use(placed_network, HELD, saved.id)
+    replayed = inputs.adjust(params)
+    assert poses.read_bytes() == original
+    for scan, pose in replayed.transforms.items():
+        np.testing.assert_array_equal(pose, pending.adjustment.transforms[scan])
 
 
 def test_adjust_does_not_add_a_step(placed_network, added_actions):
