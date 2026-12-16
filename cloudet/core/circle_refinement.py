@@ -5,6 +5,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 import numpy as np
 from cloudet.core.circle_geometry import circle_from_three_points
+from cloudet.core.radial_surface import RadialSurface
+from cloudet.core.fit_support import FitSupport
 from cloudet.core.plane_geometry import (
     dominant_axis_sign, plane_uv_basis, project_plane_coordinates, unit_direction_and_norm,
 )
@@ -59,7 +61,7 @@ def fit_circle_2d_lsq(
 
 
 @dataclass(frozen=True)
-class Circle:
+class Circle(RadialSurface):
     """Circle in 3D: center, plane normal, diameter (mm)."""
 
     center: np.ndarray
@@ -73,18 +75,11 @@ class Circle:
         normal, _ = unit_direction_and_norm(normal, "circle normal")
         if dominant_axis_sign(normal) < 0:
             normal = -normal
-        diameter = float(self.diameter_mm)
-        if not np.isfinite(diameter) or diameter <= 0.0:
-            raise ValueError("diameter_mm must be finite and > 0")
+        diameter = self.checked_diameter(self.diameter_mm)
         object.__setattr__(self, "center", center)
         object.__setattr__(self, "normal", normal)
         object.__setattr__(self, "diameter_mm", diameter)
         object.__setattr__(self, "diameter_fixed", bool(self.diameter_fixed))
-
-    @property
-    def radius_mm(self) -> float:
-        """Return the circle's radius in millimetres."""
-        return 0.5 * self.diameter_mm
 
     @property
     def plane(self) -> Plane:
@@ -98,13 +93,9 @@ class Circle:
         xy = project_plane_coordinates(samples, self.center, u, v)
         return np.linalg.norm(xy, axis=1) - self.radius_mm
 
-    def distances(self, points: np.ndarray) -> np.ndarray:
-        """Return the absolute errors from the rim after projection onto its plane."""
-        return np.abs(self.residuals(points))
-
 
 @dataclass
-class CircleFitResult:
+class CircleFitResult(FitSupport):
     """A fitted circle and the inliers and distances that describe its quality."""
 
     circle: Circle
@@ -120,11 +111,6 @@ class CircleFitResult:
     def __post_init__(self):
         if self.reasons is None:
             self.reasons = []
-
-    @property
-    def n_inliers(self) -> int:
-        """Count the points that meet the fit's inlier limit."""
-        return int(np.count_nonzero(self.inlier_mask))
 
 
 def marker_circle_stats(

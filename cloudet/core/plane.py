@@ -39,6 +39,7 @@ __all__ = [
 ]
 
 
+from cloudet.core.fit_support import FitSupport
 from cloudet.core.plane_geometry import (
     Plane,
     fit_plane_lsq,
@@ -60,7 +61,7 @@ _MAD_MAX_SAMPLES = 100_000
 
 
 @dataclass
-class FitResult:
+class FitResult(FitSupport):
     """A fitted plane and residual statistics on and off the inlier set."""
 
     plane: Plane
@@ -70,11 +71,6 @@ class FitResult:
     threshold: float
     stats_inliers: dict  # truncated statistics (inliers only)
     stats_all: dict  # untruncated statistics (all input points)
-
-    @property
-    def n_inliers(self) -> int:
-        """Count the selected input points included in the returned fit."""
-        return int(np.count_nonzero(self.inlier_mask))
 
 
 @dataclass(frozen=True)

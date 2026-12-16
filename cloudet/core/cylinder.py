@@ -6,6 +6,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from cloudet.core.radial_surface import RadialSurface
 from cloudet.core.plane_geometry import dominant_axis_sign, plane_uv_basis, unit_direction_and_norm
 
 __all__ = ["Cylinder", "distances_to_axis", "refine_cylinder_geometric"]
@@ -55,7 +56,7 @@ def distances_to_axis(
 
 
 @dataclass(frozen=True)
-class Cylinder:
+class Cylinder(RadialSurface):
     """Infinite cylinder: point on axis, unit direction, diameter (mm)."""
 
     point: np.ndarray  # (3,)
@@ -69,18 +70,11 @@ class Cylinder:
         direction, _ = unit_direction_and_norm(direction, "cylinder direction")
         if dominant_axis_sign(direction) < 0:
             direction = -direction
-        diameter = float(self.diameter_mm)
-        if not np.isfinite(diameter) or diameter <= 0.0:
-            raise ValueError("diameter_mm must be finite and > 0")
+        diameter = self.checked_diameter(self.diameter_mm)
         object.__setattr__(self, "point", point)
         object.__setattr__(self, "direction", direction)
         object.__setattr__(self, "diameter_mm", diameter)
         object.__setattr__(self, "diameter_fixed", bool(self.diameter_fixed))
-
-    @property
-    def radius_mm(self) -> float:
-        """Return the radius in millimetres."""
-        return 0.5 * self.diameter_mm
 
     def radial_distances(self, points: np.ndarray) -> np.ndarray:
         """Return the distance from each point to the cylinder's axis."""
@@ -89,10 +83,6 @@ class Cylinder:
     def residuals(self, points: np.ndarray) -> np.ndarray:
         """Signed radial residual: dist_to_axis − radius."""
         return self.radial_distances(points) - self.radius_mm
-
-    def distances(self, points: np.ndarray) -> np.ndarray:
-        """Return unsigned distances from the cylindrical surface."""
-        return np.abs(self.residuals(points))
 
 
 def _fit_samples(points, max_points, seed):
