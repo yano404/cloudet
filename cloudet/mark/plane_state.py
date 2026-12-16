@@ -129,8 +129,16 @@ def entity_indices(fit: Mapping | None, kind: str) -> list[int]:
     return [int(e.get(key, k)) for k, e in enumerate(entity_list(fit, kind))]
 
 
+class _PlaneWithFit:
+    fit: Mapping | None
+
+    def entities(self, kind: str) -> Sequence[Mapping]:
+        """Return the fitted entities of the requested kind."""
+        return entity_list(self.fit, kind)
+
+
 @dataclass(frozen=True, eq=False)
-class PlaneRegion:
+class PlaneRegion(_PlaneWithFit):
     """One picked plane. ``extras`` holds GUI-only values that are never saved."""
 
     id: int
@@ -164,10 +172,6 @@ class PlaneRegion:
         out.update(thaw(self.extras))
         return out
 
-    def entities(self, kind: str) -> Sequence[Mapping]:
-        """Return the fitted entities of the requested kind."""
-        return entity_list(self.fit, kind)
-
     def entity(self, kind: str, index: int) -> Mapping | None:
         """Find an entity by its recorded index, allowing for removed entities."""
         key = f"{kind}_index"
@@ -190,7 +194,7 @@ class PlaneRegion:
 
 
 @dataclass(frozen=True)
-class PlaneSummary:
+class PlaneSummary(_PlaneWithFit):
     """What previews need of a plane (no point indices)."""
 
     id: int
@@ -213,10 +217,6 @@ class PlaneSummary:
             int(d.get("num_points") or 0),
             freeze(fit) if isinstance(fit, Mapping) and fit else None,
         )
-
-    def entities(self, kind: str) -> Sequence[Mapping]:
-        """Return the fitted entities of the requested kind."""
-        return entity_list(self.fit, kind)
 
     def doc(self) -> dict:
         """PlaneRegion-document form (``plane_id`` / ``name`` / ``fit``), as saved files read."""

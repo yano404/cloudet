@@ -10,7 +10,7 @@ from typing import Mapping, Sequence
 import numpy as np
 
 from cloudet.core.se3 import transform_point
-from cloudet.data.marker_types import Observation, circle_key, marker_point
+from cloudet.data.marker_types import CircleReference, Observation, circle_key, marker_point
 from cloudet.data.files import project_writer
 from cloudet.data.mark_planes.files import scan_plane_docs
 from cloudet.data.layout import scan_dir
@@ -30,7 +30,7 @@ _READ_MATCHES = object()
 
 
 @dataclass
-class StickerTableRow:
+class StickerTableRow(CircleReference):
     """One saved circle of one scan, as listed in the Markers panel."""
 
     scan: str
@@ -52,11 +52,6 @@ class StickerTableRow:
     selected: bool = False  # passes the export selection (Φ, status)
     plane_id: int | None = None  # where the circle is (the Markers panel opens it)
     circle_index: int | None = None
-
-    @property
-    def circle_key(self):
-        """Look up the observation of this circle independently of its label."""
-        return circle_key(self.scan, self.plane_id, self.circle_index)
 
 
 def _circles_of(docs: list[dict]):

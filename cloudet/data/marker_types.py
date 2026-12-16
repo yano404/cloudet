@@ -41,8 +41,21 @@ def reading_test_key(scan, marker, reading_id=""):
     return f"{name}@{reading_id}" if reading_id else name
 
 
+class CircleReference:
+    """Read the persistent identity of the circle attached to a record."""
+
+    scan: str
+    plane_id: int | None
+    circle_index: int | None
+
+    @property
+    def circle_key(self):
+        """Identify the fitted circle, if a source was recorded."""
+        return circle_key(self.scan, self.plane_id, self.circle_index)
+
+
 @dataclass(frozen=True)
-class Observation(PositionMembership):
+class Observation(PositionMembership, CircleReference):
     """Scan ``scan`` measured marker ``marker`` at ``xyz`` (mm, scan's frame)."""
 
     scan: str
@@ -136,11 +149,6 @@ class Observation(PositionMembership):
                 sigma = getattr(self, name)
                 if not (math.isfinite(sigma) and sigma > 0):
                     raise ValueError(f"{where}: {name} must be a positive number")
-
-    @property
-    def circle_key(self):
-        """The Mark source of this observation, if one was recorded."""
-        return circle_key(self.scan, self.plane_id, self.circle_index)
 
     def has_dot_point(self) -> bool:
         """Check whether the data needed to locate the silver dot is present."""
