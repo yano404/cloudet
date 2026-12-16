@@ -104,7 +104,7 @@ class NameRulesDialog(QDialog):
         self.catalogue = catalogue
         self.draft = NameRuleDraft()
         self._mirroring = False
-        self.rows_to_apply = ()
+        self._applying = False
         self.apply_rules = apply_rules
         layout = QVBoxLayout(self)
         self._names(layout, settings.name_rules)
@@ -345,18 +345,34 @@ class NameRulesDialog(QDialog):
 
     def accept(self):
         """Validate the draft and close only after applying its valid rules."""
+        if self._applying:
+            return
         try:
             names = self.read_names()
         except ValueError as e:
             self.name_error.setText("" if self.pattern_error.text() else str(e))
             return
-        self.rows_to_apply = tuple(row for row in name_rule_marker_rows(names, self.photo_names, self.catalogue.saved_objects)
-                                   if row.suggestion is not None)
         after = replace(self.settings, name_rules=names)
-        if self.apply_rules is not None and not self.apply_rules(self.settings, after):
+        if self.apply_rules is None:
+            self.finish_application(after, succeeded=True)
             return
-        self.settings = after
-        super().accept()
+        self._applying = True
+        self.apply_button.setEnabled(False)
+        started = False
+        try:
+            started = self.apply_rules(self.settings, after)
+        finally:
+            if not started:
+                self.finish_application(None, succeeded=False)
+
+    def finish_application(self, settings, *, succeeded):
+        """Reflect committed rules and close only after the full operation succeeds."""
+        if settings is not None:
+            self.settings = settings
+        self._applying = False
+        self.apply_button.setEnabled(True)
+        if succeeded:
+            super().accept()
 
 
 def _preview_record(row):

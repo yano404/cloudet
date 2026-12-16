@@ -67,9 +67,11 @@ def test_creating_from_names_requires_a_rule(window, objects_without_name_rules)
 
 
 @pytest.fixture
-def named_rail(window, objects_without_name_rules):
+def named_rail(qtbot, window, objects_without_name_rules):
     window.dialogs.run = accept_dialog(text="Rail")
     objects_without_name_rules.add_object_command.trigger()
+    root = window.project_state.view.root
+    wait_for_result(qtbot, lambda: not window.job_queue.sequence.busy and load_objects(root) is not None)
     return objects_without_name_rules
 
 
@@ -121,10 +123,12 @@ def test_open_rules_show_new_face(rail_in_the_name_rule_dialog):
 
 
 @pytest.fixture
-def rail_with_manually_placed_photo_points(window, rail_in_the_name_rule_dialog):
+def rail_with_manually_placed_photo_points(qtbot, window, rail_in_the_name_rule_dialog):
     tab, dialog, face_id = rail_in_the_name_rule_dialog
     photos = ("ZBOXL12", "ZBOXL13")
     tab.actions.edit("move photo", photos, face_id)
+    root = window.project_state.view.root
+    wait_for_result(qtbot, lambda: not window.job_queue.sequence.busy and load_objects(root).face(face_id).photo == photos)
     return tab, dialog, photos, face_id
 
 
@@ -145,7 +149,7 @@ def objects_from_rules(qtbot, window, rail_with_manually_placed_photo_points):
     assert dialog.tree.model().index(0, 0).data() == "Frame"
     dialog.fill(sample_name_rules())
     dialog.apply_button.click()
-    assert window.name_rules.dialog is None
+    wait_for_result(qtbot, lambda: window.name_rules.dialog is None and not window.job_queue.sequence.busy)
     assert any(obj.name == "FRAME" and "FR" in obj.symbols for obj in load_settings(root).name_rules.objects)
     assert tab.create_btn.isEnabled()
     objects = load_objects(root)
@@ -167,13 +171,13 @@ def test_apply_places_points_on_rule_faces(objects_from_rules):
 
 
 @pytest.mark.rendering
-def test_renamed_proposal_updates_project(window, objects_from_rules):
+def test_renamed_proposal_updates_project(qtbot, window, objects_from_rules):
     """Renaming a proposed face updates the project."""
     tab, root = objects_from_rules
     window.dialogs.run = accept_dialog(text="BOX inside")
     face = load_objects(root).face_of_photo("ZBOXL11")
     tab.actions.ask_rename("face", face.id, "left")
-    assert load_objects(root).face(face.id).name == "BOX inside"
+    wait_for_result(qtbot, lambda: not window.job_queue.sequence.busy and load_objects(root).face(face.id).name == "BOX inside")
 
 
 @pytest.fixture
@@ -261,6 +265,7 @@ def test_rail_can_be_created_after_undo(qtbot, window, named_rail):
     window.edit_history.action.trigger()
     wait_for_result(qtbot, lambda: not window.job_queue.sequence.busy and load_objects(root) is None)
     named_rail.add_object_command.trigger()
+    wait_for_result(qtbot, lambda: not window.job_queue.sequence.busy and load_objects(root) is not None)
 
     recreated, = load_objects(root).objects
     assert recreated.name == rail.name
@@ -278,6 +283,7 @@ def test_rule_can_recreate_owner_after_undo(qtbot, window, objects_from_rules):
     window.name_rules.edit()
     window.name_rules.dialog.fill(sample_name_rules())
     window.name_rules.dialog.apply_button.click()
+    wait_for_result(qtbot, lambda: window.name_rules.dialog is None and not window.job_queue.sequence.busy)
 
     catalogue = load_objects(root)
     recreated = catalogue.owner(catalogue.face_of_photo(marker).id)

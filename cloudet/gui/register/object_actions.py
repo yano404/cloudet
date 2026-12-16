@@ -1,13 +1,14 @@
 """Apply object, face and photogrammetry assignment commands."""
 
+from copy import deepcopy
 from functools import partial
 
 from cloudet.data.files import project_writer
 from cloudet.data.settings import load_settings
 from cloudet.surfaces import catalogue_edits
+from cloudet.register.object_tree import require_browser_inputs
 from cloudet.register.photo_matching import match_project
 from cloudet.data.objects import Objects
-from cloudet.gui.common.errors import UserError
 from cloudet.gui.common.object_dialogs import ask_text
 
 
@@ -24,15 +25,12 @@ class ObjectActions:
 
         view = self.window.project_state.view
         root, snapshot = view.root, view.catalogue.objects or Objects()
-        try:
-            objects = catalogue_edits.edit_objects(root, op, target, value, snapshot=snapshot)
-        except (KeyError, ValueError) as error:
-            raise UserError(f"{op}: {error}") from error
         message = f"{op}: {value}" if target is None and op == "new object" else f"{op}: {target}"
         if value is not None and (target is not None or op != "new object"):
             message += f" → {value}"
         message += " (objects.json)"
-        self.tab.publish_object_edit(objects, completed=message)
+        command = partial(catalogue_edits.edit_objects, root, op, deepcopy(target), deepcopy(value), snapshot=snapshot)
+        start_catalogue_edit(self.tab, root, op.capitalize(), command, snapshot.saved_version, completed=message)
 
     def create(self) -> None:
         """Apply the project's name rules to unassigned photogrammetry points."""
@@ -75,3 +73,42 @@ def _match_current_inputs(root):
     with project_writer(root):
         settings = load_settings(root)
         return match_project(root, settings.registration, near_mm=settings.rules.photo_near_mm)
+
+
+def start_catalogue_edit(tab, root, label, command, previous_version, *, browser=None, notices=(),
+                         completed=None, after_change=None):
+    """Save one catalogue change through the Register work sequence and its Undo capture."""
+    window = tab.window
+
+    def current_project():
+        return not window.closed and window.project_state.view.root == root
+
+    def steps():
+        try:
+            objects = yield partial(_save_catalogue_edit, root, browser, command)
+        except (OSError, KeyError, ValueError) as error:
+            if current_project():
+                window.status(f"{label} could not be saved. {error}", workspace="register")
+            return
+        if not current_project():
+            return
+        changed = objects.saved_version != previous_version
+        messages = [completed or f"{label} saved."] if changed or not notices else []
+        message = " ".join([*messages, *dict.fromkeys(notices)])
+        if changed:
+            tab.publish_object_edit(objects, completed=message)
+            if after_change is not None:
+                after_change()
+        else:
+            window.status(message, workspace="register")
+
+    title = f"{label} …"
+    window.status_now(title, workspace="register")
+    window.edit_history.start_edit_work(title, steps(), workspace="register")
+
+
+def _save_catalogue_edit(root, browser, command):
+    with project_writer(root):
+        if browser is not None:
+            require_browser_inputs(browser)
+        return command()

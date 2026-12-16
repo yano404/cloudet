@@ -1,5 +1,6 @@
 """Save changes requested by pointing at the Objects scene."""
 
+from copy import deepcopy
 from functools import partial
 
 import numpy as np
@@ -10,6 +11,7 @@ from cloudet.data.photogrammetry import photogrammetry_path
 from cloudet.data.objects import catalogue_face_title
 from cloudet.gui.common.mark_assignment import mark_assignment_commands
 from cloudet.gui.common.object_dialogs import ask_text, choose_face_destination, choose_object_destination, confirm_delete_face
+from cloudet.gui.register.object_actions import start_catalogue_edit
 from cloudet.core.text import counted
 from cloudet.surfaces.catalogue_edits import edit_objects
 from cloudet.register.object_tree import require_browser_inputs
@@ -104,10 +106,9 @@ class ObjectSceneEdits:
             return
         version = dict(browser.versions)[objects_path(root)]
         notices = []
-        command = partial(edit_objects, root, operation, target, value, expected_version=version, notices=notices,
-                          snapshot=browser.objects)
-        if self.save(browser, label, command, notices=notices):
-            self.clear_photos()
+        command = partial(edit_objects, root, operation, deepcopy(target), deepcopy(value), expected_version=version,
+                          notices=notices, snapshot=browser.objects)
+        self.save(browser, label, command, version, notices=notices, after_change=self.clear_photos)
 
     def mark_commands(self, browser, face, guide):
         """Offer actions for the selected Mark plane and its assignments."""
@@ -125,26 +126,16 @@ class ObjectSceneEdits:
         root = browser.root
         version = dict(browser.versions)[objects_path(root)]
         notices = []
-        self.save(browser, change.label, partial(change.save, root, version, notices=notices), notices=notices)
+        self.save(browser, change.label, partial(change.save, root, version, notices=notices), version, notices=notices)
 
-    def save(self, browser, label, command, *, notices=()):
+    def save(self, browser, label, command, version, *, notices=(), after_change=None):
         """Save an edit and add its inverse to the window's Edit menu."""
         self.window.files.require_editable()
         root = browser.root
         if root != self.window.project_state.view.root:
-            return False
+            return
         if self.tab.reads.wanted is not None:
             self.show_updating()
-            return False
-
-        try:
-            with project_writer(root):
-                require_browser_inputs(browser)
-                objects = command()
-        except (OSError, KeyError, ValueError) as error:
-            self.window.status(f"{label} could not be saved. {error}", workspace="register")
-            return False
-        changed = browser.objects is None or objects.saved_version != browser.objects.saved_version
-        messages = ([f"{label} saved."] if changed or not notices else []) + list(dict.fromkeys(notices))
-        self.tab.publish_object_edit(objects, completed=" ".join(messages))
-        return True
+            return
+        start_catalogue_edit(self.tab, root, label, command, version, browser=browser, notices=notices,
+                             after_change=after_change)
