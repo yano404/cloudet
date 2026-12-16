@@ -51,7 +51,7 @@ def test_reopening_first_scan_is_clean(project_with_saved_sticker):
 
 
 @pytest.mark.rendering
-def test_missing_cloud_does_not_create_scan_directory(open_mark, tmp_path, monkeypatch):
+def test_missing_cloud_creates_no_folder(open_mark, tmp_path, monkeypatch):
     monkeypatch.delenv("CLOUDET_VTK_LOG", raising=False)
     save_scans(tmp_path, ScanSet([Scan("missing", "missing.ply", fixed=True)]))
 

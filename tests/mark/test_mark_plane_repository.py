@@ -54,7 +54,7 @@ def write_saved_groups(tmp_path, n_groups=3):
     return points, tmp_path / "scans" / "s1" / "planes"
 
 
-def test_preview_reads_again_after_an_interrupted_version(tmp_path, monkeypatch):
+def test_preview_reloads_after_rename(tmp_path, monkeypatch):
     points, _ = write_saved_groups(tmp_path, n_groups=1)
     writer = DiskPlaneRepository(tmp_path, points_for=lambda _scan: points)
     model = ProjectModel(writer)

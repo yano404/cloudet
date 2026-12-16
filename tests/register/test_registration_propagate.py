@@ -95,7 +95,7 @@ def test_same_scan_pose_contribution_cancels():
     assert gap2.var_mm2 == pytest.approx(0.05)
 
 
-def test_positive_pose_correlation_reduces_gap_variance():
+def test_correlation_reduces_gap_variance():
     normal = [0.0, 0.0, 1.0]
     first_plane = PlaneObservation("scan_1", normal, [0.0, 0.0, 0.0], fit_var_mm2=0.0)
     second_plane = PlaneObservation("scan_2", normal, [0.0, 0.0, 0.0], fit_var_mm2=0.0)

@@ -126,7 +126,7 @@ def test_report_lists_inherited_names(named_groups, capsys):
     ('{"group_id":2,"fit":{"planes":[1]}}', "fit.planes must be a list of objects"),
     ('{"group_id":2,"fit":{"circles":[1]}}', "fit.circles must be a list of objects"),
 ])
-def test_corrupt_group_error_identifies_its_scan(tmp_path, capsys, options, contents, reason):
+def test_bad_fit_error_names_its_scan(tmp_path, capsys, options, contents, reason):
     save_scans(tmp_path, ScanSet([Scan("a", "a.ply", fixed=True), Scan("b", "b.ply")]))
     group = write_earlier_mark_group(scan_dir(tmp_path, "a"), 2, [0.0])
     corrupt = write_earlier_mark_group(scan_dir(tmp_path, "b"), 2, [0.0])

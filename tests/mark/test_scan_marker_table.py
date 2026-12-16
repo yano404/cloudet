@@ -109,7 +109,7 @@ def repeated_cones(tmp_path):
     return sticker_table(root, ["scan_5"])
 
 
-def test_repeated_cones_use_their_reading_residual(repeated_cones):
+def test_residuals_follow_reading_ids(repeated_cones):
     adjustment = {"observations": [
         {"scan": "scan_5", "marker": "T1", "kind": "cone", "reading_id": identity,
          "residual_mm": residual}
@@ -123,7 +123,7 @@ def test_repeated_cones_use_their_reading_residual(repeated_cones):
     }
 
 
-def test_repeated_cones_do_not_guess_old_residuals(repeated_cones):
+def test_ambiguous_residuals_stay_blank(repeated_cones):
     adjustment = {"observations": [
         {"scan": "scan_5", "marker": "T1", "kind": "cone", "residual_mm": [0.2, 0., 0.]},
     ]}
@@ -133,7 +133,7 @@ def test_repeated_cones_do_not_guess_old_residuals(repeated_cones):
     assert all(row.residual_mm is None for row in rows)
 
 
-def test_cone_residual_can_belong_to_its_position_scan(repeated_cones):
+def test_residual_follows_position_reading(repeated_cones):
     adjustment = {"observations": [
         {"scan": "scan_6", "marker": "T1", "kind": "cone", "reading_id": "second",
          "residual_mm": [0.289, 0., 0.]},
@@ -144,7 +144,7 @@ def test_cone_residual_can_belong_to_its_position_scan(repeated_cones):
     assert {row.xyz[0]: row.residual_mm for row in rows} == {1.: None, 2.: pytest.approx(.289), 3.: None}
 
 
-def test_old_cone_residual_requires_one_saved_reading(tmp_path):
+def test_fallback_requires_one_saved_reading(tmp_path):
     root = write_scan_project(tmp_path)
     save_markers(root, MarkerSet([Observation("scan_5", "T1", (1., 0., 0.), reading_id="current")]))
     adjustment = {"observations": [
