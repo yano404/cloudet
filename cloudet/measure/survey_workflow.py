@@ -16,11 +16,11 @@ from cloudet.data.operations.project_seed import starting_operations
 from cloudet.data.pose_files import active_adjustment_id
 from cloudet.data.records import InvalidRecord, previous_record_path
 from cloudet.data.registration_files import load_registration
-from cloudet.data.survey.editable_recipe import recipe_from_result
+from cloudet.data.survey.editable_recipe import discard_recipe_faces, recipe_from_result
 from cloudet.data.survey.export_preferences import (
     ExportPreferences, export_preferences_path, read_export_preferences, revised_export_preferences,
 )
-from cloudet.data.survey.recipe_faces import recipe_geometry
+from cloudet.data.survey.recipe_faces import recipe_geometry, unverified_saved_face_names
 from cloudet.measure.recipe_files import (
     load_recipe, replay_project_recipe, scoped_face_recipe, store_recipe_projection,
 )
@@ -57,12 +57,27 @@ def _assembly_recipe(root, location, *, project_recipe):
             projected = None
         else:
             raise
+    history = None
     if project_recipe:
         history, replayed = replay_project_recipe(root)
         if replayed is not None and replayed.outcomes:
             recipe = replayed.state if replayed.state.get("faces") else None
             return recipe, tuple(unavailable_recipe_edits(history, replayed))
-    return projected, ()
+    if projected is None:
+        return projected, ()
+    if all(isinstance(spec, dict) and "face_id" in spec for spec in projected.get("faces", {}).values()):
+        return projected, ()
+    objects = load_objects(root)
+    if objects is None:
+        raise InvalidMeasurement("Create objects and faces before loading this recipe.")
+    initial_recipe = project_recipe and (history is None or not history.operations)
+    if initial_recipe:
+        problems = unverified_saved_face_names(projected, objects.edits)
+        if problems:
+            discard_recipe_faces(projected, problems)
+            notices = tuple(f"Saved recipe: {reason}" for reason in problems.values())
+            return (projected if projected["faces"] else None), notices
+    return scoped_face_recipe(projected, objects), ()
 
 
 def _catalogue_face_ids(root):
@@ -84,12 +99,6 @@ def run_survey(project, *, solution=ACTIVE_SOLUTION, recipe_path=None, required_
             selected = root / SURVEY_RECIPE if recipe_path is None else Path(recipe_path)
             location = RecipeLocation.capture(selected)
             recipe, build_notices = _assembly_recipe(root, location, project_recipe=recipe_path is None)
-            if recipe is not None and any(not isinstance(spec, dict) or "face_id" not in spec
-                                          for spec in recipe.get("faces", {}).values()):
-                objects = load_objects(root)
-                if objects is None:
-                    raise InvalidMeasurement("Create objects and faces before loading this recipe.")
-                recipe = scoped_face_recipe(recipe, objects)
             plan = SurveyPlan(solution=selection, recipe=recipe, required_face=required_face, build_notices=build_notices)
             calculation = calculate_survey(root, plan, cancelled=cancelled, progress=progress)
             if calculation is None or (cancelled is not None and cancelled()):

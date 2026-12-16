@@ -25,10 +25,15 @@ def recipe_from_result(record):
     if record is None:
         return {"units": "mm", "faces": {}, "construct": [], "measures": []}
     recipe = deepcopy(record.body["assembly"]["recipe"])
+    complete_recipe_sections(recipe)
+    return recipe
+
+
+def complete_recipe_sections(recipe):
+    """Provide the collections needed when editing a recipe."""
     for key, empty in (("faces", {}), ("construct", []), ("measures", [])):
         if recipe.get(key) is None:
             recipe[key] = empty
-    return recipe
 
 
 def available_geometry(record, names):
@@ -124,6 +129,17 @@ def operation_dependents(recipe, identity):
         if extra <= dependent:
             return tuple(step["id"] for step in steps if step["id"] in dependent and step["id"] != identity)
         dependent.update(extra)
+
+
+def discard_recipe_faces(recipe, aliases):
+    """Remove unavailable face inputs and the geometry that depends on them."""
+    if not aliases:
+        return
+    complete_recipe_sections(recipe)
+    for alias in aliases:
+        dependent = operation_dependents(recipe, alias)
+        change_operation(recipe, alias, remove=dependent)
+        recipe["faces"].pop(alias)
 
 
 def renamed_operation(recipe, identity, name):

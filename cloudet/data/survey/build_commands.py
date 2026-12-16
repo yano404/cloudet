@@ -6,8 +6,8 @@ from dataclasses import dataclass, replace
 from cloudet.data.operations.operation_updates import record_operation
 from cloudet.data.survey.centre_size_recipe import OppositeFaces, add_centre_sizes
 from cloudet.data.survey.editable_recipe import (
-    GeometryChoice, append_operation, bind_choice, change_operation, operation_dependents, operation_identity,
-    recipe_from_result,
+    GeometryChoice, append_operation, bind_choice, change_operation, complete_recipe_sections, operation_dependents,
+    operation_identity, recipe_from_result,
 )
 from cloudet.data.survey.frame_ids import ALIGNED_KIND
 from cloudet.data.survey.measurement_errors import InvalidMeasurement
@@ -69,9 +69,7 @@ class BuildCommand:
     def apply(self, recipe):
         """Return a recipe with this one command applied."""
         updated = deepcopy(recipe) if recipe else recipe_from_result(None)
-        for section, empty in (("faces", {}), ("construct", []), ("measures", [])):
-            if updated.get(section) is None:
-                updated[section] = empty
+        complete_recipe_sections(updated)
         self.definition.apply(self, updated)
         return updated
 

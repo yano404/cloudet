@@ -8,7 +8,7 @@ from cloudet.data.operations.operation_updates import record_operation
 from cloudet.data.schema import RECIPE_VERSION, require_recipe_version
 from cloudet.data.survey.recipe_faces import bind_recipe_faces, catalogue_face_names, recipe_geometry
 from cloudet.data.survey.build_commands import BUILD_ACTION, read_build_command
-from cloudet.data.survey.editable_recipe import change_operation, operation_dependents, recipe_from_result
+from cloudet.data.survey.editable_recipe import discard_recipe_faces, recipe_from_result
 from cloudet.data.survey.frame_ids import is_aligned_id
 from cloudet.data.survey.measurement_errors import InvalidMeasurement
 from cloudet.data.survey.ops import RECIPE_OPERAND_KEYS
@@ -68,10 +68,7 @@ def starting_recipe(operation, available_faces):
         recipe = deepcopy(recipe)
     faces = recipe.get("faces", {})
     missing = [alias for alias, spec in faces.items() if alias in unresolved or spec["face_id"] not in available_faces]
-    for alias in missing:
-        dependent = operation_dependents(recipe, alias)
-        change_operation(recipe, alias, remove=dependent)
-        faces.pop(alias)
+    discard_recipe_faces(recipe, missing)
     return recipe
 
 
