@@ -2,9 +2,12 @@
 
 
 import json
+import re
 import numpy as np
 import pytest
 
+from cloudet.core.calculation_errors import CalculationRefused
+from cloudet.core.covariance_numerics import require_positive_covariance
 from cloudet.core.plane_uncertainty import delta_from_gaps
 from cloudet.core.plyio import read_ply_xyz
 from cloudet.core.pose_uncertainty import PoseCovariance, PoseStatus
@@ -144,6 +147,50 @@ def test_covariance_requires_psd():
     """Covariance must be positive semidefinite."""
     with pytest.raises(ValueError, match="not positive semidefinite"):
         validate_covariance(np.array([[1.0, 2.0], [2.0, 1.0]]), "test covariance")
+
+
+@pytest.mark.parametrize(("values", "saved_error", "calculated_error"), [
+    ([[1, .25], [.25, 1]], None, None),
+    ([[1, 1], [1, 1]], None, None),
+    ([[-1, 0], [0, 1]], "negative covariance variance", "expected nonnegative variances"),
+    ([[0, 0], [.25, 1]], "nonzero covariance for a zero-variance parameter", "nonzero covariance for a zero variance"),
+    ([[1, np.nextafter(1., 2.)], [np.nextafter(1., 2.), 1]], None, None),
+    ([[1, 1 + 2e-15], [1 + 2e-15, 1]], "covariance is not positive semidefinite", "expected a positive semidefinite covariance"),
+    ([[1, .25 + 1e-10], [.25, 1]], None, "expected a symmetric covariance"),
+    ([[1, .25 + 1e-5], [.25, 1]], "expected a symmetric covariance matrix", "expected a symmetric covariance"),
+    ([[1, 1.5], [.25, 1]], "expected a symmetric covariance matrix", "expected a positive semidefinite covariance"),
+    ([[1, -.75, -.75], [-.75, 1, -.75], [-.75, -.75, 1]],
+     "covariance is not positive semidefinite", "expected a positive semidefinite covariance"),
+], ids=["symmetric", "singular", "negative-variance", "zero-variance-column", "correlation-roundoff",
+        "correlation-bound", "small-asymmetry", "large-asymmetry", "bound-before-symmetry", "jointly-indefinite"])
+@pytest.mark.parametrize("mixed_units", [False, True], ids=["same-units", "mixed-units"])
+def test_saved_and_calculated_covariance_checks(values, saved_error, calculated_error, mixed_units):
+    covariance = np.array(values, dtype=float)
+    if mixed_units:
+        scales = np.array([2. ** 200, 2. ** -200, 1.])[:len(covariance)]
+        covariance = covariance * scales[:, None] * scales[None, :]
+
+    if saved_error:
+        with pytest.raises(CalculationRefused, match=f"^test: {re.escape(saved_error)}$") as refused:
+            validate_covariance(covariance, "test")
+        if saved_error == "covariance is not positive semidefinite":
+            assert isinstance(refused.value.__cause__, np.linalg.LinAlgError)
+    else:
+        result = validate_covariance(covariance, "test")
+        np.testing.assert_array_equal(result, .5 * covariance + .5 * covariance.T)
+
+    if calculated_error:
+        with pytest.raises(CalculationRefused, match=f"^test: {re.escape(calculated_error)}$"):
+            require_positive_covariance(covariance, "test")
+    else:
+        require_positive_covariance(covariance, "test")
+
+
+@pytest.mark.parametrize("covariance", [np.zeros((0, 0)), np.zeros((2, 2), dtype=np.int16),
+                                        np.array([[-0., 0.], [-0., -0.]], dtype=np.float32)])
+def test_zero_covariance_retains_saved_input(covariance):
+    assert validate_covariance(covariance, "test") is covariance
+    require_positive_covariance(covariance, "test")
 
 
 @pytest.fixture

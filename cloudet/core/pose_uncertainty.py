@@ -23,7 +23,7 @@ from math import fsum
 
 import numpy as np
 
-from cloudet.core.covariance_numerics import propagate_covariance
+from cloudet.core.covariance_numerics import propagate_covariance, symmetric_covariance
 from cloudet.core.plane_geometry import unit_direction_and_norm
 from cloudet.core.plane_uncertainty import DEFAULT_SURFACE_SIGMA_MM, plane_fit_variance
 from cloudet.core.se3 import apply, rotate_vector, skew
@@ -148,11 +148,6 @@ def twist_jacobian_point(point_world, origin) -> np.ndarray:
     y = np.asarray(point_world, dtype=np.float64).reshape(3)
     o = np.asarray(origin, dtype=np.float64).reshape(3)
     return np.hstack([-skew(y - o), np.eye(3)])
-
-
-def symmetric_covariance(covariance: np.ndarray) -> np.ndarray:
-    """Average the two estimates of each covariance entry."""
-    return 0.5 * covariance + 0.5 * covariance.T
 
 
 def point_covariance(twist_covariance, point_world, origin) -> np.ndarray:

@@ -7,7 +7,8 @@ from pathlib import Path
 import numpy as np
 
 from cloudet.core.calculation_errors import CalculationRefused
-from cloudet.core.pose_uncertainty import PoseCovariance, largest_point_sigma, scan_block, symmetric_covariance
+from cloudet.core.covariance_numerics import SavedCovariance, symmetric_covariance, validate_saved_covariance
+from cloudet.core.pose_uncertainty import PoseCovariance, largest_point_sigma, scan_block
 from cloudet.core.se3 import transform_point
 from cloudet.data.adjustment_ids import open_covariance_archive, require_covariance_adjustment, valid_adjustment_id
 from cloudet.data.files import read_bytes
@@ -40,37 +41,14 @@ class PoseSnapshot:
         return valid_adjustment_id(saved_id) and valid_adjustment_id(current_id) and saved_id == current_id
 
 
-# Roundoff in a correlation matrix reconstructed from the normal equations.
-_CORRELATION_SYMMETRY_TOLERANCE = 1e-6
-
-
 def validate_covariance(value, source: str) -> np.ndarray:
     """Require a finite symmetric positive-semidefinite covariance matrix."""
     covariance = np.asarray(value)
     if (covariance.ndim != 2 or covariance.shape[0] != covariance.shape[1]
             or covariance.dtype.kind not in "fiu" or not np.all(np.isfinite(covariance))):
         raise CalculationRefused(f"{source}: expected a finite square covariance matrix")
-    variances = np.diag(covariance)
-    if np.any(variances < 0):
-        raise CalculationRefused(f"{source}: negative covariance variance")
-    estimated = variances > 0
-    if np.any(covariance[~estimated]) or np.any(covariance[:, ~estimated]):
-        raise CalculationRefused(f"{source}: nonzero covariance for a zero-variance parameter")
-    if not np.any(estimated):
+    if validate_saved_covariance(covariance, source) is SavedCovariance.ZERO:
         return covariance
-    # Compare dimensionless correlations so that large translations cannot hide
-    # an invalid covariance in angular coordinates.
-    scales = np.sqrt(variances[estimated])
-    correlations = (covariance[np.ix_(estimated, estimated)] / scales[:, None]) / scales[None, :]
-    if not np.all(np.isfinite(correlations)) or not np.allclose(
-            correlations, correlations.T, rtol=0, atol=_CORRELATION_SYMMETRY_TOLERANCE):
-        raise CalculationRefused(f"{source}: expected a symmetric covariance matrix")
-    symmetric = symmetric_covariance(correlations)
-    tolerance = np.finfo(float).eps * len(symmetric)
-    try:
-        np.linalg.cholesky(symmetric + np.eye(len(symmetric)) * tolerance)
-    except np.linalg.LinAlgError as error:
-        raise CalculationRefused(f"{source}: covariance is not positive semidefinite") from error
     return symmetric_covariance(covariance)
 
 

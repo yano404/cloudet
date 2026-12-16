@@ -1,6 +1,8 @@
 """Numerical checks and propagation for covariance matrices."""
 
+from contextlib import nullcontext
 from dataclasses import dataclass
+from enum import Enum, auto
 from fractions import Fraction
 from functools import lru_cache
 from math import frexp
@@ -14,37 +16,86 @@ _BINARY64 = np.finfo(np.float64)
 _UNIT_ROUNDOFF = _BINARY64.eps / 2
 _MIN_SUBNORMAL = float.fromhex("0x0.0000000000001p-1022")
 _VARIANCE_BATCH = 32
+# Normalizing an entry uses two square roots and divisions.
+_NORMALIZATION_ERROR = 8 * _UNIT_ROUNDOFF
+# Roundoff in a saved correlation matrix reconstructed from normal equations.
+_SAVED_CORRELATION_SYMMETRY_TOLERANCE = 1e-6
+
+
+class SavedCovariance(Enum):
+    """The kind of covariance accepted by the saved adjustment check."""
+
+    ZERO = auto()
+    ESTIMATED = auto()
+
+
+def symmetric_covariance(covariance: np.ndarray) -> np.ndarray:
+    """Average the two estimates of each covariance entry."""
+    return 0.5 * covariance + 0.5 * covariance.T
 
 
 def require_positive_covariance(matrix: np.ndarray, location: str) -> None:
-    """Check variances, symmetry and positive semidefiniteness in correlation units."""
-    variances = np.diag(matrix)
-    if np.any(variances < 0):
-        raise CalculationRefused(f"{location}: expected nonnegative variances")
-    estimated = variances > 0
-    if np.any(matrix[~estimated]) or np.any(matrix[:, ~estimated]):
-        raise CalculationRefused(f"{location}: nonzero covariance for a zero variance")
-    if not np.any(estimated):
+    """Check a calculated covariance using correlation and eigenvalue bounds."""
+    correlations = _correlation_matrix(matrix, location, saved=False)
+    if correlations is None:
         return
-
-    scales = np.sqrt(variances[estimated])
-    with np.errstate(over="ignore", invalid="ignore"):
-        correlations = (matrix[np.ix_(estimated, estimated)] / scales[:, None]) / scales[None, :]
-    if not np.isfinite(correlations).all():
+    if np.any(np.abs(correlations) > 1 + _NORMALIZATION_ERROR):
         raise CalculationRefused(f"{location}: expected a positive semidefinite covariance")
-    # Normalizing each entry uses two square roots and divisions. Allow their
-    # roundoff in the comparison, in units of the normalized diagonal.
-    normalization_error = 8 * _UNIT_ROUNDOFF
-    if np.any(np.abs(correlations) > 1 + normalization_error):
-        raise CalculationRefused(f"{location}: expected a positive semidefinite covariance")
-    if np.any(np.abs(correlations - correlations.T) > normalization_error):
-        raise CalculationRefused(f"{location}: expected a symmetric covariance")
+    _require_symmetric_correlations(correlations, location, saved=False)
     symmetric = (correlations + correlations.T) * 0.5
     # Symmetric eigensolvers have a normwise backward error. Scale only by the
     # small normalized matrix, so a large position variance cannot hide bad tilt.
     error = len(symmetric) * np.finfo(symmetric.dtype).eps * np.linalg.norm(symmetric, ord=np.inf)
     if np.linalg.eigvalsh(symmetric)[0] < -error:
         raise CalculationRefused(f"{location}: expected a positive semidefinite covariance")
+
+
+def validate_saved_covariance(matrix: np.ndarray, location: str) -> SavedCovariance:
+    """Classify valid saved adjustment covariance or refuse invalid covariance."""
+    correlations = _correlation_matrix(matrix, location, saved=True)
+    if correlations is None:
+        return SavedCovariance.ZERO
+    _require_symmetric_correlations(correlations, location, saved=True)
+    symmetric = symmetric_covariance(correlations)
+    tolerance = _BINARY64.eps * len(symmetric)
+    try:
+        np.linalg.cholesky(symmetric + np.eye(len(symmetric)) * tolerance)
+    except np.linalg.LinAlgError as error:
+        raise CalculationRefused(f"{location}: covariance is not positive semidefinite") from error
+    return SavedCovariance.ESTIMATED
+
+
+def _correlation_matrix(matrix: np.ndarray, location: str, *, saved: bool) -> np.ndarray | None:
+    variances = np.diag(matrix)
+    if np.any(variances < 0):
+        message = "negative covariance variance" if saved else "expected nonnegative variances"
+        raise CalculationRefused(f"{location}: {message}")
+    estimated = variances > 0
+    if np.any(matrix[~estimated]) or np.any(matrix[:, ~estimated]):
+        message = "nonzero covariance for a zero-variance parameter" if saved else "nonzero covariance for a zero variance"
+        raise CalculationRefused(f"{location}: {message}")
+    if not np.any(estimated):
+        return None
+
+    # Compare dimensionless correlations independently of the variance scales.
+    scales = np.sqrt(variances[estimated])
+    with nullcontext() if saved else np.errstate(over="ignore", invalid="ignore"):
+        correlations = (matrix[np.ix_(estimated, estimated)] / scales[:, None]) / scales[None, :]
+    if not np.isfinite(correlations).all():
+        message = "expected a symmetric covariance matrix" if saved else "expected a positive semidefinite covariance"
+        raise CalculationRefused(f"{location}: {message}")
+    return correlations
+
+
+def _require_symmetric_correlations(correlations: np.ndarray, location: str, *, saved: bool) -> None:
+    if saved:
+        asymmetric = not np.allclose(correlations, correlations.T, rtol=0, atol=_SAVED_CORRELATION_SYMMETRY_TOLERANCE)
+        message = "expected a symmetric covariance matrix"
+    else:
+        asymmetric = np.any(np.abs(correlations - correlations.T) > _NORMALIZATION_ERROR)
+        message = "expected a symmetric covariance"
+    if asymmetric:
+        raise CalculationRefused(f"{location}: {message}")
 
 
 def propagate_covariance(gradient, covariance, location: str) -> np.ndarray:

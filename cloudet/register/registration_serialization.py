@@ -11,8 +11,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 import numpy as np
 
+from cloudet.core.covariance_numerics import symmetric_covariance
 from cloudet.data.calculation_values import FITTED_PHOTO_INPUT_VERSION
-from cloudet.core.pose_uncertainty import symmetric_covariance
 from cloudet.data.files import publish_generation, remove_file
 from cloudet.data.overlap_exclusions import exclusions_doc
 from cloudet.data.pose_files import pose_snapshot_from_arrays
