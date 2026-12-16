@@ -141,9 +141,9 @@ class ResidualPlots(QObject):
         _compact_title(self.map)
 
     def _clear_hist_items(self):
-
         if self.histogram is None:
             return
+        self.histogram.setToolTip("")
         if self._hist_bar is not None:
             try:
                 self.histogram.removeItem(self._hist_bar)
@@ -196,7 +196,8 @@ class ResidualPlots(QObject):
             threshold_um = float(hist.get("threshold_mm", vlim_um / 1e3)) * 1e3
             title = f"{scope}  ·  ±{threshold_um:.0f} µm  ·  mad {mad:.0f} µm{out_note}"
             self.histogram.setTitle("histogram" if self.histogram_beside else title, size="9pt")
-            self.histogram.setToolTip(title if self.histogram_beside else "")
+            if self.histogram_beside:
+                self.histogram.setToolTip(title)
             self.histogram.setXRange(-vlim_um, vlim_um, padding=0.02)
             ymax = float(counts.max()) if counts.size else 1.0
             self.histogram.setYRange(0.0, ymax * 1.05, padding=0.0)

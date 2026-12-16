@@ -58,6 +58,7 @@ class ResidualView(QWidget):
         self.headline.setText(message)
         self.headline.show()
         self.plots.clear()
+        self.plot.setToolTip("")
         self.highlight.clear()
         self._editable = False
         self.reset_region()
