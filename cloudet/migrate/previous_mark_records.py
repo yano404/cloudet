@@ -29,7 +29,7 @@ class PreviousMarkRecord:
     inliers: dict
 
 
-def previous_mark_records(scan):
+def previous_mark_records(scan, *, project=None):
     """Read the saved records without repairing or removing the original files."""
     folders = previous_mark_folders(scan)
     if not folders:
@@ -37,7 +37,8 @@ def previous_mark_records(scan):
     folder = folders[0]
     documents = sorted(path for path in glob_files(folder, "group_*.json") if previous_mark_record_number(path) is not None)
     _require_committed(folder, documents)
-    return tuple(_record(path) for path in documents)
+    root = scan if project is None else project
+    return tuple(_read_group(path, root) for path in documents)
 
 
 def previous_mark_attachments(path):
@@ -69,6 +70,14 @@ def _require_committed(folder, documents):
         stem = pending.name.rsplit("_s", 1)[0]
         if stem not in stems:
             raise ValueError(f"{pending.name}: finish recovering the previous Mark save before conversion.")
+
+
+def _read_group(path, root):
+    try:
+        return _record(path)
+    except (OSError, TypeError, ValueError) as error:
+        reason = str(error).removeprefix(f"{path.name}: ")
+        raise ValueError(f"{path.relative_to(root)}: {reason}") from error
 
 
 def _record(path):

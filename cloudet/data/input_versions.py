@@ -12,9 +12,10 @@ from cloudet.data.photo_exclusions import photo_objects_from_document
 from cloudet.core.calculation_errors import CalculationRefused
 from cloudet.data.calculation_values import calculation_input_version, fitted_photo_input_version, registration_settings_values
 from cloudet.data.files import content_digest, json_bytes, json_digest, read_bytes
+from cloudet.data.formats import EDGES
 from cloudet.data.osfiles import glob_files
 from cloudet.data.photogrammetry import load_photogrammetry, photogrammetry_path
-from cloudet.data.records import record_inputs
+from cloudet.data.records import InvalidRecord, record_inputs, record_json
 
 
 # input -> the file (or folder) it is read from
@@ -108,8 +109,11 @@ def input_versions(root: str | Path, *, recorded=None, index_only: bool = False,
                 record_path = index_path.resolve()
                 if (record_path in recorded and recorded[record_path] is not None) or (record_path not in recorded and index_path.is_file()):
                     data = recorded[record_path] if record_path in recorded else read_bytes(index_path)
-                    document = json.loads(data.decode("utf-8-sig"))
-                    generation = document.get("body", document).get("generation")
+                    document = record_json(EDGES, data, index_path)
+                    body = document.get("body", document)
+                    if not isinstance(body, dict):
+                        raise InvalidRecord(f"{index_path.name}: body must be an object")
+                    generation = body.get("generation")
                     if index_only:
                         versions[kind] = {"path": relative_path, "sha256": content_digest(data)}
                         continue

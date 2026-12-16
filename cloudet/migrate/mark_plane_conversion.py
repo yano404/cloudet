@@ -195,7 +195,7 @@ def _scan_conversions(root, report):
     sources, archives = {}, []
     for directory in directories:
         folders = previous_mark_folders(directory)
-        records = previous_mark_records(directory)
+        records = previous_mark_records(directory, project=root)
         if not records:
             continue
         scan = "" if directory == root else directory.name
