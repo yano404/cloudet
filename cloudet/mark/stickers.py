@@ -152,10 +152,10 @@ class StickerMerge:
     pair_changes: tuple[str, ...] = ()
 
 
-def _kept_unused(o: Observation) -> bool:
+def _kept_unused(observation: Observation) -> bool:
     """Set not used by a decision about this measurement, not because its file
     is older or its fields disagree (those are replaced by the export)."""
-    return o.kind == STICKER_CLASS and not o.use and o.has_dot_point() and o.dot_point_error() is None
+    return observation.kind == STICKER_CLASS and not observation.use and observation.dot_point_status().usable
 
 
 def circles_from_docs(

@@ -56,6 +56,14 @@ class CircleReference:
 
 
 @dataclass(frozen=True)
+class DotPointStatus:
+    """Whether the measured dot can be used and why its complete geometry disagrees."""
+
+    usable: bool
+    error: str | None = None
+
+
+@dataclass(frozen=True)
 class Observation(PositionMembership, CircleReference):
     """Scan ``scan`` measured marker ``marker`` at ``xyz`` (mm, scan's frame)."""
 
@@ -153,19 +161,15 @@ class Observation(PositionMembership, CircleReference):
                 if not (math.isfinite(sigma) and sigma > 0):
                     raise ValueError(f"{where}: {name} must be a positive number")
 
-    def has_dot_point(self) -> bool:
-        """Check whether the data needed to locate the silver dot is present."""
-        return self.face_xyz is not None and self.normal is not None and self.offset_mm is not None
-
-    def dot_point_error(self) -> str | None:
-        """Why ``xyz`` is not ``face_xyz + offset_mm * normal``, or None (also
-        without those fields). Writing refuses such a row; reading marks it unused."""
-        if not self.has_dot_point():
-            return None
+    def dot_point_status(self) -> DotPointStatus:
+        """Distinguish missing, inconsistent and usable silver-dot coordinates."""
+        if self.face_xyz is None or self.normal is None or self.offset_mm is None:
+            return DotPointStatus(usable=False)
         top = tuple(face + self.offset_mm * direction for face, direction in zip(self.face_xyz, self.normal))
         if max(abs(expected - measured) for expected, measured in zip(top, self.xyz)) <= 1e-6:
-            return None
-        return f"xyz is not face_xyz + offset_mm * normal ({tuple(round(v, 6) for v in top)})"
+            return DotPointStatus(usable=True)
+        error = f"xyz is not face_xyz + offset_mm * normal ({tuple(round(v, 6) for v in top)})"
+        return DotPointStatus(usable=False, error=error)
 
 
 def _identify_readings(observations):

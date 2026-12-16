@@ -203,7 +203,7 @@ def markers_doc(markers: MarkerSet) -> dict:
     observations = [_obs_to_json(observation, f"observations[{index}]")
                     for index, observation in enumerate(markers.observations)]
     for observation in markers.observations:
-        error = observation.dot_point_error()
+        error = observation.dot_point_status().error
         if error:
             raise ValueError(f"{observation.scan}/{observation.marker}: {error}")
     document: dict = {"version": MARKERS_VERSION, "units": "mm"}
@@ -304,11 +304,13 @@ UNUSED_STICKER_NOTE = "not used, export the stickers again"
 
 def _sticker_without_dot_point_unused(observation: Observation) -> Observation:
     """Keep stickers with inconsistent or missing dot geometry out of the fit."""
-    error = observation.dot_point_error()
-    if observation.kind != "sticker" or (observation.has_dot_point() and not error):
+    if observation.kind != STICKER_CLASS:
+        return observation
+    dot = observation.dot_point_status()
+    if dot.usable:
         return observation
     if UNUSED_STICKER_NOTE in observation.note:  # noted when it was first read or converted
         return replace(observation, use=False)
-    why = f"sticker: {error}" if error else "sticker without its silver-dot point"
+    why = f"sticker: {dot.error}" if dot.error else "sticker without its silver-dot point"
     note = f"{why}; {UNUSED_STICKER_NOTE}"
     return replace(observation, use=False, note=f"{note} ({observation.note})" if observation.note else note)

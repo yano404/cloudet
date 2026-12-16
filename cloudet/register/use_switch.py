@@ -146,7 +146,7 @@ def _sticker_input(root, key):
     version = json_digest([marker.xyz, marker.face_xyz, marker.offset_mm, marker.plane_id, marker.circle_index])
 
     def store(choice):
-        if choice.use and (not marker.has_dot_point() or marker.dot_point_error()):
+        if choice.use and not marker.dot_point_status().usable:
             raise ValueError(f"sticker {name} in {scan} has no silver-dot point: it is read as not used whatever is "
                              "written (Mark: Measure marker points)")
         if file_digest(path) != digest:

@@ -201,7 +201,7 @@ def _marker_rows(params, adjustment, membership, markers, pairs_by_marker):
             # a sticker without its silver-dot point is read as not used whatever the file says: not switched
             # here (Mark measures it); a used sticker's note is not kept by Mark's next export: written only with
             # its use unticked (a sticker set not used keeps its note)
-            if not reading.has_dot_point() or reading.dot_point_error():
+            if not reading.dot_point_status().usable:
                 switchable, status = False, "not used: no silver-dot point (Mark: Measure marker points)"
             note_editable = not reading.use
         was_used = bool(fit)
