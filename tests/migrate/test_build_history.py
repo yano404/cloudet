@@ -27,7 +27,7 @@ from cloudet.measure.history.changes import TimelineCommand, change_measure_acti
 from cloudet.measure.measure_records import load_active_survey
 from cloudet.measure.recipe_files import load_recipe, store_recipe_projection
 from cloudet.measure.survey_workflow import run_survey, save_survey_build
-from cloudet.migrate.build_receipts import survey_recipe_publications
+from cloudet.migrate.build_receipts import survey_input_publications
 from cloudet.migrate.project_formats import MigrationError, migrate_project
 from tests.support.project_records import write_earlier_operations
 from tests.support.survey_testbed import opposing_faces_project
@@ -187,7 +187,7 @@ def _build_with_control(root, kind):
                "operation": control.identity, "history_version": earlier.history_version}
     before = read_bytes(recipe)
     store_recipe_projection(root, recipe, load_recipe(recipe), receipt)
-    for path, document in survey_recipe_publications(root, recipe, before, read_bytes(recipe)):
+    for path, document in survey_input_publications(root, {recipe: (before, read_bytes(recipe))}):
         path.write_bytes(json_file_bytes(document))
     return action
 

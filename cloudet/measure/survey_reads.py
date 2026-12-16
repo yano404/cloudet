@@ -9,6 +9,7 @@ from cloudet.data.files import content_digest, file_digest_if_readable
 from cloudet.data.input_versions import measurement_provenance
 from cloudet.data.records import record_inputs
 from cloudet.data.scans import scans_path
+from cloudet.data.survey.point_inputs import point_file_receipt
 from cloudet.measure.acquisition_scans import AcquisitionScans
 from cloudet.data.survey.measurement_errors import InvalidMeasurement
 
@@ -62,8 +63,7 @@ class SurveyReadSet:
             if self.recipe is not None and version["path"] == Path(relpath(self.recipe.target, self.root)).as_posix():
                 version["recipe_selection"] = Path(relpath(self.recipe.selected, self.root)).as_posix()
             if self.cloud_files is not None and self.root / version["path"] == scans_path(self.root):
-                version["scan_input_version"] = self.cloud_files.cloud_content_version(self.root)
-                version["placed_scans"] = [source.scan for source in self.cloud_files.sources]
+                version.update(point_file_receipt(self.root, self.cloud_files.sources))
         return versions
 
     def require_current(self):

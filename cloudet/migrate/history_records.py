@@ -24,13 +24,14 @@ from cloudet.data.object_face_records import stored_object_faces
 from cloudet.data.survey.paths import SURVEY_RECIPE
 from cloudet.data.survey.recipe_operations import recipe_projection_differs, replay_recipe
 from cloudet.data.survey.result_format import MEASURE_RESULTS
-from cloudet.migrate.build_receipts import survey_recipe_publications
+from cloudet.migrate.build_receipts import survey_input_publications
 from cloudet.migrate.catalogue_undos import convert_catalogue_undos
 from cloudet.migrate.record_conversion import preview_conversion, publish_conversion
 from cloudet.migrate.build_history import convert_build_history
 from cloudet.migrate.find_results import convert_find_results
 from cloudet.migrate.operation_controls import EDIT_OPERATION, apply_saved_controls, validate_saved_controls
 from cloudet.migrate.operation_steps import current_steps, has_trial_steps
+from cloudet.migrate.point_receipts import PointReceiptConversion
 from cloudet.migrate.register_history import convert_register_history
 from cloudet.register.photo_history import replay_photo_registration
 
@@ -77,25 +78,32 @@ def migrate_operation_history(root, *, dry_run, preview=None):
     previous = OperationHistory(operation_rows(document["body"]))
     convert_inputs = _has_earlier_inputs(previous)
     remove_trials = has_trial_steps(previous)
-    if not convert_inputs and not remove_trials:
+    points = PointReceiptConversion(root)
+    with_point_receipts = points.upgrade_history_receipts(previous)
+    if not convert_inputs and not remove_trials and with_point_receipts is previous:
         return ()
     validate_saved_controls(previous)
     catalogue_path = objects_path(root)
     catalogue = _source_projection(root, catalogue_path, OBJECTS, preview)
     projected = None if catalogue is None else validate_payload(catalogue_path, OBJECTS, catalogue["body"])
-    revised = _convert_input_steps(root, previous, projected, preview) if convert_inputs else previous
+    revised = (_convert_input_steps(root, with_point_receipts, projected, preview)
+               if convert_inputs else with_point_receipts)
     remove_trials = remove_trials or has_trial_steps(revised)
     if remove_trials:
         resumed = current_steps(revised)
         _verify_photo_steps(apply_saved_controls(revised), resumed)
         revised = resumed
     converted = {**document, "body": revised.record_values()}
-    proof = record_input("operations", path.name, preview_conversion(path, OPERATION_HISTORY, converted, None, original).converted)
+    history_bytes = preview_conversion(path, OPERATION_HISTORY, converted, None, original).converted
+    proof = record_input("operations", path.name, history_bytes)
     versions = _ChangedHistory(previous, revised, proof, remove_trials)
     attachments = _history_attachments(root, previous, revised)
     changes = [_Publication(path, OPERATION_HISTORY, converted, attachments)]
     if catalogue is not None:
         changes.extend(_catalogue_publication(catalogue_path, catalogue, projected, versions))
+    preserved_inputs = {}
+    if with_point_receipts is not previous and not convert_inputs and not remove_trials:
+        preserved_inputs[path] = original, history_bytes
     recipe_path = root / SURVEY_RECIPE
     recipe = _source_projection(root, recipe_path, RECIPE, preview)
     if recipe is not None:
@@ -106,12 +114,15 @@ def migrate_operation_history(root, *, dry_run, preview=None):
         if recipe_changes:
             old_bytes = _projection_bytes(recipe_path, preview)
             new_bytes = preview_conversion(recipe_path, RECIPE, recipe_changes[0].document, None, old_bytes).converted
-            surveys = survey_recipe_publications(root, recipe_path, old_bytes, new_bytes, preview=preview)
-            changes.extend(_Publication(path, MEASURE_RESULTS, document) for path, document in surveys)
+            preserved_inputs[recipe_path] = old_bytes, new_bytes
+    if preserved_inputs:
+        surveys = survey_input_publications(root, preserved_inputs, preview=preview)
+        changes.extend(_Publication(path, MEASURE_RESULTS, document) for path, document in surveys)
     targets = tuple(change.path for change in changes)
     if not dry_run:
         with project_update(root, targets):
             for change in changes:
+                points.verify_converted_sources()
                 publish_conversion(change.path, change.kind, change.document, None, attachments=change.attachments)
     return targets
 

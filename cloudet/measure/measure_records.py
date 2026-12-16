@@ -12,7 +12,7 @@ from cloudet.data.formats import RECIPE
 from cloudet.data.operations.find_history import FIND_SELECTION_CHANGED
 from cloudet.data.operations.operation_history import OperationHistoryChanged, read_operation_history
 from cloudet.data.survey.paths import SURVEY_RECIPE, result_path
-from cloudet.data.survey.point_inputs import PROJECT_POINT_FILE_VERSION, point_files_version
+from cloudet.data.survey.point_inputs import POINT_CONTENT_RECEIPT, capture_point_files, point_content_version
 from cloudet.data.files import capture_reads, project_reader, project_writer, track_publications
 from cloudet.data.input_versions import measurement_version_changes
 from cloudet.data.object_storage import load_object_listing
@@ -21,7 +21,6 @@ from cloudet.data.project_updates import project_update
 from cloudet.data.records import InvalidRecord, read_record, write_record
 from cloudet.data.registration_files import load_registration
 from cloudet.data.scans import load_scans
-from cloudet.measure.acquisition_scans import AcquisitionScans
 from cloudet.measure.acquisition_inputs import acquisition_find_selection_changed
 from cloudet.data.survey.export_preferences import (
     ExportPreferences, export_preferences_path, read_export_preferences, revised_export_preferences, write_export_preferences,
@@ -290,15 +289,17 @@ def survey_cloud_change(root, inputs):
     scans = load_scans(root)
     if scans is None:
         return "scan point files changed"
-    current = AcquisitionScans.capture_placed_files(root, scans, set(identities))
-    expected = saved["scan_input_version"]
-    if saved.get("scan_version_kind") == PROJECT_POINT_FILE_VERSION:
-        return None if expected == point_files_version(current.sources, project=root) else "scan point files changed"
-    if expected == current.stat_token:
+    sources = capture_point_files(root, scans, set(identities))
+    if saved["scan_input_version"] == point_content_version(root, sources):
         return None
-    if saved.get("scan_version_kind") != "file" and expected == current.cloud_content_version(root):
-        return None
-    return "scan point files changed"
+    kind = saved.get("scan_version_kind")
+    if kind == POINT_CONTENT_RECEIPT:
+        return "scan point files changed"
+    if kind is None:
+        return ("scan point files changed or the original file version cannot be verified. "
+                "For a project copied from an older version, run cloudet migrate in its original location")
+    return ("the older point-file receipt cannot verify the contents of the scans; "
+            "run cloudet migrate in the project's original location")
 
 
 def _read_measure_record(project, solution):

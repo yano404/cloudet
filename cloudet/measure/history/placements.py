@@ -1,6 +1,7 @@
 """Associate each Measure step with the adjustment it actually used."""
 
 from cloudet.data.operations.operation_history import PROJECT_SEED, is_project_input
+from cloudet.data.survey.point_inputs import POINT_CONTENT_RECEIPT
 from cloudet.measure.measure_records import survey_cloud_change
 
 
@@ -29,7 +30,8 @@ def timeline_clouds_recorded(root, history, adjustment):
             continue
         inputs = values.get("survey_inputs")
         if "scan_inputs" in values and "scans" in values:
-            inputs = ({"scan_input_version": values["scan_inputs"], "placed_scans": values["scans"]},)
+            inputs = ({"scan_input_version": values["scan_inputs"], "scan_version_kind": POINT_CONTENT_RECEIPT,
+                       "placed_scans": values["scans"]},)
         if inputs and any("scan_input_version" in entry for entry in inputs):
             if problem := survey_cloud_change(root, inputs):
                 raise ValueError(f"Cannot recreate the saved state: {problem}.")

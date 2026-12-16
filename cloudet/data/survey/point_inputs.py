@@ -12,7 +12,15 @@ from cloudet.data.scans import load_scans, resolve_cloud_path
 from cloudet.data.survey.measurement_errors import InvalidMeasurement
 
 
-PROJECT_POINT_FILE_VERSION = "project-files"
+POINT_CONTENT_RECEIPT = "content"
+
+
+def point_file_receipt(root, sources):
+    """Record the scans and the content fingerprint of the points they supplied."""
+    return {"scan_input_version": point_content_version(root, sources),
+            "scan_version_kind": POINT_CONTENT_RECEIPT,
+            "placed_scans": [source.scan for source in sources]}
+
 
 @dataclass(frozen=True)
 class PointFile(CloudSource):
@@ -46,12 +54,14 @@ def point_files_version(sources, *, project=None):
     return json_digest(entries)
 
 
-def point_content_version(root, sources, *, cancelled=None, remember=False):
+def point_content_version(root, sources, *, cancelled=None, remember=False, require_readable=False):
     """Identify each scan's point data independently of its path and file metadata."""
     identities = []
     for source in sources:
         if cancelled is not None and cancelled():
             raise InterruptedError("Point cloud verification was stopped")
+        if source.version is None and require_readable:
+            raise InvalidMeasurement(f"{source.scan}: the point file cannot be read for conversion.")
         identity = None
         if source.version is not None:
             memo = scan_cache_dir(root, source.scan)
@@ -61,6 +71,8 @@ def point_content_version(root, sources, *, cancelled=None, remember=False):
                 except InterruptedError:
                     raise
                 except OSError:
+                    if require_readable:
+                        raise
                     # An unreadable scan is a measured input state.
                     source.require_same_point_version("point cloud verification")
                 else:
@@ -83,6 +95,5 @@ def placed_point_inputs(root):
     if scans is not None:
         placed = registration["transforms"] if registration is not None else (lone_scan(root, scans),)
         files = capture_point_files(root, scans, placed)
-        versions["survey_inputs"] = [{"scan_input_version": point_content_version(root, files),
-                                      "placed_scans": [source.scan for source in files]}]
+        versions["survey_inputs"] = [point_file_receipt(root, files)]
     return versions

@@ -8,10 +8,10 @@ from cloudet.data.survey.paths import SURVEY_RESULTS, result_path
 from cloudet.data.survey.result_format import MEASURE_RESULTS
 
 
-def survey_recipe_publications(root, recipe, previous, revised, *, preview=None):
-    """Refresh matching recipe receipts while leaving every measured value intact."""
-    relative = recipe.relative_to(root).as_posix()
-    old_digest, new_digest = content_digest(previous), content_digest(revised)
+def survey_input_publications(root, replacements, *, preview=None):
+    """Rebase only the matching inputs whose values a conversion preserved."""
+    digests = {path.relative_to(root).as_posix(): (content_digest(before), content_digest(after), after)
+               for path, (before, after) in replacements.items()}
     for path in glob_files(root / SURVEY_RESULTS, "*.json"):
         if ".bak." in path.name or ".source-" in path.name:
             continue
@@ -20,19 +20,19 @@ def survey_recipe_publications(root, recipe, previous, revised, *, preview=None)
         document = read_record(path, MEASURE_RESULTS, contents=contents)
         if path != result_path(root, document["body"]["solution_id"]):
             continue
-        inputs = [
-            _converted_recipe_input(root, entry, revised, new_digest)
-            if entry["path"] == relative and entry.get("present", True) and entry["digest"] == old_digest
-            else entry for entry in document["inputs"]
-        ]
+        inputs = [_rebased_input(root, entry, digests) for entry in document["inputs"]]
         if inputs != document["inputs"]:
             if not path.resolve().is_relative_to(root):
                 raise ValueError(f"{path.name} points outside the project.")
             yield path, {**document, "inputs": inputs}
 
 
-def _converted_recipe_input(root, entry, data, digest):
-    updated = {**entry, "digest": digest}
+def _rebased_input(root, entry, digests):
+    replacement = digests.get(entry["path"])
+    if not entry.get("present", True) or replacement is None or entry["digest"] != replacement[0]:
+        return entry
+    _before, after, updated_bytes = replacement
+    updated = {**entry, "digest": after}
     if "values" in entry:
-        updated["values"] = measurement_input_version(root, entry, data, byte_digest=digest)
+        updated["values"] = measurement_input_version(root, entry, updated_bytes, byte_digest=after)
     return updated
