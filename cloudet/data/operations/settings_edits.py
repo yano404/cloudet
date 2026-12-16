@@ -4,11 +4,11 @@ from dataclasses import asdict, fields, replace
 from pathlib import Path
 
 from cloudet.data.files import project_writer
-from cloudet.data.formats import SETTINGS, load_payload
 from cloudet.data.operations.operation_updates import record_operation
 from cloudet.data.operations.project_seed import publish_project_actions
 from cloudet.data.settings import (
-    CloudetSettings, load_settings, save_settings, save_settings_document, with_registration_changes,
+    CloudetSettings, read_settings_document, save_settings, save_settings_document, settings_from_document,
+    with_registration_changes,
 )
 
 
@@ -19,11 +19,16 @@ def save_settings_changes(project_dir: str | Path, before: CloudetSettings, afte
                           warn=print, *, sections=None, workspace="register") -> CloudetSettings:
     """Record only requested changes, preserving settings saved by another editor."""
     with project_writer(project_dir):
-        current = load_settings(project_dir, warn=warn)
         path = Path(project_dir) / "settings.json"
-        document = None
-        if sections is not None:
-            document = load_payload(path, SETTINGS) if path.exists() else {"version": 1, "units": "mm"}
+        try:
+            document = read_settings_document(path)
+        except FileNotFoundError:
+            current = CloudetSettings()
+            document = {"version": 1, "units": "mm"}
+        else:
+            current = settings_from_document(document, warn=warn)
+        if sections is None:
+            document = None
         values, edits = {}, {}
         for section in _SECTIONS:
             saved = getattr(current, section)

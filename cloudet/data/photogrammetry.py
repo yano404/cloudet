@@ -178,10 +178,15 @@ def load_photogrammetry(root: str | Path, *, contents=None) -> PhotoSet | None:
     """Read ``registration/photogrammetry.json`` (coordinates in mm); ``None`` if absent."""
     path = photogrammetry_path(root)
     try:
-        document = load_payload(path, PHOTOGRAMMETRY, contents=contents)
+        document = read_photogrammetry_document(path, contents=contents)
     except FileNotFoundError:
         return None
     return photogrammetry_from_payload(path, document)
+
+
+def read_photogrammetry_document(path: Path, *, contents: bytes | None = None) -> dict:
+    """Read the current photo table, including the recorded edits."""
+    return load_payload(path, PHOTOGRAMMETRY, contents=contents)
 
 
 def photogrammetry_from_payload(path, doc):

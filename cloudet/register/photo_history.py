@@ -4,7 +4,7 @@ from dataclasses import dataclass, replace
 from datetime import date
 
 from cloudet.data.files import FileVersion, project_writer
-from cloudet.data.formats import PHOTOGRAMMETRY, load_payload
+from cloudet.data.formats import PHOTOGRAMMETRY
 from cloudet.data.operations.operation_replay import OperationUnavailable
 from cloudet.data.operations.operation_updates import record_operation
 from cloudet.data.operations.photo_commands import (
@@ -19,7 +19,7 @@ from cloudet.data.photo_matches import (
 )
 from cloudet.data.photogrammetry import (
     PhotoSet, photogrammetry_from_payload, photogrammetry_path, photogrammetry_payload,
-    photogrammetry_update_paths, photogrammetry_values_version, save_photogrammetry,
+    photogrammetry_update_paths, photogrammetry_values_version, read_photogrammetry_document, save_photogrammetry,
 )
 from cloudet.register.pair_edits import MatchEditTime, change_match, exclude_pairs
 
@@ -121,7 +121,7 @@ def exclude_points_and_pairs(root, names, *, expected_version):
             raise TableChangedMeanwhile("The photogrammetry points changed. Select the points again.")
         if not path.is_file():
             return None
-        table = load_payload(path, PHOTOGRAMMETRY)
+        table = read_photogrammetry_document(path)
         points = _read_points(path, table)
         if not any(point.use and point.name in names for point in points.points):
             return None

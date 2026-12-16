@@ -12,11 +12,10 @@ from cloudet.data.files import file_digest_if_present, project_writer
 from cloudet.data.records import edit_timestamp
 from cloudet.data.operations.operation_updates import record_operation
 from cloudet.data.operations.project_seed import publish_project_actions
-from cloudet.data.formats import PHOTOGRAMMETRY, load_payload
 from cloudet.data.photo_tables import nearby_photo_points, parse_photogrammetry_text, photo_point_from_cells, photo_use
 from cloudet.data.photogrammetry import (
-    PhotoPoint, PhotoSet, load_photogrammetry, photogrammetry_path, photogrammetry_payload,
-    photogrammetry_update_paths, photogrammetry_values_version, save_photogrammetry,
+    PhotoPoint, PhotoSet, load_photogrammetry, photogrammetry_from_payload, photogrammetry_path, photogrammetry_payload,
+    photogrammetry_update_paths, photogrammetry_values_version, read_photogrammetry_document, save_photogrammetry,
 )
 
 __all__ = ["COLUMNS", "PointCheck", "TableChangedMeanwhile", "apply_photo_rows", "validate_photo_rows", "photogrammetry_digest",
@@ -48,8 +47,11 @@ def load_point_edits(root: str | Path) -> list:
     path = photogrammetry_path(root)
     if not path.is_file():
         return []
-    payload = load_payload(path, PHOTOGRAMMETRY)
-    return list(payload.get("edits") or []) if isinstance(payload, dict) else []
+    return _point_edits(read_photogrammetry_document(path))
+
+
+def _point_edits(document):
+    return list(document.get("edits") or [])
 
 
 def read_points_text(text: str, *, units: str = "mm") -> list[PhotoPoint]:
@@ -197,10 +199,16 @@ def save_point_table(root: str | Path, points: PhotoSet, edits: list[dict], *, b
         if photogrammetry_digest(root) != based_on:
             raise TableChangedMeanwhile("registration/photogrammetry.json changed since the table was read (saved from "
                                         "another window or the CLI?): nothing was written; read it again")
-        recorded = load_point_edits(root) + list(edits)
-        previous = load_photogrammetry(root)
+        path = photogrammetry_path(root)
+        try:
+            document = read_photogrammetry_document(path)
+        except FileNotFoundError:
+            previous, recorded = None, list(edits)
+        else:
+            recorded = _point_edits(document) + list(edits)
+            previous = photogrammetry_from_payload(path, document)
         if not edits and previous == points:
-            return photogrammetry_path(root)
+            return path
         action = record_operation(EDIT_PHOTOGRAMMETRY, targets=tuple(f"photo:{edit['target']}" for edit in edits),
                                   values={"changes": edits, "order": [point.name for point in points.points],
                                           "sigma_mm": points.sigma_mm, "previous_order": _saved_point_order(previous),

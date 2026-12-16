@@ -186,10 +186,15 @@ def load_settings(project_dir: str | Path, warn=print) -> CloudetSettings:
     """Read the project settings, or return the defaults when no record exists."""
     path = Path(project_dir) / "settings.json"
     try:
-        document = load_payload(path, SETTINGS)
+        document = read_settings_document(path)
     except FileNotFoundError:
         return CloudetSettings()
     return settings_from_document(document, warn=warn)
+
+
+def read_settings_document(path: Path) -> dict:
+    """Read the current settings document with all of its fields."""
+    return load_payload(path, SETTINGS)
 
 
 def settings_from_document(doc: dict, *, warn=print) -> CloudetSettings:
