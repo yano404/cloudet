@@ -18,9 +18,11 @@ from cloudet.data.overlap_exclusions import (
     save_edge_exclusions, temporary_exclusions,
 )
 from cloudet.data.photogrammetry import PhotoPoint, PhotoSet, save_photogrammetry
+from cloudet.data.records import UnsupportedRecord
 from cloudet.data.registration_files import edges_dir, load_registration
 from cloudet.data.settings import CloudetSettings, save_settings
-from cloudet.data.solutions import check_solution as check_run, record_solution as record_run
+from cloudet.data.solution_catalogue import solution_stale
+from cloudet.data.solutions import check_solution, load_solution_entry, record_solution
 from cloudet.register.adjustment_inputs import edge_exclusions_in_use
 from cloudet.register.centres import compare_centres
 from cloudet.register.loo import CheckOptions, leave_one_out
@@ -28,6 +30,7 @@ from cloudet.register.overlaps import compute_edges
 from cloudet.register.photo_matching import llp_sticker_points, match_project
 from cloudet.register.report import registration_report
 from cloudet.register.results import adjust_project
+from cloudet.register.solution_commands import keep_solution
 from cloudet.register.surface_error import pose_without_overlap
 from tests.support.overlap_testbed import OVERLAP_SETTINGS, unadjusted_copy, project_with_stickers, project
 from tests.support.project_records import read_project_json, write_project_record
@@ -243,20 +246,74 @@ def test_cli_reinstates_removed_exclusion(cli_excluded_overlap, capsys):
     assert load_registration(root)["excluded_edges"] == []
 
 
-def test_run_inputs_include_exclusions(project, tmp_path):
-    """A run record sees the overlaps left out as an input."""
+def test_next_adjustment_captures_current_exclusion_versions(project, tmp_path):
     root = project_with_stickers(project, tmp_path)
-    before = input_versions(root)
-    assert before["edge_exclusions"] == {"path": None}
-    run = record_run("r1", before)
-    assert check_run(root, run)[0] is False
+    params = replace(OVERLAP_SETTINGS, variance_components=False)
+
+    def adjustment_input():
+        result = adjust_project(root, params, save=False)
+        return result.snapshot.versions()["edge_exclusions"], result.edge_status[("a", "b")]
+
+    missing, used = adjustment_input()
+    assert missing == {"path": None} and used[0]
     add_edge_exclusion(root, "a", "b", "flat")
-    stale, checks = check_run(root, run)
-    assert stale and {c.input: c.status for c in checks}["edge_exclusions"] == "new"
-    run2 = record_run("r2", input_versions(root))
+    added, rejected = adjustment_input()
+    assert added["path"] == "registration/excluded_edges.json" and rejected[0] is False and "flat" in rejected[1]
     remove_edge_exclusion(root, "a", "b")
     add_edge_exclusion(root, "a", "b", "another reason")
-    assert {c.input: c.status for c in check_run(root, run2)[1]}["edge_exclusions"] == "changed"
+    revised, rejected = adjustment_input()
+    assert revised["sha256"] != added["sha256"] and rejected[0] is False and "another reason" in rejected[1]
+    remove_edge_exclusion(root, "a", "b")
+    removed, used = adjustment_input()
+    assert removed["sha256"] not in {added["sha256"], revised["sha256"]} and used[0]
+
+
+def test_kept_solutions_retain_their_exclusions_when_the_next_adjustment_changes(project, tmp_path):
+    root = project_with_stickers(project, tmp_path)
+    params = replace(OVERLAP_SETTINGS, variance_components=False)
+
+    def keep(name, *, exclusions=None):
+        adjusted = adjust_project(root, params, exclude_edges=exclusions)
+        solution, failure = keep_solution(root, adjusted, adjusted.snapshot.versions(), name=name)
+        assert adjusted.adjustment.converged and not failure
+        return solution.id
+
+    baseline = keep("All overlaps")
+    add_edge_exclusion(root, "a", "b", "flat")
+    permanent = keep("Permanent exclusion")
+    one_run = keep("One-run exclusion", exclusions=[*load_edge_exclusions(root), *temporary_exclusions([("b", "c")])])
+    remove_edge_exclusion(root, "a", "b")
+    add_edge_exclusion(root, "a", "c", "next adjustment only")
+
+    for sid, pairs, excluded in (
+        (baseline, {("a", "b"), ("a", "c"), ("b", "c")}, []),
+        (permanent, {("a", "c"), ("b", "c")}, [(["a", "b"], "flat", False)]),
+        (one_run, {("a", "c")}, [(["a", "b"], "flat", False),
+                                 (["b", "c"], "left out for this run only (--exclude-edge)", True)]),
+    ):
+        solution = load_solution_entry(root, sid)
+        registration = load_registration(root, sid)
+        assert solution.extra["excluded_edges"] == registration["excluded_edges"]
+        assert [(row["scans"], row["reason"], row.get("temporary", False))
+                for row in solution.extra["excluded_edges"]] == excluded
+        assert {(edge["source"], edge["target"]) for edge in registration["edges"] if edge["used"]} == pairs
+        assert solution_stale(root, solution) == (False, [])
+        assert not check_solution(root, solution)[0]
+
+    markers = load_markers(root)
+    reading, *others = markers.observations
+    xyz = (reading.xyz[0] + 0.05, *reading.xyz[1:])
+    face = (reading.face_xyz[0] + 0.05, *reading.face_xyz[1:])
+    save_markers(root, replace(markers, observations=[replace(reading, xyz=xyz, face_xyz=face), *others]))
+    for sid in (baseline, permanent, one_run):
+        assert solution_stale(root, load_solution_entry(root, sid)) == (True, ["markers"])
+
+
+def test_saved_solution_without_observation_versions_requires_conversion(project, tmp_path):
+    root = project_with_stickers(project, tmp_path)
+    obsolete = record_solution("r1", input_versions(root))
+    with pytest.raises(UnsupportedRecord, match="convert the solution's input versions"):
+        check_solution(root, obsolete)
 
 
 @pytest.fixture
