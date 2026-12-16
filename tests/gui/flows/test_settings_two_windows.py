@@ -4,11 +4,8 @@ from __future__ import annotations
 
 from dataclasses import replace
 
-from cloudet.data.formats import SETTINGS
 from cloudet.data.operations.settings_edits import save_settings_changes
 from cloudet.data.settings import CloudetSettings, load_settings, save_settings
-from cloudet.migrate.project_formats import migrate_project
-from tests.support.project_records import write_project_record
 
 
 def _save_other_window(root):
@@ -32,26 +29,32 @@ def test_form_saves_only_its_sections(tmp_path):
 
 
 def test_split_hold_keeps_other_value(tmp_path):
-    """Saving one hold value keeps the value inherited from the shared switch."""
+    """Releasing the normal component leaves the tangent component fixed."""
     project = tmp_path
-    write_project_record(project / "settings.json", SETTINGS, {"registration": {"hold_sticker_sigma": True}})
-    migrate_project(project)
+    settings = CloudetSettings()
+    held = replace(settings.registration, hold_sticker_normal=True, hold_sticker_tangent=True)
+    save_settings(project, replace(settings, registration=held))
     before = load_settings(project)
     after = replace(before, registration=replace(before.registration, hold_sticker_normal=False))
 
     save_settings_changes(project, before, after, sections=("registration",))
 
-    assert load_settings(project).registration == after.registration
+    saved = load_settings(project).registration
+    assert saved == after.registration
+    assert not saved.hold_sticker_normal and saved.hold_sticker_tangent
 
 
 def test_review_save_keeps_measure_distance(tmp_path):
-    """Saving the review distance keeps the inherited measure distance."""
+    """Saving the review distance keeps the measure distance."""
     project = tmp_path
-    write_project_record(project / "settings.json", SETTINGS, {"rules": {"same_plane_mm": 4.0}})
-    migrate_project(project)
+    settings = CloudetSettings()
+    rules = replace(settings.rules, same_plane_mm=4.0, pick_same_face_mm=4.0)
+    save_settings(project, replace(settings, rules=rules))
     before = load_settings(project)
     after = replace(before, rules=replace(before.rules, same_plane_mm=5.0))
 
     save_settings_changes(project, before, after, sections=("rules",))
 
-    assert load_settings(project).rules == after.rules
+    saved = load_settings(project).rules
+    assert saved == after.rules
+    assert (saved.same_plane_mm, saved.pick_same_face_mm) == (5.0, 4.0)

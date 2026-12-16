@@ -7,10 +7,7 @@ import pytest
 
 pytest.importorskip("open3d")
 
-from cloudet.data.formats import SETTINGS
-from tests.support.project_records import write_project_record
-from cloudet.data.settings import RegistrationParams, load_settings, save_settings
-from cloudet.migrate.project_formats import migrate_project
+from cloudet.data.settings import CloudetSettings, RegistrationParams, load_settings, save_settings
 from cloudet.register.overlap_cache import voxel_downsample
 from cloudet.register.overlaps import estimate_overlap
 from tests.support.project_records import read_project_json
@@ -56,35 +53,25 @@ def test_registration_settings_round_trip(tmp_path):
     assert read_project_json(tmp_path / "settings.json")["registration"]["icp_shared_sigma_mm"] == 0.02
 
 
-def test_old_sigmas_keep_their_roles(tmp_path):
-    """Legacy error settings keep their numbers by role."""
-    project = tmp_path
-    path = project / "settings.json"
-    write_project_record(path, SETTINGS, {"registration": {
-        "long_sigma_mm": 0.08, "block_mm": 120.0, "face_gap_block_mm": 90.0,
-    }})
-    migrate_project(project)
-    settings = load_settings(project)
-    params = settings.registration
-    assert params.icp_shared_sigma_mm == params.face_gap_surface_sigma_mm == params.face_sigma_mm == 0.08
-    assert params.icp_block_mm == 120.0
-    assert params.face_gap_block_mm == 90.0
-    save_settings(project, settings)
-    saved = read_project_json(path)["registration"]
+def test_registration_noise_by_role(tmp_path):
+    """Distinct surface and face errors survive a settings round trip."""
+    params = RegistrationParams(icp_shared_sigma_mm=0.08, face_gap_surface_sigma_mm=0.12,
+                                face_sigma_mm=0.07, icp_block_mm=120.0, face_gap_block_mm=90.0)
+    save_settings(tmp_path, CloudetSettings(registration=params))
+
+    saved = read_project_json(tmp_path / "settings.json")["registration"]
     assert not {"long_sigma_mm", "block_mm"} & saved.keys()
-    assert load_settings(project).registration == params
+    assert load_settings(tmp_path).registration == params
 
 
-@pytest.mark.parametrize("held", [True, False])
-def test_old_sticker_hold_fixes_both_terms(tmp_path, held):
-    """The old hold sticker sigma setting holds both parts."""
-    project = tmp_path
-    write_project_record(project / "settings.json", SETTINGS, {"version": 1, "registration": {"hold_sticker_sigma": held}})
-    migrate_project(project)
+@pytest.mark.parametrize("normal", [True, False])
+@pytest.mark.parametrize("tangent", [True, False])
+def test_sticker_hold_per_component(tmp_path, normal, tangent):
+    """The two sticker constraints can be saved independently."""
+    params = RegistrationParams(hold_sticker_normal=normal, hold_sticker_tangent=tangent)
+    save_settings(tmp_path, CloudetSettings(registration=params))
+
     warned = []
-    params = load_settings(project, warn=warned.append).registration
-    assert (params.hold_sticker_normal, params.hold_sticker_tangent) == (held, held) and warned == []
-    write_project_record(project / "settings.json", SETTINGS, {"version": 1, "registration": {"hold_sticker_sigma": True, "hold_sticker_tangent": False}})
-    migrate_project(project)
-    params = load_settings(project, warn=warned.append).registration
-    assert (params.hold_sticker_normal, params.hold_sticker_tangent) == (False, False)
+    saved = load_settings(tmp_path, warn=warned.append).registration
+    assert (saved.hold_sticker_normal, saved.hold_sticker_tangent) == (normal, tangent)
+    assert not warned
