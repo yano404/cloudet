@@ -63,6 +63,7 @@ __all__ = [
 
 
 from cloudet.register.registration_serialization import (
+    prepare_registration,
     registration_doc,
     save_registration,
 )
@@ -115,11 +116,12 @@ def adjust_project(
                 solution, _ = keep_solution(root, out, out.snapshot.versions())
                 out.saved_solution_id = solution.id
                 return out
+            prepared = prepare_registration(root, out)
             active = transforms_path(root).is_file()
             with project_update(root, _switch_targets(root, active, None)):
                 if active:
                     _retain_current_adjustment(root)
-                save_registration(root, out)
+                prepared.publish(inputs=out.inputs)
     return out
 
 

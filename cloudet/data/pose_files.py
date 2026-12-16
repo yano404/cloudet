@@ -101,7 +101,7 @@ def _validate_pose_blocks(registration: dict, columns: dict[str, int], fixed: fr
 def pose_from_covariance_archive(registration: dict, archive, source: str) -> PoseCovariance:
     """Read covariance for the given registration, checking its identity and layout."""
     require_covariance_adjustment(registration, archive, source)
-    missing = {"covariance", "origin", "scan_ids", "scan_columns"} - set(archive.files)
+    missing = {"covariance", "origin", "scan_ids", "scan_columns"} - set(archive)
     if missing:
         raise CalculationRefused(f"{source}: missing {', '.join(sorted(missing))}")
     origin = np.asarray(archive["origin"])
@@ -118,9 +118,8 @@ def pose_from_covariance_archive(registration: dict, archive, source: str) -> Po
     return PoseCovariance(covariance, origin, columns, transforms, fixed)
 
 
-def _photo_covariance(archive, pose: PoseCovariance):
+def _photo_covariance(archive, pose: PoseCovariance, cross):
     names = archive["photo_names"]
-    cross = archive["photo_cross"]
     covariance = archive["photo_covariance"]
     coordinates = 3 * names.size
     if names.ndim != 1 or len(set(map(str, names))) != names.size:
@@ -143,12 +142,18 @@ def read_pose_snapshot_files(transforms, covariance, *, name=ACTIVE_SOLUTION):
     registration = read_registration_file(transforms)
     require_converged_solution(registration)
     with open_covariance_archive(BytesIO(read_bytes(covariance)), covariance.name) as archive:
-        pose = pose_from_covariance_archive(registration, archive, covariance.name)
-        if "photo_cross" in archive and archive["photo_cross"].size:
-            if not {"photo_names", "photo_covariance"} <= set(archive.files):
-                raise CalculationRefused("covariance.npz: incomplete photogrammetry covariance")
-            return PoseSnapshot(registration, pose, *_photo_covariance(archive, pose), name=name)
-        return PoseSnapshot(registration, pose, name=name)
+        return pose_snapshot_from_arrays(registration, archive, covariance.name, name=name)
+
+
+def pose_snapshot_from_arrays(registration, arrays, source, *, name=ACTIVE_SOLUTION):
+    """Validate poses and photo uncertainty from the same arrays used in the main NPZ."""
+    pose = pose_from_covariance_archive(registration, arrays, source)
+    cross = arrays["photo_cross"] if "photo_cross" in arrays else None
+    if cross is not None and cross.size:
+        if not {"photo_names", "photo_covariance"} <= set(arrays):
+            raise CalculationRefused("covariance.npz: incomplete photogrammetry covariance")
+        return PoseSnapshot(registration, pose, *_photo_covariance(arrays, pose, cross), name=name)
+    return PoseSnapshot(registration, pose, name=name)
 
 
 def load_pose_covariance(root: str | Path) -> PoseCovariance:

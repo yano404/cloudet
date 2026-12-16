@@ -6,7 +6,7 @@ Load publication and photogrammetry diagnostics only for the solution record tha
 from __future__ import annotations
 
 import uuid
-from dataclasses import asdict
+from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 import numpy as np
@@ -15,6 +15,7 @@ from cloudet.data.calculation_values import FITTED_PHOTO_INPUT_VERSION
 from cloudet.core.pose_uncertainty import symmetric_covariance
 from cloudet.data.files import publish_generation, remove_file
 from cloudet.data.overlap_exclusions import exclusions_doc
+from cloudet.data.pose_files import pose_snapshot_from_arrays
 from cloudet.data.record_validation import require_shared_device_poses
 from cloudet.data.registration_files import (
     ACTIVE_SOLUTION,
@@ -26,11 +27,12 @@ from cloudet.data.registration_files import (
 from cloudet.data.rules import RuleValues
 from cloudet.register.adjustment_inputs import PHOTO_REFERENCE, observation_kinds
 from cloudet.register.photo_share import perfect_photogrammetry_covariance
-from cloudet.data.records import require_current_record
-from cloudet.data.formats import TRANSFORMS, store_payload
+from cloudet.data.records import record_document, require_current_record
+from cloudet.data.formats import TRANSFORMS, encode_payload, store_payload, validate_current_payload
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
+    from cloudet.register.adjustment_diagnostics import Adjustment
     from cloudet.register.adjustment_diagnostics import EdgeResidual, ObservationResidual, OutlierTest, PhotoResidual, PhotoResult
     from cloudet.register.results import RegistrationResult
 
@@ -167,41 +169,59 @@ def registration_doc(res: RegistrationResult) -> dict:
 def save_registration(root: str | Path, res: RegistrationResult, *, name: str = ACTIVE_SOLUTION) -> Path:
     """Write ``transforms.json`` and ``covariance.npz`` (``name``: the
     ``_<name>`` pair kept for comparison; the registration in use is unchanged)."""
+    return prepare_registration(root, res).publish(name=name, inputs=getattr(res, "inputs", ()))
+
+
+def prepare_registration(root: str | Path, res: RegistrationResult) -> _RegistrationWrite:
+    """Check a converged result before its files, history or previous adjustment are touched."""
     root = Path(root)
     a = res.adjustment
     doc = registration_doc(res)
     require_shared_device_poses(doc["transforms"], a.device_positions)
-    # The covariance files first, transforms.json last: it commits them (one adjustment id in all;
-    # readers across files refuse a mix left by a save cut short).
-    require_current_record(transforms_path(root, name), TRANSFORMS)
     doc["adjustment_id"] = uuid.uuid4().hex
-    cov = covariance_path(root, name)
-    tmp = cov.with_name(cov.name + ".tmp.npz")
-    np.savez(
-        tmp,
-        covariance=symmetric_covariance(a.covariance),
-        origin=a.origin,
-        scan_ids=np.array(list(a.scan_columns), dtype=str),
-        scan_columns=np.array(list(a.scan_columns.values()), dtype=np.int64),
-        marker_ids=np.array(list(a.marker_columns), dtype=str),
-        marker_columns=np.array(list(a.marker_columns.values()), dtype=np.int64),
-        adjustment_id=np.array(doc["adjustment_id"]),
-        # the photogrammetry points' covariance with the unknowns (rows as covariance) and as weighted
-        photo_cross=a.photo_cross,
-        photo_names=np.array(list(a.photo_names), dtype=str),
-        photo_covariance=symmetric_covariance(a.photo_covariance),
-    )
-    publish_generation(((tmp, cov),))
-    perfect_path = perfect_photogrammetry_path(root, name)
-    perfect = perfect_photogrammetry_covariance(a)
-    if perfect is None:
-        remove_file(perfect_path)
-    else:
-        tmp = perfect_path.with_name(perfect_path.name + ".tmp.npz")
-        np.savez(tmp, covariance=symmetric_covariance(perfect), origin=a.origin,
-                 scan_ids=np.array(list(a.scan_columns), dtype=str),
-                 scan_columns=np.array(list(a.scan_columns.values()), dtype=np.int64),
-                 adjustment_id=np.array(doc["adjustment_id"]))
-        publish_generation(((tmp, perfect_path),))
-    path = store_payload(transforms_path(root, name), TRANSFORMS, doc, root=root, inputs=getattr(res, 'inputs', ()))
-    return path
+    arrays = {
+        "covariance": symmetric_covariance(a.covariance),
+        "origin": a.origin,
+        "scan_ids": np.array(list(a.scan_columns), dtype=str),
+        "scan_columns": np.array(list(a.scan_columns.values()), dtype=np.int64),
+        "marker_ids": np.array(list(a.marker_columns), dtype=str),
+        "marker_columns": np.array(list(a.marker_columns.values()), dtype=np.int64),
+        "adjustment_id": np.array(doc["adjustment_id"]),
+        "photo_cross": a.photo_cross,
+        "photo_names": np.array(list(a.photo_names), dtype=str),
+        "photo_covariance": symmetric_covariance(a.photo_covariance),
+    }
+    if doc["converged"]:
+        body = encode_payload(TRANSFORMS, doc)
+        registration = validate_current_payload(transforms_path(root), TRANSFORMS, record_document(TRANSFORMS, body))
+        pose_snapshot_from_arrays(registration, arrays, covariance_path(root).name)
+    return _RegistrationWrite(root, doc, arrays, a)
+
+
+@dataclass(frozen=True)
+class _RegistrationWrite:
+    root: Path
+    document: dict
+    arrays: dict[str, np.ndarray]
+    adjustment: Adjustment
+
+    def publish(self, *, inputs, name: str = ACTIVE_SOLUTION) -> Path:
+        """Write the covariance files first and finish with the matching transforms record."""
+        transforms = transforms_path(self.root, name)
+        require_current_record(transforms, TRANSFORMS)
+        covariance = covariance_path(self.root, name)
+        tmp = covariance.with_name(covariance.name + ".tmp.npz")
+        np.savez(tmp, **self.arrays)
+        publish_generation(((tmp, covariance),))
+
+        perfect_path = perfect_photogrammetry_path(self.root, name)
+        perfect = perfect_photogrammetry_covariance(self.adjustment)
+        if perfect is None:
+            remove_file(perfect_path)
+        else:
+            tmp = perfect_path.with_name(perfect_path.name + ".tmp.npz")
+            np.savez(tmp, covariance=symmetric_covariance(perfect), origin=self.arrays["origin"],
+                     scan_ids=self.arrays["scan_ids"], scan_columns=self.arrays["scan_columns"],
+                     adjustment_id=self.arrays["adjustment_id"])
+            publish_generation(((tmp, perfect_path),))
+        return store_payload(transforms, TRANSFORMS, self.document, root=self.root, inputs=inputs)

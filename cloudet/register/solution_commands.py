@@ -1,6 +1,6 @@
 """Keep an adjustment as a named solution."""
 
-from dataclasses import asdict, replace
+from dataclasses import asdict
 from pathlib import Path
 
 from cloudet.data.files import project_writer
@@ -12,7 +12,7 @@ from cloudet.data import solution_catalogue
 from cloudet.data.solution_catalogue import check_solution_name, next_solution_id, solution_names_path
 from cloudet.data.solutions import SavedSolution, record_solution, save_solution, solutions_dir
 from cloudet.register.adjustment_inputs import observation_kinds
-from cloudet.register.registration_serialization import save_registration
+from cloudet.register.registration_serialization import prepare_registration
 
 
 def keep_solution(root: str | Path, res, versions: dict, *, name: str = "", note: str = "") -> tuple[SavedSolution, str]:
@@ -23,6 +23,7 @@ def keep_solution(root: str | Path, res, versions: dict, *, name: str = "", note
     with project_writer(root):
         if name:
             name = check_solution_name(root, name)
+        prepared = prepare_registration(root, res)
         sid = next_solution_id(root)
         record_solution(sid, versions)  # its inputs readable, before anything is written
         action = record_operation("register.solution.keep", creates=(f"solution:{sid}",),
@@ -33,11 +34,11 @@ def keep_solution(root: str | Path, res, versions: dict, *, name: str = "", note
             targets = (*targets, solution_names_path(root))
         name_failure = ""
         with publish_project_actions(root, (action,), targets) as provenance:
-            published = replace(res, inputs=(*res.inputs, provenance))
-            save_registration(root, published, name=sid)
+            inputs = (*res.inputs, provenance)
+            prepared.publish(name=sid, inputs=inputs)
             doc = load_registration(root, sid)
-            sol = _kept_solution(published, doc, sid, note, transforms_path(root, sid).name)
-            save_solution(root, sol, inputs=published.inputs)
+            sol = _kept_solution(res, doc, sid, note, transforms_path(root, sid).name)
+            save_solution(root, sol, inputs=inputs)
             if name:
                 try:
                     solution_catalogue.initialize_solution_name(root, sid, name, inputs=(provenance,))
