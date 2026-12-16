@@ -3,9 +3,9 @@
 from dataclasses import replace
 
 import pytest
-from PySide6.QtCore import QEvent, QPoint, Qt
-from PySide6.QtGui import QHelpEvent
-from PySide6.QtWidgets import QApplication, QToolTip, QTreeView
+from PySide6.QtCore import QPoint, Qt
+from PySide6.QtTest import QTest
+from PySide6.QtWidgets import QToolTip
 
 from cloudet.gui.measure.build_catalogue import BuildSection, centre_notices
 from cloudet.gui.measure.scene import SceneItem, SceneItemKind
@@ -80,20 +80,23 @@ def test_branch_name_has_a_tooltip(with_width):
     assert branch.data(Qt.ToolTipRole) == "Dimensions"
 
 
-def test_uncertainty_heading_names_the_frame(with_width, monkeypatch):
-    shown = []
-    monkeypatch.setattr(QToolTip, "showText", lambda _pos, message, *_: shown.append(message))
-    header = with_width.tree.header()
-    standard_tree = QTreeView()
-    standard_header = standard_tree.header()
-    assert header.sectionsMovable() == standard_header.sectionsMovable()
-    assert header.isFirstSectionMovable() == standard_header.isFirstSectionMovable()
-    assert header.defaultAlignment() == standard_header.defaultAlignment()
+def test_uncertainty_heading_names_the_frame(with_width, qtbot):
+    tree = with_width.tree
+    window = tree.window()
+    window.activateWindow()
+    qtbot.waitUntil(window.isActiveWindow)
+    header = tree.header()
     assert header.model().headerData(2, Qt.Horizontal) == "uncertainty"
+    tree.scrollTo(with_width.catalogue_index(ConstructionKey("centre:housing:x:size")).siblingAtColumn(2))
     viewport = header.viewport()
-    location = QPoint(header.sectionViewportPosition(2) + header.sectionSize(2) // 2, viewport.height() // 2)
-    QApplication.sendEvent(viewport, QHelpEvent(QEvent.ToolTip, location, viewport.mapToGlobal(location)))
-    assert shown == ["1σ standard uncertainty in the survey frame"]
+    left = max(0, header.sectionViewportPosition(2))
+    right = min(viewport.width(), header.sectionViewportPosition(2) + header.sectionSize(2))
+    location = QPoint((left + right) // 2, viewport.height() // 2)
+    assert header.logicalIndexAt(location) == 2
+    QTest.mouseMove(window.windowHandle(), tree.viewport().mapTo(window, tree.viewport().rect().center()))
+    QTest.mouseMove(window.windowHandle(), viewport.mapTo(window, location))
+    qtbot.waitUntil(QToolTip.isVisible)
+    assert QToolTip.text() == "1σ standard uncertainty in the survey frame"
 
 
 def test_omits_a_centre_without_faces(with_width):

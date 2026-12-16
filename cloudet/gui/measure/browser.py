@@ -13,7 +13,6 @@ from cloudet.gui.common.catalogue_selection import MEASURE_TYPES
 from cloudet.gui.common.item_selection import ItemSelectionBinding
 from cloudet.gui.common.catalogue_rows import CatalogueNote
 from cloudet.gui.common.objects_model import CatalogueView, ObjectsProxy
-from cloudet.gui.common.record_items import RecordHeader
 from cloudet.gui.common.status_marks import test_colour
 from cloudet.gui.common.workspace_layout import TreeColumnWidths
 from cloudet.gui.measure.finding_text import source_finding
@@ -56,14 +55,7 @@ class MeasureBrowser(QTabWidget):
         page = QWidget()
         layout = self.objects_layout = QVBoxLayout(page)
         self.tree = QTreeView()
-        original_header = self.tree.header()
-        header = RecordHeader(Qt.Horizontal, self.tree)
-        header.setSectionsClickable(original_header.sectionsClickable())
-        header.setSectionsMovable(original_header.sectionsMovable())
-        header.setFirstSectionMovable(original_header.isFirstSectionMovable())
-        header.setHighlightSections(original_header.highlightSections())
-        header.setDefaultAlignment(original_header.defaultAlignment())
-        self.tree.setHeader(header)
+        header = self.tree.header()
         self.catalogue_margins = layout.contentsMargins()
         self.catalogue_indentation = self.tree.indentation()
         self.catalogue_scroll_mode = self.tree.horizontalScrollMode()

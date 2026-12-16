@@ -5,10 +5,10 @@ from dataclasses import dataclass, replace
 from html import escape
 from math import ceil
 
-from PySide6.QtCore import QAbstractTableModel, QEvent, QModelIndex, QSortFilterProxyModel, QSize, Qt, Signal
+from PySide6.QtCore import QAbstractTableModel, QModelIndex, QSortFilterProxyModel, QSize, Qt, Signal
 from PySide6.QtGui import QBrush, QPalette, QStandardItem, QStandardItemModel, QTextDocument, QTextOption
 from PySide6.QtWidgets import (
-    QAbstractItemView, QHeaderView, QStyle, QStyledItemDelegate, QStyleOptionViewItem, QTableView, QToolTip,
+    QAbstractItemView, QHeaderView, QStyle, QStyledItemDelegate, QStyleOptionViewItem, QTableView,
 )
 
 KEY_ROLE = Qt.UserRole
@@ -16,21 +16,6 @@ SORT_ROLE = Qt.UserRole + 1
 BRANCH_ROLE = Qt.UserRole + 2
 UNCERTAINTY_HEADING = "uncertainty"
 SURVEY_UNCERTAINTY_HELP = "1σ standard uncertainty in the survey frame"
-
-
-class RecordHeader(QHeaderView):
-    """Show the record model's column help over the native header."""
-
-    def viewportEvent(self, event):
-        """Resolve help from the visible section, including scrolled columns."""
-        if event.type() == QEvent.ToolTip and self.model() is not None:
-            section = self.logicalIndexAt(event.pos())
-            if section >= 0:
-                help_text = self.model().headerData(section, self.orientation(), Qt.ToolTipRole)
-                if help_text:
-                    QToolTip.showText(event.globalPos(), help_text, self.viewport())
-                    return True
-        return super().viewportEvent(event)
 
 
 class WrappedTreeText(QStyledItemDelegate):
