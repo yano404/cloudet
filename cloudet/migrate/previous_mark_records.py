@@ -120,23 +120,22 @@ def migrate_group_doc(doc: dict) -> dict:
     """Normalize stored plane coefficients and drop retired cylinder fits."""
     out = deepcopy(doc)
     fit = out.get("fit")
-    if isinstance(fit, dict):
-        fit_out = dict(fit)
-        planes = fit_out.get("planes")
-        if isinstance(planes, list):
-            fit_out["planes"] = [
-                migrate_plane_record(p) if isinstance(p, dict) else p for p in planes
-            ]
-        fit_out.pop("cylinders", None)
-        circles = fit_out.get("circles")
-        if isinstance(circles, list):
-            fit_out["circles"] = [dict(circle) if isinstance(circle, dict) else circle for circle in circles]
-        # Legacy single-plane abcd on fit itself.
-        if "abcd" in fit_out:
-            plane = Plane.from_array(fit_out.pop("abcd"))
-            fit_out["normal"] = plane.normal.tolist()
-            fit_out["d"] = float(plane.d)
-        out["fit"] = fit_out
+    if fit is None:
+        return out
+    if not isinstance(fit, dict):
+        raise ValueError("fit must be an object")
+    for field in ("planes", "circles"):
+        rows = fit.get(field)
+        if rows is not None and (not isinstance(rows, list) or any(not isinstance(row, dict) for row in rows)):
+            raise ValueError(f"fit.{field} must be a list of objects")
+    planes = fit.get("planes")
+    if planes is not None:
+        fit["planes"] = [migrate_plane_record(plane) for plane in planes]
+    fit.pop("cylinders", None)
+    if "abcd" in fit:
+        plane = Plane.from_array(fit.pop("abcd"))
+        fit["normal"] = plane.normal.tolist()
+        fit["d"] = float(plane.d)
     return out
 
 

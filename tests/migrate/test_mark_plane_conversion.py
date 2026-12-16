@@ -120,12 +120,18 @@ def test_report_lists_inherited_names(named_groups, capsys):
 
 
 @pytest.mark.parametrize("options", [[], ["--dry-run"]], ids=["apply", "preview"])
-def test_corrupt_group_error_identifies_its_scan(tmp_path, capsys, options):
+@pytest.mark.parametrize("contents,reason", [
+    ("{broken", "Expecting property name"),
+    ('{"group_id":2,"fit":[1]}', "fit must be an object"),
+    ('{"group_id":2,"fit":{"planes":[1]}}', "fit.planes must be a list of objects"),
+    ('{"group_id":2,"fit":{"circles":[1]}}', "fit.circles must be a list of objects"),
+])
+def test_corrupt_group_error_identifies_its_scan(tmp_path, capsys, options, contents, reason):
     save_scans(tmp_path, ScanSet([Scan("a", "a.ply", fixed=True), Scan("b", "b.ply")]))
     group = write_earlier_mark_group(scan_dir(tmp_path, "a"), 2, [0.0])
     corrupt = write_earlier_mark_group(scan_dir(tmp_path, "b"), 2, [0.0])
     assert group.name == corrupt.name
-    corrupt.write_text("{broken")
+    corrupt.write_text(contents)
     before = {path.relative_to(tmp_path): path.read_bytes() for path in tmp_path.rglob("*") if path.is_file()}
 
     assert main(["migrate", str(tmp_path), *options]) == 1
@@ -133,7 +139,7 @@ def test_corrupt_group_error_identifies_its_scan(tmp_path, capsys, options):
     report = capsys.readouterr().err
     assert str(corrupt.relative_to(tmp_path)) in report
     assert str(group.relative_to(tmp_path)) not in report
-    assert "Expecting property name" in report
+    assert reason in report
     assert {path.relative_to(tmp_path): path.read_bytes() for path in tmp_path.rglob("*") if path.is_file()} == before
 
 
