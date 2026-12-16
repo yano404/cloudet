@@ -10,10 +10,11 @@ pytest.importorskip("PySide6")
 
 from cloudet.core.plane_levels import split_by_height
 from cloudet.data.name_rules import FaceRule, NameRules, ObjectRule, PATTERN
-from cloudet.data.object_faces import Face
+from cloudet.data.object_faces import Face, Source
 from cloudet.data.object_storage import load_objects, object_catalogue_payload, objects_path, save_objects
 from cloudet.data.objects import Objects
 from cloudet.data.operations.catalogue_operations import replay_catalogue_operations
+from cloudet.data.operations.catalogue_picks import record_measured_pick
 from cloudet.data.operations.catalogue_splits import apply_split_command, record_level_split, record_split_rejection
 from cloudet.data.operations.operation_history import (
     OPERATION_HISTORY, operation_history_path, read_operation_history, save_operation_history,
@@ -421,6 +422,74 @@ def test_saved_level_split_rejects_disagreement_before_replay(tmp_path, applied_
     assert not path.exists() and original_projection.read_bytes() == original[0]
     assert operations.read_bytes() == unsupported
     assert {file: file.read_bytes() for file in (path.parent / "picks").glob("*.npy")} == picks
+
+
+@pytest.fixture
+def level_with_recorded_picks(levels_with_a_moved_photo_point):
+    project, objects = levels_with_a_moved_photo_point
+    face = objects.face("BL1_D")
+    for points, count in (([1, 2, 8], 3), ([1, 2, 8, 10, 11], 2)):
+        before = tuple(face.sources)
+        face.sources = [Source("pick", "scan", region=np.asarray(points))]
+        pick, regions = record_measured_pick(face, before, {"scan": count}, None, created=False, replacing=False)
+        save_objects(project, objects, action=pick, additional_regions=regions)
+    return project, pick
+
+
+@pytest.mark.parametrize("change", ["first loses picks", "second gains picks", "picked rows swapped", "attachment count type"])
+def test_level_split_refuses_inconsistent_saved_scan_sources(level_with_recorded_picks, change):
+    project, _ = level_with_recorded_picks
+    objects = load_objects(project)
+    split, regions = record_level_split(objects, "BL1_D", objects.proposal("BL1_D"))
+    values = deepcopy(split.values)
+    after = values["receipt"]["after"]
+    first, second = (after["records"][identity] for identity in after["faces"])
+    assert first["sources"] and not second["sources"]
+    if change in ("second gains picks", "picked rows swapped"):
+        second["sources"] = first["sources"]
+    if change in ("first loses picks", "picked rows swapped"):
+        first["sources"] = []
+    if change == "attachment count type":
+        region = first["sources"][0]["region"]
+        region["n"] = float(region["n"])
+
+    path = objects_path(project)
+    files = (path, operation_history_path(project), *sorted((path.parent / "picks").glob("*.npy")))
+    before = tuple(file.read_bytes() for file in files)
+    with pytest.raises(InvalidRecord, match="inconsistent scan sources"):
+        save_objects(project, objects, action=replace(split, values=values), additional_regions=regions)
+    assert (path, operation_history_path(project), *sorted((path.parent / "picks").glob("*.npy"))) == files
+    assert tuple(file.read_bytes() for file in files) == before
+    original, = load_objects(project).face("BL1_D").sources
+    np.testing.assert_array_equal(original.region, [1, 2, 8, 10, 11])
+
+
+def test_level_split_replays_and_restores_the_picks_left_by_a_changed_earlier_action(level_with_recorded_picks):
+    project, pick = level_with_recorded_picks
+    edit_objects(project, "apply split", "BL1_D")
+    history = read_operation_history(project)
+    split = history.operations[-1]
+    receipt = split.values["receipt"]
+    first, second = receipt["after"]["faces"]
+    sources = receipt["before"]["original"]["face"]["sources"]
+    assert sources == receipt["after"]["records"][first]["sources"]
+    assert sources[0]["region"]["n"] == 5
+
+    change_measure_action(project, history.history_version, pick.identity, TimelineCommand.SUPPRESS, {"suppressed": True})
+
+    updated = read_operation_history(project)
+    assert updated.operations[-1].values["receipt"] == receipt
+    projected = load_objects(project)
+    retained, = projected.face(first).sources
+    np.testing.assert_array_equal(retained.region, [1, 2, 8])
+    assert not projected.face(second).sources
+    replayed = replay_catalogue_operations(updated, base=objects_path(project).parent)
+    assert replayed.outcomes[-1].status is OperationStatus.APPLIED
+    assert replayed.state == object_catalogue_payload(projected)
+
+    edit_objects(project, "undo split", "BL1_D")
+    restored, = load_objects(project).face("BL1_D").sources
+    np.testing.assert_array_equal(restored.region, [1, 2, 8])
 
 
 def test_level_split_accepts_different_point_orders_inside_the_same_level(tmp_path, applied_split):

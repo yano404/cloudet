@@ -1,5 +1,6 @@
 """Reject unsupported representations of catalogue commands and split history."""
 
+from cloudet.data.files import json_digest
 from cloudet.data.records import InvalidRecord, UnsupportedRecord
 
 
@@ -35,18 +36,19 @@ def _ordered_photo_group(names):
 
 
 def require_recorded_level_split(operation):
-    """Check that the accepted levels match the identities and photo groups recorded for replay."""
+    """Check the accepted levels against the split's recorded faces and sources."""
     proposal = operation.values.get("proposal")
     require_current_level_proposal(proposal)
     source_error = "The recorded level split has inconsistent original face identities."
     try:
         receipt = operation.values["receipt"]
         source = receipt["target"]
-        original = receipt["before"]["original"]["face"]["id"]
+        original = receipt["before"]["original"]["face"]
+        original_id = original["id"]
         target, proposed = operation.targets[0], proposal["face"]
     except (IndexError, KeyError, TypeError):
         raise InvalidRecord(source_error) from None
-    if (not isinstance(source, str) or not source.strip() or source != original or source != proposed
+    if (not isinstance(source, str) or not source.strip() or source != original_id or source != proposed
             or target != f"face:{source}"):
         raise InvalidRecord(source_error)
     reason = "The recorded level split does not match its proposed faces and photogrammetry points."
@@ -65,6 +67,10 @@ def require_recorded_level_split(operation):
         raise InvalidRecord(reason)
     if after.get("picks_to") != faces[0]:
         raise InvalidRecord("The recorded level split must assign the scan sources to its first face.")
+    sources_error = "The recorded level split has inconsistent scan sources."
+    original_sources = original.get("sources")
+    if not isinstance(original_sources, list):
+        raise InvalidRecord(sources_error)
     for level, part, identity in zip(levels, parts, faces, strict=True):
         record = records[identity]
         if not isinstance(level, dict) or not isinstance(record, dict) or record.get("id") != identity:
@@ -72,6 +78,12 @@ def require_recorded_level_split(operation):
         proposed = _ordered_photo_group(level.get("photo"))
         if proposed is None or proposed != _ordered_photo_group(part) or proposed != _ordered_photo_group(record.get("photo")):
             raise InvalidRecord(reason)
+        sources = record.get("sources")
+        if identity == faces[0]:
+            if not isinstance(sources, list) or json_digest(sources) != json_digest(original_sources):
+                raise InvalidRecord(sources_error)
+        elif sources != []:
+            raise InvalidRecord(sources_error)
 
 
 def require_current_catalogue_proposals(proposals):
