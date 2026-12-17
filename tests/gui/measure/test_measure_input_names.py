@@ -1,9 +1,11 @@
 """Keep Measure notices readable without changing the recorded input evidence."""
 
+from dataclasses import replace
 from threading import Event
 
 import pytest
 
+from cloudet.data.face_acquisition import confirmed_acquisition_path, face_acquisition_path
 from cloudet.data.formats import RECIPE, store_payload
 from cloudet.data.object_storage import load_objects, objects_path
 from cloudet.data.operations.operation_history import operation_history_path
@@ -12,11 +14,12 @@ from cloudet.gui.common import render_surface
 from cloudet.gui.measure import face_details, object_operations
 from cloudet.gui.measure.input_names import outdated_input_names
 from cloudet.gui.project_selection import FaceKey
+from cloudet.measure.find_faces import find_faces
 from cloudet.measure.measure_records import load_active_survey
 from cloudet.measure.survey_workflow import run_survey
 from cloudet.surfaces.catalogue_edits import edit_objects
 from tests.support.register_testbed import open_window
-from tests.support.survey_testbed import opposing_faces_project, picked_project
+from tests.support.survey_testbed import opposing_faces_project, photogrammetry_search_project, picked_project
 from tests.support.window_actions import tree_command, wait_for_result
 
 
@@ -57,6 +60,43 @@ def test_changed_face_assignments_and_the_same_named_external_recipe(tmp_path, c
     assert record.outdated_inputs == ("objects.json",)
     assert outdated_input_names(record) == expected
     assert saved.read_bytes() == contents
+
+
+@pytest.mark.parametrize("change", ["confirmed", "both", "mixed"])
+def test_find_input_names_keep_external_recipe_distinct(tmp_path, change):
+    project = tmp_path / "project"
+    project.mkdir()
+    photogrammetry_search_project(project)
+    found = find_faces(project, cancelled=lambda: False, progress=lambda *_: None)
+    assert found.faces["top"].sources
+    confirmed = confirmed_acquisition_path(project, found.solution, found.result_key)
+    active = face_acquisition_path(project, found.solution)
+    external = tmp_path / confirmed.name
+    recipe = {"faces": {"top": {"face_id": "top"}},
+              "construct": [{"id": "raised", "op": "offset", "plane": "top", "distance_mm": 1.}]}
+    store_payload(external, RECIPE, recipe, root=tmp_path)
+    saved = run_survey(project, recipe_path=external).saved
+    contents = saved.read_bytes()
+    assert load_active_survey(project).is_current
+
+    confirmed.write_bytes(confirmed.read_bytes() + b"\n")
+    if change != "confirmed":
+        active.write_bytes(active.read_bytes() + b"\n")
+    if change == "mixed":
+        recipe["construct"][0]["distance_mm"] = 2.
+        store_payload(external, RECIPE, recipe, root=tmp_path)
+        edit_objects(project, "assume face error", "top", 0.05)
+
+    record = load_active_survey(project)
+
+    assert not record.is_current and confirmed.relative_to(project).as_posix() in record.outdated_paths
+    assert (active.relative_to(project).as_posix() in record.outdated_paths) == (change != "confirmed")
+    expected = f"{external.name}, Find results, face assignments" if change == "mixed" else "Find results"
+    assert outdated_input_names(record) == expected
+    assert saved.read_bytes() == contents
+    unrelated = confirmed_acquisition_path("", "another-adjustment", found.result_key)
+    assert outdated_input_names(replace(record, outdated_inputs=(unrelated.name,),
+                                        outdated_paths=(unrelated.as_posix(),))) == unrelated.name
 
 
 def test_stale_fit_is_labelled(tmp_path, qtbot, monkeypatch, without_rendering):

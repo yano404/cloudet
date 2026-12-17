@@ -6,7 +6,8 @@ from types import SimpleNamespace
 import pytest
 
 from cloudet.data.face_acquisition import (
-    FACE_ACQUISITION, cached_face_acquisition_path, face_acquisition_path, read_acquisition_index, save_face_acquisition,
+    CONFIRMED_ACQUISITION, FACE_ACQUISITION, cached_face_acquisition_path, confirmed_acquisition_path,
+    face_acquisition_path, read_acquisition_index, save_face_acquisition,
 )
 from cloudet.data.files import track_publications
 from cloudet.data.operations.operation_history import FIND_ACTION, operation_history_path, read_operation_history
@@ -45,10 +46,13 @@ def damaged_active_index(tmp_path):
     active = face_acquisition_path(root, first.solution)
     first_path = cached_face_acquisition_path(root, first.solution, first.result_key)
     second_path = cached_face_acquisition_path(root, first.solution, second.result_key)
-    paths = (active, first_path, second_path, operation_history_path(root), result_path(root, first.solution))
-    damaged = read_record(active, FACE_ACQUISITION)
+    first_confirmed = confirmed_acquisition_path(root, first.solution, first.result_key)
+    second_confirmed = confirmed_acquisition_path(root, second.solution, second.result_key)
+    paths = (active, first_path, second_path, operation_history_path(root), result_path(root, first.solution),
+             first_confirmed, second_confirmed)
+    damaged = read_record(second_confirmed, CONFIRMED_ACQUISITION)
     damaged["body"]["faces"] = []
-    write_record(active, FACE_ACQUISITION, damaged["body"], root=root, inputs=damaged["inputs"])
+    write_record(second_confirmed, CONFIRMED_ACQUISITION, damaged["body"], root=root, inputs=damaged["inputs"])
     return SimpleNamespace(root=root, first=first, second=second, paths=paths, history=history, active=active,
                            first_action=first_action, second_action=second_action, original_preview=original_preview)
 
@@ -64,11 +68,11 @@ def test_preview_of_another_key_keeps_confirmed_points_with_a_damaged_active_bod
     state = read_active_survey(root)
     assert state.refit_block == "Saved Find results could not be read." and not state.record.is_current
     assert refit_stale_survey(root, context.first.solution) == state
-    with pytest.raises(InvalidRecord, match="must list its faces"):
+    with pytest.raises(InvalidRecord, match="does not match its confirmed contents"):
         read_acquisition_index(root, context.first.solution)
-    with pytest.raises(InvalidRecord, match="must list its faces"):
+    with pytest.raises(InvalidRecord, match="does not match its confirmed contents"):
         read_acquisition_index(root, context.first.solution, result_key=context.second.result_key)
-    with pytest.raises(InvalidRecord, match="must list its faces"):
+    with pytest.raises(InvalidRecord, match="does not match its confirmed contents"):
         _find(root, reuse=True)
     assert _stored_bytes(context.paths) == before
 

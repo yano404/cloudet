@@ -82,7 +82,9 @@ def load_current_acquisition(root, solution, versions, *, listing=False, only=No
     for identity, entry in index.entries.items():
         if only is not None and identity != only:
             continue
-        reason = selection_problem or _outdated_face_reason(saved, entry, identity, versions, changed_scans, partial)
+        reason = selection_problem or _outdated_face_reason(
+            saved, entry, index.candidates.get(identity), identity, versions, changed_scans, partial,
+        )
         if not reason:
             faces[identity] = index.load_face(identity, listing=listing)
         elif identity in versions.faces and (listing or entry["sources"]):
@@ -105,11 +107,11 @@ def _changed_mark_scans(saved, current):
     return {scan for scan in saved.keys() | current.keys() if saved.get(scan) != current.get(scan)}
 
 
-def _outdated_face_reason(saved, entry, identity, versions, changed_scans, partial):
+def _outdated_face_reason(saved, entry, candidates, identity, versions, changed_scans, partial):
     if saved.scan_input_version != versions.scan_inputs:
         return ("source cloud versions were not recorded" if saved.scan_input_version is None else
                 "source clouds could not be verified against this Find")
-    sources = (*entry["sources"], *(entry.get("candidates") or {}).get("sources", ()))
+    sources = (*entry["sources"], *(candidates or {}).get("sources", ()))
     if not partial and any(source["scan"] in changed_scans for source in sources):
         return "Mark plane assignments changed since Find"
     inputs = entry.get("inputs")

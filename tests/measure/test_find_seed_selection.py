@@ -169,7 +169,7 @@ def test_invalid_current_key_pair_cannot_publish_an_initial_seed(tmp_path):
     active = face_acquisition_path(root, found.solution)
     cached = cached_face_acquisition_path(root, found.solution, found.result_key)
     record = read_record(cached, FACE_ACQUISITION)
-    del record["body"]["scan_input_version"]
+    record["body"]["confirmed_sha256"] = "8" * 64
     write_record(cached, FACE_ACQUISITION, record["body"], root=root, inputs=record["inputs"])
     paths = (active, cached, objects_path(root), operation_history_path(root))
     before = _file_state(*paths)

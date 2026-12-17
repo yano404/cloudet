@@ -112,6 +112,17 @@ def _verify_region(region, attachment, where):
         raise ValueError(f"{where}: the pick's region {attachment.file} is not the one objects.json was written with")
 
 
+def _read_region(path, where):
+    try:
+        with path.open("rb") as handle:
+            points = np.lib.format.read_array(handle, allow_pickle=False)
+            if handle.read(1):
+                raise ValueError("expected exactly one NumPy array")
+    except (OSError, EOFError, ValueError) as error:
+        raise ValueError(f"{where}: could not read the Pick region as a single NumPy array.") from error
+    return points
+
+
 def source_from_record(record, base, where, regions=None, *, listing=False):
     """Read a saved face source with its original point numbers when requested."""
     scan = str(record["scan"])
@@ -127,16 +138,17 @@ def source_from_record(record, base, where, regions=None, *, listing=False):
         if points is None:
             path = _attachment_path(base, attachment, where)
             if not listing:
-                points = np.load(path)
-        if points is not None:
-            _verify_region(points, attachment, where)
+                points = _read_region(path, where)
     plane_id = int(record["plane_id"]) if kind == "mark" else None
     excluded = record.get("excluded_stickers", [])
     if not isinstance(excluded, list) or any(not isinstance(name, str) for name in excluded):
         raise ValueError(f"{where}: excluded_stickers must be a list of names")
-    return Source(kind, scan, plane_id, region=points, refs=refs, attachment=attachment,
-                  plane=record.get("plane"), fingerprint=str(record.get("fingerprint", "")),
-                  excluded_stickers=tuple(excluded))
+    source = Source(kind, scan, plane_id, region=points, refs=refs, attachment=attachment,
+                    plane=record.get("plane"), fingerprint=str(record.get("fingerprint", "")),
+                    excluded_stickers=tuple(excluded))
+    if points is not None:
+        _verify_region(points, attachment, where)
+    return source
 
 
 def materialize_source_region(source, base, where, regions):

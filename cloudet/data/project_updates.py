@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import shutil
 import warnings
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
@@ -13,12 +13,20 @@ from uuid import uuid4
 
 from cloudet.data.files import (
     PROJECT_UPDATE_DIR, PROJECT_UPDATE_MANIFEST, InterruptedProjectUpdate,
-    active_project_targets, copy_atomic, file_digest, project_writer, publish_generation,
+    active_project_targets, content_digest, copy_atomic, file_digest, project_writer, publish_generation,
     read_project_update_manifest, remove_file, track_project_update, track_publications, write_atomic, write_json_atomic,
 )
 from cloudet.data.osfiles import is_os_junk
 
 _captured_edit = ContextVar("captured_project_edit", default=None)
+_restore_rules = ContextVar("project_restore_rules", default=None)
+_RestoreCheck = Callable[[bytes], dict[Path, bytes]]
+
+
+@dataclass
+class _RestoreRules:
+    retained: set[Path] = field(default_factory=set)
+    checks: dict[Path, _RestoreCheck] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -33,6 +41,8 @@ class ProjectEdit:
 
     root: Path
     _files: dict[Path, tuple[_FileRevision, _FileRevision]] = field(default_factory=dict)
+    _evidence: dict[Path, str] = field(default_factory=dict)
+    _checks: dict[Path, _RestoreCheck] = field(default_factory=dict)
 
     @property
     def changed_paths(self):
@@ -46,9 +56,9 @@ class ProjectEdit:
 
     def include_publication(self, edit):
         """Merge successive publications of the same action in their commit order."""
-        self._files = self._merged_files(edit)
+        self._files, self._evidence, self._checks = self._merged_records(edit)
 
-    def _merged_files(self, edit):
+    def _merged_records(self, edit):
         if edit.root != self.root:
             raise ValueError("Cannot combine edits of different projects.")
         merged = dict(self._files)
@@ -62,7 +72,11 @@ class ProjectEdit:
                 merged.pop(target, None)
             else:
                 merged[target] = (before, after)
-        return merged
+        evidence = dict(self._evidence)
+        for path, digest in edit._evidence.items():
+            if evidence.setdefault(path, digest) != digest:
+                raise InterruptedProjectUpdate(f"{path.name} changed between the action's publications.")
+        return merged, evidence, {**self._checks, **edit._checks}
 
     def restore_records(self, *, undo, versions=None):
         """Restore one side of the edit after verifying the entire other side."""
@@ -73,6 +87,8 @@ class ProjectEdit:
                 expected = after if undo else before
                 if target.resolve() != target or _existing_digest(target) != expected.digest:
                     raise InterruptedProjectUpdate(f"{target.name} changed since the action was recorded.")
+                restored = before if undo else after
+                self._check_restoration(target, restored)
             with project_update(self.root, self.changed_paths):
                 for target, (before, after) in self._files.items():
                     restored = before if undo else after
@@ -81,6 +97,15 @@ class ProjectEdit:
                     else:
                         write_atomic(target, lambda handle: handle.write(restored.contents), sync=True)
         return self.changed_paths
+
+    def _check_restoration(self, target, restored):
+        check = self._checks.get(target)
+        if check is None or restored.contents is None:
+            return
+        for path, contents in check(restored.contents).items():
+            digest = self._evidence.get(path)
+            if digest is not None and content_digest(contents) != digest:
+                raise InterruptedProjectUpdate(f"{path.name} changed since the action was recorded.")
 
 
 @contextmanager
@@ -94,7 +119,7 @@ def capture_project_edit(root, *, excluded=()):
         _captured_edit.reset(token)
 
 
-def _published_edit(root, journal, records, versions, tracked):
+def _published_edit(root, journal, records, versions, tracked, rules):
     context = _captured_edit.get()
     if context is None:
         return None
@@ -103,7 +128,7 @@ def _published_edit(root, journal, records, versions, tracked):
         return None
     changed = {}
     for target, relative in tracked.items():
-        if target in excluded:
+        if target in excluded or target in rules.retained:
             continue
         before = versions[relative][0]
         after = _existing_digest(target)
@@ -114,7 +139,11 @@ def _published_edit(root, journal, records, versions, tracked):
             _FileRevision(before, (journal / backup).read_bytes() if backup is not None else None),
             _FileRevision(after, target.read_bytes() if after is not None else None),
         )
-    return capture, capture._merged_files(ProjectEdit(root, changed))
+    evidence = {target: _existing_digest(target) for target in rules.retained}
+    missing = next((target for target, digest in evidence.items() if digest is None), None)
+    if missing is not None:
+        raise InterruptedProjectUpdate(f"{missing.name} is missing from the saved action.")
+    return capture, capture._merged_records(ProjectEdit(root, changed, evidence, rules.checks))
 
 
 def _record_path(root: Path, relative: str) -> Path:
@@ -196,6 +225,22 @@ def recover_project_update(project: str | Path) -> None:
             _recover(root)
 
 
+def retain_project_evidence(project, paths) -> None:
+    """Keep verified inputs and reusable outputs when Undo restores an action's records."""
+    root = Path(project).resolve()
+    rules = _restore_rules.get()
+    if rules is not None and active_project_targets(root) is not None:
+        rules.retained.update(path.resolve() for path in paths)
+
+
+def register_restore_check(project, target, check) -> None:
+    """Register a destination validator that returns any dependency bytes it read."""
+    root = Path(project).resolve()
+    rules = _restore_rules.get()
+    if rules is not None and active_project_targets(root) is not None:
+        rules.checks[target.resolve()] = check
+
+
 @contextmanager
 def project_update(project: str | Path, targets: tuple[Path, ...]) -> Iterator[None]:
     """Keep a set of file replacements recoverable as one update."""
@@ -242,16 +287,20 @@ def project_update(project: str | Path, targets: tuple[Path, ...]) -> Iterator[N
                 known.append(digest)
                 write_json_atomic(journal / PROJECT_UPDATE_MANIFEST, manifest, sync=True)
 
+        rules = _RestoreRules()
+        token = _restore_rules.set(rules)
         with track_project_update(root, set(tracked)):
             try:
                 with track_publications(before_replace):
                     yield
-                captured = _published_edit(root, journal, records, versions, tracked)
+                captured = _published_edit(root, journal, records, versions, tracked, rules)
                 write_json_atomic(journal / PROJECT_UPDATE_MANIFEST, {**manifest, "complete": True}, sync=True)
             except BaseException:
                 _recover(root)
                 raise
+            finally:
+                _restore_rules.reset(token)
         _finish(journal)
         if captured is not None:
             capture, revisions = captured
-            capture._files = revisions
+            capture._files, capture._evidence, capture._checks = revisions

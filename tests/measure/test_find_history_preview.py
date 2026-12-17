@@ -6,7 +6,11 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from cloudet.data.face_acquisition import FACE_ACQUISITION, cached_face_acquisition_path, face_acquisition_path
+from cloudet.data.face_acquisition import (
+    CONFIRMED_ACQUISITION, FACE_ACQUISITION, cached_face_acquisition_path, confirmed_acquisition_path,
+    face_acquisition_path,
+)
+from cloudet.data.files import json_digest
 from cloudet.data.operations.operation_history import FIND_ACTION, operation_history_path, read_operation_history
 from cloudet.data.project_updates import capture_project_edit
 from cloudet.data.records import read_record, write_record
@@ -108,21 +112,27 @@ def test_same_active_key_with_incomplete_evidence_is_insufficient_for_preview(ac
     root, found, active, retained = acquired_project
     row = _find_row(root)
     retained.unlink()
-    record = read_record(active, FACE_ACQUISITION)
+    confirmed = confirmed_acquisition_path(root, found.solution, found.result_key)
+    record = read_record(confirmed, CONFIRMED_ACQUISITION)
+    pointer = read_record(active, FACE_ACQUISITION)
     body = record["body"]
     if missing_proof == "point cloud version":
         del body["scan_input_version"]
     elif missing_proof == "target face":
         del body["faces"]["top"]
+        del pointer["body"]["candidates"]["top"]
     else:
         body["faces"]["top"]["inputs"] = {}
-    write_record(active, FACE_ACQUISITION, body, root=root, inputs=record["inputs"])
-    paths = (active, retained, operation_history_path(root), result_path(root, found.solution))
+    write_record(confirmed, CONFIRMED_ACQUISITION, body, root=root, inputs=record["inputs"])
+    pointer["body"]["confirmed_sha256"] = json_digest(body, separators=(",", ":"), ensure_ascii=False)
+    write_record(active, FACE_ACQUISITION, pointer["body"], root=root, inputs=pointer["inputs"])
+    paths = (active, retained, confirmed, operation_history_path(root), result_path(root, found.solution))
     before = _file_state(*paths)
 
     preview = _preview(root, row)
 
     assert preview.record is None and preview.limitation
+    assert "confirmed contents" not in preview.limitation
     assert _file_state(*paths) == before
 
 
@@ -130,18 +140,20 @@ def test_same_active_key_with_incomplete_evidence_is_insufficient_for_preview(ac
 def test_damaged_attachment_shared_with_confirmed_points_makes_active_fallback_unavailable(acquired_project, damage):
     root, found, active, retained = acquired_project
     row = _find_row(root)
-    body = read_record(active, FACE_ACQUISITION)["body"]
+    confirmed = confirmed_acquisition_path(root, found.solution, found.result_key)
+    body = read_record(confirmed, CONFIRMED_ACQUISITION)["body"]
+    candidates = read_record(active, FACE_ACQUISITION)["body"]["candidates"]["top"]
     face = body["faces"]["top"]
     source = face["sources"][0]
     attachment = active.parent / source["region"]["file"]
     assert attachment.is_file()
-    assert any(item["region"]["file"] == source["region"]["file"] for item in face["candidates"]["sources"])
+    assert any(item["region"]["file"] == source["region"]["file"] for item in candidates["sources"])
     retained.unlink()
     if damage == "missing":
         attachment.unlink()
     else:
         np.save(attachment, np.array([1, 3], dtype=np.int64))
-    paths = (active, retained, operation_history_path(root), result_path(root, found.solution), attachment)
+    paths = (active, retained, confirmed, operation_history_path(root), result_path(root, found.solution), attachment)
     before = _file_state(*paths)
 
     preview = _preview(root, row)

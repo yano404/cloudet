@@ -5,14 +5,17 @@ from dataclasses import replace
 import numpy as np
 import pytest
 
-from cloudet.core.plyio import read_ply_xyz
-from cloudet.data.face_acquisition import face_acquisition_path, load_face_acquisition, save_face_acquisition
+from cloudet.core.plyio import read_ply_xyz, write_ply_xyz
+from cloudet.data.face_acquisition import face_acquisition_path, load_face_acquisition, read_acquisition_index, save_face_acquisition
 from cloudet.data.files import capture_reads, json_digest
+from cloudet.data.formats import TRANSFORMS, load_payload, store_payload
 from cloudet.data.layout import scan_dir
 from cloudet.data.markers import MarkerSet, Observation, save_markers
 from cloudet.data.photo_matches import MatchPair, MatchResult, Similarity, save_matches
-from cloudet.data.object_faces import Source
+from cloudet.data.object_faces import Face, Source
 from cloudet.data.object_storage import load_objects, save_objects
+from cloudet.data.registration_files import transforms_path
+from cloudet.data.scans import Scan, ScanSet, load_scans, save_scans
 from cloudet.measure.face_guides import read_face_guides
 from cloudet.measure.face_source_points import read_source_points, source_vertex_numbers
 from cloudet.measure.find_faces import find_faces, revise_find
@@ -107,15 +110,60 @@ def test_reuse_checks_claim_vertices(manually_claimed_mark):
 def test_changed_vertices_get_distinct_key(manually_claimed_mark):
     root, _ = manually_claimed_mark
     original = find(root)
+    assert original.result_key and original.faces["top"].scans == ("second",)
+    candidate_scans = tuple(source.scan for source in original.faces["top"].candidates.sources)
+    assert candidate_scans == ("first", "second")
     attachment = _inlier_attachment(root)
     np.save(attachment, np.load(attachment, allow_pickle=False)[:400])
 
+    measured = run_survey(root).measurement
+    top = next(face for face in measured.faces if face.face_id == "top")
+    assert "Find again to use the scan sources (Mark plane assignments changed since Find)." in top.warnings
+    assert load_face_acquisition(root, "placed", listing=True).result_key == original.result_key
     current = find(root)
 
     assert current.result_key != original.result_key
     assert current.faces["top"].scans == ("first", "second")
     retained = load_face_acquisition(root, "placed", result_key=original.result_key)
     assert retained.faces["top"].scans == ("second",)
+
+
+def test_changed_mark_vertices_on_an_unrelated_scan_keep_found_points(search_project):
+    root = search_project
+    points = read_ply_xyz(root / "first.ply")[:1_000] + [10_000., 0., 0.]
+    write_ply_xyz(root / "third.ply", points)
+    scans = load_scans(root)
+    save_scans(root, ScanSet([*scans, Scan("third", "third.ply", fixed=True)], scans.positions))
+    path = transforms_path(root)
+    adjustment = load_payload(path, TRANSFORMS)
+    adjustment["transforms"]["third"] = np.eye(4).tolist()
+    adjustment["scans"]["third"] = {"fixed": True}
+    store_payload(path, TRANSFORMS, adjustment, root=root)
+    rows = np.arange(len(points))
+    plane = {"normal": [0., 0., 1.], "d": 0., "n_points": len(points), "inlier_local": rows}
+    scan = scan_dir(root, "third")
+    save_plane(scan, 7, "Remote plane", points, rows, None, None, fit_summary={"plane": plane})
+    objects = load_objects(root)
+    objects.add_face(Face("other", "Other", sources=[Source("mark", "third", 7)]), "fixture")
+    save_objects(root, objects)
+    found = find(root)
+    assert found.result_key and "third" in found.mark_claims
+    top = found.faces["top"]
+    assert top.scans == tuple(source.scan for source in top.candidates.sources) == ("first", "second")
+    assert not top.limited_by_assignments
+    mark = scan / "planes" / "plane_007.json"
+    attachment = mark.parent / read_project_json(mark)["fit"]["plane"]["inlier_indices_file"]
+    original = run_survey(root).measurement
+    np.save(attachment, rows[:500])
+
+    measured = run_survey(root).measurement
+
+    previous_top = next(face for face in original.faces if face.face_id == "top")
+    current_top = next(face for face in measured.faces if face.face_id == "top")
+    assert len(current_top.sources) == len(previous_top.sources) == 2
+    assert not any("Find again" in warning for warning in current_top.warnings)
+    np.testing.assert_array_equal(current_top.value, previous_top.value)
+    assert read_acquisition_index(root, "placed").acquisition.result_key == found.result_key
 
 
 def test_fits_refuse_unverified_vertices(manually_claimed_mark):

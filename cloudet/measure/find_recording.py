@@ -3,10 +3,9 @@
 from dataclasses import asdict, dataclass, replace
 
 from cloudet.data.face_acquisition import (
-    adopt_cached_face_acquisition, face_acquisition_path, load_face_acquisition,
+    adopt_cached_face_acquisition, clear_face_acquisition, load_face_acquisition,
     prepare_acquisition_write, save_face_acquisition,
 )
-from cloudet.data.files import remove_file
 from cloudet.data.object_storage import load_objects
 from cloudet.data.operations.find_history import (
     automatic_find_block, derived_find_selection, edited_find_scope, find_adjustments, find_calculation_key,
@@ -22,7 +21,7 @@ from cloudet.data.survey.measurement_errors import InvalidMeasurement
 def select_find_result(root, adjustment, key):
     """Project a saved search into the acquisition used by ordinary Measure."""
     if key is None:
-        remove_file(face_acquisition_path(root, adjustment))
+        clear_face_acquisition(root, adjustment)
     else:
         adopt_cached_face_acquisition(root, adjustment, key)
 
