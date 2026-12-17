@@ -130,7 +130,7 @@ def _photo_points(project, snapshot, names):
     return {name: coordinates[name][None, :] for name in names if name in coordinates}
 
 
-def _saved_points(project, record, face_id):
+def _saved_points(project, record, face_id, catalogue):
     comparisons = review_sources(record, face_id)
     wanted = _source_requests(record, face_id, comparisons)
     photo_names = [point.name for source in comparisons for point in source.comparison.points]
@@ -139,7 +139,7 @@ def _saved_points(project, record, face_id):
         snapshot = read_project_pose_snapshot(project, suffix)
         if identify_adjustment(project, suffix, snapshot.registration) != record.solution:
             raise InvalidMeasurement("The adjustment changed. Measure the face again.")
-        objects = load_objects(project)
+        objects = load_objects(project) if catalogue is None else catalogue
         if objects is None:
             raise InvalidMeasurement("The face's saved sources are unavailable.")
         face = next((face for _, face in measured_faces(project, record.solution.identity, objects, only=face_id, snapshot=snapshot)
@@ -157,20 +157,20 @@ def _review_points(points, frame):
     return ReviewPoints(sample, frame.project(sample), len(points))
 
 
-def read_face_samples(project, record, face_id) -> FaceSamples | None:
+def read_face_samples(project, record, face_id, *, catalogue=None) -> FaceSamples | None:
     """Read every verified point of a fitted face without changing the survey."""
     if not record.is_current:
         raise InvalidMeasurement("The recorded fit has earlier inputs.")
     face = record.face(face_id)
     if face is None or face.plane is None or face.chart is None:
         return None
-    scans, photos, keys = _saved_points(project, record, face_id)
+    scans, photos, keys = _saved_points(project, record, face_id, catalogue)
     return FaceSamples(face, scans, photos, keys) if scans or photos else None
 
 
-def read_face_residuals(project, record, face_id) -> FaceResiduals | None:
+def read_face_residuals(project, record, face_id, *, catalogue=None) -> FaceResiduals | None:
     """Build the full residual field and sample only the displayed point sets."""
-    samples = read_face_samples(project, record, face_id)
+    samples = read_face_samples(project, record, face_id, catalogue=catalogue)
     if samples is None:
         return None
     frame = samples.fitted.selection_frame

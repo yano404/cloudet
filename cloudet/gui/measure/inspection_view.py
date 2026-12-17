@@ -6,7 +6,9 @@ from functools import partial
 
 import numpy as np
 
+from cloudet.data.files import FileVersion
 from cloudet.data.object_storage import objects_version
+from cloudet.data.rules import RuleValues
 from cloudet.gui.common.action_menu import action_menu
 from cloudet.gui.common.errors import UserError
 from cloudet.gui.common.jobs import JobAccess, JobPurpose, RequestOptions
@@ -19,6 +21,7 @@ from cloudet.gui.measure.inspection_panel import InspectionPanel, issue_detail, 
 from cloudet.gui.measure.scene import SceneItem, SceneItemKind
 from cloudet.gui.measure.stages import MeasureStage
 from cloudet.measure.compute_backend import with_measure_compute_backend
+from cloudet.measure.face_inputs import FitCatalogue
 from cloudet.measure.inspection import InspectionIssue, InspectionResult, IssueKind, inspect_faces
 from cloudet.measure.measure_records import RecordedSurvey
 
@@ -31,6 +34,14 @@ class InspectionTarget:
     record: RecordedSurvey | None
     issue: InspectionIssue | None = None
     part_selected: bool = False
+
+
+@dataclass(frozen=True)
+class _InspectionInputs:
+    record: RecordedSurvey
+    rules: RuleValues
+    version: FileVersion | None
+    catalogue: FitCatalogue | None = None
 
 
 class _InspectionPhase(Enum):
@@ -61,7 +72,7 @@ class InspectionView:
         self.record = None
         self.edits = InspectionEdits(self)
         self.panel = InspectionPanel(self.choose, self.commands, lambda: page.choose_stage(MeasureStage.BUILD),
-                                     page.faces.card, self.guard(lambda: self.refresh(self.record)))
+                                     page.faces.card, self.guard(self.refresh))
         self.reads = self.window.job_queue.latest(
             JobPurpose.REQUEST, self._calculate, self._adopt, options=RequestOptions(
                 access=JobAccess.PROJECT_RECORDS,
@@ -88,12 +99,18 @@ class InspectionView:
         """Remember which findings were already shown for the previous solution."""
         self.previous_issues = {issue.key for issue in self.issues}
 
-    def refresh(self, record, *, retain=False, checking_found=False):
+    def refresh(self, *, retain=False, checking_found=False):
         """Review a current result or clear obsolete issues while its fit is being read."""
         project = self.window.project_state
         view = project.view
-        inputs = (record, view.settings.rules, objects_version(view.root)) if record is not None else None
+        displayed = None if retain else self.page.faces.displayed_fit
+        record = displayed.record if displayed is not None else None
+        catalogue = displayed.catalogue if displayed is not None else None
+        version = objects_version(view.root) if record is not None and catalogue is None else None
+        inputs = None if record is None else _InspectionInputs(record, view.settings.rules, version, catalogue)
         if record is not None and record.is_current and self.ready and inputs == self.shown_inputs:
+            self.record = record
+            self.target = replace(self.target, record=record)
             return
         self.window.status_line.clear_owned(self)
         self.record = record
@@ -110,24 +127,26 @@ class InspectionView:
             self.show_pending(self.issues, "Checking the found faces…")
         else:
             self.show_pending(self.issues)
-        request = project.request("inspection", (view.root, *inputs))
+        request = project.request("inspection", (view.root, inputs, displayed))
         self.reads.request(request)
 
     def _calculate(self, request):
-        root, record, rules, _ = request.selection
+        root, inputs, _ = request.selection
         return with_measure_compute_backend(self.window.preferences.compute_backend, lambda job: inspect_faces(
-            root, record, rules, cancelled=job.cancelled,
+            root, inputs.record, inputs.rules, cancelled=job.cancelled, catalogue=inputs.catalogue,
         ))
 
     def _current(self, request):
-        return (self.window.project_state.accepts(request) and request.selection[1] is self.record
-                and objects_version(request.selection[0]) == request.selection[3])
+        root, inputs, displayed = request.selection
+        return (self.window.project_state.accepts(request) and inputs.record is self.record
+                and displayed is self.page.faces.displayed_fit
+                and (inputs.catalogue is not None or objects_version(root) == inputs.version))
 
     def _adopt(self, request, worker):
         if worker.error is not None:
             self._show_read_failure(worker.error)
         else:
-            self.shown_inputs = request.selection[1:]
+            self.shown_inputs = request.selection[1]
             result = worker.result
             earlier, self.previous_issues = self.previous_issues, None
             new = None if earlier is None else next((issue for issue in result.issues if issue.key not in earlier), None)
@@ -350,7 +369,7 @@ class InspectionView:
 
     def show_approval(self, target, rules, saved_version):
         """Publish the saved approval without re-reading the existing fit."""
-        self.shown_inputs = (target.record, rules, saved_version)
+        self.shown_inputs = _InspectionInputs(target.record, rules, saved_version)
         self.show_result(self.result.with_approval(target.face, rules.inspect_scan_faces))
         if not self.issues:
             self.page.browser.clear_catalogue_choice()
@@ -359,7 +378,7 @@ class InspectionView:
         """Recheck the unapproved face while retaining the other findings."""
         view = self.window.project_state.view
         record, rules = self.record, view.settings.rules
-        if not self.ready or self.shown_inputs != (record, rules, previous_version):
+        if not self.ready or self.shown_inputs != _InspectionInputs(record, rules, previous_version):
             return False
         try:
             review = yield partial(inspect_faces, view.root, record, rules, only=identity, cancelled=lambda: self.window.closed)
@@ -368,7 +387,7 @@ class InspectionView:
             return True
         if self.record is not record or self.page.objects.saved_version != saved_version:
             return False
-        self.shown_inputs = record, rules, saved_version
+        self.shown_inputs = _InspectionInputs(record, rules, saved_version)
         order = tuple(face.id for _, face in self.page.objects.faces())
         self.show_result(self.result.with_face_review(identity, review, rules.inspect_scan_faces, face_order=order))
         return True

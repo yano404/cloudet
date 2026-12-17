@@ -51,12 +51,15 @@ class TimelineRow:
 class TimelineState:
     """The catalogue, assembled recipe and acquisition as shown on the timeline."""
 
-    objects: Objects
+    catalogue: FitCatalogue
     record: RecordedSurvey | None
     transforms: dict
     adjustment: str | None
     limitation: str = ""
 
+    @property
+    def objects(self):
+        return self.catalogue.objects
 
 def is_measure_action(operation):
     """List the deliberate actions made in Measure, excluding its imported state."""
@@ -116,18 +119,20 @@ def preview_measure_action(root, history_version, operation_id, *, before=False,
         objects = _catalogue_at(root, catalogue.state, history, regions)
         active = active_adjustment_id(root, load_registration(root))
         identity = timeline_adjustments(history, active).get(operation_id)
+        catalogue_without_find = FitCatalogue(objects, None)
         if identity is None:
-            return TimelineState(objects, None, {}, None)
+            return TimelineState(catalogue_without_find, None, {}, None)
         solution = resolve_survey_solution(root, identity)
         if solution.suffix is None:
             raise ValueError(f"The adjustment for this operation is no longer saved ({identity}).")
         point_inputs = timeline_point_inputs(root, prefix, identity, solution=solution)
         if point_inputs is None:
-            return TimelineState(objects, None, {}, identity, "Point cloud versions were not recorded for this state.")
+            return TimelineState(catalogue_without_find, None, {}, identity,
+                                 "Point cloud versions were not recorded for this state.")
         poses = read_project_pose_snapshot(root, solution.suffix).pose.transforms
         if not objects.faces():
             point_inputs.require_current(root)
-            return TimelineState(objects, None, poses, identity)
+            return TimelineState(catalogue_without_find, None, poses, identity)
         available = {face.id for _, face in objects.faces()}
         recipe = replay_recipe(prefix, available)
         try:
@@ -137,13 +142,13 @@ def preview_measure_action(root, history_version, operation_id, *, before=False,
             calculation = calculate_survey(root, plan, cancelled=cancelled)
         except FindPreviewUnavailable as error:
             point_inputs.require_current(root)
-            return TimelineState(objects, None, {}, identity, str(error))
+            return TimelineState(catalogue_without_find, None, {}, identity, str(error))
         if calculation is None:
             return None
         values = survey_record_values(calculation.measurement, calculation.comparisons, calculation.assembly)
         note = ("Saved Find result missing. Showing the current Find result with the same key."
                 if by_face.preview_find is not None and by_face.preview_find.from_active else "")
-        return TimelineState(objects, RecordedSurvey(calculation.measurement.solution, values, ()), poses, identity, note)
+        return TimelineState(by_face, RecordedSurvey(calculation.measurement.solution, values, ()), poses, identity, note)
 
 
 def _preview_catalogue(root, history, adjustment, objects):

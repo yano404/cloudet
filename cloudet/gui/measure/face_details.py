@@ -1,5 +1,6 @@
 """Connect saved fits and residual maps to the Measure face selection."""
 
+from dataclasses import dataclass
 from functools import partial
 
 from PySide6.QtWidgets import QDialog, QInputDialog
@@ -19,11 +20,20 @@ from cloudet.gui.project_state import SolutionNotice
 from cloudet.data.solution_catalogue import adjustment_labels
 from cloudet.data.survey.assembly_rows import assembly_rows
 from cloudet.measure.compute_backend import with_measure_compute_backend
+from cloudet.measure.face_inputs import FitCatalogue
 from cloudet.measure.review_projection import read_face_plots
-from cloudet.measure.measure_records import read_active_survey
+from cloudet.measure.measure_records import RecordedSurvey, read_active_survey
 from cloudet.measure.review_sources import review_sources
 from cloudet.measure.survey_workflow import refit_after_edit, refit_stale_survey, refit_switched_survey
 from cloudet.surfaces.catalogue_edits import edit_objects
+
+
+@dataclass(frozen=True, eq=False)
+class DisplayedFit:
+    """A displayed result paired with the acquisition that produced it."""
+
+    record: RecordedSurvey
+    catalogue: FitCatalogue | None = None
 
 
 class FaceDetails:
@@ -36,7 +46,7 @@ class FaceDetails:
         self.card = FaceCard()
         self.residuals = ResidualView(window.preferences)
         self.review = FaceReview(window, lambda choice: self.page.inspection.edits.source_actions(self.map_target, choice))
-        self.record = None
+        self.displayed_fit = None
         self.retained = None
         self.map = self.map_target = None
         self._requested_adjustment = None
@@ -72,6 +82,10 @@ class FaceDetails:
                 report_as="Measure residuals",
             ),
         )
+
+    @property
+    def record(self):
+        return self.displayed_fit.record if self.displayed_fit is not None else None
 
     def prepare_reload(self, *, entering=False):
         """Keep the old values while the newly chosen adjustment is being read."""
@@ -146,11 +160,13 @@ class FaceDetails:
 
     def select(self, choice):
         """Show the selected face without fitting or editing project records."""
+        displayed = self.displayed_fit
+        record = displayed.record if displayed is not None else None
         face = choice.face if choice is not None else None
         self.map_reads.cancel()
         self.map = self.map_target = None
         sources = () if face is None else tuple(sorted(
-            review_sources(self.record, face.id),
+            review_sources(record, face.id),
             key=lambda source: self.page.browser.model.source_order(source.scan, source.comparison.label),
         ))
         self.review.clear()
@@ -158,10 +174,10 @@ class FaceDetails:
             self.card.hide()
             self.residuals.clear()
             return
-        stale = self.record is not None and not self.record.is_current
-        saved = None if self.record is None or stale else self.record.face(face.id)
+        stale = record is not None and not record.is_current
+        saved = None if record is None or stale else record.face(face.id)
         acquired = self.page.face_search.result(face.id)
-        note = ("Inputs changed since this face was measured: " + outdated_input_names(self.record)
+        note = ("Inputs changed since this face was measured: " + outdated_input_names(record)
                 if stale else "No fit for this face in the solution shown.")
         if not stale and saved is None and acquired is not None and acquired.reason:
             note = acquired.reason
@@ -178,7 +194,9 @@ class FaceDetails:
             return
         self.residuals.clear("Reading face residuals …")
         root = self.project.view.root
-        self.map_reads.request(self.project.request("measure residuals", (root, self.record, face.id), (choice.revision,)))
+        if displayed is self.displayed_fit:
+            self.map_reads.request(self.project.request("measure residuals", (root, displayed, face.id),
+                                                        (choice.revision,)))
 
     def _sources_text(self, choice, face):
         acquired = self.page.face_search.result(face.id)
@@ -252,7 +270,7 @@ class FaceDetails:
             self._note_solution_change(change)
         else:
             self._note_solution_change(change + "\nFinding and measuring faces for this solution …")
-        self.page.inspection.refresh(None, retain=True)
+        self.page.inspection.refresh(retain=True)
         self.window.status_now(f"Measuring the faces and assembly with {current} …", workspace="measure")
         request = self.project.request("measure solution", (root, identity, previous, change, existing))
         self.switch_reads.request(request)
@@ -331,25 +349,30 @@ class FaceDetails:
             self.window.status("Measure recalculated for the current inputs.", workspace="measure")
             return True
 
-    def show_record(self, record, *, checking_found=False):
+    def show_record(self, record, *, catalogue=None, checking_found=False):
         """Refresh the current selection after new results have been adopted."""
         self.record_reads.cancel()
-        self.record = record
+        self.map_reads.cancel()
+        self.map = self.map_target = None
+        self.displayed_fit = DisplayedFit(record, catalogue) if record is not None else None
         if record is not None:
             self.retained = None
         self.page.show_fit_usage(record, retained=self.retained)
-        self.page.inspection.refresh(record, retain=self.retained is not None, checking_found=checking_found)
+        self.page.inspection.refresh(retain=self.retained is not None, checking_found=checking_found)
         if self.page.catalogue_selection is not None:
             self.select(self.page.catalogue_selection)
 
     def _map_work(self, request):
+        root, displayed, identity = request.selection
         return with_measure_compute_backend(self.window.preferences.compute_backend,
-                                            lambda _job: read_face_plots(*request.selection))
+                                            lambda _job: read_face_plots(root, displayed.record, identity,
+                                                                         catalogue=displayed.catalogue))
 
     def _map_done(self, request, worker):
-        _, record, identity = request.selection
+        _, displayed, identity = request.selection
         choice = self.page.catalogue_selection
-        if record != self.record or choice is None or identity != choice.face_id or request.versions != (choice.revision,):
+        if (displayed is not self.displayed_fit
+                or choice is None or identity != choice.face_id or request.versions != (choice.revision,)):
             return
         if worker.error is not None:
             self.residuals.clear(str(worker.error))
@@ -357,7 +380,7 @@ class FaceDetails:
             self.residuals.clear("No scan residuals for this face.")
         else:
             self.map = worker.result.residuals
-            self.map_target = InspectionTarget(identity, record)
+            self.map_target = InspectionTarget(identity, displayed.record)
             self.residuals.present(choice.face_title, self.map, can_edit=not self.window.files.read_only)
             self.review.present(choice.face_title, identity, worker.result.review)
             self.page.inspection.focus_found_source()

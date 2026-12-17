@@ -15,6 +15,7 @@ from cloudet.data.object_storage import load_objects, objects_version
 from cloudet.data.operations.catalogue_picks import record_measured_pick
 from cloudet.data.operations.operation_history import operation_history_path, read_operation_history
 from cloudet.data.operations.operation_replay import OperationStatus
+from cloudet.data.settings import load_settings
 from cloudet.data.survey.assembly_rows import assembly_geometry_labels
 from cloudet.data.survey.build_commands import centre_command, geometry_command, result_command
 from cloudet.data.survey.centre_size_recipe import OppositeFaces
@@ -25,8 +26,10 @@ from cloudet.data.survey.paths import SURVEY_RECIPE, result_path
 from cloudet.measure.build_step_edit import read_build_step_edit
 from cloudet.measure.history import changes
 from cloudet.measure.find_faces import find_faces
+from cloudet.measure.inspection import inspect_faces
 from cloudet.measure.inspection_edits import accept_face, fit_in_region, move_measured_face_points, separate_face
 from cloudet.measure.measure_records import load_active_survey
+from cloudet.measure.review_projection import read_face_plots
 from cloudet.measure.history.rows import measure_timeline, preview_measure_action
 from cloudet.measure.history.changes import TimelineCommand, change_measure_action, retarget_measure_action
 from cloudet.measure.history.retarget import timeline_replacements
@@ -81,6 +84,59 @@ def test_prefix_shows_the_selected_edit(fitted_survey):
 
     assert past.objects.face("left").name == "Boundary"
     assert load_objects(root).face("left").name == "Working face"
+
+
+def test_inspect_earlier_fit_uses_its_scope(fitted_project):
+    root = fitted_project
+    record = load_active_survey(root)
+    rules = load_settings(root).rules
+    fit_in_region(root, "front", record, lambda uv: uv[:, 0] < 0, expected_version=objects_version(root))
+    run_survey(root)
+    first = load_active_survey(root)
+    first_plots = read_face_plots(root, first, "front")
+    first_findings = inspect_faces(root, first, rules, cancelled=lambda: False)
+    fit_in_region(root, "front", first, lambda uv: uv[:, 0] > 0, expected_version=objects_version(root))
+    run_survey(root)
+    current = load_active_survey(root)
+    history, rows = measure_timeline(root)
+    earlier = preview_measure_action(root, history.history_version, rows[0].operation.identity)
+
+    assert earlier.catalogue.result_key is None
+    assert earlier.record.body["point_samples"] == first.body["point_samples"]
+    assert earlier.record.body["point_samples"] != current.body["point_samples"]
+    with pytest.raises(InvalidMeasurement, match="points changed"):
+        read_face_plots(root, earlier.record, "front")
+    historical = read_face_plots(root, earlier.record, "front", catalogue=earlier.catalogue)
+    findings = inspect_faces(root, earlier.record, rules, cancelled=lambda: False, catalogue=earlier.catalogue)
+    np.testing.assert_array_equal(historical.residuals.point_residuals_mm, first_plots.residuals.point_residuals_mm)
+    assert tuple(issue.key for issue in findings.issues) == tuple(issue.key for issue in first_findings.issues)
+    assert findings.approved == first_findings.approved
+    assert load_active_survey(root) == current
+
+    cloud = root / "sample.ply"
+    write_ply_xyz(cloud, read_ply_xyz(cloud) + [0.5, 0., 0.])
+    with pytest.raises(InvalidMeasurement, match="points changed"):
+        read_face_plots(root, earlier.record, "front", catalogue=earlier.catalogue)
+    with pytest.raises(InvalidMeasurement, match="points changed"):
+        inspect_faces(root, earlier.record, rules, cancelled=lambda: False, catalogue=earlier.catalogue)
+
+
+def test_approved_history_rejects_changed_coordinates_with_the_same_point_numbers(fitted_project):
+    root = fitted_project
+    accept_face(root, "front", load_active_survey(root), expected_version=objects_version(root))
+    history, rows = measure_timeline(root)
+    approval = preview_measure_action(root, history.history_version, rows[-1].operation.identity)
+    rules = load_settings(root).rules
+    face = approval.objects.face("front")
+    point_numbers = face_point_digest(root, face)
+    assert inspect_faces(root, approval.record, rules, cancelled=lambda: False,
+                         catalogue=approval.catalogue).approved == {"front"}
+
+    cloud = root / "sample.ply"
+    write_ply_xyz(cloud, read_ply_xyz(cloud) + [0.5, 0., 0.])
+    assert face_point_digest(root, face) == point_numbers
+    with pytest.raises(InvalidMeasurement, match="points changed"):
+        inspect_faces(root, approval.record, rules, cancelled=lambda: False, catalogue=approval.catalogue)
 
 
 @pytest.mark.parametrize("decision", ["scope", "move", "split"])

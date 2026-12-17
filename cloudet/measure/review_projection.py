@@ -50,9 +50,9 @@ class MeasuredFacePlots:
     review: ReviewProjection | None
 
 
-def read_face_plots(root, record, identity):
+def read_face_plots(root, record, identity, *, catalogue=None):
     """Read a measured face and prepare both its plots before displaying them."""
-    residuals = read_face_residuals(root, record, identity)
+    residuals = read_face_residuals(root, record, identity, catalogue=catalogue)
     if residuals is None:
         return None
     return MeasuredFacePlots(residuals, make_review_projection(record, identity, residuals))

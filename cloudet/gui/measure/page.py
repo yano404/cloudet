@@ -38,7 +38,7 @@ class MeasurePage(QWidget):
         self.previous_solution_name = None
         self.stage = MeasureStage.FACES
         self._shown_panes = ()
-        self.settings = PickSettings(window, lambda: self.inspection.refresh(self.faces.record))
+        self.settings = PickSettings(window, lambda: self.inspection.refresh())
         self.browser = MeasureBrowser(self.settings, window.objects_model, window.project_state,
                                       self.selection_view.present_choice, window.preferences)
         self.faces = FaceDetails(self)

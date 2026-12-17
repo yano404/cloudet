@@ -18,9 +18,11 @@ from cloudet.data.settings import load_settings, save_settings
 from cloudet.data.survey.measurement_errors import InvalidMeasurement
 from cloudet.data.survey.paths import result_path
 from cloudet.measure.find_faces import find_faces
+from cloudet.measure.inspection import inspect_faces
 from cloudet.measure.history.changes import TimelineCommand, change_measure_action, retarget_measure_action
 from cloudet.measure.history.rows import preview_measure_action
 from cloudet.measure.measure_records import load_active_survey
+from cloudet.measure.review_projection import read_face_plots
 from cloudet.measure.survey_workflow import run_survey
 from cloudet.surfaces.catalogue_edits import edit_objects
 from tests.measure.test_find_confirmed_contents import acquired_project
@@ -104,6 +106,36 @@ def test_preview_never_substitutes_a_different_active_key(acquired_project):
     preview = _preview(root, row)
 
     assert preview.record is None and "saved Find result is unavailable" in preview.limitation
+    assert _file_state(*paths) == before
+
+
+def test_preview_plots_and_findings_use_the_retained_find(acquired_project):
+    root, old, active, retained = acquired_project
+    run_survey(root)
+    row = _find_row(root)
+    original = _preview(root, row)
+    rules = load_settings(root).rules
+    original_plots = read_face_plots(root, original.record, "top", catalogue=original.catalogue)
+    original_findings = inspect_faces(root, original.record, rules, cancelled=lambda: False,
+                                     catalogue=original.catalogue)
+    settings = load_settings(root)
+    save_settings(root, replace(settings, detection=replace(settings.detection, seed=settings.detection.seed + 1)))
+    current = find_faces(root, cancelled=lambda: False, progress=lambda *_: None)
+    assert current.result_key != old.result_key
+    # Keep the newer Find active while restoring the conditions of the retained fit.
+    save_settings(root, settings)
+    paths = (active, retained, operation_history_path(root), result_path(root, old.solution))
+    before = _file_state(*paths)
+
+    state = _preview(root, row)
+    assert state.catalogue.result_key == old.result_key
+    assert not state.catalogue.preview_find.from_active
+    plots = read_face_plots(root, state.record, "top", catalogue=state.catalogue)
+    findings = inspect_faces(root, state.record, rules, cancelled=lambda: False, catalogue=state.catalogue)
+
+    np.testing.assert_array_equal(plots.residuals.point_residuals_mm, original_plots.residuals.point_residuals_mm)
+    assert tuple(issue.key for issue in findings.issues) == tuple(issue.key for issue in original_findings.issues)
+    assert findings.approved == original_findings.approved
     assert _file_state(*paths) == before
 
 

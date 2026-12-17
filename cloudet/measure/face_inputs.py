@@ -33,7 +33,7 @@ class FindPreviewUnavailable(InvalidMeasurement):
     """The historical acquisition cannot supply the original selected points."""
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, eq=False)
 class FitCatalogue:
     """Read faces with a chosen historical Find result, if one existed."""
 

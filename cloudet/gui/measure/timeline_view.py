@@ -142,6 +142,7 @@ class TimelineView(QWidget):
         if self.preview is not None:
             view = self.window.project_state.view
             changed_placement = not self.preview.transforms or self.preview.adjustment != view.adjustment_id
+            self.page.faces.show_record(None)
             self.preview = None
             self.page.browser.model.show_catalogue_projection(None)
             self.page.catalogue.show_timeline_projection(None)
@@ -258,11 +259,12 @@ class TimelineView(QWidget):
         previous = self.preview
         previous_adjustment = previous.adjustment if previous is not None else view.adjustment_id
         had_scans = previous is None or bool(previous.transforms)
-        self.preview = state
         self.page.faces.cancel_pending_reads()
+        self.page.faces.show_record(None)
+        self.preview = state
         self.page.browser.model.show_catalogue_projection(state.objects)
         self.page.catalogue.show_timeline_projection(state.objects)
-        self.page.faces.show_record(state.record)
+        self.page.faces.show_record(state.record, catalogue=state.catalogue)
         self.page.show_stage_panes(force=True)
         if previous_adjustment == state.adjustment and had_scans == bool(state.transforms):
             self.page.viewport.refresh_scene()

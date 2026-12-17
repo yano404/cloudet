@@ -8,6 +8,7 @@ from scipy.ndimage import label
 
 from cloudet.core.plane_opening import PlaneOpening
 from cloudet.data.object_storage import load_objects
+from cloudet.data.pose_files import read_project_pose_snapshot
 from cloudet.measure.compute_backend import measure_compute_backend
 from cloudet.measure.face_inputs import measured_faces
 from cloudet.measure.face_residuals import read_face_samples
@@ -147,11 +148,11 @@ class InspectionResult:
         return InspectionResult(group_scan_issues(combined, minimum_faces), approved, combined)
 
 
-def inspect_faces(root, record, rules, *, cancelled, only=None):
-    """Read the current fitted faces, excluding approvals for unchanged inputs."""
+def inspect_faces(root, record, rules, *, cancelled, only=None, catalogue=None):
+    """Read the displayed fitted faces, excluding approvals for unchanged inputs."""
     if record is None or not record.is_current:
         return InspectionResult()
-    objects = load_objects(root)
+    objects = load_objects(root) if catalogue is None else catalogue.objects
     if objects is None:
         return InspectionResult()
     compute_backend = measure_compute_backend()
@@ -167,12 +168,16 @@ def inspect_faces(root, record, rules, *, cancelled, only=None):
             continue
         approval = face.decisions.approved
         if approval is not None and approval.adjustment == record.solution.identity:
-            sources = measured_faces(root, approval.adjustment, objects, only=identity)[0][1]
+            snapshot = read_project_pose_snapshot(root, record.solution.suffix or "") if catalogue is not None else None
+            sources = measured_faces(root, approval.adjustment, catalogue if catalogue is not None else objects,
+                                     only=identity, snapshot=snapshot)[0][1]
             if face_point_digest(root, sources) == approval.point_digest:
+                if catalogue is not None:
+                    read_face_samples(root, record, identity, catalogue=catalogue)
                 approved.add(identity)
                 continue
         issues.extend(scan_issues(record, identity, rules))
-        samples = read_face_samples(root, record, identity)
+        samples = read_face_samples(root, record, identity, catalogue=catalogue)
         if samples is not None and samples.scans:
             issue = _patch_issue(identity, samples, rules, compute_backend)
             if issue is not None:
