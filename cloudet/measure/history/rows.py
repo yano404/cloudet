@@ -19,7 +19,8 @@ from cloudet.data.registration_files import load_registration
 from cloudet.measure.face_inputs import FindPreview, FindPreviewUnavailable, FitCatalogue
 from cloudet.data.operations.find_history import FIND_LABEL, find_action_at, is_find_action, timeline_find_key
 from cloudet.measure.measure_records import RecordedSurvey, load_active_survey, survey_record_values
-from cloudet.data.survey.build_commands import read_build_command
+from cloudet.data.survey.assembly_rows import recipe_geometry_labels
+from cloudet.data.survey.build_commands import BUILD_ACTION, read_build_command
 from cloudet.data.survey.point_inputs import find_point_receipt
 from cloudet.data.survey.recipe_operations import (
     build_action_label, build_action_step, evaluated_build_outcomes, is_build_edit, is_recipe_input, is_recipe_load,
@@ -77,7 +78,8 @@ def measure_timeline(root, *, objects=None, adjustment=None):
 
 def timeline_rows(history, objects, adjustment, catalogue, record):
     """Combine projected actions with the saved calculation in the active adjustment."""
-    recipe = replay_recipe(history, {face.id for _, face in objects.faces()})
+    operand_history = _BuildOperandHistory()
+    recipe = replay_recipe(history, {face.id for _, face in objects.faces()}, sources=operand_history)
     outcomes = {item.identity: item for item in (*catalogue.outcomes, *recipe.outcomes)}
     placements = timeline_adjustments(history, adjustment)
     unavailable = set()
@@ -91,8 +93,13 @@ def timeline_rows(history, objects, adjustment, catalogue, record):
                if is_measure_action(operation) or (is_project_input(operation) and not is_register_input(operation)
                                                     and not is_acquisition_input(operation)
                                                     and not operation.values.get("automatic_recipe"))]
+    # Keep the existing names for operations that did not apply in this view.
+    final_names = {row["id"]: row.get("label", row["id"]) for section in ("construct", "measures")
+                   for row in recipe.state.get(section) or ()}
     return tuple(_timeline_row(operation, number, placements[operation.identity],
-                               _row_words(operation, objects, recipe.state),
+                               _row_words(operation, objects, recipe.state,
+                                          final_names if operation.identity in unavailable
+                                          else operand_history.names.get(operation.identity, final_names)),
                                outcomes.get(operation.identity), operation.identity in unavailable)
                  for number, operation in enumerate(actions, 1))
 
@@ -174,7 +181,7 @@ def _timeline_row(operation, number, adjustment, words, outcome, geometry_unavai
                        None if outcome is None else outcome.reason, geometry_unavailable)
 
 
-def _row_words(operation, objects, recipe):
+def _row_words(operation, objects, recipe, quantity_names):
     if is_project_input(operation):
         if is_recipe_input(operation):
             source = operation.values.get("source")
@@ -191,8 +198,9 @@ def _row_words(operation, objects, recipe):
         step = build_action_step(operation)
         command = read_build_command(operation)
         worksheet = command.worksheet(recipe)
-        operands = _build_operand_names(worksheet, objects, recipe)
-        targets = " · ".join(filter(None, (step.get("label", step.get("id")), *(operands or names))))
+        operands = _build_operand_names(worksheet, objects, quantity_names)
+        result_name = None if command.kind == "geometry.delete" else step.get("label", step.get("id"))
+        targets = " · ".join(filter(None, (result_name, *(operands or names))))
         return build_action_label(operation), targets, _entered_build_values(command, worksheet)
     return catalogue_action_label(operation), " · ".join(names), ""
 
@@ -215,18 +223,33 @@ def _current_face_titles(objects):
     }
 
 
-def _build_operand_names(worksheet, objects, recipe):
+class _BuildOperandHistory:
+    """Remember the displayed result names each confirmed Build action used."""
+
+    def __init__(self):
+        self.names = {}
+
+    def note_produced_rows(self, previous, _updated, operation):
+        """Capture only the result references from just before a successful edit."""
+        if operation.kind != BUILD_ACTION:
+            return
+        worksheet = read_build_command(operation).worksheet(previous)
+        references = [operand["result_id"] for _, _, _, operand in worksheet.operands if "result_id" in operand]
+        if references:
+            labels = recipe_geometry_labels(previous)
+            self.names[operation.identity] = {identity: labels.get(identity, identity) for identity in references}
+
+
+def _build_operand_names(worksheet, objects, quantity_names):
     operands = [operand for _, _, _, operand in worksheet.operands]
     face_labels = _current_face_titles(objects)
-    quantity_labels = {row["id"]: row.get("label", row["id"])
-                       for section in ("construct", "measures") for row in recipe.get(section) or ()}
     labels = []
     for operand in operands:
         if "face_id" in operand:
             labels.append(face_labels.get(operand["face_id"], "Missing face"))
         else:
             identity = operand["result_id"]
-            labels.append(quantity_labels.get(identity, identity))
+            labels.append(quantity_names.get(identity, identity))
     return labels
 
 

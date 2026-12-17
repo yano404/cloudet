@@ -227,6 +227,56 @@ def test_worksheet_names_centre_geometry(dependent_build):
     assert current == load_active_survey(root)
 
 
+def test_history_keeps_generated_operand_name(dependent_build):
+    root, _, _ = dependent_build
+    record = load_active_survey(root)
+    geometry = {item.identity: item for item in available_geometry(record, {})}
+    pairs = (OppositeFaces("x", geometry["left"], geometry["right"]),
+             OppositeFaces("y", None, None), OppositeFaces("z", None, None))
+    save_survey_build(root, record, centre_command("housing", "Housing", pairs))
+    centre = "centre:housing:x:centre"
+    record = load_active_survey(root)
+    geometry = {item.identity: item for item in available_geometry(record, {})}
+    command = result_command("plane_from_plane_point", "Centre datum",
+                             {"plane": geometry["left"], "point": geometry[centre]}, {})
+    save_survey_build(root, record, command)
+    _, rows = measure_timeline(root)
+    target = "Centre datum · Housing › Left · Housing centre x"
+    assert rows[-1].target == target
+    step_id = rows[-1].operation.identity
+
+    def change_geometry(identity, *, name=None):
+        previous = load_active_survey(root)
+        save_survey_build(root, previous, geometry_command(recipe_from_result(previous), identity, name=name))
+        return measure_timeline(root)
+
+    history, rows = change_geometry("Independent", name="Named flange")
+    edit = read_build_step_edit(root, history.history_version, rows[-1].operation.identity, cancelled=lambda: False)
+    assert [choice.label for choice in edit.geometry if choice.identity == centre] == ["Housing centre x"]
+    for identity, name in ((centre, "Named centre"), ("Named centre", None)):
+        _, rows = change_geometry(identity, name=name)
+        assert next(row.target for row in rows if row.operation.identity == step_id) == target
+
+
+def test_delete_row_names_only_the_target(fitted_survey):
+    root, record, geometry = fitted_survey
+    command = result_command("angle_planes", "Included angle",
+                             {"plane_a": geometry["left"], "plane_b": geometry["right"]}, {}, measurement=True)
+    save_survey_build(root, record, command)
+    previous = load_active_survey(root)
+    save_survey_build(root, previous, geometry_command(recipe_from_result(previous), "Included_angle",
+                                                      name="Opening angle"))
+    previous = load_active_survey(root)
+    save_survey_build(root, previous, geometry_command(recipe_from_result(previous), "Opening_angle"))
+
+    _, (created, renamed, deleted) = measure_timeline(root)
+    assert created.target == "Included angle · Housing › Left · Housing › Right"
+    assert renamed.target == "Opening angle · Included angle"
+    assert deleted.target == "Opening angle"
+    assert deleted.label == "Delete geometry"
+    assert not load_active_survey(root).body["assembly"]["measurements"]
+
+
 @pytest.mark.parametrize("first_face", ["left", "right"])
 def test_skipped_step_explains_suppression(fitted_survey, first_face):
     root, history, rows = _build_chain(fitted_survey, first_face)

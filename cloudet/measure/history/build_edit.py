@@ -1,6 +1,6 @@
 """Offer the geometry available to a saved Build command."""
 
-from cloudet.data.survey.assembly_rows import assembly_geometry_labels
+from cloudet.data.survey.assembly_rows import assembly_geometry_labels, recipe_geometry_labels
 from cloudet.data.survey.build_commands import build_command_revision, read_build_command
 from cloudet.data.survey.editable_recipe import GeometryChoice, available_geometry
 from cloudet.data.survey.measurement_errors import InvalidMeasurement
@@ -10,7 +10,8 @@ from cloudet.measure.history.operands import TimelineOperand
 def build_choices(command, recipe, record):
     """List evaluated operands, or the earlier results that can be renamed or removed."""
     if command.section == "geometry":
-        return tuple(GeometryChoice(row["id"], row.get("label", row["id"]), "result")
+        labels = recipe_geometry_labels(recipe)
+        return tuple(GeometryChoice(row["id"], labels.get(row["id"], row["id"]), "result")
                      for row in recipe.get(command.arguments["section"], ()))
     if record is None:
         return ()

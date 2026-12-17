@@ -17,6 +17,7 @@ from cloudet.gui.measure.build_catalogue import build_catalogue_rows, centre_not
 from cloudet.gui.measure.build_scene import BuildScene
 from cloudet.gui.measure.stages import MeasureStage
 from cloudet.gui.project_selection import ConstructionKey, FaceKey
+from cloudet.data.survey.assembly_rows import recipe_geometry_labels
 from cloudet.data.survey.build_commands import geometry_command
 from cloudet.measure.build_geometry import built_shapes
 from cloudet.data.survey.editable_recipe import operation_dependents, recipe_from_result
@@ -254,7 +255,11 @@ class BuildResultsView:
     def _delete(self, row):
         recipe = recipe_from_result(self.page.faces.record)
         references = operation_dependents(recipe, row.identity)
-        detail = "\nAlso delete the steps that use it: " + ", ".join(references) if references else ""
+        detail = ""
+        if references:
+            labels = recipe_geometry_labels(recipe)
+            names = ", ".join(labels.get(identity, identity) for identity in references)
+            detail = f"\nAlso delete the steps that use it: {names}"
         dialog = QMessageBox(QMessageBox.Warning, "Delete geometry", f"Delete {row.name}?{detail}",
                              QMessageBox.Yes | QMessageBox.Cancel, self.window)
         if self.window.dialogs.run(dialog) == QMessageBox.Yes:
