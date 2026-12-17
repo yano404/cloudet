@@ -15,7 +15,9 @@ from cloudet.data.files import capture_reads, json_digest, project_reader, proje
 from cloudet.data.operations.inspection_commands import require_inspection_commands
 from cloudet.data.operations.photo_commands import require_photo_registration_operations
 from cloudet.data.project_updates import project_update, recover_project_update
-from cloudet.data.records import InvalidRecord, RecordFormat, UnsupportedRecord, read_record, write_record
+from cloudet.data.records import (
+    InvalidRecord, RecordFormat, UnsupportedRecord, is_nonblank_string, read_record, write_record,
+)
 from cloudet.data.survey.point_inputs import find_point_receipt
 
 
@@ -53,7 +55,7 @@ def is_acquisition_input(operation):
 
 
 def _required_operation_identity(value, field_name):
-    if not isinstance(value, str) or not value.strip():
+    if not is_nonblank_string(value):
         raise InvalidRecord(f"{field_name}: expected a nonempty identity")
     return value
 

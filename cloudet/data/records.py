@@ -25,6 +25,11 @@ class UnsupportedRecord(InvalidRecord):
     """The record belongs to a different format or requires a newer reader."""
 
 
+def is_nonblank_string(value) -> bool:
+    """Check for a stored string containing more than whitespace."""
+    return isinstance(value, str) and bool(value.strip())
+
+
 @dataclass(frozen=True)
 class RecordFormat:
     name: str

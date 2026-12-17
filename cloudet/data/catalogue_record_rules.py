@@ -1,7 +1,7 @@
 """Reject unsupported representations of catalogue commands and split history."""
 
 from cloudet.data.files import json_digest
-from cloudet.data.records import InvalidRecord, UnsupportedRecord
+from cloudet.data.records import InvalidRecord, UnsupportedRecord, is_nonblank_string
 
 
 RESTORE_SPLIT = "catalogue.undo_split"
@@ -48,7 +48,7 @@ def require_recorded_level_split(operation):
         target, proposed = operation.targets[0], proposal["face"]
     except (IndexError, KeyError, TypeError):
         raise InvalidRecord(source_error) from None
-    if (not isinstance(source, str) or not source.strip() or source != original_id or source != proposed
+    if (not is_nonblank_string(source) or source != original_id or source != proposed
             or target != f"face:{source}"):
         raise InvalidRecord(source_error)
     reason = "The recorded level split does not match its proposed faces and photogrammetry points."
@@ -60,7 +60,7 @@ def require_recorded_level_split(operation):
         raise InvalidRecord(reason) from None
     if (not isinstance(levels, list) or not isinstance(faces, list) or not isinstance(parts, list)
             or not isinstance(records, dict) or len(faces) < 2 or len(faces) != len(levels) or len(faces) != len(parts)
-            or not all(isinstance(face, str) and face.strip() for face in faces)
+            or not all(map(is_nonblank_string, faces))
             or len({face.casefold() for face in (source, *faces)}) != len(faces) + 1
             or records.keys() != set(faces)
             or operation.creates != tuple(f"face:{face}" for face in faces)):
@@ -117,5 +117,5 @@ def require_current_catalogue_difference(changes):
 def require_current_split_restore(values):
     """Require restoration to refer to its previously recorded split operation."""
     split = values.get("split")
-    if "receipt" in values or not isinstance(split, str) or not split.strip():
+    if "receipt" in values or not is_nonblank_string(split):
         raise UnsupportedRecord("A split restoration must refer to its original operation without an embedded receipt.")

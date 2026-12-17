@@ -6,7 +6,7 @@ from sys import float_info
 from cloudet.data.constants import PHOTO_MATCH_MM
 from cloudet.data.files import is_sha256_digest
 from cloudet.data.record_validation import require_photo_use_flags
-from cloudet.data.records import InvalidRecord
+from cloudet.data.records import InvalidRecord, is_nonblank_string
 
 
 MATCH_COMPUTE = "register.match.compute"
@@ -30,10 +30,6 @@ class PhotoMatchOptions:
     near_mm: float | None = None
 
 
-def _text(value):
-    return isinstance(value, str) and bool(value.strip())
-
-
 def _number(value):
     return type(value) in (int, float) and -float_info.max <= value <= float_info.max
 
@@ -44,7 +40,8 @@ def _xyz(value):
 
 def _named_points(rows):
     if not isinstance(rows, list) or any(
-            not isinstance(row, list) or len(row) != 2 or not _text(row[0]) or not _xyz(row[1]) for row in rows):
+            not isinstance(row, list) or len(row) != 2 or not is_nonblank_string(row[0]) or not _xyz(row[1])
+            for row in rows):
         return False
     return len(rows) == len({name for name, _ in rows})
 
@@ -59,7 +56,7 @@ def _settings(options):
 
 def _photo_targets(operation):
     targets = operation.targets
-    if any(not target.startswith("photo:") or not _text(target.removeprefix("photo:")) for target in targets):
+    if any(not target.startswith("photo:") or not is_nonblank_string(target.removeprefix("photo:")) for target in targets):
         raise InvalidRecord(f"{operation.kind}: expected recorded photo point targets.")
     names = tuple(target.removeprefix("photo:") for target in targets)
     if not names or len(names) != len(set(names)):
@@ -69,11 +66,11 @@ def _photo_targets(operation):
 
 def _require_calculation(values):
     inputs, pairs = values.get("inputs"), values.get("pairs")
-    if (not _settings(values.get("settings")) or not _text(values.get("at"))
+    if (not _settings(values.get("settings")) or not is_nonblank_string(values.get("at"))
             or not _named_points(values.get("stickers")) or not _named_points(values.get("photos"))
             or not isinstance(inputs, list) or any(not isinstance(entry, dict) for entry in inputs)
             or not isinstance(pairs, list) or any(not isinstance(pair, list) or len(pair) != 2
-                                                   or not all(map(_text, pair)) for pair in pairs)):
+                                                   or not all(map(is_nonblank_string, pair)) for pair in pairs)):
         raise InvalidRecord("register.match.compute: invalid recorded matching inputs.")
 
 
@@ -84,12 +81,12 @@ def _require_manual_edit(operation):
     marker, coordinates, distance = (values.get(key) for key in ("marker", "photo_xyz", "distance_mm"))
     reason, reason_required = values.get("reason"), values.get("reason_required")
     if (not {"marker", "photo_xyz", "distance_mm"} <= values.keys()
-            or (marker is not None and not _text(marker))
+            or (marker is not None and not is_nonblank_string(marker))
             or (coordinates is not None and not _xyz(coordinates))
             or (distance is not None and not _number(distance))
             or "reason" not in values or type(reason_required) is not bool
             or (not isinstance(reason, str) and not (reason is None and not reason_required))
-            or not _text(values.get("at")) or not _text(values.get("day"))):
+            or not is_nonblank_string(values.get("at")) or not is_nonblank_string(values.get("day"))):
         raise InvalidRecord(f"{operation.kind}: invalid recorded matching edit.")
     if operation.kind == MATCH_LINK and (marker is None or coordinates is None or distance is None or distance < 0):
         raise InvalidRecord(f"{operation.kind}: a link requires a sticker, photo coordinates and a nonnegative distance.")
@@ -106,8 +103,8 @@ def _require_exclusion(operation):
     if set(names) != flags.keys():
         raise InvalidRecord(f"{operation.kind}: the targets differ from the recorded photo use flags.")
     order = values.get("previous_order")
-    if (not isinstance(order, list) or not all(map(_text, order)) or len(order) != len(set(order))
-            or not is_sha256_digest(values.get("previous_photo_version")) or not _text(values.get("day"))):
+    if (not isinstance(order, list) or not all(map(is_nonblank_string, order)) or len(order) != len(set(order))
+            or not is_sha256_digest(values.get("previous_photo_version")) or not is_nonblank_string(values.get("day"))):
         raise InvalidRecord(f"{operation.kind}: invalid recorded photo exclusion.")
 
 

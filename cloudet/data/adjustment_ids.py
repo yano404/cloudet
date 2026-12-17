@@ -5,16 +5,16 @@ from zipfile import BadZipFile
 
 import numpy as np
 
-from cloudet.data.records import InvalidRecord
+from cloudet.data.records import InvalidRecord, is_nonblank_string
 
 
 class CovarianceAdjustmentMismatch(InvalidRecord):
     """A covariance attachment cannot identify the same adjustment as its poses."""
 
 
-def valid_adjustment_id(value):
+def valid_adjustment_id(value) -> bool:
     """Whether a saved value is a nonempty adjustment identity."""
-    return isinstance(value, str) and bool(value.strip())
+    return is_nonblank_string(value)
 
 
 def require_adjustment_id(value, source):

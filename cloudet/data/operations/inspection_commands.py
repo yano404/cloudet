@@ -1,8 +1,9 @@
 """Validate the recorded decisions made from Measure's Inspect workspace."""
 
+from cloudet.data.adjustment_ids import valid_adjustment_id
 from cloudet.data.catalogue_record_rules import require_catalogue_command_values
 from cloudet.data.files import is_sha256_digest
-from cloudet.data.records import InvalidRecord
+from cloudet.data.records import InvalidRecord, is_nonblank_string
 
 
 APPROVAL = "catalogue.approval"
@@ -26,15 +27,11 @@ _DECISION_FIELDS = {
 INSPECTION_COMMANDS = frozenset(_DECISION_FIELDS)
 
 
-def _text(value):
-    return isinstance(value, str) and bool(value.strip())
-
-
 def _region(value):
-    if not isinstance(value, dict) or value.get("kind") != "pick" or not _text(value.get("scan")):
+    if not isinstance(value, dict) or value.get("kind") != "pick" or not is_nonblank_string(value.get("scan")):
         return False
     attachment = value.get("region")
-    return (isinstance(attachment, dict) and _text(attachment.get("file"))
+    return (isinstance(attachment, dict) and is_nonblank_string(attachment.get("file"))
             and type(attachment.get("n")) is int and attachment["n"] >= 0 and is_sha256_digest(attachment.get("sha256")))
 
 
@@ -46,16 +43,16 @@ def _exclusion(value):
 
 def _approval(value):
     return (isinstance(value, dict) and value.keys() == {"adjustment", "point_digest"}
-            and _text(value.get("adjustment")) and is_sha256_digest(value.get("point_digest")))
+            and valid_adjustment_id(value.get("adjustment")) and is_sha256_digest(value.get("point_digest")))
 
 
 def _marks(value):
     return isinstance(value, list) and all(isinstance(mark, list) and len(mark) == 2
-                                           and _text(mark[0]) and type(mark[1]) is int for mark in value)
+                                           and is_nonblank_string(mark[0]) and type(mark[1]) is int for mark in value)
 
 
 def _scans(value):
-    return isinstance(value, dict) and all(_text(scan) and _exclusion(reason) for scan, reason in value.items())
+    return isinstance(value, dict) and all(is_nonblank_string(scan) and _exclusion(reason) for scan, reason in value.items())
 
 
 def _regions(value):
@@ -66,7 +63,7 @@ def _regions(value):
 _FIELD_CHECKS = {
     "approved": _approval,
     "scope": lambda value: isinstance(value, list) and all(map(_region, value)),
-    "scope_photo": lambda value: isinstance(value, list) and all(map(_text, value)),
+    "scope_photo": lambda value: isinstance(value, list) and all(map(is_nonblank_string, value)),
     "excluded_scans": _scans,
     "excluded_marks": _marks,
     "excluded_regions": _regions,
@@ -76,7 +73,8 @@ _FIELD_CHECKS = {
 def require_inspection_decision(operation):
     """Return one current decision, rejecting alternate representations and unbound point choices."""
     target = operation.targets[0] if operation.targets else None
-    if not isinstance(target, str) or not target.startswith("face:") or not _text(target.removeprefix("face:")):
+    if (not isinstance(target, str) or not target.startswith("face:")
+            or not is_nonblank_string(target.removeprefix("face:"))):
         raise InvalidRecord(f"{operation.kind}: the recorded Inspect decision must start with a face identity.")
     values = operation.values
     require_catalogue_command_values(values)
@@ -109,7 +107,8 @@ def _require_point_steps(operation):
 
 def _matches_moved_scans(operation, selected):
     moved = operation.values.get("scan_sources")
-    if not isinstance(moved, list) or any(not isinstance(source, dict) or not _text(source.get("scan")) for source in moved):
+    if not isinstance(moved, list) or any(
+            not isinstance(source, dict) or not is_nonblank_string(source.get("scan")) for source in moved):
         return False
     scans = {source["scan"] for source in selected}
     targets = {target.removeprefix("scan:") for target in operation.targets if target.startswith("scan:")}
@@ -131,7 +130,8 @@ def _require_region_split(operation, selected):
         sibling_id = records[sibling]["id"]
     except (KeyError, IndexError, TypeError, ValueError):
         raise InvalidRecord(identity_error) from None
-    if (not isinstance(faces, list) or not _text(retained) or not _text(sibling) or retained == sibling
+    if (not isinstance(faces, list) or not is_nonblank_string(retained) or not is_nonblank_string(sibling)
+            or retained == sibling
             or target != f"face:{retained}" or retained != receipt.get("target")
             or retained != original or retained != retained_id
             or created != f"face:{sibling}" or sibling != sibling_id):
