@@ -1,13 +1,73 @@
 """Tests for main plane component extraction on rough groups."""
 
 from collections import deque
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
 
-from cloudet.core.mainplane import MainPlaneParams, extract_main_plane
-from cloudet.core.plane_components import label_components
+from cloudet.core import plane_pick_candidates
+from cloudet.core.array_backend import DevicePoints
+from cloudet.core.mainplane import MainPlaneParams, _connectivity_main_mask, extract_main_plane
+from cloudet.core.plane_components import bincount_grid_cells, label_components, plane_grid
 from cloudet.core.plane import Plane
+
+
+@pytest.mark.parametrize("dtype", [np.float32, np.float64])
+def test_plane_grid_keeps_cell_boundaries_and_host_counting(dtype):
+    points = np.array([[0, 0, 0], [4.9999, 0, 0], [5, 0, 0], [5.0001, 0, 0]], dtype=dtype)
+    axes = tuple(np.eye(3)[:2])
+    scattered = plane_grid(points, axes, 5.0)
+    histogram = plane_grid(points, axes, 5.0, count_cells=bincount_grid_cells)
+    np.testing.assert_array_equal(scattered[0], [[2], [2]])
+    np.testing.assert_array_equal(scattered[2], [0, 0, 1, 1])
+    assert scattered[1].dtype == dtype
+    for first, second in zip(scattered, histogram):
+        np.testing.assert_array_equal(first, second)
+
+
+@pytest.mark.parametrize("dtype", [np.float32, np.float64])
+@pytest.mark.parametrize("count", [999, 1000, 1001])
+def test_pick_and_main_grid_use_the_device_only_at_threshold(monkeypatch, dtype, count):
+    class UnreadablePoints:
+        def __len__(self):
+            return len(points)
+
+        def __getitem__(self, _indices):
+            pytest.fail("the connectivity grid read points from the wrong backend")
+
+    points = np.zeros((2 * count, 3), dtype=dtype)
+    points[2 * (count // 3)::2, 0] = 25
+    points[::2, 1] = np.arange(count) % 4
+    points[1::2] = (100, 100, 100)
+    original = points.copy()
+    candidates = np.random.default_rng(2).permutation(np.arange(0, 2 * count, 2))
+    original_candidates = candidates.copy()
+    smallest = candidates[points[candidates, 0] == 0]
+    largest = candidates[points[candidates, 0] == 25]
+    mask = np.zeros(len(points), dtype=bool)
+    mask[candidates] = True
+
+    # Exercise the device branch with NumPy arrays; this test requires no CUDA hardware.
+    context = SimpleNamespace(name="cupy", xp=np, asnumpy=np.asarray, to_device_bool=np.asarray)
+    monkeypatch.setattr(plane_pick_candidates, "get_context", lambda *_a, **_kw: context)
+    host = UnreadablePoints() if count >= 1000 else points
+    device = DevicePoints(context, points.astype(np.float64) if count >= 1000 else UnreadablePoints())
+    normal = np.array([0., 0., 1.])
+    plane = Plane(normal, 0.0)
+    for click, expected, reasons in (([0., 0., 0.], smallest, []),
+                                     ([500., 500., 0.], largest, ["click_not_on_component_using_largest"])):
+        picked = plane_pick_candidates.connected_pick_indices(
+            host, candidates, plane, np.array(click), plane_pick_candidates.PickParams(), device_points=device,
+        )
+        np.testing.assert_array_equal(picked, expected)
+        main, detail, found_reasons = _connectivity_main_mask(
+            host, mask, normal, np.array(click), MainPlaneParams(), device_points=device,
+        )
+        np.testing.assert_array_equal(np.flatnonzero(main), np.sort(expected))
+        assert detail["n_components"] == 2 and found_reasons == reasons
+    np.testing.assert_array_equal(points, original)
+    np.testing.assert_array_equal(candidates, original_candidates)
 
 
 def label_components_reference(occupied):

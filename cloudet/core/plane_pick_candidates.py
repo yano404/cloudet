@@ -6,7 +6,9 @@ from dataclasses import dataclass, replace
 import numpy as np
 from cloudet.core.calculation_errors import SurfaceExtractionRefused
 from cloudet.core.array_backend import DevicePoints, get_context
-from cloudet.core.plane_components import label_components, plane_grid_cell, select_main_component
+from cloudet.core.plane_components import (
+    bincount_grid_cells, device_grid_context, label_components, plane_grid, plane_grid_cell, select_main_component,
+)
 from cloudet.core.plane_geometry import inplane_basis
 from cloudet.core.plane import Plane, fit_plane_lsq, run_ransac
 
@@ -138,60 +140,30 @@ def connected_pick_indices(
     auto-coarsening). Intermediate pick stages already skip connectivity;
     this final pass must stay fine enough to separate coplanar faces.
     """
-    candidates = points[candidate_idx]
-    u, v = inplane_basis(plane.normal)
-    center = candidates.mean(axis=0)
-    projected_u = (candidates - center) @ u
-    projected_v = (candidates - center) @ v
-
+    axes = inplane_basis(plane.normal)
     candidate_count = len(candidate_idx)
     context = get_context(compute_backend, n_points=candidate_count)
+    device = device_grid_context(context, candidate_count)
     cell_size = float(params.cell_size_mm)
     minimum_points = int(params.min_points_per_cell)
 
-    if context.name == "cupy" and candidate_count >= 1_000:
-        counts, center, cells_u, cells_v, minimum_u, minimum_v = _device_cell_counts(
-            points, candidate_idx, (u, v), cell_size, context, device_points,
-        )
+    if device is not None:
+        coordinates = device_points.pts if device_points is not None else device.to_device(points)
+        indices = device.xp.asarray(candidate_idx)
+        grid = plane_grid(coordinates[indices], axes, cell_size, context=device)
     else:
-        cells_u = np.floor((projected_u - projected_u.min()) / cell_size).astype(np.int64)
-        cells_v = np.floor((projected_v - projected_v.min()) / cell_size).astype(np.int64)
-        shape = (int(cells_u.max()) + 1, int(cells_v.max()) + 1)
-        counts = np.bincount(cells_u * shape[1] + cells_v, minlength=shape[0] * shape[1]).reshape(shape)
-        minimum_u = float(projected_u.min())
-        minimum_v = float(projected_v.min())
+        grid = plane_grid(points[candidate_idx], axes, cell_size, count_cells=bincount_grid_cells)
 
+    counts, center, cells_u, cells_v, minimum_u, minimum_v = grid
     occupied = counts >= minimum_points
     labels = label_components(occupied)
     if labels.max() == 0:
         return candidate_idx
 
-    clicked_cell = plane_grid_cell(clicked, center, (u, v), cell_size, (minimum_u, minimum_v))
+    clicked_cell = plane_grid_cell(clicked, center, axes, cell_size, (minimum_u, minimum_v))
     main_label, _ = select_main_component(counts, labels, clicked_cell)
     keep = labels[cells_u, cells_v] == main_label
     return candidate_idx[keep]
-
-
-def _device_cell_counts(points, candidate_idx, basis, cell_size, context, device_points):
-    """Project the candidates and count their grid cells on the device."""
-    xp = context.xp
-    device_coords = device_points.pts if device_points is not None else context.to_device(points)
-    mask = xp.zeros(len(points), dtype=xp.bool_)
-    mask[candidate_idx] = True
-    candidates = device_coords[mask]
-    u, v = (xp.asarray(axis, dtype=xp.float64) for axis in basis)
-    center = candidates.mean(axis=0)
-    uu = (candidates - center) @ u
-    vv = (candidates - center) @ v
-    u_min = float(uu.min().item())
-    v_min = float(vv.min().item())
-    iu = xp.floor((uu - u_min) / cell_size).astype(xp.int64)
-    iv = xp.floor((vv - v_min) / cell_size).astype(xp.int64)
-    grid_shape = (int(iu.max().item()) + 1, int(iv.max().item()) + 1)
-    counts = xp.zeros(grid_shape, dtype=xp.int64)
-    xp.add.at(counts, (iu, iv), 1)
-    return (context.asnumpy(counts), context.asnumpy(center),
-            context.asnumpy(iu), context.asnumpy(iv), u_min, v_min)
 
 
 def select_plane_pick_candidates(

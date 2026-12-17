@@ -11,9 +11,8 @@ from dataclasses import dataclass, field, replace
 import numpy as np
 
 from cloudet.core.array_backend import DevicePoints, get_context
-from cloudet.core.constants import GPU_CONNECTIVITY_MIN_POINTS
 from cloudet.core.plane import FitResult, Plane, PlaneFitOptions, robust_fit_plane, run_ransac
-from cloudet.core.plane_components import label_components, plane_grid_cell, select_main_component
+from cloudet.core.plane_components import device_grid_context, label_components, plane_grid, plane_grid_cell, select_main_component
 from cloudet.core.plane_geometry import inplane_basis
 
 __all__ = [
@@ -111,31 +110,13 @@ def _connectivity_main_mask(
 
 def _inlier_grid(points, inlier_mask, axes, cell_mm, context, device_points, inlier_count):
     """Count projected inliers per grid cell and return their cell indices."""
-    axis_u, axis_v = axes
-    use_gpu = context.name == "cupy" and inlier_count >= GPU_CONNECTIVITY_MIN_POINTS
-    if use_gpu:
-        array_module = context.xp
-        gpu_points = device_points.pts if device_points is not None else context.to_device(points)
-        inliers = gpu_points[context.to_device_bool(inlier_mask)]
-        axis_u = array_module.asarray(axis_u, dtype=array_module.float64)
-        axis_v = array_module.asarray(axis_v, dtype=array_module.float64)
+    device = device_grid_context(context, inlier_count)
+    if device is not None:
+        gpu_points = device_points.pts if device_points is not None else device.to_device(points)
+        inliers = gpu_points[device.to_device_bool(inlier_mask)]
     else:
-        array_module = np
         inliers = points[inlier_mask]
-
-    center = inliers.mean(axis=0)
-    projected_u = (inliers - center) @ axis_u
-    projected_v = (inliers - center) @ axis_v
-    lower_u = float(projected_u.min().item())
-    lower_v = float(projected_v.min().item())
-    cells_u = array_module.floor((projected_u - lower_u) / cell_mm).astype(array_module.int64)
-    cells_v = array_module.floor((projected_v - lower_v) / cell_mm).astype(array_module.int64)
-    grid_shape = (int(cells_u.max().item()) + 1, int(cells_v.max().item()) + 1)
-    counts = array_module.zeros(grid_shape, dtype=array_module.int64)
-    array_module.add.at(counts, (cells_u, cells_v), 1)
-    if use_gpu:
-        counts, center, cells_u, cells_v = map(context.asnumpy, (counts, center, cells_u, cells_v))
-    return counts, center, cells_u, cells_v, lower_u, lower_v
+    return plane_grid(inliers, axes, cell_mm, context=device)
 
 
 def _bounded_robust_fit(
