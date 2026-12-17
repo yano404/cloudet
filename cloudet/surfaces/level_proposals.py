@@ -5,6 +5,7 @@ from functools import lru_cache
 import numpy as np
 
 from cloudet.core.plane_levels import height_reference_plane, split_by_height
+from cloudet.data.catalogue_record_rules import require_current_level_proposal
 from cloudet.data.operations.catalogue_splits import proposal_photo_groups
 from cloudet.data.rules import RuleValues
 
@@ -29,6 +30,15 @@ def largest_level_angle(levels) -> float | None:
     """Find the largest difference in tilt when at least two levels have planes."""
     angles = [level["angle_deg"] for level in levels if level.get("angle_deg") is not None]
     return max(angles) if len(angles) > 1 else None
+
+
+def proposed_level_geometry(proposal: dict) -> tuple[int, float, float | None, bool]:
+    """Describe the saved levels using their recorded parallel decision."""
+    require_current_level_proposal(proposal)
+    levels = proposal.get("levels", [])
+    offsets = [level["offset_mm"] for level in levels]
+    separation = max(offsets) - min(offsets) if offsets else 0.0
+    return len(levels), separation, largest_level_angle(levels), bool(proposal.get("parallel"))
 
 
 def propose_levels(face_id: str, names: list[str], points: np.ndarray, *, values=None, gap_mm=None) -> dict | None:

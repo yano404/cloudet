@@ -27,11 +27,13 @@ from cloudet.data.rules import RuleValues
 from cloudet.data.scans import ScanSet
 from cloudet.data.settings import load_settings
 from cloudet.gui.project_catalogue import ProjectCatalogue, read_project_catalogue
+from cloudet.gui.project_selection import FaceKey, ObjectKey
 from cloudet.gui.register.objects_ops import proposal_flag, proposal_text
+from cloudet.gui.register.objects_rows import registration_rows
 from cloudet.gui.register.settings import settings_effects
 from cloudet.measure.history.changes import TimelineCommand, change_measure_action
 from cloudet.measure.history.rows import measure_timeline
-from cloudet.register.object_tree import load_objects_browser, proposal_words
+from cloudet.register.object_tree import catalogue_label_changes, load_objects_browser, proposal_words
 from cloudet.surfaces import level_proposals
 from cloudet.surfaces.catalogue_edits import edit_objects
 from cloudet.surfaces.level_proposals import propose_levels
@@ -64,6 +66,9 @@ def test_parallel_uses_unrounded_tilt(monkeypatch, sign, tilt, display, parallel
 
     assert level_proposals.largest_level_angle(proposal["levels"]) == display
     assert proposal["parallel"] is parallel
+    tree, _ = proposal_words(proposal)
+    assert ("not parallel (1.0°)" in tree) is not parallel
+    assert ("1.0° apart" in proposal_flag(proposal)) is not parallel
 
 
 def test_parallel_includes_exact_limit(monkeypatch):
@@ -75,9 +80,15 @@ def test_parallel_includes_exact_limit(monkeypatch):
         return 1.0 if degrees(radians) > 0.5 else degrees(radians)
 
     monkeypatch.setattr(level_proposals.np, "degrees", exact_degree)
-    assert propose_levels("face", names, points, values=rules)["parallel"]
+    at_limit = propose_levels("face", names, points, values=rules)
+    assert at_limit["parallel"]
+    assert "not parallel" not in proposal_words(at_limit)[0]
+    assert "° apart" not in proposal_flag(at_limit)
     tighter = replace(rules, step_parallel_deg=np.nextafter(1.0, 0.0))
-    assert not propose_levels("face", names, points, values=tighter)["parallel"]
+    above_limit = propose_levels("face", names, points, values=tighter)
+    assert not above_limit["parallel"]
+    assert "not parallel (1.0°)" in proposal_words(above_limit)[0]
+    assert "1.0° apart" in proposal_flag(above_limit)
 
 
 def three_tilted_levels():
@@ -174,6 +185,29 @@ def _browser_splits(root, previous=None):
     return browser, proposed
 
 
+def test_real_catalogue_names_can_match_the_empty_photo_notice(tmp_path, two_saved_splits):
+    objects = load_objects(tmp_path)
+    objects.object("BL1").faces.append(Face("empty", "Empty"))
+    save_objects(tmp_path, objects)
+    previous = load_objects_browser(tmp_path)
+    notice = "(no photogrammetry)"
+    edit_objects(tmp_path, "rename object", "BL1", notice)
+    edit_objects(tmp_path, "rename face", "BL1_D", notice)
+    renamed = load_objects_browser(tmp_path, previous)
+    changes = catalogue_label_changes(previous.tree, renamed.tree)
+    assert {row.data for row in changes} == {("object", "BL1"), ("face", "BL1_D")}
+
+    shown = registration_rows(replace(renamed, mark_links={("scan", 0): "BL1_D"}), ScanSet(), lambda _: None)
+    owner, = (row for row in shown.rows if row.identity == ObjectKey("BL1"))
+    face, empty = (next(row for row in owner.children if row.identity == FaceKey(key)) for key in ("BL1_D", "empty"))
+    assert owner.name.text == face.name.text == ""
+    assert face.detail.text == "Mark planes in 1 scan"
+    assert face.detail.tooltip == proposal_words(shown.levels["BL1_D"])[1]
+    child, = empty.children
+    assert child.name.text == notice and child.selection == FaceKey("empty")
+    assert child.identity != child.selection
+
+
 @pytest.mark.parametrize(("damage", "count"), [("missing-file", 0), ("one-missing", 1), ("one-level", 1)])
 @pytest.mark.parametrize("command", ["apply split", "reject split"])
 def test_current_browser_preview_and_save_ignore_stored_splits_without_current_geometry(
@@ -183,6 +217,11 @@ def test_current_browser_preview_and_save_ignore_stored_splits_without_current_g
     assert set(shown) == {"BL1_D", "other"}
     assert [level["n"] for level in selected["levels"]] == [5, 4]
     assert abs(selected["levels"][1]["offset_mm"]) == 24.
+    display = registration_rows(replace(previous, mark_links={("scan", 0): "BL1_D"}), ScanSet(), lambda _: None)
+    face, = (row for group in display.rows for row in group.children if row.record == ("face", "BL1_D"))
+    assert display.levels["BL1_D"] == selected
+    assert face.detail.text == "Mark planes in 1 scan"
+    assert face.detail.tooltip == proposal_words(selected)[1]
     photo = photogrammetry_path(tmp_path)
     points = two_saved_splits
     if damage == "missing-file":

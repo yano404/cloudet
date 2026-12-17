@@ -10,11 +10,9 @@ from cloudet.gui.common.appearance import CAUTION_COLOUR
 from cloudet.gui.common.catalogue_rows import CatalogueNote, RegisteredRow
 from cloudet.gui.project_selection import FaceInputKey, FaceKey, MarkerKey, ObjectKey, PhotoPointKey, ReferenceConeKey
 from cloudet.gui.register.object_scene import link_counts
-from cloudet.gui.register.objects_ops import proposal_flag
 from cloudet.gui.register.reference_cone_view import cone_location
 from cloudet.gui.register.sticker_pair_scene import LONG_LINK_COLOUR, pair_description
 from cloudet.register.match_layout import LONG_PAIR_MM
-from cloudet.register.object_tree import NO_PHOTOGRAMMETRY, proposal_words
 from cloudet.register.reference_points import point_sigma_text
 
 ORANGE, GREY, PURPLE = QColor(CAUTION_COLOUR), QColor(140, 140, 140), QColor("#7c3aed")
@@ -41,7 +39,7 @@ def registration_rows(browser, scans, scan_colour):
         rows = []
         for node in nodes:
             selection = _selection_key(node.data)
-            canonical = isinstance(selection, (ObjectKey, FaceKey)) and node.label != NO_PHOTOGRAMMETRY
+            canonical = isinstance(selection, (ObjectKey, FaceKey)) and not node.placeholder
             if canonical or isinstance(selection, PhotoPointKey):
                 identity = selection
             else:
@@ -85,10 +83,6 @@ def _selection_key(data):
 
 def _node_cells(node, browser, counts, canonical):
     info = node.info
-    if node.proposal is not None:
-        label = proposal_words(node.proposal)[0]
-        if info.startswith(label):
-            info = proposal_flag(node.proposal) + info[len(label):]
     few_points, pairing, measured = False, None, None
     if canonical and node.data[0] == "face":
         face = browser.objects.face(node.data[1])

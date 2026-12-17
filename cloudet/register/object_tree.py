@@ -15,12 +15,11 @@ import numpy as np
 
 __all__ = [
     "NEAR_LIMIT_MM", "Node", "ObjectsBrowser", "TreeSummary", "load_objects_browser",
-    "objects_tree", "proposal_words", "catalogue_label_changes", "NO_PHOTOGRAMMETRY",
+    "objects_tree", "proposal_words", "catalogue_label_changes",
 ]
 
 from cloudet.core.calculation_errors import CalculationRefused
 from cloudet.surfaces.face_links import sticker_faces
-from cloudet.data.catalogue_record_rules import require_current_level_proposal
 from cloudet.data.constants import PHOTO_NEAR_MM as NEAR_LIMIT_MM, PHOTO_MATCH_MM
 from cloudet.data.files import FileVersion, project_reader
 from cloudet.data.mark_planes.catalogue import SavedMarkPlane
@@ -43,7 +42,7 @@ from cloudet.data.mark_assignment import assign_mark_planes, mark_links
 from cloudet.surfaces.mark_guides import read_mark_guides
 from cloudet.register.match_layout import MatchLayout, match_layout
 from cloudet.surfaces.mark_surfaces import read_mark_surfaces, surfaces_from_marks
-from cloudet.surfaces.level_proposals import largest_level_angle, level_proposals
+from cloudet.surfaces.level_proposals import level_proposals, proposed_level_geometry
 from cloudet.register.reference_points import ReferenceState, reference_points_from_markers
 
 
@@ -60,6 +59,7 @@ class Node:
     children: list = field(default_factory=list)
     scan: str | None = None
     proposal: dict | None = None
+    placeholder: bool = False
 
 
 @dataclass
@@ -89,7 +89,7 @@ def catalogue_label_changes(previous, current):
         if earlier.label != item.label:
             if not item.data or item.data[0] not in ("object", "face"):
                 return None
-            if NO_PHOTOGRAMMETRY in (earlier.label, item.label):
+            if earlier.placeholder or item.placeholder:
                 return None
             changes.append(item)
         children = catalogue_label_changes(earlier.children, item.children)
@@ -101,18 +101,15 @@ def catalogue_label_changes(previous, current):
 
 def proposal_words(pr: dict) -> tuple[str, str]:
     """Describe a proposed split and list the photo points in each level."""
-    require_current_level_proposal(pr)
-    levels = pr.get("levels", [])
-    offsets = [level["offset_mm"] for level in levels]
-    separation = max(offsets) - min(offsets) if offsets else 0.0
-    angle = largest_level_angle(levels)
+    count, separation, angle, parallel = proposed_level_geometry(pr)
     if angle is None:
-        text = f"{len(offsets)} levels proposed ({separation:.1f} mm, tilt unavailable)"
-    elif pr.get("parallel"):
-        text = f"{len(offsets)} levels proposed ({separation:.1f} mm)"
+        text = f"{count} levels proposed ({separation:.1f} mm, tilt unavailable)"
+    elif parallel:
+        text = f"{count} levels proposed ({separation:.1f} mm)"
     else:
         text = f"split proposed: not parallel ({angle:.1f}°)"
-    tip = "; ".join(f"level at {level['offset_mm']:+.1f} mm: {', '.join(level['photo'])}" for level in levels)
+    tip = "; ".join(f"level at {level['offset_mm']:+.1f} mm: {', '.join(level['photo'])}"
+                    for level in pr.get("levels", []))
     if "follows_name_rules" in pr:
         tip += f". Follows the project's face rules: {'yes' if pr['follows_name_rules'] else 'no'}."
     tip += ". A person applies a split."
@@ -197,7 +194,7 @@ def objects_tree(objects, photos, *, assigned_sources=None, matches=None, marker
         remaining_stickers = assigned_stickers.get(face.id, set()) - shown_stickers
         node.children.extend(_sticker_node(name, face.id, seen) for name in sorted(remaining_stickers))
         if not node.children:
-            node.children = [Node(NO_PHOTOGRAMMETRY, "", data=("face", face.id))]
+            node.children = [Node(NO_PHOTOGRAMMETRY, data=("face", face.id), placeholder=True)]
         return node
 
     top = []
