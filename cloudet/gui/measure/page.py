@@ -13,6 +13,7 @@ from cloudet.gui.measure.face_search import FaceSearch
 from cloudet.gui.measure.inspection_view import InspectionView
 from cloudet.gui.measure.next_pick import NextPick
 from cloudet.gui.measure.object_operations import ObjectOperations
+from cloudet.gui.measure.panes import InspectBrowserWidth
 from cloudet.gui.measure.pick_operations import PickOperations
 from cloudet.gui.measure.pick_settings import PickSettings
 from cloudet.gui.measure.selection_view import MeasureSelectionView
@@ -115,6 +116,7 @@ class MeasurePage(QWidget):
         }
         for key, widget in panes.items():
             docks.add(key, widget)
+        self.inspect_browser_width = InspectBrowserWidth(docks)
 
     def enter(self):
         """Read saved assignments and show the solution's scans without caching to disk."""
@@ -133,6 +135,7 @@ class MeasurePage(QWidget):
 
     def leave(self):
         """Stop adopting read results when another workspace takes over."""
+        self.inspect_browser_width.clear()
         self.timeline.show_current_state(reload=False)
         self.viewport.placed.pause_loading()
         self.faces.cancel_pending_reads()
@@ -175,11 +178,16 @@ class MeasurePage(QWidget):
         """Apply stage visibility only when the available panes change."""
         names = self.stage_panes()
         if self.window.workspace == "measure" and (force or names != self._shown_panes):
+            inspecting = self.stage is MeasureStage.INSPECT
+            previous, restore = self.inspect_browser_width.before_visibility(
+                self._shown_panes, names, inspecting=inspecting)
+            self.timeline.use_compact_heading(inspecting)
             self._shown_panes = names
             for name in self.window.dockset.names_of("measure"):
                 self.window.dockset.docks[name].setVisible(name in names)
             self.window.view_controls.select("measure", available=names)
             self.window.dockset.size_visible_default_splits()
+            self.inspect_browser_width.after_visibility(previous, restore)
 
     def choose_stage(self, stage):
         """Keep the main view and show only the panes used in the chosen stage."""

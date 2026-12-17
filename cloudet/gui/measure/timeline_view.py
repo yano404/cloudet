@@ -6,7 +6,7 @@ from pathlib import Path
 
 from PySide6.QtCore import Qt, QSignalBlocker
 from PySide6.QtGui import QBrush, QStandardItem, QStandardItemModel
-from PySide6.QtWidgets import QAbstractItemView, QHBoxLayout, QHeaderView, QLabel, QPushButton, QTableView, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QAbstractItemView, QBoxLayout, QHBoxLayout, QHeaderView, QLabel, QPushButton, QTableView, QVBoxLayout, QWidget
 
 from cloudet.data.solution_catalogue import solution_label, solution_names
 
@@ -63,22 +63,43 @@ class TimelineView(QWidget):
         self.table.doubleClicked.connect(self._double_click)
         self.table.customContextMenuRequested.connect(self._open_row_menu)
         grid = QVBoxLayout(self)
-        heading = QHBoxLayout()
-        instructions = QLabel("Operations in order · select one to see the state after it")
-        instructions.setWordWrap(True)
-        heading.addWidget(instructions, 1)
+        self.heading = QHBoxLayout()
+        self.instructions = QLabel("Operations in order · select one to see the state after it")
+        self.instructions.setWordWrap(True)
+        self.heading.addWidget(self.instructions, 1)
         self.current = QPushButton("Current state")
         self.current.setEnabled(False)
         self.current.clicked.connect(self._return_to_current)
-        heading.addWidget(self.page.assembly.file_operations.recipe_controls)
-        heading.addWidget(self.current)
-        grid.addLayout(heading)
+        self.recipe_controls = self.page.assembly.file_operations.recipe_controls
+        self.heading.addWidget(self.recipe_controls)
+        self.heading.addWidget(self.current)
+        grid.addLayout(self.heading)
         grid.addWidget(self.table)
         self.reads = self.window.job_queue.latest(
             "Measure history", self._preview_work, self._present_preview,
             options=RequestOptions(access=JobAccess.PROJECT_RECORDS, current=self._accept_preview,
                                    label=lambda _request: "Reading the state after this operation"),
         )
+
+    def use_compact_heading(self, compact):
+        """Keep Timeline's commands reachable beside the Inspect plots."""
+        direction = QBoxLayout.TopToBottom if compact else QBoxLayout.LeftToRight
+        if self.heading.direction() == direction:
+            return
+        self.heading.setDirection(direction)
+        recipe = self.recipe_controls.layout()
+        recipe.setDirection(direction)
+        # The dock needs the folded minimum as soon as it is revealed.
+        recipe.activate()
+        width = max(self.recipe_controls.minimumSizeHint().width(), self.current.minimumSizeHint().width())
+        self.instructions.setMinimumHeight(self.instructions.heightForWidth(width) if compact else 0)
+        for button in (*self.recipe_controls.findChildren(QPushButton), self.current):
+            button.setMinimumHeight(button.sizeHint().height() if compact else 0)
+        if compact:
+            self.table.setHorizontalScrollMode(QAbstractItemView.ScrollPerPixel)
+        else:
+            self.table.resetHorizontalScrollMode()
+        self.layout().activate()
 
     @property
     def historical(self):
