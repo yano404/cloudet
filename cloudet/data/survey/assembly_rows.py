@@ -106,21 +106,26 @@ def _measurement_row(result, *, name=None, sources=None, nominal=False):
                        ("µm" if length else "µrad",), "difference (shared errors cancel)", nominal=nominal)
 
 
+def _axis_dimension_names(object_name, letter):
+    return f"{object_name} centre {letter}", f"{object_name} width {letter}"
+
+
 def _centre_geometry_labels(shortcut):
     names = {}
     suffixes = {"near": "near point", "far": "far point", "axis": "axis",
                 "nominal": "nominal face", "midplane": "mid-plane", "centre": "centre", "size": "width"}
     for axis in shortcut["axes"]:
         letter = axis["axis"]
+        centre_name, width_name = _axis_dimension_names(shortcut["object"], letter)
         label = f"{shortcut['object']} {letter}"
         for identity in axis.get("operations", ()):
             suffix = identity.rsplit(":", 1)[-1]
             if suffix in suffixes:
                 names[identity] = f"{label} {suffixes[suffix]}"
         if axis.get("center"):
-            names[axis["center"]] = f"{shortcut['object']} centre {letter}"
+            names[axis["center"]] = centre_name
         if axis.get("size"):
-            names[axis["size"]] = f"{shortcut['object']} width {letter}"
+            names[axis["size"]] = width_name
     for identity in shortcut.get("operations", ()):
         if identity.endswith(":midplane"):
             axis = identity.rsplit(":", 2)[-2]
@@ -136,23 +141,23 @@ def _centre_rows(shortcut, points, measures, frame, names):
     has_centre = shortcut.get("center") in points
     for axis in shortcut["axes"]:
         letter = axis["axis"]
-        quantity = f"{shortcut['object']} centre {letter}"
+        centre_name, width_name = _axis_dimension_names(shortcut["object"], letter)
         origin = tuple(names.get(identity, label) for identity, label in zip(axis["faces"], axis["from"]))
         point = points.get(axis.get("center"))
         nominal = "nominal_offset_mm" in axis
         if not has_centre and point is None:
-            rows.append(AssemblyRow(axis.get("center", quantity), quantity, "centre", origin, (), "mm", {}, ("µm",),
+            rows.append(AssemblyRow(axis.get("center", centre_name), centre_name, "centre", origin, (), "mm", {}, ("µm",),
                                     frame, warning=axis.get("reason", "opposite face geometry unavailable")))
         elif not has_centre:
             component = "xyz".index(letter)
-            rows.append(AssemblyRow(axis["center"], quantity, "centre", origin, (point["xyz"][component],), "mm",
+            rows.append(AssemblyRow(axis["center"], centre_name, "centre", origin, (point["xyz"][component],), "mm",
                                     _scalar_errors(point, MICROMETRES_PER_MILLIMETRE, component), ("µm",), frame,
                                     geometry={"xyz_mm": point["xyz"]}, nominal=nominal))
         size_id = axis.get("size")
         size = None if size_id is None else measures.get(operation_identity(size_id, measurement=True))
         if size is not None:
             hidden.add(size["id"])
-            rows.append(_measurement_row(size, name=f"{shortcut['object']} width {letter}", sources=origin, nominal=nominal))
+            rows.append(_measurement_row(size, name=width_name, sources=origin, nominal=nominal))
         hidden.update(identity for identity in axis.get("operations", ()) if not identity.endswith(":axis"))
     return rows, hidden
 
