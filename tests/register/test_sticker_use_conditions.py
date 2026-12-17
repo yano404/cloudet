@@ -7,7 +7,7 @@ import pytest
 from cloudet.data.formats import MARKERS
 from cloudet.data.markers import MarkerSet, Observation, UNUSED_STICKER_NOTE, load_markers, save_markers
 from cloudet.data.operations.operation_history import read_operation_history
-from cloudet.data.scans import Scan, ScanSet, save_scans
+from cloudet.data.scans import DevicePosition, Scan, ScanSet, save_scans
 from cloudet.data.settings import RegistrationParams
 from cloudet.gui.register.observation_rows import load_observation_rows
 from cloudet.mark.stickers import StickerCircle, merge_stickers
@@ -90,3 +90,34 @@ def test_sticker_save_keeps_the_existing_geometry_tolerance(tmp_path):
     with pytest.raises(ValueError, match="a/S001: xyz is not face_xyz"):
         save_markers(tmp_path, MarkerSet([outside]))
     assert path.read_bytes() == previous
+
+
+def test_residual_identity_is_distinct_from_the_observation_edit_key(tmp_path):
+    position = DevicePosition("shared", "Shared position")
+    save_scans(tmp_path, ScanSet([Scan("a", "a.ply", fixed=True, position_id=position.id),
+                                 Scan("b", "b.ply", position_id=position.id)], (position,)))
+    readings = ("first", "second", "unique", "ambiguous", "storage-only")
+    markers = ("T1", "T1", "T2", "T3", "T4")
+    save_markers(tmp_path, MarkerSet([
+        Observation("b", marker, (float(index), 0., 0.), position_id=position.id, reading_id=reading)
+        for index, (marker, reading) in enumerate(zip(markers, readings))
+    ]))
+    document = {"observations": [
+        {"scan": "a", "marker": "T1", "residual_mm": [0.999, 0, 0]},
+        {"scan": "a", "marker": "T1", "reading_id": "first", "residual_mm": [0.021, 0, 0],
+         "test": {"p": 0.1, "dof": 3}},
+        {"scan": "a", "marker": "T2", "residual_mm": [0.078, 0, 0]},
+        {"scan": "a", "marker": "T3", "residual_mm": [0.031, 0, 0]},
+        {"scan": "a", "marker": "T3", "residual_mm": [0.032, 0, 0]},
+        {"scan": "b", "marker": "T4", "residual_mm": [0.044, 0, 0]},
+    ]}
+
+    rows = load_observation_rows(tmp_path, RegistrationParams(use_edges=False), document)
+    assert [row.reading_id for row in rows] == list(readings)
+    assert [row.residual for row in rows] == ["21 µm", "", "78 µm", "", ""]
+    assert rows[0].p == 0.1 and rows[1].p is None
+    assert [row.key for row in rows] == [
+        ("cone", "b", "T1", "first"), ("cone", "b", "T1", "second"),
+        ("cone", "b", "T2"), ("cone", "b", "T3"), ("cone", "b", "T4"),
+    ]
+    assert all(row.scans == "a, b" and row.switchable for row in rows)

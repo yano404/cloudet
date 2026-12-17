@@ -167,26 +167,34 @@ def load_observation_rows(root: str | Path, params, doc: dict | None, *, scans=N
     return rows
 
 
-def _marker_rows(params, adjustment, membership, markers, pairs_by_marker):
-    rows = []
-    saved = adjustment.get("observations", [])
+def _matched_marker_residuals(readings, saved):
+    """Find each fit by reading ID, or by a scan and marker unique on both sides."""
     fitted = {row["reading_id"]: row for row in saved if row.get("reading_id")}
     fits_without_id = {(row["scan"], row["marker"]): row for row in saved if not row.get("reading_id")}
     saved_counts = Counter((row["scan"], row["marker"]) for row in saved)
+    keys = [(owner.adjustment_scan or owner.storage_scan, row.marker) for row, owner in readings]
+    fit_counts = Counter(keys)
+    results = []
+    for (reading, _), key in zip(readings, keys):
+        fit = fitted.get(reading.reading_id, {})
+        if not fit and fit_counts[key] == saved_counts[key] == 1:
+            fit = fits_without_id.get(key, {})
+        results.append(fit)
+    return results
+
+
+def _marker_rows(params, adjustment, membership, markers, pairs_by_marker):
+    rows = []
     scans_by_marker: dict[str, list[str]] = {}
     scans = membership.catalogue
     readings = [(row, observation_owner(scans, row, representatives=membership.representatives))
                 for row in markers or ()]
     storage_counts = Counter(owner.record_key for _, owner in readings)
-    fit_counts = Counter((owner.adjustment_scan or owner.storage_scan, row.marker) for row, owner in readings)
-    for reading, owner in readings:
+    fits = _matched_marker_residuals(readings, adjustment.get("observations", []))
+    for (reading, owner), fit in zip(readings, fits):
         if reading.use:
             scans_by_marker.setdefault(reading.marker, []).append(reading.scan)
         position_id = owner.position
-        fit_key = (owner.adjustment_scan or owner.storage_scan, reading.marker)
-        fit = fitted.get(reading.reading_id, {})
-        if not fit and fit_counts[fit_key] == saved_counts[fit_key] == 1:
-            fit = fits_without_id.get(fit_key, {})
         test, p_value, approximate = _test_details(fit.get("test"))
         if reading.kind == "sticker":
             kind, used = "sticker", params.use_stickers
