@@ -18,9 +18,10 @@ from cloudet.data.layout import scan_dir
 from cloudet.data.object_faces import Face
 from cloudet.data.object_storage import load_objects, objects_path, save_objects
 from cloudet.data.operations.operation_history import operation_history_path, read_operation_history
-from cloudet.data.photogrammetry import PhotoPoint, PhotoSet, save_photogrammetry
+from cloudet.data.photogrammetry import PhotoPoint, PhotoSet, load_photogrammetry, save_photogrammetry
 from cloudet.data.registration_files import transforms_path
 from cloudet.data.scans import Scan, ScanSet, save_scans
+from cloudet.gui.common.errors import UserError
 from cloudet.gui.common.messages import WindowActions
 from cloudet.gui.common.undo_stack import WindowUndo
 from cloudet.gui.register.object_actions import ObjectActions
@@ -240,6 +241,55 @@ def photo_catalogue(tmp_path):
     objects.add_face(Face("receiver", "Receiver"), "fixture")
     save_objects(tmp_path, objects)
     return tmp_path
+
+
+@pytest.mark.parametrize("action", ["exclude", "save"])
+@pytest.mark.parametrize("condition", ["read-only", "stale project", "updating"])
+def test_scene_edit_checks_editability_then_project_then_refresh(action, condition):
+    notices = []
+
+    def require_editable():
+        if condition == "read-only":
+            raise UserError("Read-only project")
+
+    current, previous = object(), object()
+    browser = SimpleNamespace(root=current if condition == "updating" else previous)
+    window = SimpleNamespace(files=SimpleNamespace(require_editable=require_editable),
+                             project_state=SimpleNamespace(view=SimpleNamespace(root=current)),
+                             status=lambda message, **kwargs: notices.append((message, kwargs)))
+    tab = SimpleNamespace(window=window, reads=SimpleNamespace(wanted=object()))
+    edits = ObjectSceneEdits(tab, lambda: pytest.fail("Selection was cleared"))
+
+    def invoke():
+        if action == "exclude":
+            edits.exclude_photo(browser, ["P1"])
+        else:
+            edits.save(browser, "Save face", lambda: pytest.fail("Edit was saved"), None)
+
+    if condition == "read-only":
+        with pytest.raises(UserError, match="Read-only project"):
+            invoke()
+    else:
+        invoke()
+    expected = [("Updating… try again in a moment.", {"workspace": "register"})] if condition == "updating" else []
+    assert notices == expected
+
+
+def test_scene_photo_exclusion_saves_and_notifies_after_writing(photo_catalogue):
+    root = photo_catalogue
+    host = _EditWindow(root)
+    events = []
+
+    def after_stickers_saved(message, **options):
+        assert not load_photogrammetry(root).get("P1").use
+        events.append((message, options))
+
+    host.tab.after_stickers_saved = after_stickers_saved
+    edits = ObjectSceneEdits(host.tab, lambda: pytest.fail("Selection was cleared"))
+    edits.exclude_photo(load_objects_browser(root), ["P1"])
+
+    assert events == [("1 point left out · Undo", {"include_precheck": True, "records": ("photo", "matches")})]
+    assert load_photogrammetry(root).get("P2").use
 
 
 def test_scene_clears_photos_only_after_a_successful_change(photo_catalogue):

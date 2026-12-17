@@ -26,14 +26,21 @@ class ObjectSceneEdits:
         self.window = tab.window
         self.clear_photos = clear_photos
 
-    def exclude_photo(self, browser, names):
-        """Leave selected photogrammetry points and their pairs out of registration."""
+    def _editable_scene_root(self, browser):
+        """Require edit access and return the root of an up-to-date scene."""
         self.window.files.require_editable()
         root = browser.root
         if root != self.window.project_state.view.root:
-            return
+            return None
         if self.tab.reads.wanted is not None:
             self.show_updating()
+            return None
+        return root
+
+    def exclude_photo(self, browser, names):
+        """Leave selected photogrammetry points and their pairs out of registration."""
+        root = self._editable_scene_root(browser)
+        if root is None:
             return
         selected = [name for name in names if browser.photo.get(name).use]
         try:
@@ -134,12 +141,8 @@ class ObjectSceneEdits:
 
     def save(self, browser, label, command, version, *, notices=(), after_change=None):
         """Save an edit and add its inverse to the window's Edit menu."""
-        self.window.files.require_editable()
-        root = browser.root
-        if root != self.window.project_state.view.root:
-            return
-        if self.tab.reads.wanted is not None:
-            self.show_updating()
+        root = self._editable_scene_root(browser)
+        if root is None:
             return
         start_catalogue_edit(self.tab, root, label, command, version, browser=browser, notices=notices,
                              after_change=after_change)
