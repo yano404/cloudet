@@ -4,8 +4,9 @@ from dataclasses import replace
 
 import pytest
 
+from cloudet.cli.commands import main
 from cloudet.data.formats import TRANSFORMS, store_payload
-from cloudet.data.registration_files import load_registration, transforms_path
+from cloudet.data.registration_files import covariance_path, load_registration, transforms_path
 from cloudet.data.scans import Scan, ScanSet, save_scans
 from cloudet.register import report
 from cloudet.register.results import adjust_project
@@ -73,3 +74,17 @@ def test_report_keeps_a_current_failed_pair_without_comparing_it(sticker_report,
         "sticker_only_vs_cones_edges"]
     formatted = report.format_report(compared)
     assert "The adjustment could not finish." in formatted and "vs previous b-c" not in formatted
+
+
+def test_missing_saved_covariance_keeps_existing_report(sticker_report, tmp_path, capsys):
+    root, _ = sticker_report
+    output = tmp_path / "registration.txt"
+    argv = ["register", str(root), "--report", str(output)]
+    assert main(argv) == 0
+    files = (output, output.with_suffix(".json"))
+    original = tuple(path.read_bytes() for path in files)
+    covariance_path(root).unlink()
+
+    assert main(argv) == 1
+    assert "covariance.npz: the saved file is missing" in capsys.readouterr().err
+    assert tuple(path.read_bytes() for path in files) == original

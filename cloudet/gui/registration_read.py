@@ -6,7 +6,7 @@ from zipfile import BadZipFile
 import numpy as np
 
 from cloudet.data.files import FileVersion, project_reader
-from cloudet.data.pose_files import active_adjustment_id, centre_sigmas, read_pose_snapshot
+from cloudet.data.pose_files import active_adjustment_id, read_saved_centre_sigmas
 from cloudet.data.registration_files import ACTIVE_SOLUTION, covariance_path, load_registration, transforms_path
 
 
@@ -52,19 +52,11 @@ def read_registration_covariance(root, document, previous, *, name=ACTIVE_SOLUTI
     if not document or document.get("converged") is False:
         return None
     path = covariance_path(root, name)
-    try:
-        revision = (path, document.get("adjustment_id"), FileVersion.from_stat(path.stat()),
-                    FileVersion.from_stat(transforms_path(root, name).stat()))
-    except FileNotFoundError:
-        return None
-    except OSError as error:
-        return CovarianceRead(error=error)
+    revision = (path, document.get("adjustment_id"), FileVersion.at_path(path),
+                FileVersion.at_path(transforms_path(root, name)))
     if previous is not None and previous.version == revision:
         return previous
     try:
-        snapshot = read_pose_snapshot(root, name)
-        if not snapshot.matches(document):
-            raise ValueError("the solution changed while reading its covariance")
-        return CovarianceRead(revision, sigmas=centre_sigmas(snapshot))
+        return CovarianceRead(revision, sigmas=read_saved_centre_sigmas(root, document, name=name))
     except _RECORD_ERRORS as error:
         return CovarianceRead(revision, error)

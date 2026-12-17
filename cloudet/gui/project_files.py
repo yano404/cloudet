@@ -77,7 +77,7 @@ class ProjectFiles(QObject):
             self.window.status(f"Could not open project: {error}", workspace="register", details=str(error))
             return False
         self._check_saved_solutions(root)
-        if not self.read_only and not self.state.view.read_problems and scans_path(root).is_file():
+        if not self.read_only and not self.read_problem() and scans_path(root).is_file():
             self.read_for_view("Operation history", partial(read_operation_history, root), keep_last=False)
         return True
 
@@ -229,17 +229,25 @@ class ProjectFiles(QObject):
                     self._selected_covariance = read_registration_covariance(
                         root, document, self._selected_covariance, name=selected,
                     )
-                if self._selected_covariance is not None and self._selected_covariance.sigmas:
-                    document = with_centre_sigmas(document, self._selected_covariance.sigmas)
+                if self._selected_covariance is not None:
+                    document = with_centre_sigmas(document, self._selected_covariance.sigmas or {})
                 name = solution_label(selected, solution_names(root))
                 return with_exact(document, load_leave_one_out(root, document)), f"solution {name}"
             except (OSError, ValueError) as error:
                 self.window.status(f"solution {selected} cannot be shown ({error}): the one in use is shown", workspace="register")
                 self.state.update(solution=None)
         document = self.state.view.registration
-        if self._covariance is not None and self._covariance.sigmas:
-            document = with_centre_sigmas(document, self._covariance.sigmas)
+        if self._covariance is not None:
+            document = with_centre_sigmas(document, self._covariance.sigmas or {})
         return with_exact(document, load_leave_one_out(root, document)), f"solution {self.active_solution_name()}"
+
+    def shown_centre_problem(self):
+        """Return the uncertainty read problem for the solution shown by shown_doc."""
+        view = self.state.view
+        if view.pending is not None:
+            return None
+        covariance = self._selected_covariance if view.solution else self._covariance
+        return covariance.error if covariance is not None else None
 
     def select_solution(self, sid: str | None) -> None:
         """A solution chosen in the Solutions tab: the summary and the table show it ("" or None: the one in use)."""

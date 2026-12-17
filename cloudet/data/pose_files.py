@@ -4,6 +4,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from io import BytesIO
 from pathlib import Path
+from zipfile import BadZipFile
+
 import numpy as np
 
 from cloudet.core.calculation_errors import CalculationRefused
@@ -156,12 +158,44 @@ def centre_sigmas(snapshot: PoseSnapshot) -> dict[str, float]:
     return sigmas
 
 
+def _estimated_centres(document):
+    return tuple(scan for scan, details in document.get("scans", {}).items() if not details.get("fixed"))
+
+
+def read_saved_centre_sigmas(root, document, *, name=ACTIVE_SOLUTION) -> dict[str, float]:
+    """Verify the saved adjustment and derive every estimated centre uncertainty."""
+    source = covariance_path(root, name)
+    try:
+        snapshot = read_pose_snapshot(root, name)
+        if not snapshot.matches(document):
+            raise CalculationRefused("the saved solution changed while reading its covariance")
+        sigmas = centre_sigmas(snapshot)
+    except FileNotFoundError as error:
+        missing = Path(error.filename).name if error.filename else source.name
+        raise CalculationRefused(f"{missing}: the saved file is missing") from error
+    except (OSError, ValueError, KeyError, TypeError, BadZipFile) as error:
+        raise CalculationRefused(str(error)) from error
+    missing = [scan for scan in _estimated_centres(document) if scan not in sigmas]
+    if missing:
+        raise CalculationRefused(f"{source.name}: cannot derive centre uncertainty for {', '.join(missing)}")
+    return sigmas
+
+
 def with_centre_sigmas(document: dict | None, sigmas: dict[str, float]) -> dict | None:
-    """Use recomputed centre uncertainties without changing the saved document."""
-    if document is None or not sigmas:
+    """Present only verified centre uncertainties for estimated positions."""
+    if document is None or document.get("converged") is False:
         return document
-    scans = {scan: {**details, "translation_std_max_mm": sigmas[scan]} if scan in sigmas else details
-             for scan, details in document["scans"].items()}
+    estimated = _estimated_centres(document)
+    if not estimated:
+        return document
+    scans = dict(document["scans"])
+    for scan in estimated:
+        details = dict(scans[scan])
+        if scan in sigmas:
+            details["translation_std_max_mm"] = sigmas[scan]
+        else:
+            details.pop("translation_std_max_mm", None)
+        scans[scan] = details
     return {**document, "scans": scans}
 
 

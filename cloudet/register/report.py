@@ -24,12 +24,11 @@ from collections import defaultdict
 from dataclasses import replace
 from itertools import combinations
 from pathlib import Path
-from zipfile import BadZipFile
 
 import numpy as np
 from cloudet.data.markers import MarkerSet, load_markers
 from cloudet.data.observation_ownership import resolve_position_cones
-from cloudet.data.pose_files import centre_sigmas, read_pose_snapshot, with_centre_sigmas
+from cloudet.data.pose_files import read_saved_centre_sigmas, with_centre_sigmas
 from cloudet.data.registration_files import load_registration
 from cloudet.data.scans import ScanSet, load_scans
 from cloudet.data.settings import load_settings
@@ -95,12 +94,8 @@ def registration_report(root: str | Path, params=None, *, previous: dict | None 
     doc = load_registration(root)
     if doc is None:
         raise FileNotFoundError(f"no registration in {root} (cloudet register first)")
-    try:
-        snapshot = read_pose_snapshot(root)
-    except (OSError, ValueError, KeyError, TypeError, BadZipFile):
-        snapshot = None
-    if snapshot is not None and snapshot.matches(doc):
-        doc = with_centre_sigmas(doc, centre_sigmas(snapshot))
+    if doc.get("converged") is not False:
+        doc = with_centre_sigmas(doc, read_saved_centre_sigmas(root, doc))
     params, _ = in_use(root, params or load_settings(root).registration)
     markers = load_markers(root) or MarkerSet()
     edges = load_edges(root, scans)

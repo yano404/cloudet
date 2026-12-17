@@ -100,8 +100,9 @@ def _overall_fit(doc: dict | None, *, scans=None) -> tuple[str, list[tuple[str, 
     test = f"χ²/dof {total / redundancy:.3f}, p {chi2.sf(total, redundancy):.2g}" if redundancy > 0 else ""
     positions = doc.get("device_positions") or {}
     estimates = (
-        (scan_id, diagnostics.get("translation_std_max_mm", 0.0) * 1e3)
-        for scan_id, diagnostics in (doc.get("scans") or {}).items() if not diagnostics.get("fixed")
+        (scan_id, sigma * 1e3)
+        for scan_id, diagnostics in (doc.get("scans") or {}).items()
+        if not diagnostics.get("fixed") and (sigma := diagnostics.get("translation_std_max_mm")) is not None
     )
     ordered = sorted(estimates, key=lambda estimate: -estimate[1])
     top = {}
@@ -289,6 +290,11 @@ class SummaryPanel:
         test, errors = _overall_fit(doc, scans=window.project_state.view.scans)
         fit = self.cards["overall_fit"]
         text = "<b>OVERALL FIT</b>" + (f"<br>{test}" if test else "")
+        centre_problem = window.files.shown_centre_problem()
+        if doc is not None and centre_problem is not None:
+            detail = escape(str(centre_problem))
+            text += (f'<br><span style="color:{CAUTION_COLOUR}">'
+                     f'Centre uncertainty unavailable: {detail}</span>')
         if errors:
             rows = "".join(f'<tr><td>{escape(position)}</td><td align="right">{sigma:.0f}&nbsp;µm</td></tr>'
                            for position, sigma in errors)
