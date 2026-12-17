@@ -33,7 +33,7 @@ from cloudet.gui.common.errors import UserError
 from cloudet.gui.common.settings_form import SettingsPatch, SettingsRefresh
 from cloudet.gui.project_catalogue import catalogue_records_written, read_open_catalogue, read_project_catalogue
 from cloudet.gui.project_state import ReadProblem
-from cloudet.gui.registration_read import read_registration_covariance, read_registration_view
+from cloudet.gui.registration_read import covariance_for_retry, read_registration_covariance, read_registration_view
 
 
 class ProjectFiles(QObject):
@@ -159,7 +159,8 @@ class ProjectFiles(QObject):
         box.setAttribute(Qt.WA_DeleteOnClose)
         box.open()
 
-    def refresh_from_disk(self, *, precheck: bool = True, saved_settings=None, opening_scans=None, **changes) -> None:
+    def refresh_from_disk(self, *, precheck: bool = True, saved_settings=None, opening_scans=None,
+                          retry_covariance=False, **changes) -> None:
         """Refresh the shared scan catalog, settings and registration from the project."""
 
         root = self.state.view.root
@@ -176,7 +177,7 @@ class ProjectFiles(QObject):
             default=self.state.view.settings,
         )
         self.read_for_view("Overlaps index", lambda: read_index(Path(root), strict=True))
-        self.reload_registration(scans=current, settings=settings, **changes)
+        self.reload_registration(scans=current, settings=settings, retry_covariance=retry_covariance, **changes)
         if precheck:
             self.precheck_requested.emit(False)
 
@@ -190,10 +191,11 @@ class ProjectFiles(QObject):
         catalogue = replace(view.catalogue, mark_planes=planes)
         self.state.publish_catalogue(catalogue)
 
-    def prepare_registration_read(self, *, scans=None):
+    def prepare_registration_read(self, *, scans=None, retry_covariance=False):
         """Capture the inputs for reading the active pose on the record queue."""
         view = self.state.view
-        return partial(read_registration_view, view.root, view.scans if scans is None else scans, self._covariance)
+        previous = covariance_for_retry(self._covariance) if retry_covariance else self._covariance
+        return partial(read_registration_view, view.root, view.scans if scans is None else scans, previous)
 
     def publish_registration(self, result, **values):
         """Adopt a validated registration, keeping the last pose on a failed read."""
@@ -209,9 +211,16 @@ class ProjectFiles(QObject):
         self.state.update(registration=result.document, transforms=result.transforms, adjustment_id=result.identity,
                           previous_adjustment_id=previous, **values)
 
-    def reload_registration(self, **values) -> None:
+    def reload_registration(self, *, retry_covariance=False, **values) -> None:
         """Publish the registration in use and any related project changes."""
-        self.publish_registration(self.prepare_registration_read(scans=values.get("scans"))(), **values)
+        read = self.prepare_registration_read(scans=values.get("scans"), retry_covariance=retry_covariance)
+        result = read()
+        view = self.state.view
+        if retry_covariance and view.solution and view.pending is None:
+            self._selected_covariance = covariance_for_retry(self._selected_covariance)
+            # Refresh the selected solution even when the active pose cannot be read.
+            values["solution"] = view.solution
+        self.publish_registration(result, **values)
 
     def shown_doc(self) -> tuple[dict | None, str]:
         """Return the displayed solution and the label used in the summary.
@@ -249,10 +258,12 @@ class ProjectFiles(QObject):
         covariance = self._selected_covariance if view.solution else self._covariance
         return covariance.error if covariance is not None else None
 
-    def select_solution(self, sid: str | None) -> None:
+    def select_solution(self, sid: str | None, *, retry_covariance=False) -> None:
         """A solution chosen in the Solutions tab: the summary and the table show it ("" or None: the one in use)."""
         if self.state.view.pending is not None and sid is not None:
             self.window.status("an adjustment not saved is shown: Save solution… first, or Adjust again", workspace="register")
+        elif sid and retry_covariance:
+            self._selected_covariance = covariance_for_retry(self._selected_covariance)
         self.state.update(solution=sid or None)
 
     def save_solution(self) -> None:

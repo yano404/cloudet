@@ -44,7 +44,7 @@ class PrecheckControl:
             return
         if explicit:
             self.window.status_now("Pre-check: running …", workspace="register")
-        self.window.files.refresh_from_disk(precheck=False)
+        self.window.files.refresh_from_disk(precheck=False, retry_covariance=explicit)
         self.after_reload(explicit=explicit)
 
     def after_reload(self, *, announce=True, explicit=False) -> None:

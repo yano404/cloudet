@@ -270,7 +270,7 @@ class SolutionsTab:
             keys = self.window.project_state.selection.of_type(SolutionKey)
             if SolutionKey(sid) in keys:
                 self.window.project_state.update_selection(SolutionKey, keys, current=SolutionKey(sid))
-        self.window.files.select_solution(sid)
+        self.window.files.select_solution(sid, retry_covariance=True)
 
     def card(self, sid) -> None:
         """Show the selected solution's name, input warnings and comparison command."""

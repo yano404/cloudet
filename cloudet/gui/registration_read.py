@@ -22,6 +22,11 @@ class CovarianceRead:
     sigmas: dict[str, float] | None = None
 
 
+def covariance_for_retry(previous: CovarianceRead | None) -> CovarianceRead | None:
+    """Discard a failed read when the user explicitly requests another attempt."""
+    return previous if previous is not None and previous.error is None else None
+
+
 @dataclass(frozen=True)
 class RegistrationRead:
     """The current placement or an explanation of why it could not be read."""
