@@ -84,9 +84,13 @@ class ObjectSceneEdits:
         """Name a face to receive the selected photogrammetry points."""
         sources = {browser.objects.face_of_photo(name).id for name in names
                    if browser.objects.face_of_photo(name) is not None}
-        counts = [f"{catalogue_face_title(browser.objects, face)}: {len(set(browser.objects.face(face).photo) - set(names))} points remain"
-                  for face in sorted(sources)]
-        details = "\n".join([f"Move {len(names)} selected photogrammetry points.", *counts, "Face name"])
+        selected = set(names)
+        counts = []
+        for source in sorted(sources):
+            title = catalogue_face_title(browser.objects, source)
+            remaining = len(set(browser.objects.face(source).photo) - selected)
+            counts.append(f"{title}: {counted(remaining, 'point remains', 'points remain')}")
+        details = "\n".join([f"Move {counted(len(names), 'selected photogrammetry point')}.", *counts, "Face name"])
         name = ask_text(self.window, f"New face under {owner}", details, write_button="Create")
         if name and name.strip():
             self.save_catalogue(browser, "New face", "new face from photo", names, name)
