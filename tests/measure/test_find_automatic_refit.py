@@ -111,7 +111,7 @@ def test_read_completion_shows_an_invalid_history_without_starting_recalculation
     view.show_record = displayed.append
     view._note_solution_change = notices.append
     view.window = SimpleNamespace(status=lambda msg, **_: statuses.append(msg))
-    request = SimpleNamespace(selection=(root, solution, False, None))
+    request = SimpleNamespace(selection=(root, solution, False, None, True))
 
     view._record_done(request, SimpleNamespace(result=state, error=None))
 

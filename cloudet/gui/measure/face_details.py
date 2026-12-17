@@ -40,6 +40,7 @@ class FaceDetails:
         self.retained = None
         self.map = self.map_target = None
         self._requested_adjustment = None
+        self._record_request = None
         self._switch_from = None
         self.card.review.clicked.connect(lambda: window.guard(self.open_review, workspace="measure"))
         self.card.assume.clicked.connect(lambda: window.guard(self.assume_error, workspace="measure"))
@@ -105,16 +106,23 @@ class FaceDetails:
         self.retained = None
         self.show_record(record)
 
-    def reload(self, *, after_find=False, measured_solution=None):
-        """Refresh the read-only result for the adjustment in use."""
+    def reload(self, *, after_find=False, measured_solution=None, refit_if_stale=True):
+        """Read the selected result and optionally recalculate if its inputs changed."""
         self.prepare_reload()
         view = self.project.view
         notice = view.measure_solution_notice
         completed = (notice if measured_solution is not None and measured_solution == view.adjustment_id
                      and self._switch_from is None and notice is not None and not notice.can_retry else None)
-        request = self.project.request("measure results", (view.root, view.adjustment_id, after_find, completed),
+        request = self.project.request("measure results", (view.root, view.adjustment_id, after_find, completed, refit_if_stale),
                                        (view.input_revision,))
+        self._record_request = request
         self.record_reads.request(request)
+
+    @property
+    def pending_result_read(self):
+        """Return the latest issued read if the request lane still accepts it."""
+        request = self._record_request
+        return request if request is not None and self.record_reads.accepts(request) else None
 
     def _record_current(self, request):
         return self.project.accepts(request) and request.selection[1] == self.project.view.adjustment_id
@@ -192,7 +200,7 @@ class FaceDetails:
         return " · ".join(parts)
 
     def _record_done(self, request, worker):
-        _, identity, after_find, completed = request.selection
+        _, identity, after_find, completed, refit_if_stale = request.selection
         if worker.error is not None:
             message = f"Could not read Measure results: {worker.error}"
             if self._switch_from is not None:
@@ -208,7 +216,7 @@ class FaceDetails:
         if state.refit_block:
             self._show_refit_block(state)
             return
-        if self._switch_from is not None and self.page.objects.faces():
+        if refit_if_stale and self._switch_from is not None and self.page.objects.faces():
             self._measure_switch(identity, record)
             return
         self.show_record(record, checking_found=after_find)
@@ -218,7 +226,7 @@ class FaceDetails:
             if completed is not None and completed is self.project.view.measure_solution_notice:
                 self._note_solution_change("")
             return
-        if self.window.files.read_only:
+        if not refit_if_stale or self.window.files.read_only:
             return
         root = self.project.view.root
         self.window.status("Measure inputs changed. Recalculating …", workspace="measure")

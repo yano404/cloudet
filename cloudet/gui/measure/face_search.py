@@ -1,5 +1,6 @@
 """Deliver acquisition progress and guides to the active Measure view."""
 
+from dataclasses import dataclass
 from functools import partial
 
 from PySide6.QtCore import QObject, Qt, Signal
@@ -7,6 +8,7 @@ from PySide6.QtCore import QObject, Qt, Signal
 from cloudet.gui.common.errors import UserError
 from cloudet.gui.common.jobs import JobAccess, JobPurpose, RequestOptions
 from cloudet.gui.common.work_activity import ProgressLabels
+from cloudet.gui.project_state import WorkInputs
 from cloudet.measure.compute_backend import with_measure_compute_backend
 from cloudet.measure.face_guides import DisplayGuideInputs, FaceGuides, read_face_guides
 from cloudet.measure.find_faces import find_faces
@@ -14,6 +16,14 @@ from cloudet.measure.survey_workflow import run_survey
 
 
 _EMPTY_GUIDES = FaceGuides({}, (), None)
+
+
+@dataclass(eq=False)
+class _FindRequest:
+    """Track the stop decision and the read already pending at that boundary."""
+
+    stopped: bool = False
+    measure_read_at_stop: WorkInputs | None = None
 
 
 class _MeasureAfterFindFailed(RuntimeError):
@@ -104,7 +114,7 @@ class FaceSearch(QObject):
         waiting = self.page.inspection.reads.worker is not None
         self.page.faces.retain_for_refit()
         view = self.window.project_state.view
-        request = self.window.project_state.request("Find faces", (view.root, object(), self.acquired_face_ids()))
+        request = self.window.project_state.request("Find faces", (view.root, _FindRequest(), self.acquired_face_ids()))
         message = "Waiting for the inspection…" if waiting else "Finding faces from photogrammetry …"
         self.window.show_owned_status(request, message, workspace="measure", immediate=True)
         self.work.request(request)
@@ -113,6 +123,9 @@ class FaceSearch(QObject):
     def cancel(self):
         """Stop after the current read or face, keeping the saved acquisition."""
         if (request := self.work.wanted) is not None:
+            _, attempt, _ = request.selection
+            attempt.stopped = True
+            attempt.measure_read_at_stop = self.page.faces.pending_result_read
             self.window.show_owned_status(request, "Stopping … any saved scan regions are kept.", workspace="measure")
         self.work.cancel(stop_running=True)
         self.previews.clear()
@@ -148,7 +161,11 @@ class FaceSearch(QObject):
         if self.work.wanted is None and self.window.project_state.accepts(request):
             self.refresh()
             if self.window.workspace == "measure":
-                self.page.faces.reload(after_find=True, measured_solution=measured_solution)
+                _, attempt, _ = request.selection
+                reading = self.page.faces.pending_result_read
+                if not attempt.stopped or reading is None or reading is attempt.measure_read_at_stop:
+                    self.page.faces.reload(after_find=True, measured_solution=measured_solution,
+                                           refit_if_stale=not attempt.stopped)
                 self.page.timeline.refresh_timeline()
             self.page.update_face_stage()
 
