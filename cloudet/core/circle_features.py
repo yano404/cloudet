@@ -16,6 +16,20 @@ from cloudet.core.circle_refinement import (
 )
 
 
+RIM_SEED_MIN_POINTS = 20
+RIM_FINISH_MIN_POINTS = 20
+
+
+def _rim_band_mask(points, centre, normal, radius, band, min_points):
+    """Select points within the radial band and require enough points to fit."""
+    distances = np.linalg.norm(np.cross(points - centre, normal), axis=1)
+    selected = np.abs(distances - radius) <= float(band)
+    count = np.count_nonzero(selected)
+    if count < min_points:
+        raise ValueError(f"too few points ({count}) within {band:g} mm of the rim")
+    return selected
+
+
 def rim_fit_from_seed(
     points: np.ndarray,
     plane: Plane,
@@ -47,10 +61,7 @@ def rim_fit_from_seed(
     centre = np.asarray(seed_center, dtype=np.float64).reshape(3)
     centre = plane.project_point(centre)
     for band in bands_mm:
-        distances = np.linalg.norm(np.cross(coordinates - centre, normal), axis=1)  # in-plane distance
-        selected = np.flatnonzero(np.abs(distances - radius) <= float(band))
-        if len(selected) < 20:
-            raise ValueError(f"too few points ({len(selected)}) within {band:g} mm of the rim")
+        selected = np.flatnonzero(_rim_band_mask(coordinates, centre, normal, radius, band, RIM_SEED_MIN_POINTS))
         fit = robust_fit_circle(
             coordinates[selected], threshold=threshold, seed=seed, plane=plane,
             diameter_mm=diameter_mm, diameter_fixed=True, ransac_iterations=ransac_iterations,
@@ -79,8 +90,8 @@ class _RimNeighborhood:
     def band(self, center, radius, width):
         if self.anchor is None or np.linalg.norm((center - self.anchor) @ self.axes) > RIM_SEARCH_TRAVEL_MM:
             self._read(center)
-        distance = np.linalg.norm(np.cross(self.nearby - center, self.normal), axis=1)
-        return self.rows[np.abs(distance - radius) <= width]
+        selected = _rim_band_mask(self.nearby, center, self.normal, radius, width, RIM_FINISH_MIN_POINTS)
+        return self.rows[selected]
 
     def _read(self, center):
         self.anchor = center
@@ -128,9 +139,7 @@ def rim_fit_finish(
     centre_travel = float("inf")
     neighborhood = _RimNeighborhood(coordinates, normal, radius + float(band_mm))
     for rounds in range(1, max_rounds + 1):
-        selected = neighborhood.band(centre, radius, float(band_mm))
-        if len(selected) < 20:
-            raise ValueError(f"too few points ({len(selected)}) within {band_mm:g} mm of the rim")
+        selected = neighborhood.band(centre, radius, band_mm)
         fit = robust_fit_circle(
             coordinates[selected], threshold=threshold, plane=plane, diameter_mm=diameter_mm, diameter_fixed=True,
             init=Circle(centre, normal, float(diameter_mm), True),

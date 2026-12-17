@@ -5,7 +5,7 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from cloudet.core import circle_refinement
+from cloudet.core import circle_features, circle_refinement
 from cloudet.core.circle import Circle, marker_circle_stats
 from cloudet.core.circle_features import rim_fit_finish, rim_fit_from_seed, scan_line_coverage
 from cloudet.core.plane import Plane
@@ -95,6 +95,39 @@ def test_off_centre_seed_can_find_rim():
         assert res.circle.diameter_mm == pytest.approx(2 * STICKER_RADIUS_MM) and len(sel) == len(res.inlier_mask)
     with pytest.raises(ValueError, match="too few points"):
         rim_fit_from_seed(pts[:10], plane, 2 * STICKER_RADIUS_MM, np.zeros(3), threshold=0.5)
+
+
+@pytest.mark.parametrize("stage", ["seed", "finish"])
+def test_rim_band_includes_its_boundaries_in_original_order(stage, monkeypatch):
+    centre = np.zeros(3)
+    normal = np.array([0., 0., 1.])
+    plane = Plane(normal, 0.)
+    diameter, width = 18., 1.5
+    radii = [9.] * 16 + [7.5, 10.5, 7.5, 10.5, np.nextafter(7.5, 0.), np.nextafter(10.5, np.inf), 30.]
+    order = np.random.default_rng(13).permutation(len(radii))
+    points = np.column_stack((np.array(radii)[order], np.zeros(len(order)), order))
+    expected = np.flatnonzero(order < 20)
+    calls = []
+
+    def fitted(rows, **_):
+        calls.append(rows)
+        return SimpleNamespace(circle=Circle(centre, normal, diameter, True))
+
+    monkeypatch.setattr(circle_features, "robust_fit_circle", fitted)
+
+    def run(coordinates):
+        if stage == "seed":
+            return rim_fit_from_seed(coordinates, plane, diameter, centre, threshold=.1, bands_mm=(width,))[1]
+        return rim_fit_finish(coordinates, plane, diameter, centre, threshold=.1, band_mm=width)[1]
+
+    np.testing.assert_array_equal(run(points), expected)
+    assert len(calls) == (2 if stage == "seed" else 1)
+    for rows in calls:
+        np.testing.assert_array_equal(rows, points[expected])
+    calls.clear()
+    with pytest.raises(ValueError, match=r"^too few points \(19\) within 1\.5 mm of the rim$"):
+        run(np.delete(points, expected[0], axis=0))
+    assert not calls
 
 
 def test_coverage_measures_scan_line_spacing():
