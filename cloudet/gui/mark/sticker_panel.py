@@ -217,7 +217,7 @@ class StickerPanel:
                 return
             self._show_saved_planes(self._save_planes())
         self.refresh_marker_rows()
-        preview = self._export_preview()
+        preview = self._export_preview(apply_sigma=True)
         if not self._confirm_export(preview.rows, preview.merged):
             return
         saved, kept = self._publish_export(preview)
@@ -254,6 +254,9 @@ class StickerPanel:
         n_manual = sum(1 for o in merged.markers.observations if o.kind != STICKER_CLASS)
         summary = (f"Send {counted(len(merged.rows), 'sticker')} to Register ({multi} in 2+ scans) "
                    f"and keep {counted(n_manual, 'hand-entered observation')}.")
+        if used:
+            sigma = merged.by_circle[used[0].circle_key].sigma_mm
+            summary += f" Use σ = {sigma:.3f} mm for the {counted(len(used), 'sticker observation')} being sent."
         if warned:
             summary += f" See Markers › Status for {counted(warned, 'sticker')} with quality warnings."
         warnings = [*merged.pair_changes, *merged.warnings]
@@ -304,11 +307,12 @@ class StickerPanel:
         message = f"saved scans: {', '.join(saved)}" if saved else "nothing to save"
         self.page.window().status(message, workspace="mark")
 
-    def _export_preview(self):
+    def _export_preview(self, *, apply_sigma=False):
         options = StickerExportOptions(
             diameter_mm=float(self.diameter.value()) or None,
             include_warned=self.include_warned.isChecked(),
             sigma_mm=float(self.sigma.value()),
+            apply_sigma=apply_sigma,
         )
         return self.page.sticker_recording.preview(self.scans.project_scan_ids(), options)
 

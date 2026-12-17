@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections import Counter, defaultdict
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import Mapping, Sequence
+from typing import Callable, Mapping, Sequence
 
 import numpy as np
 
@@ -15,7 +15,7 @@ from cloudet.data.files import project_writer
 from cloudet.data.mark_planes.files import scan_plane_docs
 from cloudet.data.layout import scan_dir
 from cloudet.data.markers import (
-    STICKER_CLASS, ChangedMeanwhile, load_markers, manual_digest_now, save_markers,
+    STICKER_CLASS, ChangedMeanwhile, MarkerSet, load_markers, manual_digest_now, save_markers,
 )
 from cloudet.data.settings import load_settings
 from cloudet.data.photo_matches import load_matches
@@ -116,13 +116,15 @@ def sticker_table(
     manual: Sequence | None = None,
     unreadable: Mapping[str, Mapping] | None = None,
     existing=_READ_EXISTING_MARKERS,
-    restored_observations: frozenset[Observation] = frozenset(),
+    apply_sigma: bool = False,
+    restore_observations: Callable[[MarkerSet | None, frozenset[str]], MarkerSet | None] | None = None,
     settings=None,
     matches=_READ_MATCHES,
 ) -> tuple[list[StickerTableRow], StickerMerge]:
     """Circles of all scans, and the markers :func:`export_markers` would write.
 
     A scan with an unreadable plane keeps all its previously exported stickers.
+    Restore saved observations only for the scans being replaced.
     Supply ``docs`` and ``unreadable`` to preview unsaved planes, and ``manual``
     to preview unsaved reference points.
     """
@@ -157,10 +159,11 @@ def sticker_table(
         rows += scan_rows
     if existing is _READ_EXISTING_MARKERS:
         existing = load_markers(root)
-    replaced_scans = [scan_id for scan_id in scan_ids if scan_id not in retained_scans]
-    merged = merge_stickers(circles, existing, sigma_mm=sigma_mm, scans=replaced_scans,
-                            restored_observations=restored_observations)
-    merged.replaced_scans = frozenset(replaced_scans)
+    replaced_scans = frozenset(scan_id for scan_id in scan_ids if scan_id not in retained_scans)
+    if restore_observations is not None:
+        existing = restore_observations(existing, replaced_scans)
+    merged = merge_stickers(circles, existing, sigma_mm=sigma_mm, scans=replaced_scans, apply_sigma=apply_sigma)
+    merged.replaced_scans = replaced_scans
     if manual is not None:
         stickers = [observation for observation in merged.markers.observations if observation.kind == STICKER_CLASS]
         merged.markers = replace(merged.markers, observations=list(manual) + stickers)

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from dataclasses import replace
+
 import numpy as np
 import pytest
 
@@ -98,6 +100,24 @@ def test_selected_stickers_keep_export_sigma(exported_sticker_rows):
     _, observations = exported_sticker_rows
     stickers = [row for row in observations if row.kind == "sticker"]
     assert len(stickers) == 3 and all(row.sigma_mm == 0.1 for row in stickers)
+
+
+@pytest.mark.parametrize("unreadable", [False, True], ids=["outside-selection", "unreadable"])
+def test_explicit_sigma_leaves_stickers_in_untouched_scans(stickers_on_two_scans, unreadable):
+    root, live = stickers_on_two_scans
+    _, first = sticker_table(root, ["scan_5", "scan_6"], live, sigma_mm=0.063)
+    export_markers(root, first)
+    original = load_markers(root)
+    scans = ["scan_5", "scan_6"] if unreadable else ["scan_5"]
+    bad = {"scan_6": {0: "unreadable plane"}} if unreadable else None
+    _, preview = sticker_table(root, scans, live, unreadable=bad, sigma_mm=0.22,
+                               apply_sigma=True)
+
+    assert preview.replaced_scans == {"scan_5"}
+    assert set(preview.markers.observations) == {
+        replace(row, sigma_mm=0.22) if row.kind == "sticker" and row.scan == "scan_5" else row
+        for row in original.observations
+    }
 
 
 def test_export_keeps_observation_backup(exported_sticker_rows):

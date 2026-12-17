@@ -163,8 +163,11 @@ def test_merge_keeps_dot_exclusion(excluded_observation):
     assert (observation.marker, observation.use, observation.note) == ("S001", False, "Rejected by hand")
 
 
-def test_undo_updates_unrelated_sigma(excluded_observation):
-    """Undo retains the saved sigma only for the observation it restores."""
+@pytest.mark.parametrize(("apply_sigma", "expected"), [
+    (False, (0.12, 0.10)),
+    (True, (0.22, 0.22)),
+], ids=["automatic", "explicit"])
+def test_undo_sigma_respects_how_stickers_are_exported(excluded_observation, apply_sigma, expected):
     circle, reviewed = excluded_observation
     restored = replace(reviewed.observations[0], sigma_mm=0.12)
     other_circle = replace(circle, center=(500., 0., 0.3), plane_id=2, source="p2/cir0", name="other")
@@ -178,11 +181,43 @@ def test_undo_updates_unrelated_sigma(excluded_observation):
     undo.restore((edit,), after, lambda: None)
     undo.planes_saved(circle.scan, "restored")
 
-    previous, restored_observations = undo.previous(after, {circle.scan: "restored"}, [circle.scan])
-    result = merge_stickers([circle, other_circle], previous, sigma_mm=0.22,
-                            restored_observations=restored_observations)
+    previous = undo.previous(after, {circle.scan: "restored"}, [circle.scan])
+    result = merge_stickers([circle, other_circle], previous, sigma_mm=0.22, apply_sigma=apply_sigma)
 
-    assert {row.marker: row.sigma_mm for row in result.markers} == {restored.marker: 0.12, "other": 0.22}
+    assert {row.marker: row.sigma_mm for row in result.markers} == dict(zip((restored.marker, "other"), expected))
+
+
+@pytest.mark.parametrize(("apply_sigma", "expected"), [
+    (False, (0.12, 0.081, 0.22, 0.22)),
+    (True, (0.22, 0.22, 0.22, 0.22)),
+], ids=["automatic", "explicit"])
+def test_sigma_for_matched_merged_and_new_dots(excluded_observation, apply_sigma, expected):
+    circle, previous = excluded_observation
+    restored = replace(previous.observations[0], sigma_mm=0.12)
+    merged = replace(circle, name="Merged", center=(10., 0., 0.3), face_xyz=(10., 0., 0.), plane_id=2,
+                     merge_source="Prior plane/marker")
+    without_sigma = replace(merged, name="Missing sigma", center=(20., 0., 0.3), face_xyz=(20., 0., 0.), plane_id=3,
+                            merge_source="")
+    new = replace(without_sigma, name="New", center=(30., 0., 0.3), face_xyz=(30., 0., 0.), plane_id=4)
+    old_merged, old_without_sigma = merge_stickers([merged, without_sigma], sigma_mm=0.081).markers
+    existing = MarkerSet([restored, old_merged, replace(old_without_sigma, sigma_mm=None)])
+
+    result = merge_stickers([circle, merged, without_sigma, new], existing, sigma_mm=0.22, apply_sigma=apply_sigma)
+
+    assert tuple(row.sigma_mm for row in result.markers) == expected
+    first = result.by_circle[("a", 1, 0)]
+    assert not first.use and first.note == "Rejected by hand"
+
+
+def test_refit_with_same_name_uses_configured_sigma(excluded_observation):
+    circle, previous = excluded_observation
+    previous = MarkerSet([replace(previous.observations[0], sigma_mm=0.12)])
+    moved = replace(circle, center=(0.05, 0., 0.3), face_xyz=(0.05, 0., 0.), diameter_mm=20.32)
+
+    result = merge_stickers([moved], previous, sigma_mm=0.22)
+
+    observation = result.by_circle[("a", 1, 0)]
+    assert (observation.marker, observation.use, observation.sigma_mm) == ("S001", True, 0.22)
 
 
 def test_moved_dot_drops_old_exclusion(excluded_observation):

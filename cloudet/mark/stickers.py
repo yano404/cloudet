@@ -273,7 +273,7 @@ def merge_stickers(
     warn_mm: float = 15.0,
     prefix: str = "S",
     scans: Iterable[str] | None = None,
-    restored_observations: frozenset[Observation] = frozenset(),
+    apply_sigma: bool = False,
 ) -> StickerMerge:
     """Replace sticker observations for the scans being exported.
 
@@ -281,7 +281,7 @@ def merge_stickers(
     then nearby circles in other scans. Keep exclusions for matching points
     and report ambiguous matches, name changes, and dropped exclusions.
     Pass ``scans`` to replace observations even for scans with no circles.
-    Keep the prior sigma when a matching measurement is restored by Undo.
+    Keep a matching measurement's saved sigma unless applying the export setting.
     """
     replaced = {c.scan for c in circles} | set(scans or ())
     kept = [] if existing is None else [
@@ -315,7 +315,7 @@ def merge_stickers(
         if old_name is not None and name != old_name:
             warnings.append(f"{circle.scan} {circle.source}: was {old_name}, now {name}")
 
-    observations, by_name = _sticker_observation_list(circles, names, inherited, sigma_mm, warnings, restored_observations)
+    observations, by_name = _sticker_observation_list(circles, names, inherited, sigma_mm, warnings, apply_sigma)
     rows = _sticker_rows(circles, by_name, centers, auto, warnings, match_mm=match_mm)
     sigma_default = None if existing is None else existing.sigma_mm
     matched = set(matches.previous_measurement_rows.values())
@@ -405,7 +405,7 @@ def _fitted_twice(circles, centers, match_mm) -> list[str]:
     return warnings
 
 
-def _sticker_observation_list(circles, names, inherited, sigma_mm, warnings, restored_observations):
+def _sticker_observation_list(circles, names, inherited, sigma_mm, warnings, apply_sigma):
     """Write fresh fit values while keeping decisions about the same measurement."""
     observations = []
     by_name = {}
@@ -413,7 +413,7 @@ def _sticker_observation_list(circles, names, inherited, sigma_mm, warnings, res
         by_name.setdefault(name, []).append(index)
         old = inherited.get(index)
         keep_excluded = old is not None and _kept_unused(old)
-        carried = old if circle.merge_source or old in restored_observations else None
+        saved_sigma = old.sigma_mm if old is not None and not apply_sigma else None
         if keep_excluded:
             warnings.append(f"{circle.scan} {circle.source} {name}: kept not used ({old.note})")
         observations.append(Observation(
@@ -421,7 +421,7 @@ def _sticker_observation_list(circles, names, inherited, sigma_mm, warnings, res
             marker=name,
             xyz=circle.center,
             use=not keep_excluded,
-            sigma_mm=sigma_mm if carried is None or carried.sigma_mm is None else carried.sigma_mm,
+            sigma_mm=sigma_mm if saved_sigma is None else saved_sigma,
             note=_observation_note(old, circle, keep_excluded),
             source="" if old is None else old.source,
             kind=STICKER_CLASS,
