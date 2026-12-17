@@ -1,6 +1,7 @@
 """Apply the Markers sigma setting only to the measurements being sent explicitly."""
 
 from dataclasses import replace
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -10,13 +11,14 @@ from PySide6.QtWidgets import QDialog, QLabel, QMessageBox
 from cloudet.core.plyio import read_ply_xyz, write_ply_xyz
 from cloudet.data.files import FileVersion
 from cloudet.data.layout import scan_dir
+from cloudet.data.mark_planes import files as plane_files
 from cloudet.data.markers import MarkerSet, Observation, load_markers, markers_path, save_markers
 from cloudet.data.scans import Scan, ScanSet, load_scans, save_scans
 from cloudet.data.sticker_export_status import pending_scans
 from cloudet.gui.common import render_surface
 from cloudet.gui.mark.marker_observations import MARKER_COLUMNS
 from cloudet.mark import sticker_export
-from cloudet.mark.sticker_export import StickerExportOptions, StickerRecording
+from cloudet.mark.sticker_export import ExportPreviewChanged, StickerExportOptions, StickerRecording
 from tests.support.mark_export_testbed import close_without_retry
 from tests.support.project_records import load_plane_doc, save_plane
 from tests.support.register_testbed import open_window
@@ -264,6 +266,254 @@ def test_undo_keeps_both_stickers_after_overlapping_plane_edits(exported_project
         save_all(page, qtbot)
         assert_saved_rows(root, original)
         assert sticker_decisions(page) == initial and not page.sticker_recording.undo.restores
+
+
+def assert_sticker_preview(page, expected):
+    stickers = {row.circle_key: row for row in expected.values() if row.kind == "sticker"}
+    assert sticker_decisions(page) == {
+        identity: (row.marker, "yes" if row.use else "no", row.note)
+        for identity, row in stickers.items()
+    }
+    assert {identity: row.sigma_mm for identity, row in page.stickers._rows[1].by_circle.items()} == {
+        identity: row.sigma_mm for identity, row in stickers.items()
+    }
+
+
+@pytest.fixture
+def repeated_manual_delete(exported_project, qtbot):
+    root, original = exported_project
+    survivors = {name: row for name, row in original.items() if name != "C17"}
+    files = (markers_path(root), scan_dir(root, "sample") / "planes" / "plane_001.json")
+    with open_window(qtbot, root) as window:
+        page = mark_panel(window, qtbot)
+        assert_sticker_preview(page, original)
+        delete_one(window, page)
+        save_all(page, qtbot)
+        assert_saved_rows(root, survivors)
+        saved = [(path.read_bytes(), FileVersion.at_path(path)) for path in files]
+
+        window.edit_history.action.trigger()
+        assert_sticker_preview(page, original)
+        assert window.edit_history.redo_action.isEnabled()
+        window.guard(lambda: page.browser.plane_tree.edits.delete_circles([(1, 17)]), workspace="mark")
+        assert not window.edit_history.redo_action.isEnabled()
+        assert not page.scans.has_dirty_planes() and not pending_scans(root)
+        assert [(path.read_bytes(), FileVersion.at_path(path)) for path in files] == saved
+        assert_sticker_preview(page, survivors)
+        yield window, root, original, survivors
+
+
+def test_undo_the_repeated_manual_delete(repeated_manual_delete, qtbot):
+    window, root, original, survivors = repeated_manual_delete
+    page = window.mark_page
+    window.edit_history.action.trigger()
+    assert_sticker_preview(page, original)
+    assert_saved_rows(root, survivors)
+    window.edit_history.redo_action.trigger()
+    assert_sticker_preview(page, survivors)
+    assert not page.scans.has_dirty_planes()
+    window.edit_history.action.trigger()
+    assert_sticker_preview(page, original)
+    save_all(page, qtbot)
+    assert_saved_rows(root, original)
+
+    window.edit_history.redo_action.trigger()
+    save_all(page, qtbot)
+    assert_saved_rows(root, survivors)
+    window.edit_history.action.trigger()
+    assert_sticker_preview(page, original)
+    save_all(page, qtbot)
+    assert_saved_rows(root, original)
+
+
+def test_review_in_register_after_repeated_manual_delete(repeated_manual_delete, qtbot):
+    window, root, _, survivors = repeated_manual_delete
+    window.set_workspace("register")
+    wait_for_result(qtbot, lambda: window.workspace == "register" and not window.job_queue.sequence.busy)
+    observations = window.register_panes.table
+    observations.set_kind("sticker")
+    table = observations.table
+    model = table.model()
+    index = next(model.index(row, 0) for row in range(model.rowCount())
+                 if table.record_at(model.index(row, 0)).key == ("sticker", "sample", "C83"))
+    assert model.setData(index, Qt.CheckState.Unchecked, Qt.ItemDataRole.CheckStateRole)
+    wait_for_result(qtbot, lambda: not window.job_queue.sequence.busy)
+
+    expected = {**survivors, "C83": replace(survivors["C83"], use=False)}
+    assert_saved_rows(root, expected)
+    assert_sticker_preview(mark_panel(window, qtbot), expected)
+
+
+def test_send_after_repeated_manual_delete(repeated_manual_delete, qtbot, monkeypatch):
+    window, root, _, survivors = repeated_manual_delete
+    page = window.mark_page
+    page.stickers.sigma.setValue(0.22)
+    confirmations = []
+
+    def confirm(dialog):
+        confirmations.append(dialog.windowTitle())
+        return QDialog.Accepted
+
+    monkeypatch.setattr(window.dialogs, "run", confirm)
+    page.stickers.export_button.click()
+    wait_for_result(qtbot, lambda: not window.job_queue.sequence.busy)
+    assert confirmations == ["Send markers to Register"]
+    expected = {name: row if name == "T1" else replace(row, sigma_mm=0.22) for name, row in survivors.items()}
+    assert_saved_rows(root, expected)
+    assert_sticker_preview(page, expected)
+    assert not pending_scans(root)
+
+
+def test_repeated_delete_keeps_another_planes_pending_inverse(exported_project, qtbot):
+    root, original = exported_project
+    plane = scan_dir(root, "sample") / "planes" / "plane_001.json"
+
+    def delete(window, page, targets):
+        window.guard(lambda: page.browser.plane_tree.edits.delete_circles(targets), workspace="mark")
+
+    with open_window(qtbot, root) as window:
+        page = mark_panel(window, qtbot)
+        delete(window, page, [(1, 17), (2, 91)])
+        save_all(page, qtbot)
+        assert_saved_rows(root, {name: row for name, row in original.items() if name not in {"C17", "C91"}})
+        first_plane = plane.read_bytes(), FileVersion.at_path(plane)
+
+        window.edit_history.action.trigger()
+        assert_sticker_preview(page, original)
+        delete(window, page, [(1, 17)])
+        survivors = {name: row for name, row in original.items() if name != "C17"}
+        assert_sticker_preview(page, survivors)
+        assert page.scans.has_dirty_planes()
+        save_all(page, qtbot)
+        assert_saved_rows(root, survivors)
+        assert (plane.read_bytes(), FileVersion.at_path(plane)) == first_plane
+
+        window.edit_history.action.trigger()
+        assert_sticker_preview(page, original)
+        save_all(page, qtbot)
+        assert_saved_rows(root, original)
+
+
+def save_planes_then_cancel_send(page, monkeypatch):
+    answers = iter((QMessageBox.Save, QDialog.Rejected))
+    with monkeypatch.context() as dialogs:
+        dialogs.setattr(page.window().dialogs, "run", lambda _dialog: next(answers))
+        page.stickers.export_button.click()
+
+
+def test_failed_plane_save_keeps_pending_sticker_inverse(exported_project, qtbot, monkeypatch):
+    root, original = exported_project
+    with open_window(qtbot, root) as window:
+        page = mark_panel(window, qtbot)
+        delete_one(window, page)
+        save_all(page, qtbot)
+        window.edit_history.action.trigger()
+        save_planes_then_cancel_send(page, monkeypatch)
+
+        marker_rows = {name: row for name, row in original.items() if name != "C17"}
+        assert_saved_rows(root, marker_rows)
+        recording = page.sticker_recording
+        previous_generation = pending_scans(root)["sample"]
+        inverse, = recording.undo.restores
+        assert inverse.inverse_generation == previous_generation and not page.scans.has_dirty_planes()
+        previous_preview = recording.preview(["sample"], StickerExportOptions(20.32, False, 0.1))
+        target = scan_dir(root, "sample") / "planes" / "plane_002.json"
+        files = (target.with_name("plane_001.json"), target, markers_path(root))
+        saved = [(path.read_bytes(), FileVersion.at_path(path)) for path in files]
+        model = window.project_state.mark
+        window.guard(lambda: model.update_plane(2, name="Other renamed"), workspace="mark")
+        assert model.doc("sample").changed_plane_ids() == {2}
+        real_replace = plane_files.os.replace
+
+        def refuse_record(source, destination):
+            if Path(destination) == target:
+                raise PermissionError("first plane record cannot replace")
+            return real_replace(source, destination)
+
+        with monkeypatch.context() as interruption:
+            interruption.setattr(plane_files.os, "replace", refuse_record)
+            with pytest.raises(PermissionError, match="first plane record"):
+                page.stickers.save_all_scans()
+        assert [(path.read_bytes(), FileVersion.at_path(path)) for path in files] == saved
+        generation = pending_scans(root)["sample"]
+        assert generation != previous_generation and inverse.inverse_generation == generation
+        with pytest.raises(ExportPreviewChanged, match="changed while preparing"):
+            recording.publish(previous_preview)
+
+        window.edit_history.action.trigger()
+        assert not page.scans.has_dirty_planes() and page.browser.save_all_btn.isEnabled()
+        assert_sticker_preview(page, original)
+        save_all(page, qtbot)
+        assert_saved_rows(root, original)
+        assert_sticker_preview(page, original)
+        assert [(path.read_bytes(), FileVersion.at_path(path)) for path in files[:2]] == saved[:2]
+        assert not pending_scans(root) and not recording.undo.restores
+
+
+@pytest.mark.parametrize("exported_project", ["three on board"], indirect=True)
+def test_undo_repeat_after_saving_later_edit(exported_project, qtbot):
+    root, original = exported_project
+    without_x = {name: row for name, row in original.items() if name != "C17"}
+    without_xy = {name: row for name, row in without_x.items() if name != "C83"}
+    with open_window(qtbot, root) as window:
+        page = mark_panel(window, qtbot)
+        delete_one(window, page)
+        save_all(page, qtbot)
+        window.edit_history.action.trigger()
+        assert_sticker_preview(page, original)
+        remove = page.browser.plane_tree.edits.delete_circles
+        window.guard(lambda: remove([(1, 17)]), workspace="mark")
+        assert_sticker_preview(page, without_x)
+        window.guard(lambda: remove([(1, 83)]), workspace="mark")
+        save_all(page, qtbot)
+        assert_saved_rows(root, without_xy)
+
+        window.edit_history.action.trigger()
+        assert_sticker_preview(page, without_x)
+        window.edit_history.action.trigger()
+        assert_sticker_preview(page, original)
+        assert_saved_rows(root, without_xy)
+        save_all(page, qtbot)
+        assert_saved_rows(root, original)
+        assert_sticker_preview(page, original)
+        assert not pending_scans(root) and not page.sticker_recording.undo.restores
+
+
+@pytest.mark.parametrize("exported_project", ["three on board"], indirect=True)
+def test_undo_repeat_after_exporting_pending_inverse(exported_project, qtbot, monkeypatch):
+    root, original = exported_project
+    without_x = {name: row for name, row in original.items() if name != "C17"}
+    without_xy = {name: row for name, row in without_x.items() if name != "C83"}
+    with open_window(qtbot, root) as window:
+        page = mark_panel(window, qtbot)
+        remove = page.browser.plane_tree.edits.delete_circles
+        delete_one(window, page)
+        save_all(page, qtbot)
+        window.guard(lambda: remove([(1, 83)]), workspace="mark")
+        save_all(page, qtbot)
+        assert_saved_rows(root, without_xy)
+        window.edit_history.action.trigger()
+        assert_sticker_preview(page, without_x)
+        save_planes_then_cancel_send(page, monkeypatch)
+        pending = pending_scans(root)
+
+        window.edit_history.action.trigger()
+        assert_sticker_preview(page, original)
+        window.guard(lambda: remove([(1, 17)]), workspace="mark")
+        assert pending_scans(root) == pending and not page.scans.has_dirty_planes()
+        assert_saved_rows(root, without_xy)
+        assert_sticker_preview(page, without_x)
+        save_all(page, qtbot)
+        assert_saved_rows(root, without_x)
+        assert_sticker_preview(page, without_x)
+
+        window.edit_history.action.trigger()
+        assert_sticker_preview(page, original)
+        assert_saved_rows(root, without_x)
+        save_all(page, qtbot)
+        assert_saved_rows(root, original)
+        assert_sticker_preview(page, original)
+        assert not pending_scans(root) and not page.sticker_recording.undo.restores
 
 
 @pytest.mark.parametrize("exported_project", ["three on board"], indirect=True)

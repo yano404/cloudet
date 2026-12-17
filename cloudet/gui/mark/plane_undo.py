@@ -50,9 +50,17 @@ class MarkUndo:
         revisions = plane_revisions(start.scans, self.model.edited_scans())
         if revisions:
             page = self.window.mark_page
-            changes = {revision.scan: page.sticker_recording.undo.track(revision.scan, revision.plane_ids) for revision in revisions}
+            changes = {}
+            for revision in revisions:
+                changed = self.model.doc(revision.scan).changed_plane_ids()
+                for identity in sorted(revision.plane_ids):
+                    changes[revision.scan, identity] = page.sticker_recording.undo.track(
+                        revision.scan, (identity,), matches_saved=identity not in changed,
+                    )
             action = partial(self._restore_plane_edit, self.model, page, revisions, changes)
             self.window.edit_history.record_memory(title or _edit_label(revisions), action, revisions)
+            if any(edit.published is not None for edit in changes.values()):
+                page.stickers.refresh_marker_rows()
 
     def _restore_plane_edit(self, model, page, revisions, changes, *, undo):
         if self.model is not model:
@@ -68,8 +76,11 @@ class MarkUndo:
                 page.sticker_recording.restore_edits(tuple(changes.values()), apply)
             else:
                 apply()
-                for scan, edit in changes.items():
-                    changes[scan] = page.sticker_recording.undo.redo(edit)
+                dirty_planes = {revision.scan: model.doc(revision.scan).changed_plane_ids() for revision in revisions}
+                for (scan, identity), edit in changes.items():
+                    changes[scan, identity] = page.sticker_recording.undo.redo(
+                        edit, matches_saved=identity not in dirty_planes[scan],
+                    )
         if self.window.workspace != "mark":
             page.stickers.save_all_scans()
 

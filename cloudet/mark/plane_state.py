@@ -349,6 +349,10 @@ class ScanDoc:
         """Ids the repository holds that this session deleted."""
         return tuple(sorted(set(self.disk) - set(self.ids)))
 
+    def changed_plane_ids(self) -> set[int]:
+        """Identify the individual planes a save would write or delete."""
+        return {plane.id for plane in self.changed_planes()} | set(self.deleted_ids())
+
     @property
     def dirty(self) -> bool:
         """Tell whether the plane contents or identities differ from disk."""

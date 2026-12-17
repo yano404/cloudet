@@ -7,7 +7,7 @@ from uuid import uuid4
 
 from cloudet.data.files import capture_reads, project_reader, project_writer
 from cloudet.data.sticker_export_status import pending_export_message, pending_scans, save_pending_scans
-from cloudet.data.mark_planes.files import scan_plane_docs
+from cloudet.data.mark_planes.files import PartialCommit, scan_plane_docs
 from cloudet.data.layout import scan_dir
 from cloudet.data.markers import MarkerSet, STICKER_CLASS, load_markers, manual_digest, markers_path
 from cloudet.data.photo_matches import matches_path
@@ -73,12 +73,20 @@ class StickerRecording:
                     model.check_point_source(scan_id)
                 pending = pending_scans(self.root)
                 for scan_id in dirty_scans:
-                    pending[scan_id] = uuid4().hex
+                    changed = model.doc(scan_id).changed_plane_ids()
+                    previous_generation = pending.get(scan_id)
+                    generation = pending[scan_id] = uuid4().hex
                     save_pending_scans(self.root, pending)
                     self.export_pending = True
-                    if model.save(scan_id):
+                    self.undo.pending_generation_changed(scan_id, previous_generation, generation)
+                    try:
+                        saved = model.save(scan_id)
+                    except PartialCommit as error:
+                        self.undo.planes_saved(scan_id, generation, error.committed | error.deleted)
+                        raise
+                    if saved:
                         saved_scans.append(scan_id)
-                        self.undo.planes_saved(scan_id, pending[scan_id])
+                        self.undo.planes_saved(scan_id, generation, changed)
         self.export_pending = bool(pending_export_message(self.root))
         return saved_scans
 

@@ -1,6 +1,7 @@
 """Carry saved sticker decisions through Undo of a saved Mark edit."""
 
 from dataclasses import dataclass, replace
+from itertools import chain
 from weakref import WeakSet
 
 from cloudet.core.calculation_errors import CalculationRefused
@@ -9,7 +10,7 @@ from cloudet.data.markers import MarkerSet, STICKER_CLASS
 
 @dataclass(eq=False)
 class StickerEdit:
-    """The planes and observations replaced by one export."""
+    """The observations to carry through a plane edit and its inverse."""
 
     scan: str
     plane_ids: frozenset
@@ -40,27 +41,65 @@ class StickerUndo:
         self.edits = WeakSet()
         self.restores = []
 
-    def track(self, scan, identities):
+    def track(self, scan, identities, *, matches_saved=False):
         """Remember which exported observations an edit can replace."""
         edit = StickerEdit(scan, frozenset(identities))
+        if matches_saved:
+            self._inherit_unsaved(edit)
         self.edits.add(edit)
         return edit
 
-    def planes_saved(self, scan, generation):
-        """Associate the active edits with the transaction that saved their scan."""
-        for edit in self.edits:
-            if edit.scan == scan:
+    def _inherit_unsaved(self, edit):
+        """Give the command returning the plane to disk its verified Undo input."""
+        same_plane = [pending for pending in self.restores
+                      if pending.scan == edit.scan and pending.plane_ids == edit.plane_ids]
+        inherited = {pending for pending in same_plane if pending.inverse_generation is None}
+        if not inherited:
+            return
+        # Use the earlier export's witness. A later review of the disk rows
+        # must still be checked when this command is undone.
+        published = MarkerSet(list(same_plane[0].published))
+        effective = self._with_restores(published, same_plane)
+        edit.before = edit.observations(effective)
+        edit.published = edit.observations(published)
+        # A plane already saved for export can change the published rows
+        # without another plane write. Keep that generation with its witness.
+        edit.saved_generation = next((pending.inverse_generation for pending in same_plane
+                                      if pending.inverse_generation is not None), None)
+        self.restores[:] = [pending for pending in self.restores if pending not in inherited]
+
+    def pending_generation_changed(self, scan, previous, generation):
+        """Carry completed writes forward as soon as their pending record is replaced."""
+        if previous is None:
+            return
+        for edit in chain(self.edits, self.restores):
+            if edit.scan != scan:
+                continue
+            if edit.saved_generation == previous:
                 edit.saved_generation = generation
+            if edit.inverse_generation == previous:
+                edit.inverse_generation = generation
+
+    def planes_saved(self, scan, generation, plane_ids=None):
+        """Associate confirmed plane writes with the new generation."""
+        for edit in self.edits:
+            if edit.scan != scan:
+                continue
+            affected = plane_ids is None or bool(edit.plane_ids & plane_ids)
+            if affected or edit.published is not None:
+                edit.saved_generation = generation
+            if affected:
                 edit.inverse_generation = None
         for edit in self.restores:
-            if edit.scan == scan:
+            if edit.scan == scan and (plane_ids is None or edit.plane_ids & plane_ids):
                 edit.inverse_generation = generation
 
     def restore(self, edits, markers, apply):
         """Verify every affected scan before restoring their planes together."""
         for edit in edits:
             if edit.published is not None and edit.observations(markers) != edit.published:
-                earlier = (pending for pending in self.restores if pending.scan == edit.scan)
+                earlier = (pending for pending in self.restores
+                           if pending.scan == edit.scan and pending.plane_ids & edit.plane_ids)
                 edit.require_published(self._with_restores(markers, earlier))
         apply()
         for edit in edits:
@@ -68,11 +107,13 @@ class StickerUndo:
             if edit.published is not None:
                 self.restores.append(edit)
 
-    def redo(self, edit):
-        """Deactivate the inverse while keeping its saved generation until the next publication."""
+    def redo(self, edit, *, matches_saved=False):
+        """Deactivate this command's inverse before testing earlier unsaved ones."""
         if edit not in self.restores:
-            return self.track(edit.scan, edit.plane_ids)
+            return self.track(edit.scan, edit.plane_ids, matches_saved=matches_saved)
         self.restores.remove(edit)
+        if matches_saved:
+            self._inherit_unsaved(edit)
         self.edits.add(edit)
         return edit
 
