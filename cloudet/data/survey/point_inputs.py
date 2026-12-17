@@ -1,7 +1,6 @@
 """Identify the resolved point files used by a survey action."""
 
 from dataclasses import asdict, dataclass
-from pathlib import Path
 
 from cloudet.data.cache_paths import scan_cache_dir
 from cloudet.data.cloud_identity import CloudSource, capture_cloud_source, prepare_cloud_identity

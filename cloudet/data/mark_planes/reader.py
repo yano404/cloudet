@@ -211,10 +211,10 @@ def read_plane_inlier_region(plane: PlaneFiles) -> tuple[np.ndarray, np.ndarray]
     if not np.array_equal(np.sort(indices[mask]), np.sort(inliers)):
         raise ValueError(f"{path.name}: inliers do not belong to the saved plane region")
     geometry = plane.doc["fit"]["plane"]
-    for field in ("inlier_n", "n_points"):
-        count = geometry.get(field)
+    for count_field in ("inlier_n", "n_points"):
+        count = geometry.get(count_field)
         if count is not None and (type(count) is not int or count != len(inliers)):
-            raise ValueError(f"{path.name}: {field} does not match the saved inlier count")
+            raise ValueError(f"{path.name}: {count_field} does not match the saved inlier count")
     if not len(inliers):
         raise ValueError(f"{path.name}: the fitted plane has no inliers")
     return indices, mask

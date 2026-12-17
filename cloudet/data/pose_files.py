@@ -14,7 +14,7 @@ from cloudet.data.adjustment_ids import open_covariance_archive, require_covaria
 from cloudet.data.files import read_bytes
 from cloudet.data.registration_files import (
     ACTIVE_SOLUTION,
-    covariance_path, load_registration, registration_identity, registration_origin_values, require_converged_solution,
+    covariance_path, registration_identity, registration_origin_values, require_converged_solution,
     read_registration_file, transforms_path,
 )
 from cloudet.data.scans import load_scans

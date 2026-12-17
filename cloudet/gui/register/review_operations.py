@@ -137,14 +137,14 @@ class ReviewOperations:
         missing = [scan for scan in (look.source, look.target) if scan not in view.transforms]
         if missing:
             raise UserError(f"{', '.join(missing)} not registered: Adjust (and use the solution in Measure) first")
-        compute = self._compute_backend(look, index)
+        compute = self._compute_backend(look, face.kind)
         rules = ReviewRules.for_surface(view.settings, face.kind, compute)
         if ReviewRules.for_surface(load_settings(root), face.kind, compute) != rules:
             raise UserError("Review settings changed in another window. Reload them and choose the face again.")
         sources = _cloud_sources(root, look)
         if look.cloud_sources and sources != look.cloud_sources:
             raise UserError("The scan files changed. Choose the overlap again.")
-        key = self._versions(look, index, placement, rules, sources)
+        key = self._versions(look, index, placement, rules, compute, sources)
         return ReviewRequest(root, look, index, placement, view.registration, key,
                              window.files.active_solution_name(), rules, not window.files.read_only, compute, sources)
 
@@ -159,9 +159,9 @@ class ReviewOperations:
         def versions():
             try:
                 kind = self._face(request.look, request.index).kind
-                compute = self._compute_backend(request.look, request.index)
+                compute = self._compute_backend(request.look, kind)
                 values = ReviewRules.for_surface(load_settings(request.root), kind, compute)
-                return self._versions(request.look, request.index, request.placement, values)
+                return self._versions(request.look, request.index, request.placement, values, compute)
             except (OSError, ValueError):
                 return None
 
@@ -176,7 +176,6 @@ class ReviewOperations:
                 )
 
         view.begin_calculation(request, request.placement)
-        face = self._face(request.look, request.index)
         message = overlap_review.review_start_message(request.root, request.look, request.index,
                                                       request.placement)
         window.show_owned_status(inputs, message, workspace="register", immediate=True)
@@ -189,19 +188,19 @@ class ReviewOperations:
                 activity_title="ICP only" if request.placement == "alone" else None,
             ))
 
-    def _compute_backend(self, look, index):
-        if self._face(look, index).kind == "cylinder":
+    def _compute_backend(self, look, kind):
+        if kind == "cylinder":
             return "numpy"
         return resolve_compute_backend(self.window.preferences.compute_backend, n_points=look.found.n_overlap)
 
-    def _versions(self, look, index, placement, rules, sources=None):
+    def _versions(self, look, index, placement, rules, compute, sources=None):
         view = self.window.project_state.view
         paths = (transforms_path(view.root), covariance_path(view.root))
         files = tuple((path.resolve(), FileVersion.at_path(path)) for path in paths)
         sources = _cloud_sources(view.root, look) if sources is None else sources
         inputs = {"adjustment": view.adjustment_id, "read_files": file_states_version(files + sources),
                   "surface": look.source_version}
-        return review_result_key(look, (index, placement), rules, self._compute_backend(look, index), inputs)
+        return review_result_key(look, (index, placement), rules, compute, inputs)
 
     def _present(self, request, result: _ReviewOutput, look, current):
         view = self.window.register_panes.face_review

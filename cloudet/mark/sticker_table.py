@@ -10,7 +10,7 @@ from typing import Callable, Mapping, Sequence
 import numpy as np
 
 from cloudet.core.se3 import transform_point
-from cloudet.data.marker_types import CircleReference, Observation, circle_key, marker_point
+from cloudet.data.marker_types import CircleReference, circle_key, marker_point
 from cloudet.data.files import project_writer
 from cloudet.data.mark_planes.files import scan_plane_docs
 from cloudet.data.layout import scan_dir
