@@ -40,6 +40,7 @@ class StickerUndo:
     def __init__(self):
         self.edits = WeakSet()
         self.restores = []
+        self._undone_unpublished = WeakSet()
 
     def track(self, scan, identities, *, matches_saved=False):
         """Remember which exported observations an edit can replace."""
@@ -72,7 +73,7 @@ class StickerUndo:
         """Carry completed writes forward as soon as their pending record is replaced."""
         if previous is None:
             return
-        for edit in chain(self.edits, self.restores):
+        for edit in chain(self.edits, self.restores, self._undone_unpublished):
             if edit.scan != scan:
                 continue
             if edit.saved_generation == previous:
@@ -106,11 +107,19 @@ class StickerUndo:
             self.edits.remove(edit)
             if edit.published is not None:
                 self.restores.append(edit)
+            elif edit.saved_generation is not None:
+                self._undone_unpublished.add(edit)
 
     def redo(self, edit, *, matches_saved=False):
         """Deactivate this command's inverse before testing earlier unsaved ones."""
         if edit not in self.restores:
-            return self.track(edit.scan, edit.plane_ids, matches_saved=matches_saved)
+            self._undone_unpublished.discard(edit)
+            redone = self.track(edit.scan, edit.plane_ids, matches_saved=matches_saved)
+            if matches_saved and edit.published is None and redone.published is None:
+                # The plane is already on disk. Record the observations only
+                # if its original pending generation is still being published.
+                redone.saved_generation = edit.saved_generation
+            return redone
         self.restores.remove(edit)
         if matches_saved:
             self._inherit_unsaved(edit)

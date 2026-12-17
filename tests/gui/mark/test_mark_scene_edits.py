@@ -7,14 +7,15 @@ import numpy as np
 import pytest
 from PySide6.QtCore import Qt
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QDialog, QLabel, QMessageBox
+from PySide6.QtWidgets import QDialog, QDialogButtonBox, QLabel, QMessageBox
 
 from cloudet.core.plyio import write_ply_xyz
 from cloudet.data.files import project_writer
 from cloudet.data.layout import scan_dir
 from cloudet.data.mark_planes.paths import plane_record_name, planes_dir
 from cloudet.data.marker_types import marker_point
-from cloudet.data.markers import MarkerSet, Observation, load_markers, save_markers
+from cloudet.data.markers import load_markers
+from cloudet.data.sticker_export_status import pending_scans
 from cloudet.data.scans import Scan, ScanSet, save_scans
 from cloudet.data.objects import Objects
 from cloudet.data.settings import load_settings
@@ -25,6 +26,7 @@ from cloudet.mark import merge_fit
 from cloudet.mark.plane_repository import DiskPlaneRepository
 from cloudet.mark.sticker_measurements import measure_marker_point
 from cloudet.mark.sticker_table import sticker_table
+from cloudet.register.use_switch import set_use
 from cloudet.surfaces.mark_guides import read_mark_guides
 from tests.support.register_testbed import open_window
 from tests.support.mark_face_testbed import sticker_face
@@ -135,19 +137,34 @@ def merge_with_stickers(tmp_path, qtbot, monkeypatch, request):
         wait_for_result(qtbot, lambda: mark.state.base_display_xyz is not None)
         model = window.project_state.mark
         points = mark.state.full_points
-        observations = []
         for index, centre in enumerate(centres):
             indices = np.flatnonzero((points[:, 0] < 0) if index == 0 else (points[:, 0] >= 0))
             circle = sticker_circle(0, centre, name=f"Sticker {index}", reasons=["circular_feature"])
-            circle["dot"] = dot = measure_marker_point(circle, points[indices])
+            circle["dot"] = measure_marker_point(circle, points[indices])
             geometry = {"normal": [0., 0., 1.], "d": 0., "status": "ok", "n_points": len(indices),
                         "inlier_local": np.arange(len(indices)), "threshold_mm": 0.1, "mad_sigma_mm": 0.015}
-            plane = model.add_plane(indices, name=f"Patch {index}", fit={"plane": geometry, "circles": [circle]})
-            observations.append(Observation("sample", circle["name"], marker_point(circle), use=index == 0,
-                                            kind="sticker", normal=dot["normal"], face_xyz=dot["face_xyz"],
-                                            offset_mm=dot["height_mm"], plane_id=plane, circle_index=0,
-                                            sigma_mm=0.12, note="Hand reviewed"))
-        save_markers(tmp_path, MarkerSet(observations))
+            model.add_plane(indices, name=f"Patch {index}", fit={"plane": geometry, "circles": [circle]})
+
+        sigma = mark.stickers.sigma.value()
+        mark.stickers.sigma.setValue(0.12)
+        mark.stickers.include_warned.setChecked(True)
+        _save_mark_planes(mark, qtbot)
+        assert not pending_scans(tmp_path)
+        saved = DiskPlaneRepository(tmp_path).load("sample").planes
+        assert len(saved) == 2
+        assert {plane.id: plane.digest for plane in saved} == {plane.id: plane.digest for plane in model.planes()}
+        set_use(tmp_path, ("sticker", "sample", "Sticker 1"), False, "Hand reviewed")
+        rows = {row.marker: row for row in load_markers(tmp_path)}
+        assert rows.keys() == {"Sticker 0", "Sticker 1"}
+        for plane in saved:
+            circle, = plane.entities("circle")
+            row = rows[circle["name"]]
+            assert row.circle_key == ("sample", plane.id, circle["circle_index"])
+            np.testing.assert_allclose(row.xyz, marker_point(circle), rtol=0, atol=1e-12)
+            assert row.sigma_mm == 0.12
+        assert rows["Sticker 0"].use and not rows["Sticker 1"].use
+        assert rows["Sticker 1"].note == "Hand reviewed"
+        mark.stickers.sigma.setValue(sigma)
         if getattr(request, "param", False):
             remeasure = merge_fit.measure_scan_markers
 
@@ -232,6 +249,102 @@ def test_undo_restores_sticker_review(tmp_path, qtbot, merge_with_stickers, rena
     assert not restored.use
     assert restored.note == "Hand reviewed"
     assert restored.sigma_mm == 0.12
+
+
+@pytest.mark.parametrize("merge_with_stickers", [True], indirect=True)
+@pytest.mark.parametrize("save_refused", [False, True], ids=["without-save", "failed-save"])
+def test_undo_restores_sticker_review_after_cancelled_send_and_redo(
+        tmp_path, qtbot, monkeypatch, merge_with_stickers, save_refused):
+    window, model, previous = merge_with_stickers
+    mark = window.mark_page
+    repository = DiskPlaneRepository(tmp_path)
+
+    def saved_planes():
+        return {plane.id: plane.digest for plane in repository.load("sample").planes}
+
+    def marker_rows():
+        return {row.marker: row for row in load_markers(tmp_path)}
+
+    original_planes = {plane.id: plane.digest for plane in previous}
+    original_rows = marker_rows()
+    merged, = model.planes()
+    merged_planes = {merged.id: merged.digest}
+    assert saved_planes() == original_planes
+    assert mark.scans.has_dirty_planes()
+
+    confirmations = []
+
+    def save_then_cancel(dialog):
+        if not confirmations:
+            assert isinstance(dialog, QMessageBox)
+            assert "Save all planes before sending markers to Register?" in dialog.text()
+            assert dialog.standardButtons() == QMessageBox.Save | QMessageBox.Cancel
+            confirmations.append("save planes")
+            return QMessageBox.Save
+        assert confirmations == ["save planes"]
+        assert dialog.windowTitle() == "Send markers to Register"
+        assert any(label.text().startswith("Send ") and " to Register " in label.text()
+                   for label in dialog.findChildren(QLabel))
+        buttons = dialog.findChild(QDialogButtonBox)
+        assert buttons is not None and buttons.button(QDialogButtonBox.Cancel) is not None
+        assert {button.text() for button in buttons.buttons()
+                if buttons.buttonRole(button) == QDialogButtonBox.AcceptRole} == {"Save"}
+        confirmations.append("cancel sending")
+        return QDialog.Rejected
+
+    with monkeypatch.context() as dialogs:
+        dialogs.setattr(window.dialogs, "run", save_then_cancel)
+        mark.stickers.export_button.click()
+    assert confirmations == ["save planes", "cancel sending"]
+    assert saved_planes() == merged_planes
+    assert not mark.scans.has_dirty_planes()
+    assert "sample" in pending_scans(tmp_path)
+    assert marker_rows() == original_rows
+
+    window.edit_history.action.trigger()
+    assert {plane.id: plane.digest for plane in model.planes()} == original_planes
+    assert window.edit_history.redo_action.isEnabled()
+    if save_refused:
+        pending = pending_scans(tmp_path)
+
+        def refuse_plane_write(repository, scan, planes, *, delete=()):
+            assert repository.root == tmp_path and scan == "sample"
+            assert {plane.id for plane in planes} == original_planes.keys() and not delete
+            raise PermissionError("could not write the restored planes")
+
+        with monkeypatch.context() as write_failure:
+            write_failure.setattr(DiskPlaneRepository, "save", refuse_plane_write)
+            with pytest.raises(PermissionError, match="could not write the restored planes"):
+                mark.stickers.save_all_scans()
+        after_failure = pending_scans(tmp_path)
+        assert after_failure["sample"] != pending["sample"]
+        assert after_failure == {**pending, "sample": after_failure["sample"]}
+        assert saved_planes() == merged_planes
+        assert marker_rows() == original_rows
+        assert mark.scans.has_dirty_planes()
+        assert window.edit_history.redo_action.isEnabled()
+
+    window.edit_history.redo_action.trigger()
+    assert {plane.id: plane.digest for plane in model.planes()} == saved_planes() == merged_planes
+    assert not mark.scans.has_dirty_planes()
+    assert "sample" in pending_scans(tmp_path)
+    assert marker_rows() == original_rows
+
+    assert mark.browser.save_all_btn.isEnabled()
+    _save_mark_planes(mark, qtbot)
+    assert not pending_scans(tmp_path)
+    remeasured = marker_rows()["Sticker 1"]
+    original = original_rows["Sticker 1"]
+    assert remeasured.xyz != original.xyz
+    assert remeasured.use and remeasured.note != original.note
+    assert remeasured.sigma_mm == mark.stickers.sigma.value() != original.sigma_mm
+
+    window.edit_history.action.trigger()
+    assert {plane.id: plane.digest for plane in model.planes()} == original_planes
+    _save_mark_planes(mark, qtbot)
+    assert saved_planes() == original_planes
+    assert not pending_scans(tmp_path)
+    assert marker_rows() == original_rows
 
 
 def _save_mark_planes(page, qtbot):
