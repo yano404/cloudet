@@ -23,15 +23,17 @@ Run `cloudet`, then choose **New Project** or **Open Project**. You can change p
 2. Use **Observations** to import cones and photogrammetry. For matching photogrammetry to stickers, first adjust using the observations already linked. Save that result and select its radio button in **Solutions**, then use **Objects › Match to stickers**.
 3. Run **Pre-check**, then **Adjust**. Inspect the network fit and observations that disagree. To inspect a local surface gap, select an overlap in **Positions**, then choose one of its surfaces for **Review**.
 4. Use **Save solution…** to keep the result or check it with **Check**. In **Solutions**, select the radio button beside a result to put it in use for Measure. Select two solutions to enable **Compare the two**.
-5. In **Objects**, create or choose the object and its face. Use **Mark faces…** to assign a saved plane and **Move to face…** to assign selected photogrammetry points. **Name rules…** can fill otherwise unassigned entries.
-
-See [Registration inputs](registration.md) for observation files and the reference frame.
+5. In **Objects**, choose the destination face and right-click an unlinked plane in 3D to **Link Mark plane**. For photogrammetry points, right-click the selected points and choose **Move points to…**. See [Assign observations to faces](registration.md#assign-observations-to-faces) for creating faces and using name rules.
 
 ## Measure and export
 
-1. Open **Measure** and choose a face in **Objects**. Inspect its fitted values and sources. Use **Review** to compare the sources and investigate disagreement.
-2. Add another scan region with **P** if needed. Set **goes to** in **NEXT PICK** to choose where the Pick is saved. See the [Measure guide](measure.md) for automatic routing and source exclusions.
-3. From **Build**, use **Measure faces**, **Construct**, or **Measure** as needed. Read the values and uncertainty in **Dimensions** and use **Export…** to write the quantities you select.
+Check **Measure uses** at the top of the window before collecting points. For multiple device positions, select the saved adjustment you want in **Register › Solutions**.
+
+1. **Faces** — use **Find faces from photogrammetry** to locate scan regions from assigned points. To add a region manually, select a face in **Objects**, check the destination beside **P adds to this face**, then point at the surface in 3D and press **P**.
+2. **Inspect** — choose a face under **to look at**. Check its residuals and compare the sources in **Review**. Use **Looks right** to accept a finding after review. When the checks are complete, choose **Go to Build**.
+3. **Build** — choose a tool in **Construct**, then select its inputs in 3D or the **Browser**. Read the values under **Dimensions**. Check the **export** column for the rows you want and choose **Export geometry…**.
+
+The [Measure guide](measure.md) covers refitting a region, reviewing an earlier operation and exporting the current result.
 
 ## Display and performance
 

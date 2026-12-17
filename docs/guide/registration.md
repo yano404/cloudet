@@ -31,7 +31,17 @@ Sticker noise is modelled separately along the local normal and in the local pla
 2. Make an initial adjustment, save it, and select its radio button in **Solutions**. Then use **Objects › Match to stickers**. Matching uses the sticker positions in the adjustment in use. Check the proposed pairs and any warnings. Manual pairs and exclusions are retained.
 3. Run **Pre-check** and **Adjust** again with the inputs you intend to use. A pair refers to the name and coordinates of its point. If reimporting points invalidates pairs, update the matches before adjusting.
 
-The photogrammetry relationship uses a similarity transform. The adjustment can estimate scale or hold it at one. Photogrammetry points assigned to faces in **Objects** can also be used as independent sources in **Measure**. Project **Name rules…** can suggest assignments; existing manual assignments are preserved.
+The photogrammetry relationship uses a similarity transform. The adjustment can estimate scale or hold it at one. Photogrammetry points assigned to faces in **Objects** can also be used as independent sources in **Measure**.
+
+## Assign observations to faces
+
+Use **Register › Objects** to group measurements of the same physical face across scans. Use **New object…** to create an object. Select the object and choose **New face here…** to add an empty face.
+
+- **Mark planes** — select the destination face in the Browser, right-click an unlinked plane in 3D and choose **Link Mark plane**. To correct an assignment, use **Unlink Mark plane** before linking it to another face.
+- **Photogrammetry points** — select the points in the Browser or in 3D. Right-click and choose **Move points to…** for an existing face. To make a new face from the selection, choose points from a single object and use **New face from …**.
+- **Names** — configure **Name rules…** and use **Create from names…** for unassigned markers. Check the resulting objects and faces before measuring.
+
+Matching a point to a sticker supplies a correspondence for registration. Assigning a point to a face identifies the surface to measure. After adjusting, select the saved solution in **Solutions** and continue to [Measure](measure.md).
 
 ## Inspect the result
 

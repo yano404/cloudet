@@ -24,7 +24,7 @@ Choose **New Project** and select an empty folder. In **Mark**, use **Add scans*
 
 1. **Mark** — open each scan, pick and fit its planes, and measure stickers where available. Review the residuals and use **Save All**.
 2. **Register** — assign scans and cone observations to device positions. Use **Compute overlaps** when using ICP, then **Pre-check** and **Adjust**. Inspect the fit and **Review**. Save a solution and select it for Measure. Use **Objects** to assign Mark planes and photogrammetry points to the faces they describe.
-3. **Measure** — inspect each face and its sources. Use **Build** to construct geometry and measure distances or angles. Choose **Export…** in **Dimensions** to save the results with their uncertainty.
+3. **Measure** — in **Faces**, select a destination face and press **P** over a scan surface, or use **Find faces from photogrammetry**. In **Inspect**, review the fits and their uncertainty. In **Build**, construct geometry, measure distances or angles, then mark the rows to include and choose **Export geometry…**.
 
 The [GUI guide](docs/guide/gui.md) walks through those steps. The [Measure guide](docs/guide/measure.md) explains source comparisons, recipes and exported values.
 

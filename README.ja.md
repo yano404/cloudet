@@ -24,7 +24,7 @@ cloudet
 
 1. **Mark** — scan を開き、面を拾って当てはめます。シールがあれば測ります。残差を確認し、**Save All** を押します。
 2. **Register** — scan とコーンの観測を装置の位置に結び付けます。ICP を使うなら **Compute overlaps** を実行し、**Pre-check**、**Adjust** の順に進みます。適合度や **Review** で接続を確かめ、解を保存して Measure で使うものを選びます。**Objects** で、Mark の平面や写真測量の点を物の面に割り当てます。
-3. **Measure** — 面ごとに出所の一致と不確かさを確かめ、**Build** で作図して距離や角度を測ります。**Dimensions** の **Export…** で結果を書き出します。
+3. **Measure** — **Faces** で追加先の面を選び、3D 表示で対象にポインタを合わせて **P** を押します。写真測量点から探す場合は **Find faces from photogrammetry** を使います。**Inspect** で当てはめ結果と不確かさを確認し、**Build** で作図して距離や角度を測ります。出力する行にチェックを入れ、**Export geometry…** で書き出します。
 
 詳しい手順は [画面の使い方](docs/guide/gui.md) と [Measure のガイド](docs/guide/measure.md) にあります。
 
