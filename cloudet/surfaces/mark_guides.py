@@ -13,7 +13,7 @@ from cloudet.data.mark_planes.identity import MarkPlaneReference, mark_plane_key
 from cloudet.data.files import capture_reads, content_digest, project_writer
 from cloudet.data.object_storage import load_objects, save_objects
 from cloudet.data.operations.catalogue_marks import record_mark_removal, remove_mark_link
-from cloudet.surfaces.face_links import FaceLinks
+from cloudet.surfaces.face_links import FaceLinks, link_addition_notices
 from cloudet.data.mark_planes.catalogue import SavedMarkPlane, register_planes
 from cloudet.data.mark_planes.reader import PlaneFileVersion
 
@@ -126,7 +126,9 @@ class MarkGuideChange:
         """Apply this confirmed choice when the plane's saved record still matches."""
         with project_writer(root), capture_reads() as reads:
             objects = load_objects(root, expected_version=expected_version)
+            previous = objects.saved_version
             _require_current_guide(root, self.guide, reads)
+            link = None
             if self.assign:
                 link = FaceLinks.read(root).confirmed_link(
                     objects, self.guide.key, self.face, [] if notices is None else notices)
@@ -138,6 +140,8 @@ class MarkGuideChange:
                 remove_mark_link(objects, self.face, self.guide.key)
                 action = record_mark_removal(self.face, self.guide.key, workspace=workspace)
             save_objects(root, objects, action=action)
+            if notices is not None and link is not None and objects.saved_version != previous:
+                notices.extend(link_addition_notices((link,), include_planes=False))
             return objects
 
 

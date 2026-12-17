@@ -15,9 +15,10 @@ from cloudet.data.object_faces import Face, Obj, Source
 from cloudet.data.objects import Objects
 from cloudet.data.object_storage import load_objects, save_objects
 from cloudet.data.mark_assignment import MarkPlane
+from cloudet.data.operations.catalogue_marks import MarkLink
 from cloudet.data.operations.catalogue_operations import replay_catalogue_command
 from cloudet.data.operations.catalogue_records import object_catalogue_payload, objects_from_payload
-from cloudet.surfaces.face_links import FaceLinks
+from cloudet.surfaces.face_links import FaceLinks, link_addition_notices
 
 
 @pytest.fixture
@@ -78,6 +79,16 @@ def test_pair_keeps_its_existing_plane(assignments):
 
     assert not options
     assert "S2 kept on Frame › Other." in notices
+
+
+def test_link_additions_show_a_bounded_sample_of_saved_names():
+    links = tuple(MarkLink(Source("mark", "scan", number), (f"P{number}",)) for number in range(1, 6))
+
+    assert link_addition_notices(links, include_planes=True) == [
+        "Also linked 5 Mark planes (scan › p1, scan › p2, scan › p3 and 2 more).",
+        "Added 5 photogrammetry points (P1, P2, P3 and 2 more).",
+    ]
+    assert link_addition_notices((MarkLink(Source("mark", "scan", 1)),), include_planes=False) == []
 
 
 def test_stale_match_keeps_photo_unassigned(tmp_path, assignments):

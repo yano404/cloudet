@@ -18,7 +18,7 @@ from cloudet.data.operations.catalogue_splits import record_level_split, record_
 from cloudet.data.operations.operation_history import read_operation_history
 from cloudet.data.photogrammetry import load_photogrammetry
 from cloudet.data.settings import load_settings
-from cloudet.surfaces.face_links import FaceLinks
+from cloudet.surfaces.face_links import FaceLinks, link_addition_notices
 from cloudet.surfaces.level_proposals import level_proposals
 
 
@@ -34,6 +34,8 @@ def edit_objects(root: str | Path, op: str, target: str, value=None, *, at: str 
             require_saved_object_version(root, snapshot.saved_version)
             objects = deepcopy(snapshot)
         regions = None
+        links = ()
+        previous_version = objects.saved_version
         if op in ("apply split", "reject split"):
             proposal = _current_split_proposal(root, objects, target, value)
             if op == "apply split":
@@ -56,10 +58,12 @@ def edit_objects(root: str | Path, op: str, target: str, value=None, *, at: str 
             require_current_photo_points(root, objects, names, None)
             owner = shared_photo_owner(objects, names)
             created = record_catalogue_command(objects, "new face", owner, value, at=at, workspace=workspace)
-            action = _add_selected_photo_links(root, objects, names, created, [] if notices is None else notices)
+            action, links = _add_selected_photo_links(root, objects, names, created, [] if notices is None else notices)
         else:
             action = record_catalogue_command(objects, op, target, value, workspace=workspace, at=at)
         save_objects(root, objects, action=action, additional_regions=regions)
+        if notices is not None and links and objects.saved_version != previous_version:
+            notices.extend(link_addition_notices(links, include_planes=True))
         return objects
 
 
@@ -67,15 +71,15 @@ def _add_selected_photo_links(root, objects, names, created, notices):
     face_id = created.creates[0].removeprefix("face:")
     previous = previous_photo_faces(objects, names, face_id)
     apply_photo_move(objects, face_id, previous)
-    values = []
+    links = []
     targets = (*created.targets, *(f"photo:{point}" for point in previous))
     for link in FaceLinks.read(root).eligible_photo_links(objects, names, face_id, notices):
         link.attach_mark_link(objects, face_id)
         scan, plane_id = link.source.mark_key
         targets += (f"mark:{scan}:{plane_id}", *(f"photo:{point}" for point in link.photos))
-        values.append(link.mark_link_values())
-    return replace(created, kind=FACE_FROM_PHOTO, targets=targets,
-                   values={**created.values, "previous_faces": previous, "mark_links": values})
+        links.append(link)
+    values = {**created.values, "previous_faces": previous, "mark_links": [link.mark_link_values() for link in links]}
+    return replace(created, kind=FACE_FROM_PHOTO, targets=targets, values=values), links
 
 
 def _current_split_proposal(root, objects, identity, expected):

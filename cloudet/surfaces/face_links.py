@@ -4,6 +4,7 @@ from collections import defaultdict
 from dataclasses import dataclass
 
 from cloudet.core.calculation_errors import CalculationRefused
+from cloudet.core.text import counted
 from cloudet.data.markers import load_markers
 from cloudet.data.object_faces import Source
 from cloudet.data.operations.catalogue_marks import MarkLink
@@ -110,3 +111,21 @@ def _title(objects, face_id):
 def _sticker_conflict(objects, sticker, owners):
     titles = ", ".join(sorted(_title(objects, owner) for owner in owners))
     return f"{sticker} kept on {titles}."
+
+
+def link_addition_notices(links, *, include_planes):
+    """Name the additions that were saved with a catalogue edit."""
+    notices = []
+    if include_planes and links:
+        planes = [f"{link.source.scan} › {link.source.plane or f'p{link.source.plane_id}'}" for link in links]
+        notices.append(f"Also linked {counted(len(planes), 'Mark plane')} ({_short_names(planes)}).")
+    photos = tuple(dict.fromkeys(name for link in links for name in link.photos))
+    if photos:
+        notices.append(f"Added {counted(len(photos), 'photogrammetry point')} ({_short_names(photos)}).")
+    return notices
+
+
+def _short_names(names):
+    shown = ", ".join(names[:3])
+    remaining = len(names) - 3
+    return f"{shown} and {remaining} more" if remaining > 0 else shown
