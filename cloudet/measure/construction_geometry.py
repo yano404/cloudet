@@ -3,7 +3,7 @@
 import numpy as np
 
 from cloudet.data.schema import plane_to_json
-from cloudet.measure.construct_steps import GeometryEntity, construction_anchor_parent, run_construction
+from cloudet.measure.construct_steps import AnchorKind, GeometryEntity, construction_anchor, run_construction
 from cloudet.measure.frame import RigidFrame, aligned_axis_line, aligned_origin_point, aligned_plane
 from cloudet.data.survey.frame_ids import ALIGNED_AXIS_IDS, ALIGNED_KIND, ALIGNED_ORIGIN_ID, ALIGNED_PLANE_IDS, is_aligned_id
 from cloudet.data.survey.measurement_errors import InvalidMeasurement, UnknownGeometry, WrongGeometryKind
@@ -103,32 +103,36 @@ class ConstructionGeometry:
                                   yaw_to=spec.get("yaw_to"), yaw_id=yaw_id, yaw_kind=yaw_kind)
 
     def construct(self, operation):
-        """Construct one value and keep its anchor for later operations."""
+        """Construct one value, keep its anchor, and return the chosen reference."""
         step = operation.values
         identity = step["id"]
         if identity in self.entities:
             raise InvalidMeasurement(f"duplicate id {identity!r}")
         run_construction(self.entities, step, extra_lines=self.aligned_axis_lines(), extra_planes=self.aligned_planes(),
                          extra_points=self.aligned_origin_points(), anchors=self.anchors)
-        anchor = self._anchor(identity, step)
-        if anchor is not None:
-            self.anchors[identity] = anchor
+        reference = construction_anchor(step, identity, self.kind_of(identity),
+                                        has_point=self._has_point, anchors=self.anchors)
+        if reference is not None:
+            anchor = self._anchor_value(reference)
+            if anchor is not None:
+                self.anchors[identity] = anchor
+                return reference
+        return None
 
-    def _anchor(self, identity, step):
-        if step["op"] == "line_from_two_points":
-            return 0.5 * (self.point(step["point_a"]) + self.point(step["point_b"]))
-        kind = self.kind_of(identity)
-        if kind == "point":
+    def _has_point(self, identity):
+        return (identity in self.entities or identity == ALIGNED_ORIGIN_ID) and self.kind_of(identity) == "point"
+
+    def _anchor_value(self, reference):
+        identity = reference.identity
+        if reference.kind is AnchorKind.MIDPOINT:
+            return 0.5 * (self.point(identity) + self.point(reference.second))
+        if reference.kind is AnchorKind.POINT:
             return self.point(identity)
-        point = step.get("point")
-        if point and (point in self.entities or point == ALIGNED_ORIGIN_ID) and self.kind_of(point) == "point":
-            return self.point(point)
-        parent = construction_anchor_parent(step)
-        if parent in self.anchors:
-            return self.anchors[parent].copy()
-        if is_aligned_id(parent):
-            return self.aligned_origin_points().get(ALIGNED_ORIGIN_ID)
-        return self.line(identity).point.copy() if kind == "line" else None
+        if reference.kind is AnchorKind.INHERITED:
+            return self.anchors[identity].copy()
+        if reference.kind is AnchorKind.ALIGNED_ORIGIN:
+            return self.aligned_origin_points().get(identity)
+        return self.line(identity).point.copy()
 
     def records(self):
         """Collect the nominal geometry in the record's plane, line and point sections."""

@@ -4,8 +4,10 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from collections.abc import Callable
+from enum import Enum, auto
 from typing import Any
 import numpy as np
+from cloudet.data.survey.frame_ids import ALIGNED_ORIGIN_ID, is_aligned_id
 from cloudet.data.survey.measurement_errors import InvalidMeasurement, UnknownGeometry, WrongGeometryKind
 from cloudet.measure.geometry import (
     Line,
@@ -43,6 +45,23 @@ class GeometryEntity:
     kind: str  # plane | line | point
     value: Any
     record: dict
+
+
+class AnchorKind(Enum):
+    POINT = auto()
+    MIDPOINT = auto()
+    INHERITED = auto()
+    ALIGNED_ORIGIN = auto()
+    LINE_POINT = auto()
+
+
+@dataclass(frozen=True)
+class ConstructionAnchor:
+    """The reference point chosen for one construction, before evaluating its derivative."""
+
+    kind: AnchorKind
+    identity: str
+    second: str | None = None
 
 
 def _require_plane(
@@ -169,18 +188,18 @@ def _intersect_line_plane_derivative(step, get, anchors, nominal):
     return line_plane_intersection_derivative(get(step["line"]), get(step["plane"]))
 
 
-def _normal_intersection_origin(step, anchors, explicit, project):
+def _normal_intersection_origin(step, anchor_for, explicit, project):
     through = step.get("through")
     if through is not None:
         return explicit(through)
-    anchor = anchors.get(step["source_plane"])
+    anchor = anchor_for(step["source_plane"])
     return project(anchor) if anchor is not None else None
 
 
 def _intersect_normal_plane(step, operands):
     source_id, destination_id = step["source_plane"], step["destination_plane"]
     source = operands.plane(source_id)
-    origin = _normal_intersection_origin(step, operands.anchors, np.asarray,
+    origin = _normal_intersection_origin(step, operands.anchors.get, np.asarray,
                                          lambda anchor: project_point_to_plane(anchor, source))
     value = intersect_normal_plane(source, operands.plane(destination_id), through=origin)
     metadata = {"provenance": "intersection", "parents": [source_id, destination_id], "op": step["op"]}
@@ -189,10 +208,10 @@ def _intersect_normal_plane(step, operands):
     return value, metadata
 
 
-def _intersect_normal_plane_derivative(step, get, anchors, nominal):
+def _intersect_normal_plane_derivative(step, get, anchor_for, nominal):
     source = get(step["source_plane"])
     origin = _normal_intersection_origin(
-        step, anchors, lambda point: Differential.constant(point, source.normal.jacobian.shape[-1]),
+        step, anchor_for, lambda point: Differential.constant(point, source.normal.jacobian.shape[-1]),
         lambda anchor: anchor - source.normal * (vector_dot(source.normal, anchor) + source.offset),
     )
     if origin is None:
@@ -352,15 +371,29 @@ def run_construction(store, step, *, extra_lines, extra_planes, extra_points, an
     _store_entity(store, entity_id, kind, value, {**_geometry_fields(kind, value), **metadata})
 
 
-def construction_derivative(kind, step, get, anchors, nominal):
+def construction_derivative(kind, step, get, anchor_for, nominal):
     """Differentiate the same operation and align its result with the stored geometry."""
-    derivative = _CONSTRUCTIONS[step["op"]].derivative(step, get, anchors, nominal)
+    derivative = _CONSTRUCTIONS[step["op"]].derivative(step, get, anchor_for, nominal)
     if kind in ("plane", "line"):
         return derivative.aligned(nominal)
     return Differential(nominal, derivative.jacobian)
 
 
-def construction_anchor_parent(step):
-    """Identify the operand whose reference point is inherited by the result."""
-    return next((step[key] for key in ("plane", "plane_a", "source_plane", "line", "point", "point_a", "line_a")
-                 if step.get(key)), None)
+def construction_anchor(step, identity, kind, *, has_point, anchors):
+    """Choose the source of a constructed entity's reference point exactly once."""
+    if step["op"] == "line_from_two_points":
+        return ConstructionAnchor(AnchorKind.MIDPOINT, step["point_a"], step["point_b"])
+    if kind == "point":
+        return ConstructionAnchor(AnchorKind.POINT, identity)
+    point = step.get("point")
+    if point and has_point(point):
+        return ConstructionAnchor(AnchorKind.POINT, point)
+    parent = next((step[key] for key in ("plane", "plane_a", "source_plane", "line", "point", "point_a", "line_a")
+                   if step.get(key)), None)
+    if parent in anchors:
+        return ConstructionAnchor(AnchorKind.INHERITED, parent)
+    if is_aligned_id(parent):
+        return ConstructionAnchor(AnchorKind.ALIGNED_ORIGIN, ALIGNED_ORIGIN_ID)
+    if kind == "line":
+        return ConstructionAnchor(AnchorKind.LINE_POINT, identity)
+    return None

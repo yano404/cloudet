@@ -9,6 +9,7 @@ import numpy as np
 import pytest
 
 from cloudet.cli import main
+from cloudet.data.formats import RECIPE, store_payload
 from cloudet.data.object_faces import Face, Source
 from cloudet.data.objects import Objects
 from cloudet.data.object_storage import save_objects
@@ -19,16 +20,19 @@ from cloudet.core.pose_uncertainty import PoseCovariance
 from cloudet.measure.face_covariance import (
     FaceSourceEstimate, SharedFaceErrors, combine_face, project_shared_errors, shared_face_errors,
 )
+from cloudet.measure.build_geometry import built_shapes, construction_preview
 from cloudet.measure.construction_geometry import ConstructionGeometry
 from cloudet.measure import survey_assembly
 from cloudet.data.survey.measurement_errors import InvalidMeasurement
 from cloudet.data.survey.recipe_checks import check_recipe
 from cloudet.data.survey.result_format import read_saved_measurement
-from cloudet.measure.measure_records import save_measure_results, survey_record_values
+from cloudet.measure.measure_records import load_active_survey, read_recorded_survey, save_measure_results, survey_record_values
 from cloudet.measure.source_comparison import compare_survey
 from cloudet.measure.survey_assembly import build_survey
 from cloudet.measure.survey_reads import SurveyReadSet
 from cloudet.measure.survey_solution import SurveySolution
+from cloudet.measure.survey_workflow import run_survey
+from tests.support.survey_testbed import picked_project
 
 
 def _measured(normals, shared_covariance=None, *, independent=False):
@@ -213,6 +217,159 @@ def _uncertainties(assembled):
     return {name: np.asarray(row["uncertainty"]["combined"]["covariance"])
             for name, row in [(entry["id"], entry) for entry in assembled.measurements] +
             list(assembled.planes.items()) + list(assembled.lines.items()) + list(assembled.points.items())}
+
+
+def _anchored_faces(specifications):
+    shared = SharedFaceErrors(np.array([[4.]]), np.zeros((0, 0)), np.zeros((1, 0)), {}, {})
+    faces = []
+    for name, center, normal, tilt, shared_height in specifications:
+        chart = FaceChart.at(np.array(center, dtype=float), np.array(normal, dtype=float))
+        value = np.r_[0., chart.axes.T @ np.asarray(tilt, dtype=float)]
+        response = np.array([[shared_height], [0.], [0.]])
+        source = FaceSourceEstimate("Scan", "scan", value, response, np.diag([.01, 1e-6, 2e-6]), np.zeros((3, 3)))
+        faces.append(combine_face(Face(name, name), chart, [source], (), shared))
+    return SimpleNamespace(solution_id="synthetic", faces=tuple(faces), frame="photogrammetry", shared=shared,
+                           owners={face.face_id: None for face in faces}, warnings=(), point_samples=(),
+                           photo_frame_version=None)
+
+
+def _save_anchored_survey(project, measured, assembly):
+    solution = SurveySolution(measured.solution_id, None)
+    body = survey_record_values(measured, compare_survey(measured), assembly)
+    save_measure_results(project, solution, body, SurveyReadSet(project, {}), sources={})
+    return read_recorded_survey(project, solution.identity)
+
+
+def test_equal_explicit_and_inherited_coordinates_have_different_uncertainty(tmp_path):
+    measured = _anchored_faces([
+        ("source", [10., 20., 30.], [0., 0., 1.], [-.25, 0., 0.], 1.),
+        ("roof", [10., 20., 40.], [0., 0., 1.], [0., 0., 0.], 0.),
+    ])
+    recipe = {
+        "faces": {name: {"face_id": name} for name in ("source", "roof")},
+        "construct": [
+            _step("intersect_normal_plane", "inherited", source_plane="source", destination_plane="roof"),
+            _step("intersect_normal_plane", "fixed", source_plane="source", destination_plane="roof",
+                  through=[10., 20., 30.]),
+            _step("plane_from_plane_point", "through_hit", plane="roof", point="fixed"),
+        ],
+    }
+    assembly = build_survey(measured, recipe)
+    recorded = _save_anchored_survey(tmp_path, measured, assembly)
+    points = recorded.body["assembly"]["points"]
+    assert assembly.warnings == ()
+    assert set(points) == {"inherited", "fixed"}
+    assert set(recorded.body["assembly"]["planes"]) == {"source", "roof", "through_hit"}
+    for name, expected_variance in (("inherited", .25), ("fixed", 0.)):
+        np.testing.assert_allclose(points[name]["xyz"], [12.5, 20., 40.], rtol=0, atol=1e-12)
+        preview = construction_preview(recorded, recipe, name)
+        assert preview.kind == "point"
+        np.testing.assert_allclose(preview.anchor, points[name]["xyz"], rtol=0, atol=1e-12)
+        assert points[name]["uncertainty"]["connection"]["covariance"][0][0] == pytest.approx(expected_variance)
+    shape = construction_preview(recorded, recipe, "through_hit")
+    assert shape.kind == "plane"
+    np.testing.assert_allclose(shape.anchor, points["fixed"]["xyz"], rtol=0, atol=1e-12)
+
+    step = 1e-4
+    delta = np.array([step, 0., 0., 0., 0., 0.])
+    hi = _values(build_survey(_with_face_offsets(measured, delta), recipe))
+    lo = _values(build_survey(_with_face_offsets(measured, -delta), recipe))
+    assert (hi["inherited"][0] - lo["inherited"][0]) / (2 * step) == pytest.approx(-.25)
+    assert (hi["fixed"][0] - lo["fixed"][0]) / (2 * step) == pytest.approx(0.)
+
+
+def test_skew_line_uncertainty_does_not_discard_nominal_constructions(tmp_path):
+    measured = _anchored_faces([
+        ("a", [10., 20., 0.], [0., 0., 1.], [0., 0., 0.], 0.),
+        ("d", [13., 28., 0.], [0., 0., 1.], [0., 0., 0.], 0.),
+        ("b", [0., 0., 5.], [0., 1., 0.], [0., 0., 0.], 0.),
+        ("c", [0., 0., 6.], [1., 0., 0.], [0., 0., 0.], 0.),
+        ("roof", [10., 20., 40.], [0., 0., 1.], [0., 0., 0.], 0.),
+    ])
+    recipe = {
+        "faces": {name: {"face_id": name} for name in ("a", "d", "b", "c", "roof")},
+        "construct": [_step("intersect_planes", "ab", plane_a="a", plane_b="b")],
+        "measures": [],
+    }
+    expected = {"ab": "line"}
+    for side, other in (("skew", "d"), ("coplanar", "a")):
+        line, plane, offset, point, size = (f"{side}_{kind}" for kind in ("line", "plane", "offset", "hit", "size"))
+        expected.update({line: "line", plane: "plane", offset: "plane", point: "point", size: "distance"})
+        recipe["construct"].extend([
+            _step("intersect_planes", line, plane_a=other, plane_b="c"),
+            _step("plane_from_two_lines", plane, line_a="ab", line_b=line),
+            _step("offset", offset, plane=plane, distance_mm=5.),
+            _step("intersect_normal_plane", point, source_plane=offset, destination_plane="roof"),
+        ])
+        recipe["measures"].append(_step("distance_point_plane", size, point=point, plane="a"))
+
+    assembly = build_survey(measured, recipe)
+    recorded = _save_anchored_survey(tmp_path, measured, assembly)
+    rows = recorded.body["assembly"]
+    shapes = built_shapes(recorded, recipe, expected)
+    assert {name: shape.kind for name, shape in shapes.items()} == expected
+    for side in ("skew", "coplanar"):
+        point = f"{side}_hit"
+        assert point in rows["points"]
+        np.testing.assert_allclose(rows["points"][point]["xyz"], [10., 20., 40.], rtol=0, atol=1e-12)
+        np.testing.assert_allclose(shapes[point].anchor, rows["points"][point]["xyz"], rtol=0, atol=1e-12)
+        for kind, suffix in (("planes", "plane"), ("planes", "offset"), ("points", "hit")):
+            assert ("uncertainty" in rows[kind][f"{side}_{suffix}"]) == (side == "coplanar")
+    sizes = {row["id"]: row for row in rows["measurements"]}
+    assert sizes.keys() == {"skew_size", "coplanar_size"}
+    assert sizes["skew_size"]["value"] == sizes["coplanar_size"]["value"] == 40.
+    assert "uncertainty" not in sizes["skew_size"]
+    assert sizes["coplanar_size"]["uncertainty"]["combined"]["covariance"][0][0] > 0.
+    assert rows["warnings"] == [
+        "skew_plane: uncertainty unavailable (line errors can make the two lines skew)",
+        "skew_offset: uncertainty unavailable ('skew_plane')",
+        "skew_hit: uncertainty unavailable ('skew_offset')",
+        "skew_size: uncertainty unavailable ('skew_hit')",
+    ]
+
+
+def test_external_recipe_rejects_unused_operands_before_saving(tmp_path):
+    root = tmp_path / "project"
+    root.mkdir()
+    picked_project(root)
+    construct = [
+        _step("offset", "raised", plane="front", distance_mm=8.),
+        _step("intersect_normal_plane", "hit", source_plane="front", destination_plane="raised",
+              through=[7., 9., 0.]),
+        _step("line_from_point_normal", "axis", plane="front", point="hit"),
+        _step("plane_from_plane_point", "at_hit", plane="front", point="hit", label="At the hit"),
+        _step("offset", "second_offset", plane="at_hit", distance_mm=3.),
+    ]
+    recipe = {
+        "faces": {"front": {"face_id": "front"}},
+        "construct": construct,
+        "frame": {"axis": "axis", "origin": "hit"},
+        "measures": [_step("distance_point_plane", "height", point="hit", plane="front", label="Height")],
+    }
+    valid_path = store_payload(tmp_path / "selected.json", RECIPE, recipe)
+    valid = run_survey(root, recipe_path=valid_path)
+    previous = valid.saved.read_bytes()
+    recorded = load_active_survey(root)
+    assert recorded.is_current
+    assembly = recorded.body["assembly"]
+    assert set(assembly["planes"]) == {"front", "raised", "at_hit", "second_offset"}
+    assert set(assembly["points"]) == {"hit"} and set(assembly["lines"]) == {"axis"}
+    assert assembly["frame"] is not None
+    assert assembly["points"]["hit"]["through"] == [7., 9., 0.]
+    assert assembly["recipe"]["construct"][3]["label"] == "At the hit"
+    measurement, = assembly["measurements"]
+    assert measurement["id"] == "height" and measurement["label"] == "Height"
+    assert measurement["value"] == pytest.approx(8.)
+
+    for name, field, operand in (("missing-point", "point", "missing"), ("known-point", "point", "hit"),
+                                 ("extra-plane", "plane_a", "front")):
+        invalid_step = {**construct[-1], field: operand}
+        invalid = {**recipe, "construct": [*construct[:-1], invalid_step]}
+        invalid_path = store_payload(tmp_path / f"{name}.json", RECIPE, invalid)
+        with pytest.raises(InvalidMeasurement, match=f"offset does not accept operand fields '{field}'"):
+            run_survey(root, recipe_path=invalid_path)
+        assert valid.saved.read_bytes() == previous
+        assert load_active_survey(root).is_current
 
 
 def test_values_follow_existing_recipe():

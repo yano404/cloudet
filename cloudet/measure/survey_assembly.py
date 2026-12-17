@@ -10,7 +10,7 @@ from cloudet.core.covariance_numerics import compose_derivatives, propagate_cova
 from cloudet.data.survey.measurement_errors import InvalidMeasurement, UndefinedDerivative
 from cloudet.measure.aligned_derivatives import aligned_derivatives
 from cloudet.measure.assembly_covariance import assembly_covariance_parts
-from cloudet.measure.construct_steps import construction_anchor_parent, construction_derivative
+from cloudet.measure.construct_steps import AnchorKind, construction_derivative
 from cloudet.measure.construction_geometry import ConstructionGeometry
 from cloudet.measure.construction_derivatives import PlaneDerivative, measurement_derivative
 from cloudet.measure.differential import Differential, vector_dot, vector_length
@@ -76,41 +76,32 @@ def _propagate_shared(gradient, source, location):
     return project_selected_covariance(response, source.covariance, location)
 
 
-def _remember_anchor(step, entity_id, geometry, values, anchors, get):
-    if entity_id not in geometry.anchors:
-        return
-    if step["op"] == "line_from_two_points":
-        anchors[entity_id] = (get(step["point_a"]) + get(step["point_b"])) / 2
-        return
-    if geometry.kind_of(entity_id) == "point":
-        anchors[entity_id] = values[entity_id]
-        return
-    parent = construction_anchor_parent(step)
-    point = step.get("point")
-    if point and geometry.kind_of(point) == "point":
-        anchors[entity_id] = get(point)
-    elif parent in anchors:
-        anchors[entity_id] = anchors[parent]
-    elif is_aligned_id(parent):
-        anchors[entity_id] = get("aligned.origin")
-    elif geometry.kind_of(entity_id) == "line":
-        anchors[entity_id] = values[entity_id].point
+def _anchor_derivative(reference, get, anchor_for):
+    identity = reference.identity
+    if reference.kind is AnchorKind.MIDPOINT:
+        return (get(identity) + get(reference.second)) / 2
+    if reference.kind is AnchorKind.INHERITED:
+        return anchor_for(identity)
+    if reference.kind is AnchorKind.LINE_POINT:
+        return get(identity).point
+    return get(identity)
 
 
-def _compute_entities(geometry, steps, values, anchors, get, warnings):
+def _compute_entities(geometry, steps, values, anchors, get, anchor_for, warnings):
     for operation in steps:
         step = operation.values
         entity_id = step["id"]
         try:
-            geometry.construct(operation)
+            reference = geometry.construct(operation)
         except CalculationRefused as error:
             warnings.append(f"{entity_id}: cannot compute ({error})")
             continue
         kind = geometry.kind_of(entity_id)
         nominal = geometry.value(entity_id)
         try:
-            values[entity_id] = construction_derivative(kind, step, get, anchors, nominal)
-            _remember_anchor(step, entity_id, geometry, values, anchors, get)
+            values[entity_id] = construction_derivative(kind, step, get, anchor_for, nominal)
+            if reference is not None:
+                anchors[entity_id] = _anchor_derivative(reference, get, anchor_for)
         except CalculationRefused as error:
             warnings.append(f"{entity_id}: uncertainty unavailable ({error})")
 
@@ -204,7 +195,15 @@ def build_survey(result, recipe=None):
         except KeyError as error:
             raise UndefinedDerivative(str(error)) from error
 
-    _compute_entities(geometry, checked.constructions, values, anchors, get, warnings)
+    def anchor_for(entity_id):
+        if entity_id not in geometry.anchors:
+            return None
+        try:
+            return anchors[entity_id]
+        except KeyError as error:
+            raise UndefinedDerivative(str(error)) from error
+
+    _compute_entities(geometry, checked.constructions, values, anchors, get, anchor_for, warnings)
     measurements = tuple(_measurements(geometry, checked.measurements, recipe.get("measures") or (), get, parts, warnings))
     planes, lines, points, aligned, frame = _assemble_records(geometry, values, parts, warnings)
     return SurveyAssembly(planes, lines, points, measurements, aligned, frame, tuple(warnings), recipe)

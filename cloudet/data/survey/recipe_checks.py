@@ -11,7 +11,7 @@ from cloudet.data.schema import (
     require_recipe_version,
 )
 from cloudet.data.survey.measurement_errors import InvalidMeasurement, UnknownGeometry
-from cloudet.data.survey.ops import MEASURE_OPERAND_FIELDS, CONSTRUCTION_BY_OP
+from cloudet.data.survey.ops import CONSTRUCTION_BY_OP, MEASURE_OPERAND_FIELDS, RECIPE_OPERAND_KEYS
 
 
 @dataclass(frozen=True)
@@ -180,6 +180,11 @@ def parse_construct_step(step, *, where: str) -> ConstructionStep:
         _result_kind, operands, scalars, must_differ = _construct_step_schema(op)
     except ValueError as exc:
         raise InvalidMeasurement(f"{where}: {exc}") from exc
+    allowed_operands = {key for key, _ in operands}
+    unexpected_operands = (step.keys() & RECIPE_OPERAND_KEYS.keys()) - allowed_operands
+    if unexpected_operands:
+        fields = ", ".join(repr(key) for key in sorted(unexpected_operands))
+        raise InvalidMeasurement(f"{where}: {op} does not accept operand fields {fields}")
     resolved: list[str] = []
     for key, kind in operands:
         val = step.get(key)
