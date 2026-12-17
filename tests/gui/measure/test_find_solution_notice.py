@@ -6,7 +6,10 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
+from cloudet.data.face_acquisition import cached_face_acquisition_path, confirmed_acquisition_path, load_face_acquisition
 from cloudet.data.formats import TRANSFORMS, load_payload, store_payload
+from cloudet.data.operations.find_history import find_result_key
+from cloudet.data.operations.operation_history import FIND_ACTION, read_operation_history
 from cloudet.data.registration_files import covariance_path, transforms_path
 from cloudet.data.solutions import record_solution, save_solution
 from cloudet.data.survey.paths import result_path
@@ -80,6 +83,14 @@ def test_find_clears_only_a_completed_switch_notice_after_adoption(tmp_path, qtb
         assert not notice.can_retry and "Measured 1 faces" in notice.message
         assert page.solution_notice.text().endswith(notice.message)
         measured = result_path(tmp_path, "revised")
+        status_events = []
+        show_status = window.status
+
+        def remember_status(message, *args, **kwargs):
+            status_events.append(message)
+            show_status(message, *args, **kwargs)
+
+        monkeypatch.setattr(window, "status", remember_status)
 
         def find_finished(count):
             return len(runs) == count and not page.face_search.running and record_for("revised")
@@ -95,12 +106,19 @@ def test_find_clears_only_a_completed_switch_notice_after_adoption(tmp_path, qtb
         qtbot.waitUntil(lambda: find_finished(1), timeout=30_000)
         assert window.project_state.view.measure_solution_notice == notice
         assert runs[0] is None and load_active_survey(tmp_path).body == page.faces.record.body
+        assert not any("could not finish" in event or "Could not find faces" in event for event in status_events)
 
+        history = read_operation_history(tmp_path)
+        undo_index = window.edit_history.stack.index()
+        status_events.clear()
         qtbot.waitUntil(page.stages.find.isEnabled, timeout=15_000)
         page.stages.find.click()
         qtbot.waitUntil(lambda: find_finished(2), timeout=30_000)
         assert window.project_state.view.measure_solution_notice == notice
         assert runs[1] is None and load_active_survey(tmp_path).body == page.faces.record.body
+        assert "Find results saved. Measure could not finish: Cannot measure the found faces" in status_events
+        assert_just_published_find(tmp_path, history, "revised")
+        assert window.edit_history.stack.index() == undo_index + 1
         prior_refits = tuple(refits)
 
         qtbot.waitUntil(page.stages.find.isEnabled, timeout=15_000)
@@ -114,6 +132,68 @@ def test_find_clears_only_a_completed_switch_notice_after_adoption(tmp_path, qtb
         assert tuple(refits) == prior_refits
         assert window.project_state.view.measure_solution_notice is None
         assert not page.solution_notice.text()
+
+
+def assert_just_published_find(root, previous, solution):
+    operations = read_operation_history(root).operations
+    action = operations[-1]
+    assert operations[:-1] == previous.operations and action.kind == FIND_ACTION
+    saved = load_face_acquisition(root, solution)
+    assert saved.result_key == find_result_key(action) and saved.faces["top"].sources
+    assert cached_face_acquisition_path(root, solution, saved.result_key).is_file()
+    assert confirmed_acquisition_path(root, solution, saved.result_key).is_file()
+
+
+def test_find_failure_before_publication_reports_search_error(tmp_path, qtbot, monkeypatch):
+    def unavailable(*args, **kwargs):
+        raise OSError("3D unavailable")
+
+    def refuse_find(*args, **kwargs):
+        raise OSError("No search inputs")
+
+    def unexpected_measure(*args, **kwargs):
+        pytest.fail("A failed search reached Measure")
+
+    monkeypatch.setattr(render_surface, "create_render_view", unavailable)
+    photogrammetry_search_project(tmp_path)
+    monkeypatch.setattr(face_search, "find_faces", refuse_find)
+    monkeypatch.setattr(face_search, "run_survey", unexpected_measure)
+
+    with open_window(qtbot, tmp_path) as window:
+        window.set_workspace("measure")
+        page = window.measure_page
+        qtbot.waitUntil(page.stages.find.isEnabled, timeout=15_000)
+        page.stages.find.click()
+        qtbot.waitUntil(lambda: not page.face_search.running
+                        and window.status_message(workspace="measure") == "Could not find faces: No search inputs",
+                        timeout=15_000)
+        assert read_operation_history(tmp_path) is None and load_face_acquisition(tmp_path, "placed") is None
+        assert window.edit_history.stack.count() == 0
+
+
+def test_cancel_does_not_hide_a_measure_error_after_find(monkeypatch):
+    stopped = Event()
+    cause = OSError("Measuring failed while stopping")
+
+    def fail_measure(*args, **kwargs):
+        stopped.set()
+        raise cause
+
+    monkeypatch.setattr(face_search, "find_faces", lambda *_args, **_kwargs: object())
+    monkeypatch.setattr(face_search, "run_survey", fail_measure)
+    window = SimpleNamespace(
+        preferences=SimpleNamespace(compute_backend="numpy"),
+        edit_history=SimpleNamespace(run_job=lambda _root, calculate, job: calculate(job)),
+    )
+    signal = SimpleNamespace(emit=lambda *_: None)
+    view = SimpleNamespace(window=window, found=signal, fitting=signal)
+    work = face_search.FaceSearch._search(view, SimpleNamespace(selection=(None,)))
+    job = SimpleNamespace(cancelled=stopped.is_set, report_progress=lambda *_: None)
+
+    with pytest.raises(RuntimeError, match=str(cause)) as failure:
+        work(job)
+
+    assert stopped.is_set() and failure.value.__cause__ is cause
 
 
 @pytest.mark.parametrize("protected", ["retry", "newer notice", "other solution", "stale"])

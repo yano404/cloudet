@@ -16,6 +16,10 @@ from cloudet.measure.survey_workflow import run_survey
 _EMPTY_GUIDES = FaceGuides({}, (), None)
 
 
+class _MeasureAfterFindFailed(RuntimeError):
+    """Measure failed after the new acquisition was saved."""
+
+
 class FaceSearch(QObject):
     """Use the window's work lanes to find faces and update their scene."""
 
@@ -123,7 +127,10 @@ class FaceSearch(QObject):
                                      found=partial(self.found.emit, request), compute_backend=compute_backend)
             measured_solution = None
             if acquisition is not None and not job.cancelled():
-                survey = run_survey(root, cancelled=job.cancelled, progress=partial(self.fitting.emit, request))
+                try:
+                    survey = run_survey(root, cancelled=job.cancelled, progress=partial(self.fitting.emit, request))
+                except Exception as error:
+                    raise _MeasureAfterFindFailed(str(error)) from error
                 if survey is not None:
                     measured_solution = survey.measurement.solution.identity
             return acquisition, measured_solution
@@ -153,7 +160,9 @@ class FaceSearch(QObject):
     def _done(self, request, worker):
         self.previews = {}
         if worker.error is not None:
-            self.window.status(f"Could not find faces: {worker.error}", workspace="measure")
+            prefix = ("Find results saved. Measure could not finish"
+                      if isinstance(worker.error, _MeasureAfterFindFailed) else "Could not find faces")
+            self.window.status(f"{prefix}: {worker.error}", workspace="measure")
             self.refresh()
             return
         if worker.result is None:
