@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import replace
+import json
 
 import numpy as np
 import pytest
@@ -11,6 +12,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QDialog, QPlainTextEdit
 
 from cloudet.data.layout import scan_dir
+from cloudet.data.mark_planes.paths import plane_record_name, planes_dir
 from cloudet.data.marker_checks import check_manual_markers
 from cloudet.data.markers import MarkerSet, Observation, load_markers, markers_path, save_markers
 from cloudet.data.photo_matches import MatchPair, MatchResult, Similarity, load_matches, save_matches
@@ -433,7 +435,12 @@ def test_unreadable_group_keeps_old_stickers(open_mark, tmp_path):
     export_markers(root, sticker_table(root, ["scan_5", "scan_6"])[1])
     before = {o.scan: o for o in load_markers(root).observations}
     assert {scan: row.marker for scan, row in before.items()} == {"scan_5": "S001", "scan_6": "S001"}
-    sorted((scan_dir(root, "scan_6") / "planes").glob("*.json"))[0].write_text("{ not json")
+    plane = planes_dir(scan_dir(root, "scan_6")) / plane_record_name(0)
+    previous = plane.read_bytes()
+    malformed = b"{ not json"
+    assert isinstance(json.loads(previous), dict)
+    plane.write_bytes(malformed)
+    assert plane.read_bytes() == malformed
     rows, merged = sticker_table(root, ["scan_5", "scan_6"])
     assert any("scan_6: plane" in w and "kept as they are" in w for w in merged.warnings), merged.warnings
     assert {o.scan: o for o in merged.markers.observations} == before

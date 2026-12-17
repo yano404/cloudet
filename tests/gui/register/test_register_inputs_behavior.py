@@ -59,7 +59,7 @@ def test_point_appears_under_its_face(objects_window):
     assert "on Front" in window.register_panes.card.text()
 
 
-def test_creates_first_object(register, monkeypatch):
+def test_creates_first_object(register, monkeypatch, qtbot):
     """RG-002: New object can create the first object in a project.
 
     Creates first object without preexisting objects.
@@ -67,16 +67,18 @@ def test_creates_first_object(register, monkeypatch):
     assert load_objects(register.project_state.view.root) is None
     choose_text(monkeypatch, register, "Stand")
     button(tab(register.register_panes.tabs, "Objects"), "New object…").click()
+    wait_for_result(qtbot, lambda: not register.job_queue.sequence.busy)
     created, = load_objects(register.project_state.view.root).objects
     assert created.name == "Stand"
 
 
-def test_rename_preserves_object_id(objects_window, monkeypatch):
+def test_rename_preserves_object_id(objects_window, monkeypatch, qtbot):
     """RG-004: Renaming a selected object changes its name and retains its ID."""
     window = objects_window
     choose_row(window, "Objects", ObjectKey("frame"))
     choose_text(monkeypatch, window, "Rack")
     button(window, "Rename…").click()
+    wait_for_result(qtbot, lambda: not window.job_queue.sequence.busy)
     assert load_objects(window.project_state.view.root).object("frame").name == "Rack"
 
 

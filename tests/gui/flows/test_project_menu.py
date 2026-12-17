@@ -73,12 +73,14 @@ def test_creation_refuses_nonempty_folder(windows, tmp_path, monkeypatch):
     folder.mkdir()
     note = folder / "notes.txt"
     note.write_text("keep me")
+    before = set(folder.iterdir())
 
     choose(windows, folder, monkeypatch, "New Project…")
 
     assert windows.current is welcome
     assert "Choose an empty folder" in welcome.actions.errors[-1]
-    assert list(folder.iterdir()) == [note]
+    assert set(folder.iterdir()) == before
+    assert note.read_text() == "keep me"
 
 
 def test_a_new_project_opens_in_mark(windows, tmp_path, monkeypatch):

@@ -20,6 +20,15 @@ from tests.support.register_testbed import open_window
 from tests.support.window_actions import wait_for_result
 
 
+def rename_right_face_and_wait(qtbot, window, name):
+    editor = window.register_panes.objects_tab.actions
+    window.guard(lambda: editor.edit("rename face", "right", name), workspace="register")
+    wait_for_result(qtbot, lambda: not window.job_queue.sequence.busy)
+    assert load_objects(window.project_state.view.root).face("right").name == name
+    assert window.edit_history.action.isEnabled()
+    assert window.edit_history.action.text() == "Undo Rename face"
+
+
 @pytest.mark.rendering
 def test_undo_import_keeps_the_earlier_find(qtbot, search_project, monkeypatch):
     root = search_project
@@ -44,9 +53,7 @@ def test_undo_import_keeps_the_earlier_find(qtbot, search_project, monkeypatch):
 def test_reopen_clears_saved_catalogue_edit(qtbot, fitted_survey):
     root, _, _ = fitted_survey
     with open_window(qtbot, root) as window:
-        window.guard(lambda: window.register_panes.objects_tab.actions.edit("rename face", "right", "Toward probe"),
-                     workspace="register")
-        assert window.edit_history.action.isEnabled()
+        rename_right_face_and_wait(qtbot, window, "Toward probe")
     with open_window(qtbot, root) as window:
         assert not window.edit_history.action.isEnabled()
         assert not window.edit_history.redo_action.isEnabled()
@@ -84,8 +91,7 @@ def test_open_cannot_undo_a_cli_edit(qtbot, paired_photo_points):
 def test_rename_can_be_redone(qtbot, fitted_survey):
     root, _, _ = fitted_survey
     with open_window(qtbot, root) as window:
-        editor = window.register_panes.objects_tab.actions
-        window.guard(lambda: editor.edit("rename face", "right", "Toward probe"), workspace="register")
+        rename_right_face_and_wait(qtbot, window, "Toward probe")
         window.edit_history.action.trigger()
         wait_for_result(qtbot, lambda: not window.job_queue.sequence.busy)
         assert load_objects(root).face("right").name == "Right"
@@ -100,13 +106,12 @@ def test_rename_can_be_redone(qtbot, fitted_survey):
 def test_next_edit_discards_redo(qtbot, fitted_survey):
     root, _, _ = fitted_survey
     with open_window(qtbot, root) as window:
-        editor = window.register_panes.objects_tab.actions
-        window.guard(lambda: editor.edit("rename face", "right", "Toward probe"), workspace="register")
+        rename_right_face_and_wait(qtbot, window, "Toward probe")
         window.edit_history.action.trigger()
         wait_for_result(qtbot, lambda: not window.job_queue.sequence.busy)
         assert window.edit_history.redo_action.isEnabled()
 
-        window.guard(lambda: editor.edit("rename face", "right", "Near probe"), workspace="register")
+        rename_right_face_and_wait(qtbot, window, "Near probe")
 
         assert not window.edit_history.redo_action.isEnabled()
 
@@ -115,8 +120,7 @@ def test_next_edit_discards_redo(qtbot, fitted_survey):
 def test_refuses_an_external_record_change(qtbot, fitted_survey):
     root, _, _ = fitted_survey
     with open_window(qtbot, root) as window:
-        editor = window.register_panes.objects_tab.actions
-        window.guard(lambda: editor.edit("rename face", "right", "Toward probe"), workspace="register")
+        rename_right_face_and_wait(qtbot, window, "Toward probe")
         save_markers(root, MarkerSet([Observation("first", "C1", (1., 2., 3.))]))
 
         window.edit_history.action.trigger()

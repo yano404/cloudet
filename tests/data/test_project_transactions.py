@@ -9,8 +9,10 @@ import numpy as np
 import pytest
 from PySide6.QtWidgets import QDialog
 
+from cloudet.data.calculation_values import calculation_input_version
 from cloudet.data.files import FileLock, project_write_lock_path, track_publications
-from cloudet.data.input_versions import input_versions
+from cloudet.data.input_records import INPUTS
+from cloudet.data.input_versions import input_versions, observation_version_changes
 from cloudet.data.markers import MarkerSet, Observation, load_markers, save_markers
 from cloudet.data.presence import ProjectPresence
 from cloudet.data.references import references_path
@@ -180,14 +182,25 @@ def test_read_only_refuses_settings_write(read_only_registration):
 def test_saved_inputs_match_worker_reads(qtbot, window, monkeypatch):
     """Saving an adjustment keeps the inputs read by its worker."""
     root = window.project_state.view.root
-    calculated_with = input_versions(root)
+    markers = INPUTS["markers"]
     window.registration.adjust()
     wait_for_result(qtbot, lambda: window.project_state.view.pending is not None)
 
-    save_markers(root, MarkerSet([Observation("a", "T1", (0, 0, 0))], sigma_mm=0.03))
-    assert input_versions(root)["markers"] != calculated_with["markers"]
+    calculated_with = window.project_state.view.pending.result.snapshot.observation_versions()
+    assert markers in calculated_with
+    assert calculated_with[markers] is None
+    assert not (root / markers).exists()
+    previous = {solution.id for solution in load_solutions(root)}
 
+    marker_file = save_markers(root, MarkerSet([Observation("a", "T1", (0, 0, 0))], sigma_mm=0.03))
+    current = calculation_input_version(root, markers, marker_file.read_bytes())
+    assert current is not None and current != calculated_with[markers]
     monkeypatch.setattr(window.dialogs, "run", lambda _dialog: QDialog.Accepted)
     window.files.save_solution()
 
-    assert load_solutions(root)[-1].inputs == calculated_with
+    saved = {solution.id: solution for solution in load_solutions(root)}
+    assert previous <= saved.keys()
+    identity, = saved.keys() - previous
+    recorded = saved[identity].extra["observation_versions"]
+    assert recorded == calculated_with
+    assert observation_version_changes(root, recorded)[markers] == "changed"

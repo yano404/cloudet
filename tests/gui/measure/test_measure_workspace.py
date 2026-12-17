@@ -10,6 +10,7 @@ from cloudet.data.object_faces import Face, Obj, Source, SourceIdentity
 from cloudet.data.object_source_edits import move_scan_sources
 from cloudet.data.objects import Objects
 from cloudet.data.object_storage import load_objects, objects_path, save_objects
+from cloudet.data.osfiles import glob_files
 from cloudet.gui.common.object_dialogs import face_options
 from cloudet.gui.measure.stages import MeasureStage
 from cloudet.gui.project_selection import FaceInputKey, FaceKey
@@ -215,6 +216,8 @@ def test_pages_reuse_saved_assignments(project, qtbot, monkeypatch):
         assert page.objects is saved
         window.set_workspace("register")
         browser.actions.edit("rename face", "top", "Upper side")
+        wait_for_result(qtbot, lambda: not window.job_queue.sequence.busy
+                        and window.project_state.view.catalogue.objects.face("top").name == "Upper side")
         window.set_workspace("measure")
 
         assert reads == [object_storage.objects_path(project).parent]
@@ -224,7 +227,7 @@ def test_pages_reuse_saved_assignments(project, qtbot, monkeypatch):
 
 def test_unreadable_pick_keeps_notice(project, qtbot):
     """Unreadable pick keeps the browser notice."""
-    pick, = objects_path(project).parent.joinpath("picks").glob("*.npy")
+    pick, = glob_files(objects_path(project).parent / "picks", "*.npy")
     np.save(pick, np.arange(10, 16, dtype=np.int64))
     with open_window(qtbot, project) as window:
         window.set_workspace("measure")
@@ -237,7 +240,7 @@ def test_unreadable_pick_keeps_notice(project, qtbot):
 
 def test_reopening_checks_saved_picks(project, qtbot):
     """Opening again validates the region files once for all workspaces."""
-    pick, = objects_path(project).parent.joinpath("picks").glob("*.npy")
+    pick, = glob_files(objects_path(project).parent / "picks", "*.npy")
     with open_window(qtbot, project) as window:
         window.set_workspace("measure")
         assert not window.measure_page.browser.notice.isVisible()

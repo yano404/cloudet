@@ -16,6 +16,7 @@ from PySide6.QtWidgets import QDialog, QInputDialog, QLabel, QMessageBox, QPlain
 from cloudet.cli import main
 from cloudet.data.markers import load_markers
 from cloudet.data.object_storage import load_objects, objects_path
+from cloudet.data.operations.operation_history import operation_history_path
 from cloudet.data.photo_edits import load_point_edits
 from cloudet.data.photogrammetry import (
     PhotoPoint,
@@ -32,6 +33,7 @@ from cloudet.gui.register.table_dialog import TableDialog
 from cloudet.register.reference_points import load_reference_points, parse_rows, validate_cone_rows
 from tests.support.photo_testbed import make_photo_window, open_inputs, qapp, window, write_photo_project  # noqa: E402,F401
 from tests.support.project_records import sample_name_rules
+from tests.support.window_actions import wait_for_result
 
 VENDOR = ("Point Label,X,Y,Z,Sigma X,Sigma Y,Sigma Z\n"
           "ZBL1D11,133.324,140.803,-6606.566,0.222,0.099,0.157\n"
@@ -360,7 +362,7 @@ def test_invalid_photo_row_blocks_save(window):
 
 
 @pytest.mark.rendering
-def test_vendor_points_build_objects(open_inputs, tmp_path_factory):
+def test_vendor_points_build_objects(open_inputs, tmp_path_factory, qtbot):
     """Create objects directly from the imported photo points."""
 
     settings = CloudetSettings(name_rules=sample_name_rules())
@@ -371,6 +373,7 @@ def test_vendor_points_build_objects(open_inputs, tmp_path_factory):
     w.register_panes.inputs.read_photogrammetry_file(csv)
     w.register_panes.tabs.setCurrentWidget(w.register_panes.objects_tab.page)
     w.register_panes.objects_tab.actions.create()
+    wait_for_result(qtbot, lambda: not w.job_queue.sequence.busy)
     assert w.name_rules.dialog is None
     objs = load_objects(w.project_state.view.root)
     assert objs is not None
@@ -409,11 +412,19 @@ def test_headerless_paste_matches_parser(window):
 
 
 @pytest.mark.rendering
-def test_unassigned_is_reserved(window, monkeypatch):
+def test_unassigned_is_reserved(window, monkeypatch, qtbot):
     """New object cannot use the unassigned name."""
 
     pane = window.register_panes.objects_tab
+    window.show()
+    window.set_workspace("register")
+    window.register_panes.tabs.setCurrentWidget(pane.page)
     window.actions.raise_errors = False
+    root = window.project_state.view.root
+    paths = (objects_path(root), operation_history_path(root))
+    previous = {path: path.read_bytes() if path.is_file() else None for path in paths}
+    actions = (window.edit_history.action, window.edit_history.redo_action)
+    undo = [(action.text(), action.isEnabled()) for action in actions]
 
     def answer(dialog):
         assert isinstance(dialog, QInputDialog)
@@ -424,7 +435,9 @@ def test_unassigned_is_reserved(window, monkeypatch):
     button = next(button for button in pane.edit_buttons if button.text() == "New object…")
     button.click()
 
-    warning, = window.findChildren(QMessageBox)
-    assert "Unassigned is reserved" in warning.text()
-    warning.close()
-    assert not objects_path(window.project_state.view.root).is_file()
+    status = window.statusBar()
+    wait_for_result(qtbot, lambda: not window.job_queue.sequence.busy and status.isVisible()
+                    and "Unassigned is reserved for faces without an object." in status.currentMessage())
+    assert not objects_path(root).is_file()
+    assert {path: path.read_bytes() if path.is_file() else None for path in paths} == previous
+    assert [(action.text(), action.isEnabled()) for action in actions] == undo

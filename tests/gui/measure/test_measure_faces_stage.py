@@ -82,7 +82,7 @@ def test_initial_count_waits_for_guides(search_project, qtbot, monkeypatch):
 
 def test_stale_find_is_labelled(search_project, qtbot):
     previous = find_faces(search_project, cancelled=lambda: False, progress=lambda *_: None)
-    save_face_acquisition(search_project, replace(previous, scan_input_version=None))
+    save_face_acquisition(search_project, replace(previous, result_key=None, scan_input_version=None))
     with open_window(qtbot, search_project) as window:
         window.set_workspace("measure")
         browser = window.measure_page.browser

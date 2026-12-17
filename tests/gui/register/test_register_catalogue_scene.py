@@ -99,12 +99,17 @@ def open_face_menu(qtbot, objects, face):
     return QApplication.activePopupWidget()
 
 
+def wait_for_catalogue_edit(qtbot, window, objects):
+    wait_for_result(qtbot, lambda: not window.job_queue.sequence.busy and objects.reads.wanted is None)
+
+
 def test_click_assigns_unlinked_plane(qtbot, catalogue):
     """Clicking an unlinked plane assigns it."""
     window, objects = catalogue
     objects.tree.setCurrentIndex(objects.register_index(FaceKey("front")))
 
     choose_menu(qtbot, window, (47., 110., 30.), Qt.LeftButton, "Link Mark plane")
+    wait_for_catalogue_edit(qtbot, window, objects)
 
     source, = load_objects(window.project_state.view.root).face("front").sources
     assert source.mark_key == ("a", 1)
@@ -115,19 +120,23 @@ def test_unlink_survives_reload(qtbot, catalogue):
     window, objects = catalogue
 
     choose_menu(qtbot, window, (105., 105., 30.), Qt.RightButton, "Unlink Mark plane")
-    wait_for_result(qtbot, lambda: objects.reads.worker is None)
+    wait_for_catalogue_edit(qtbot, window, objects)
 
+    assert ("a", 0) in load_objects(window.project_state.view.root).face("front").decisions.excluded_marks
     assert "No Mark plane · click one in 3D" in objects.register_index(FaceKey("front")).siblingAtColumn(1).data(Qt.ToolTipRole)
 
 
 def test_undo_restores_an_automatic_link(qtbot, catalogue):
     window, objects = catalogue
     choose_menu(qtbot, window, (105., 105., 30.), Qt.RightButton, "Unlink Mark plane")
-    wait_for_result(qtbot, lambda: objects.reads.worker is None)
+    wait_for_catalogue_edit(qtbot, window, objects)
+    assert ("a", 0) in load_objects(window.project_state.view.root).face("front").decisions.excluded_marks
+    assert window.edit_history.action.isEnabled()
 
     window.edit_history.action.trigger()
     wait_for_result(qtbot, lambda: not window.job_queue.sequence.busy and objects.reads.wanted is None)
 
+    assert ("a", 0) not in load_objects(window.project_state.view.root).face("front").decisions.excluded_marks
     assert "Mark planes in 1 scan" in objects.register_index(FaceKey("front")).siblingAtColumn(1).data(Qt.ToolTipRole)
 
 
@@ -166,6 +175,7 @@ def test_moves_points_to_chosen_face(qtbot, catalogue, monkeypatch):
     monkeypatch.setattr(window.dialogs, "run", choose)
     open_face_menu(qtbot, objects, "front")
     run_open_menu(qtbot, "Move points to…", None)
+    wait_for_catalogue_edit(qtbot, window, objects)
 
     root = window.project_state.view.root
     assert set(load_objects(root).face("front").photo) == {"P1", "Q1", "Q2", "Q3"}
@@ -183,8 +193,10 @@ def test_creates_face_from_selected_points(qtbot, catalogue, monkeypatch):
         return dialog.DialogCode.Accepted
 
     monkeypatch.setattr(window.dialogs, "run", create)
-    choose_menu(qtbot, window, (105., 105., 30.), Qt.RightButton,
+    assert objects.scene_actions.photos == {"Q1", "Q2", "Q3"}
+    choose_menu(qtbot, window, (35., 45., 30.), Qt.RightButton,
                 "New face from 3 points…")
+    wait_for_catalogue_edit(qtbot, window, objects)
 
     face, = load_objects(window.project_state.view.root).unassigned
     assert (face.name, face.photo) == ("Panel", ("Q1", "Q2", "Q3"))
@@ -205,7 +217,9 @@ def test_exclude_keeps_point_coordinates(qtbot, catalogue):
     window, objects = catalogue
     select_unassigned_points(qtbot, window)
 
-    choose_menu(qtbot, window, (105., 105., 30.), Qt.RightButton, "Don't use these points")
+    assert objects.scene_actions.photos == {"Q1", "Q2", "Q3"}
+    choose_menu(qtbot, window, (35., 45., 30.), Qt.RightButton, "Don't use these points")
+    wait_for_catalogue_edit(qtbot, window, objects)
 
     saved = load_photogrammetry(window.project_state.view.root)
     assert [(point.name, point.xyz) for point in saved.points if not point.use] == [
@@ -229,7 +243,7 @@ def empty_destination(objects_root):
 
 @pytest.mark.usefixtures("empty_destination")
 def test_move_face_to_empty_object(qtbot, catalogue, monkeypatch):
-    window, _ = catalogue
+    window, objects = catalogue
 
     def choose(dialog):
         dialog.setTextValue("Empty")
@@ -237,6 +251,7 @@ def test_move_face_to_empty_object(qtbot, catalogue, monkeypatch):
 
     monkeypatch.setattr(window.dialogs, "run", choose)
     choose_menu(qtbot, window, (105., 105., 30.), Qt.RightButton, "Move face to another object…")
+    wait_for_catalogue_edit(qtbot, window, objects)
 
     project = window.project_state.view.root
     assert load_objects(project).owner("front").id == "empty"
@@ -335,10 +350,13 @@ def test_moves_seven_selected_rows(qtbot, selected_photo_rows, monkeypatch):
     menu = QApplication.activePopupWidget()
     assert {"New face from 7 points…", "Don't use these points"} <= {action.text() for action in menu.actions()}
     run_open_menu(qtbot, "Move points to…", None)
+    wait_for_catalogue_edit(qtbot, window, tab)
     root = window.project_state.view.root
     assert set(load_objects(root).face("front").photo) == {"P1", *names}
+    assert window.edit_history.action.isEnabled()
     window.edit_history.action.trigger()
-    wait_for_result(qtbot, lambda: set(load_objects(root).face("loose").photo) == set(names))
+    wait_for_catalogue_edit(qtbot, window, tab)
+    assert set(load_objects(root).face("loose").photo) == set(names)
     assert load_objects(root).face("front").photo == ("P1",)
 
 
@@ -361,18 +379,20 @@ def test_delete_face_is_reversible(qtbot, catalogue, monkeypatch):
     root = window.project_state.view.root
     objects.tree.setCurrentIndex(objects.register_index(FaceKey("front")))
     choose_menu(qtbot, window, (47., 110., 30.), Qt.LeftButton, "Link Mark plane")
-    wait_for_result(qtbot, lambda: objects.reads.wanted is None)
+    wait_for_catalogue_edit(qtbot, window, objects)
     before = load_objects(root).face("front")
+    assert any(source.mark_key == ("a", 1) for source in before.sources)
     saved_stickers = markers_path(root).read_bytes()
 
     monkeypatch.setattr(window.dialogs, "run", lambda _dialog: QMessageBox.Yes)
     open_face_menu(qtbot, objects, "front")
     run_open_menu(qtbot, "Delete face", None)
-    wait_for_result(qtbot, lambda: objects.reads.wanted is None)
+    wait_for_catalogue_edit(qtbot, window, objects)
     assert load_objects(root).face_of_photo("P1") is None
     assert objects.register_index(PhotoPointKey(None)).isValid()
     assert markers_path(root).read_bytes() == saved_stickers
 
+    assert window.edit_history.action.isEnabled()
     window.edit_history.action.trigger()
     wait_for_result(qtbot, lambda: objects.reads.wanted is None and not window.job_queue.sequence.busy)
     assert load_objects(root).face("front") == before
@@ -381,7 +401,7 @@ def test_delete_face_is_reversible(qtbot, catalogue, monkeypatch):
 @pytest.mark.usefixtures("photo_destination")
 def test_blank_face_name_disables_create(qtbot, catalogue, monkeypatch):
     """Blank face name leaves create disabled."""
-    window, _objects = catalogue
+    window, objects = catalogue
     select_unassigned_points(qtbot, window)
     messages = []
 
@@ -392,7 +412,8 @@ def test_blank_face_name_disables_create(qtbot, catalogue, monkeypatch):
         return dialog.DialogCode.Rejected
 
     monkeypatch.setattr(window.dialogs, "run", inspect)
-    choose_menu(qtbot, window, (105., 105., 30.), Qt.RightButton,
+    assert objects.scene_actions.photos == {"Q1", "Q2", "Q3"}
+    choose_menu(qtbot, window, (35., 45., 30.), Qt.RightButton,
                 "New face from 3 points…")
 
     assert "Enter a name" in messages
