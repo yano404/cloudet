@@ -150,6 +150,7 @@ class StickerMerge:
     displaced_names: tuple = ()  # (scan, prior name) without the same current sticker name
     changed_slots: tuple = ()  # (scan, prior name, new name) of the same fit slot
     pair_changes: tuple[str, ...] = ()
+    previous_observations: MarkerSet | None = field(default=None, repr=False)
 
 
 def _kept_unused(observation: Observation) -> bool:
@@ -334,7 +335,7 @@ def merge_stickers(
                                  and old.marker != by_circle[old.circle_key].marker
                                  and (old.scan, old.marker) in displaced}))
     return StickerMerge(MarkerSet(kept + observations, sigma_mm=sigma_default, retired_stickers=retired), rows, warnings, by_circle,
-                        displaced_names=displaced, changed_slots=changed_slots)
+                        displaced_names=displaced, changed_slots=changed_slots, previous_observations=existing)
 
 
 def _sticker_point(circle):

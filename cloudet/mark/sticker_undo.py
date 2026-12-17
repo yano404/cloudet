@@ -76,6 +76,10 @@ class StickerUndo:
         self.edits.add(edit)
         return edit
 
+    def discard_unsaved(self, scans):
+        """Drop the inverses of discarded plane edits, keeping those already saved."""
+        self.restores[:] = [edit for edit in self.restores if edit.scan not in scans or edit.inverse_generation is not None]
+
     def preview_previous(self, markers, scans):
         """Include verified pending observations when showing the current editing model."""
         return self._restore_scans(markers, scans, self.restores)
@@ -101,19 +105,18 @@ class StickerUndo:
             rows = replace(rows, observations=restored)
         return rows
 
-    def published(self, generations, scans, before, after):
-        """Record the committed observations for each tracked Mark generation."""
+    def published(self, generations, scans, *, saved, effective, after):
+        """Record committed observations using the saved and restored views of their inputs."""
         for edit in self.edits:
             if edit.scan not in scans:
                 continue
             edit.inverse_generation = None
             if edit.saved_generation is None or generations.get(edit.scan) != edit.saved_generation:
                 continue
-            preceding = edit.observations(before)
             if edit.published is None:
-                edit.before = preceding
+                edit.before = edit.observations(effective)
                 edit.published = edit.observations(after)
-            elif preceding == edit.published:
+            elif edit.observations(saved) == edit.published:
                 edit.published = edit.observations(after)
         for edit in tuple(self.restores):
             if (edit.inverse_generation is not None and edit.scan in scans

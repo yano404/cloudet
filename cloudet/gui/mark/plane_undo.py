@@ -33,10 +33,13 @@ class MarkUndo:
 
     def discard_edits(self):
         """Restore saved planes and invalidate the edit currently being collected."""
-        self._boundary = object()
         model = self.model
         saved = {scan: dict(model.doc(scan).disk) for scan in model.dirty_sids()}
-        model.discard_all()
+        with model.transaction():
+            dropped = model.discard_all()
+            if (page := self.window.mark_page) is not None:
+                page.sticker_recording.undo.discard_unsaved(dropped)
+            self._boundary = object()
         return DiscardedPlaneEdits(saved, model.load_planes_for_edit)
 
     def record_plane_edit(self, start, *, title=None):

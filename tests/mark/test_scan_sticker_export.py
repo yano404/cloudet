@@ -135,7 +135,7 @@ def test_preview_skips_restoration_for_unreadable_scan(stickers_on_two_scans):
     undo = StickerUndo()
     edit = undo.track("scan_6", [row.plane_id for row in target])
     undo.planes_saved("scan_6", "changed")
-    undo.published({"scan_6": "changed"}, scans, reviewed, current)
+    undo.published({"scan_6": "changed"}, scans, saved=reviewed, effective=reviewed, after=current)
     undo.restore((edit,), current, lambda: None)
 
     _, readable = sticker_table(root, scans, live, existing=current, restore_observations=undo.preview_previous)

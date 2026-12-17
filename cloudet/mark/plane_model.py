@@ -349,7 +349,6 @@ class ProjectModel:
 
     def discard(self, sid: str | None = None) -> None:
         """Drop edits of ``sid``. A closed scan becomes unread; the open scan reloads."""
-        self._require_no_transaction("discard")
         with self._command():
             scan_id = self._resolve_scan_id(sid)
             discarded = self._documents.pop(scan_id, None)

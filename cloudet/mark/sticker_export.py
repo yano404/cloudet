@@ -5,7 +5,7 @@ from pathlib import Path
 from typing import Sequence
 from uuid import uuid4
 
-from cloudet.data.files import project_reader, project_writer
+from cloudet.data.files import capture_reads, project_reader, project_writer
 from cloudet.data.sticker_export_status import pending_export_message, pending_scans, save_pending_scans
 from cloudet.data.mark_planes.files import scan_plane_docs
 from cloudet.data.layout import scan_dir
@@ -47,6 +47,7 @@ class StickerExport:
     rows: list[StickerTableRow]
     merged: StickerMerge
     inputs: ExportInputs
+    saved_observations: MarkerSet | None
 
 
 class StickerRecording:
@@ -84,8 +85,10 @@ class StickerRecording:
     def preview(self, scan_ids: Sequence[str], options: StickerExportOptions) -> StickerExport:
         """Build an export from the saved planes, including any repairs."""
         with project_writer(self.root):
-            inputs = self._inputs()
             planes = {scan_id: scan_plane_docs(scan_dir(self.root, scan_id), editable=True) for scan_id in scan_ids}
+            with capture_reads(include_missing=True) as recorded:
+                saved = load_markers(self.root)
+            inputs = self._inputs(recorded[markers_path(self.root).resolve()])
             rows, merged = sticker_table(
                 self.root, scan_ids, {scan_id: docs for scan_id, (docs, _) in planes.items()},
                 unreadable={scan_id: bad for scan_id, (_, bad) in planes.items()},
@@ -93,24 +96,25 @@ class StickerRecording:
                 include_warned=options.include_warned,
                 sigma_mm=options.sigma_mm,
                 apply_sigma=options.apply_sigma,
+                existing=saved,
                 restore_observations=lambda previous, replaced: self.undo.previous(previous, inputs.planes, replaced),
             )
-        return StickerExport(rows, merged, inputs)
+        return StickerExport(rows, merged, inputs, saved)
 
     def publish(self, preview: StickerExport) -> Path:
         """Write an approved preview if its saved inputs still match."""
         with project_writer(self.root):
-            inputs = self._inputs()
+            inputs = self._inputs(_bytes_or_none(markers_path(self.root)))
             if inputs != preview.inputs:
                 raise ExportPreviewChanged(
                     "Mark planes, markers or photo pairs changed while preparing the sticker export. Retry the export."
                 )
             merged = preview.merged
-            before = load_markers(self.root) or MarkerSet()
             manual = [obs for obs in merged.markers.observations if obs.kind != STICKER_CLASS]
             path = export_markers(self.root, merged, based_on=manual_digest(manual))
             after = load_markers(self.root) or MarkerSet()
-            self.undo.published(inputs.planes, merged.replaced_scans, before, after)
+            self.undo.published(inputs.planes, merged.replaced_scans, saved=preview.saved_observations or MarkerSet(),
+                                effective=merged.previous_observations or MarkerSet(), after=after)
             remaining = {scan_id: generation for scan_id, generation in inputs.planes.items()
                          if scan_id not in merged.replaced_scans}
             if remaining != inputs.planes:
@@ -118,9 +122,8 @@ class StickerRecording:
             self.export_pending = bool(remaining)
         return path
 
-    def _inputs(self) -> ExportInputs:
-        return ExportInputs(pending_scans(self.root), _bytes_or_none(markers_path(self.root)),
-                            _bytes_or_none(matches_path(self.root)))
+    def _inputs(self, marker_bytes) -> ExportInputs:
+        return ExportInputs(pending_scans(self.root), marker_bytes, _bytes_or_none(matches_path(self.root)))
 
 
 def _bytes_or_none(path):

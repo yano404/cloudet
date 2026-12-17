@@ -25,7 +25,7 @@ from tests.support.window_actions import wait_for_result
 
 
 @pytest.fixture
-def exported_project(tmp_path, monkeypatch):
+def exported_project(tmp_path, monkeypatch, request):
     def unavailable(*args, **kwargs):
         raise OSError("3D unavailable")
 
@@ -40,11 +40,17 @@ def exported_project(tmp_path, monkeypatch):
         return sticker_circle(index, xyz, f"C{index}", center_sigma_mm=0.008, dot=dot_record(xyz, 0.285),
                               reasons=["circular_feature"])
 
+    on_board = [circle(17, (-22., 0., 0.)), circle(83, (22., 0., 0.))]
+    three_on_board = getattr(request, "param", None) == "three on board"
+    if three_on_board:
+        on_board.append(circle(47, (0., 0., 0.)))
     for number, name, rows, circles, depth in (
-        (1, "Board", np.arange(count), [circle(17, (-22., 0., 0.)), circle(83, (22., 0., 0.))], 0.),
+        (1, "Board", np.arange(count), on_board, 0.),
         (2, "Other", np.arange(count, len(points)), [circle(91, (0., 0., 50.))], 50.),
     ):
-        fit = {"plane": {"normal": [0., 0., 1.], "d": -depth}, "circles": circles}
+        plane = {"normal": [0., 0., 1.], "d": -depth, "status": "ok", "n_points": len(rows),
+                 "mad_sigma_mm": 0.0}
+        fit = {"plane": plane, "circles": circles}
         save_plane(scan_dir(tmp_path, "sample"), number, name, points[rows], rows, None, None, fit_summary=fit)
 
     save_markers(tmp_path, MarkerSet([Observation("sample", "T1", (2., 3., 4.), sigma_mm=0.02)]))
@@ -52,6 +58,8 @@ def exported_project(tmp_path, monkeypatch):
     recording.publish(recording.preview(["sample"], StickerExportOptions(20.32, False, 0.063)))
     saved = load_markers(tmp_path)
     values = {"C17": 0.037, "C83": 0.081, "C91": 0.063}
+    if three_on_board:
+        values["C47"] = 0.053
     rows = [replace(row, sigma_mm=values[row.marker], use=row.marker == "C83", note=f"Reviewed {row.marker}")
             if row.marker in values else row for row in saved.observations]
     save_markers(tmp_path, replace(saved, observations=rows))
@@ -229,6 +237,121 @@ def test_cancelled_send_then_save_all_keeps_existing_sigmas(exported_project, qt
         assert (plane.read_bytes(), FileVersion.at_path(plane)) == plane_version
         assert not pending_scans(root) and not recording.undo.restores
         assert (key in sticker_decisions(page)) == undo_again
+
+
+def test_undo_keeps_both_stickers_after_overlapping_plane_edits(exported_project, qtbot):
+    root, original = exported_project
+    x, y = ("sample", 1, 17), ("sample", 1, 83)
+    with open_window(qtbot, root) as window:
+        page = mark_panel(window, qtbot)
+        initial = sticker_decisions(page)
+        assert initial[x] == ("C17", "no", "Reviewed C17") and initial[y] == ("C83", "yes", "Reviewed C83")
+        delete_one(window, page)
+        save_all(page, qtbot)
+        assert_saved_rows(root, {name: row for name, row in original.items() if name != "C17"})
+
+        window.edit_history.action.trigger()
+        assert page.scans.has_dirty_planes() and sticker_decisions(page) == initial
+        window.guard(lambda: page.browser.plane_tree.edits.delete_circles([(1, 83)]), workspace="mark")
+        assert sticker_decisions(page) == {key: row for key, row in initial.items() if key != y}
+        save_all(page, qtbot)
+        published = {name: row for name, row in original.items() if name != "C83"}
+        assert_saved_rows(root, published)
+
+        window.edit_history.action.trigger()
+        assert sticker_decisions(page) == initial and page.stickers.sticker_usage()[x][1] is False
+        assert_saved_rows(root, published)
+        save_all(page, qtbot)
+        assert_saved_rows(root, original)
+        assert sticker_decisions(page) == initial and not page.sticker_recording.undo.restores
+
+
+@pytest.mark.parametrize("exported_project", ["three on board"], indirect=True)
+def test_later_exports_keep_earlier_same_plane_edits_undoable(exported_project, qtbot):
+    root, original = exported_project
+    with open_window(qtbot, root) as window:
+        page = mark_panel(window, qtbot)
+        initial = sticker_decisions(page)
+        assert {index for scan, plane, index in initial if (scan, plane) == ("sample", 1)} == {17, 83, 47}
+
+        def delete_and_save(index, missing):
+            window.guard(lambda: page.browser.plane_tree.edits.delete_circles([(1, index)]), workspace="mark")
+            save_all(page, qtbot)
+            assert_saved_rows(root, {name: row for name, row in original.items() if name not in missing})
+
+        delete_and_save(17, {"C17"})
+        delete_and_save(83, {"C17", "C83"})
+        window.edit_history.action.trigger()
+        assert sticker_decisions(page) == {key: row for key, row in initial.items() if key != ("sample", 1, 17)}
+        delete_and_save(47, {"C17", "C47"})
+        window.edit_history.action.trigger()
+        window.edit_history.action.trigger()
+
+        assert sticker_decisions(page) == initial
+        assert_saved_rows(root, {name: row for name, row in original.items() if name not in {"C17", "C47"}})
+        assert window.edit_history.redo_action.isEnabled()
+        save_all(page, qtbot)
+        assert_saved_rows(root, original)
+        assert not pending_scans(root) and not page.sticker_recording.undo.restores
+
+
+def test_discard_drops_the_inverse_before_register_edit(exported_project, qtbot, monkeypatch):
+    root, original = exported_project
+    x, y = ("sample", 1, 17), ("sample", 1, 83)
+    with open_window(qtbot, root) as window:
+        page = mark_panel(window, qtbot)
+        delete_one(window, page)
+        save_all(page, qtbot)
+        window.edit_history.action.trigger()
+        model = window.project_state.mark
+        undo = page.sticker_recording.undo
+        inverse, = undo.restores
+        notified = []
+
+        def record_discard(change):
+            if "discarded" in change.kinds:
+                notified.append((change.sids, tuple(undo.restores)))
+
+        unsubscribe = model.subscribe(record_discard)
+        try:
+            with monkeypatch.context() as failing:
+                def unreadable(_scan):
+                    raise OSError("saved planes could not be reloaded")
+
+                failing.setattr(model._repository, "load", unreadable)
+                with pytest.raises(OSError, match="saved planes could not be reloaded"):
+                    window.edit_history.discard_mark_edits()
+                assert model.is_dirty("sample") and undo.restores == [inverse] and not notified
+                assert sticker_decisions(page)[x] == ("C17", "no", "Reviewed C17")
+
+            monkeypatch.setattr(window.dialogs, "run", lambda _dialog: QMessageBox.Discard)
+            window.set_workspace("register")
+            assert window.workspace == "register"
+            assert notified == [(frozenset({"sample"}), ())]
+        finally:
+            unsubscribe()
+
+        observations = window.register_panes.table
+        observations.set_kind("sticker")
+        table = observations.table
+        rows = table.model()
+        use_cell = next(rows.index(row, 0) for row in range(rows.rowCount())
+                        if table.record_at(rows.index(row, 0)).key == ("sticker", "sample", "C83"))
+        assert use_cell.data(Qt.ItemDataRole.CheckStateRole) == Qt.CheckState.Checked
+        rows.setData(use_cell, Qt.CheckState.Unchecked, Qt.ItemDataRole.CheckStateRole)
+        revised_y = replace(original["C83"], use=False)
+        expected = {**original, "C83": revised_y}
+        del expected["C17"]
+        assert_saved_rows(root, expected)
+
+        page = mark_panel(window, qtbot)
+        assert x not in sticker_decisions(page)
+        assert sticker_decisions(page)[y] == ("C83", "no", "Reviewed C83")
+        window.guard(lambda: page.browser.plane_tree.edits.delete_circles([(2, 91)]), workspace="mark")
+        save_all(page, qtbot)
+        del expected["C91"]
+        assert_saved_rows(root, expected)
+        assert not pending_scans(root) and not undo.restores
 
 
 @pytest.mark.parametrize("close", [False, True], ids=["switch-workspace", "close-window"])

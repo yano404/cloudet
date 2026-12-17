@@ -178,7 +178,7 @@ def test_undo_sigma_respects_how_stickers_are_exported(excluded_observation, app
     undo = StickerUndo()
     edit = undo.track(circle.scan, [circle.plane_id])
     undo.planes_saved(circle.scan, "removed")
-    undo.published({circle.scan: "removed"}, [circle.scan], before, after)
+    undo.published({circle.scan: "removed"}, [circle.scan], saved=before, effective=before, after=after)
     undo.restore((edit,), after, lambda: None)
     assert undo.preview_previous(after, []) is after
     planned = undo.preview_previous(after, [circle.scan])
@@ -224,7 +224,7 @@ def test_saved_inverse_expires_after_a_later_write(excluded_observation, later):
     undo = StickerUndo()
     edit = undo.track(scan, [circle.plane_id])
     undo.planes_saved(scan, "deleted")
-    undo.published({scan: "deleted"}, [scan], before, empty)
+    undo.published({scan: "deleted"}, [scan], saved=before, effective=before, after=empty)
     undo.restore((edit,), empty, lambda: None)
     undo.planes_saved(scan, "restored")
 
@@ -233,12 +233,29 @@ def test_saved_inverse_expires_after_a_later_write(excluded_observation, later):
     if later == "save":
         undo.planes_saved(scan, "new")
     else:
-        undo.published({scan: "restored"}, [scan], empty, empty)
+        undo.published({scan: "restored"}, [scan], saved=empty, effective=empty, after=empty)
     undo.restore((edit,), empty, lambda: None)
 
     assert edit.inverse_generation is None
     assert undo.previous(empty, {scan: "restored"}, [scan]) is empty
     assert undo.previous(empty, {scan: "new"}, [scan]) is empty
+
+
+def test_discard_only_cancels_unsaved_inverses_for_discarded_scans():
+    undo = StickerUndo()
+    drafts = [undo.track(scan, [1]) for scan in ("discarded", "saved", "other")]
+    generations = {edit.scan: "before" for edit in drafts}
+    empty = MarkerSet()
+    for scan in generations:
+        undo.planes_saved(scan, "before")
+    undo.published(generations, generations.keys(), saved=empty, effective=empty, after=empty)
+    undo.restore(tuple(drafts), empty, lambda: None)
+    undo.planes_saved("saved", "restored")
+
+    undo.discard_unsaved(["discarded", "saved"])
+
+    assert undo.restores == drafts[1:]
+    assert drafts[1].inverse_generation == "restored" and drafts[2].inverse_generation is None
 
 
 def test_refit_with_same_name_uses_configured_sigma(excluded_observation):
@@ -248,7 +265,7 @@ def test_refit_with_same_name_uses_configured_sigma(excluded_observation):
     undo = StickerUndo()
     edit = undo.track(circle.scan, [circle.plane_id])
     undo.planes_saved(circle.scan, "removed")
-    undo.published({circle.scan: "removed"}, [circle.scan], previous, empty)
+    undo.published({circle.scan: "removed"}, [circle.scan], saved=previous, effective=previous, after=empty)
     undo.restore((edit,), empty, lambda: None)
     moved = replace(circle, center=(0.05, 0., 0.3), face_xyz=(0.05, 0., 0.), diameter_mm=20.32)
 
@@ -264,7 +281,7 @@ def test_restore_preview_refuses_changed_observations(excluded_observation):
     undo = StickerUndo()
     edit = undo.track(circle.scan, [circle.plane_id])
     undo.planes_saved(circle.scan, "removed")
-    undo.published({circle.scan: "removed"}, [circle.scan], before, empty)
+    undo.published({circle.scan: "removed"}, [circle.scan], saved=before, effective=before, after=empty)
     undo.restore((edit,), empty, lambda: None)
     changed = MarkerSet([replace(before.observations[0], use=True, note="Different decision")])
 
@@ -273,6 +290,25 @@ def test_restore_preview_refuses_changed_observations(excluded_observation):
     undo.planes_saved(circle.scan, "restored")
     with pytest.raises(CalculationRefused, match="stickers changed after export"):
         undo.previous(changed, {circle.scan: "restored"}, [circle.scan])
+
+
+def test_later_export_does_not_adopt_changed_published_observations(excluded_observation):
+    circle, before = excluded_observation
+    original, = before.observations
+    kept = replace(original, marker="Kept", circle_index=circle.circle_index + 1, use=True)
+    previous = MarkerSet([original, kept])
+    deleted = MarkerSet([kept])
+    changed = MarkerSet([replace(kept, use=False, note="Reviewed after export")])
+    undo = StickerUndo()
+    edit = undo.track(circle.scan, [circle.plane_id])
+    undo.planes_saved(circle.scan, "removed")
+    undo.published({circle.scan: "removed"}, [circle.scan], saved=previous, effective=previous, after=deleted)
+    undo.planes_saved(circle.scan, "later")
+    undo.published({circle.scan: "later"}, [circle.scan], saved=changed, effective=changed, after=changed)
+
+    with pytest.raises(CalculationRefused, match="stickers changed after export"):
+        undo.restore((edit,), changed, lambda: pytest.fail("the edited plane was restored"))
+    assert not undo.restores and edit.observations(deleted) == edit.published
 
 
 def test_moved_dot_drops_old_exclusion(excluded_observation):
