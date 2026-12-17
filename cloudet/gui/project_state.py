@@ -157,7 +157,7 @@ class ProjectState:
         self.publish_catalogue(catalogue, changes=values)
 
     def publish_catalogue(self, catalogue, *, changes=None) -> None:
-        """Adopt new records and notify only the consumers of changed values."""
+        """Notify catalogue differences and all supplied view fields, even when field values are unchanged."""
         parts = self.view.catalogue.changed_records(catalogue)
         self.view = replace(self.view, catalogue=catalogue, **(changes or {}))
         selection = self._retain_catalogue_keys(catalogue, parts)

@@ -39,7 +39,7 @@ class PrecheckControl:
                 or self.versions != self.state.registration_versions())
 
     def run(self, *, explicit=False) -> None:
-        """Read the current settings and inputs before a manual Pre-check."""
+        """Reload inputs before Pre-check and retry failed covariance reads on explicit requests."""
         if self.state.view.root is None or not self.state.view.scans:
             return
         if explicit:
