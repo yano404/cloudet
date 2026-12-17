@@ -54,18 +54,19 @@ class MarkUndo:
     def _restore_plane_edit(self, model, page, revisions, changes, *, undo):
         if self.model is not model:
             raise CalculationRefused("The Mark editing session was closed.")
-        def apply():
-            with model.transaction():
-                for revision in revisions:
-                    self._carry_refit_region(page, revision, undo=undo)
-                    revision.restore(model, undo=undo)
 
-        if undo:
-            page.sticker_recording.restore_edits(tuple(changes.values()), apply)
-        else:
-            apply()
+        def apply():
             for revision in revisions:
-                changes[revision.scan] = page.sticker_recording.undo.track(revision.scan, revision.plane_ids)
+                self._carry_refit_region(page, revision, undo=undo)
+                revision.restore(model, undo=undo)
+
+        with model.transaction():
+            if undo:
+                page.sticker_recording.restore_edits(tuple(changes.values()), apply)
+            else:
+                apply()
+                for scan, edit in changes.items():
+                    changes[scan] = page.sticker_recording.undo.redo(edit)
         if self.window.workspace != "mark":
             page.stickers.save_all_scans()
 

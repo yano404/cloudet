@@ -4,14 +4,17 @@ from dataclasses import replace
 
 import numpy as np
 import pytest
+from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QDialog, QLabel, QMessageBox
 
 from cloudet.core.plyio import read_ply_xyz, write_ply_xyz
+from cloudet.data.files import FileVersion
 from cloudet.data.layout import scan_dir
 from cloudet.data.markers import MarkerSet, Observation, load_markers, markers_path, save_markers
 from cloudet.data.scans import Scan, ScanSet, load_scans, save_scans
 from cloudet.data.sticker_export_status import pending_scans
 from cloudet.gui.common import render_surface
+from cloudet.gui.mark.marker_observations import MARKER_COLUMNS
 from cloudet.mark import sticker_export
 from cloudet.mark.sticker_export import StickerExportOptions, StickerRecording
 from tests.support.mark_export_testbed import close_without_retry
@@ -81,17 +84,71 @@ def save_all(page, qtbot):
                     and not page.scans.has_dirty_planes())
 
 
+def sticker_decisions(page):
+    table = page.stickers.table
+    model = table.model()
+    columns = [MARKER_COLUMNS.index(name) for name in ("Use", "Note")]
+    rows = {}
+    for number in range(model.rowCount()):
+        marker = table.record_at(model.index(number, 0))
+        if marker.sticker is not None:
+            key = marker.sticker.circle_key
+            assert key not in rows
+            use, note = (model.index(number, column).data(Qt.ItemDataRole.DisplayRole) for column in columns)
+            rows[key] = marker.name, use, note
+    return rows
+
+
 def test_save_all_and_undo_keep_individual_sigmas(exported_project, qtbot, monkeypatch):
     root, original = exported_project
     survivors = {name: row for name, row in original.items() if name != "C17"}
     with open_window(qtbot, root) as window:
         page = mark_panel(window, qtbot)
+        key = ("sample", 1, 17)
+        initial = sticker_decisions(page)
+        assert len(initial) == 3 and initial[key] == ("C17", "no", "Reviewed C17")
+        surviving_rows = {identity: row for identity, row in initial.items() if identity != key}
         delete_one(window, page)
         save_all(page, qtbot)
         assert_saved_rows(root, survivors)
+        assert sticker_decisions(page) == surviving_rows
+        files = (markers_path(root), scan_dir(root, "sample") / "planes" / "plane_001.json")
+        deleted = [path.read_bytes() for path in files]
 
-        window.edit_history.action.trigger()
-        assert page.scans.has_dirty_planes()
+        refresh = page.scan_markers.observations_changed
+        drawn_use = []
+
+        def observe_stickers():
+            usage = page.stickers.sticker_usage().get(key)
+            drawn_use.append(None if usage is None else usage[1])
+            refresh()
+
+        def unexpected_io(*args, **kwargs):
+            raise AssertionError("Changing the preview must not read or save the scan again")
+
+        with monkeypatch.context() as preview:
+            preview.setattr(page.scan_markers, "observations_changed", observe_stickers)
+            preview.setattr(page.sticker_recording, "preview", unexpected_io)
+            preview.setattr(page.sticker_recording, "save_planes", unexpected_io)
+            preview.setattr(page.scans, "open_scan", unexpected_io)
+            window.edit_history.action.trigger()
+            assert page.scans.has_dirty_planes() and window.edit_history.redo_action.isEnabled()
+            assert sticker_decisions(page) == initial
+            assert drawn_use and all(use is False for use in drawn_use)
+            staged, use = page.stickers.sticker_usage()[key]
+            assert staged.circle_key == key and not use
+            assert [path.read_bytes() for path in files] == deleted
+            restoration, = page.sticker_recording.undo.restores
+
+            window.edit_history.redo_action.trigger()
+            assert sticker_decisions(page) == surviving_rows and key not in page.stickers.sticker_usage()
+            assert drawn_use[-1] is None and [path.read_bytes() for path in files] == deleted
+            assert not page.sticker_recording.undo.restores
+
+            window.edit_history.action.trigger()
+            assert sticker_decisions(page) == initial and drawn_use[-1] is False
+            assert [path.read_bytes() for path in files] == deleted
+            assert tuple(page.sticker_recording.undo.restores) == (restoration,)
         assert_saved_rows(root, survivors)
         save_all(page, qtbot)
         assert_saved_rows(root, original)
@@ -111,21 +168,67 @@ def test_save_all_and_undo_keep_individual_sigmas(exported_project, qtbot, monke
         assert_saved_rows(root, expected)
 
 
-def test_cancelled_send_then_save_all_keeps_existing_sigmas(exported_project, qtbot, monkeypatch):
+def test_register_undo_publishes_the_restored_sticker(exported_project, qtbot):
     root, original = exported_project
-    before = markers_path(root).read_bytes()
     with open_window(qtbot, root) as window:
         page = mark_panel(window, qtbot)
         delete_one(window, page)
+        save_all(page, qtbot)
+        assert_saved_rows(root, {name: row for name, row in original.items() if name != "C17"})
+        window.set_workspace("register")
+        window.edit_history.action.trigger()
+        wait_for_result(qtbot, lambda: not window.job_queue.sequence.busy and window.edit_history.redo_action.isEnabled())
+        assert window.workspace == "register"
+        assert_saved_rows(root, original)
+        assert not page.scans.has_dirty_planes() and not page.sticker_recording.undo.restores
+
+
+@pytest.mark.parametrize("undo_again", [False, True], ids=["delete", "redo-undo"])
+def test_cancelled_send_then_save_all_keeps_existing_sigmas(exported_project, qtbot, monkeypatch, undo_again):
+    root, original = exported_project
+    survivors = {name: row for name, row in original.items() if name != "C17"}
+    markers = markers_path(root)
+    plane = scan_dir(root, "sample") / "planes" / "plane_001.json"
+    with open_window(qtbot, root) as window:
+        page = mark_panel(window, qtbot)
+        key = ("sample", 1, 17)
+        delete_one(window, page)
+        if undo_again:
+            save_all(page, qtbot)
+            assert_saved_rows(root, survivors)
+            assert key not in sticker_decisions(page)
+            window.edit_history.action.trigger()
+            assert page.scans.has_dirty_planes() and sticker_decisions(page)[key] == ("C17", "no", "Reviewed C17")
+        before = markers.read_bytes()
         page.stickers.sigma.setValue(0.22)
         answers = iter((QMessageBox.Save, QDialog.Rejected))
         monkeypatch.setattr(window.dialogs, "run", lambda _dialog: next(answers))
 
         page.stickers.export_button.click()
-        assert page.sticker_recording.export_pending and not page.scans.has_dirty_planes()
-        assert markers_path(root).read_bytes() == before
+        recording = page.sticker_recording
+        assert recording.export_pending and not page.scans.has_dirty_planes()
+        generation = pending_scans(root)["sample"]
+        assert markers.read_bytes() == before
+        plane_version = (plane.read_bytes(), FileVersion.at_path(plane))
+
+        if undo_again:
+            restoration, = recording.undo.restores
+            assert restoration.inverse_generation == generation
+            window.edit_history.redo_action.trigger()
+            assert page.scans.has_dirty_planes() and not recording.undo.restores
+            assert key not in sticker_decisions(page)
+            window.edit_history.action.trigger()
+            assert not page.scans.has_dirty_planes()
+            assert recording.undo.restores == [restoration] and restoration.inverse_generation == generation
+            assert pending_scans(root) == {"sample": generation} and markers.read_bytes() == before
+            assert sticker_decisions(page)[key] == ("C17", "no", "Reviewed C17")
+            assert page.stickers.sticker_usage()[key][1] is False
+
         save_all(page, qtbot)
-        assert_saved_rows(root, {name: row for name, row in original.items() if name != "C17"})
+        assert_saved_rows(root, original if undo_again else survivors)
+        assert (plane.read_bytes(), FileVersion.at_path(plane)) == plane_version
+        assert not pending_scans(root) and not recording.undo.restores
+        assert (key in sticker_decisions(page)) == undo_again
 
 
 @pytest.mark.parametrize("close", [False, True], ids=["switch-workspace", "close-window"])

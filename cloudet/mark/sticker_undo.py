@@ -14,6 +14,7 @@ class StickerEdit:
     scan: str
     plane_ids: frozenset
     saved_generation: str | None = None
+    inverse_generation: str | None = None
     before: tuple | None = None
     published: tuple | None = None
 
@@ -37,7 +38,7 @@ class StickerUndo:
 
     def __init__(self):
         self.edits = WeakSet()
-        self.restores = {}
+        self.restores = []
 
     def track(self, scan, identities):
         """Remember which exported observations an edit can replace."""
@@ -50,9 +51,10 @@ class StickerUndo:
         for edit in self.edits:
             if edit.scan == scan:
                 edit.saved_generation = generation
+                edit.inverse_generation = None
         for edit in self.restores:
             if edit.scan == scan:
-                self.restores[edit] = generation
+                edit.inverse_generation = generation
 
     def restore(self, edits, markers, apply):
         """Verify every affected scan before restoring their planes together."""
@@ -64,14 +66,30 @@ class StickerUndo:
         for edit in edits:
             self.edits.remove(edit)
             if edit.published is not None:
-                self.restores[edit] = None
+                self.restores.append(edit)
+
+    def redo(self, edit):
+        """Deactivate the inverse while keeping its saved generation until the next publication."""
+        if edit not in self.restores:
+            return self.track(edit.scan, edit.plane_ids)
+        self.restores.remove(edit)
+        self.edits.add(edit)
+        return edit
+
+    def preview_previous(self, markers, scans):
+        """Include verified pending observations when showing the current editing model."""
+        return self._restore_scans(markers, scans, self.restores)
 
     def previous(self, markers, generations, scans):
-        """Provide earlier observations only for the inverse being written."""
+        """Include pending observations only if writing their saved plane generation."""
+        matching = (edit for edit in self.restores if edit.inverse_generation is not None
+                    and generations.get(edit.scan) == edit.inverse_generation)
+        return self._restore_scans(markers, scans, matching)
+
+    def _restore_scans(self, markers, scans, pending):
         scans = set(scans)
+        restores = [edit for edit in pending if edit.scan in scans]
         actual = MarkerSet() if markers is None else markers
-        restores = [edit for edit, generation in self.restores.items()
-                    if generation is not None and edit.scan in scans and generations.get(edit.scan) == generation]
         return self._with_restores(actual, restores) if restores else markers
 
     def _with_restores(self, actual, restores):
@@ -86,8 +104,10 @@ class StickerUndo:
     def published(self, generations, scans, before, after):
         """Record the committed observations for each tracked Mark generation."""
         for edit in self.edits:
-            if (edit.saved_generation is None or edit.scan not in scans
-                    or generations.get(edit.scan) != edit.saved_generation):
+            if edit.scan not in scans:
+                continue
+            edit.inverse_generation = None
+            if edit.saved_generation is None or generations.get(edit.scan) != edit.saved_generation:
                 continue
             preceding = edit.observations(before)
             if edit.published is None:
@@ -95,6 +115,8 @@ class StickerUndo:
                 edit.published = edit.observations(after)
             elif preceding == edit.published:
                 edit.published = edit.observations(after)
-        for edit, generation in tuple(self.restores.items()):
-            if generation is not None and edit.scan in scans and generation == generations.get(edit.scan):
-                del self.restores[edit]
+        for edit in tuple(self.restores):
+            if (edit.inverse_generation is not None and edit.scan in scans
+                    and edit.inverse_generation == generations.get(edit.scan)):
+                edit.inverse_generation = None
+                self.restores.remove(edit)

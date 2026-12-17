@@ -17,6 +17,7 @@ from cloudet.data.photo_matches import MatchPair, MatchResult, Similarity, load_
 from cloudet.data.scans import load_scans
 from cloudet.gui.common.errors import UserError
 from cloudet.mark.sticker_table import export_markers, sticker_table, unexported_stickers
+from cloudet.mark.sticker_undo import StickerUndo
 from cloudet.mark.stickers import (
     DETECT_DISAGREE_WARNING, FEW_DOT_POINTS, NO_DOT_WARNING, NOT_MEASURED_WARNING, StickerCircle, merge_stickers,
 )
@@ -118,6 +119,34 @@ def test_explicit_sigma_leaves_stickers_in_untouched_scans(stickers_on_two_scans
         replace(row, sigma_mm=0.22) if row.kind == "sticker" and row.scan == "scan_5" else row
         for row in original.observations
     }
+
+
+def test_preview_skips_restoration_for_unreadable_scan(stickers_on_two_scans):
+    root, live = stickers_on_two_scans
+    scans = ["scan_5", "scan_6"]
+    _, initial = sticker_table(root, scans, live)
+    current = initial.markers
+    target = [row for row in current.observations if row.kind == "sticker" and row.scan == "scan_6"]
+    assert target and all(row.use for row in target)
+    reviewed = replace(current, observations=[
+        replace(row, use=False, note="Reviewed before the edit") if row in target else row
+        for row in current.observations
+    ])
+    undo = StickerUndo()
+    edit = undo.track("scan_6", [row.plane_id for row in target])
+    undo.planes_saved("scan_6", "changed")
+    undo.published({"scan_6": "changed"}, scans, reviewed, current)
+    undo.restore((edit,), current, lambda: None)
+
+    _, readable = sticker_table(root, scans, live, existing=current, restore_observations=undo.preview_previous)
+    assert readable.replaced_scans == {"scan_5", "scan_6"}
+    assert all(not readable.by_circle[row.circle_key].use for row in target)
+
+    _, blocked = sticker_table(root, scans, live, existing=current, restore_observations=undo.preview_previous,
+                               unreadable={"scan_6": {0: "unreadable plane"}})
+    assert blocked.replaced_scans == {"scan_5"}
+    assert {row for row in blocked.markers.observations if row.scan == "scan_6" and row.kind == "sticker"} == set(target)
+    assert all(row.circle_key not in blocked.by_circle for row in target)
 
 
 def test_export_keeps_observation_backup(exported_sticker_rows):

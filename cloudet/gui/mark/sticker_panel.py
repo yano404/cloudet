@@ -2,6 +2,7 @@
 
 from PySide6.QtWidgets import QDialog, QDialogButtonBox, QMessageBox, QPlainTextEdit, QVBoxLayout
 
+from cloudet.core.calculation_errors import CalculationRefused
 from cloudet.core.text import counted
 from cloudet.data.markers import STICKER_CLASS, ChangedMeanwhile
 from cloudet.gui.common.errors import UserError
@@ -88,6 +89,7 @@ class StickerPanel:
             include_warned=self.include_warned.isChecked(),
             sigma_mm=float(self.sigma.value()),
             unreadable={sid: self.page.window().project_state.mark.unreadable(sid) for sid in sids},
+            restore_observations=self.page.sticker_recording.undo.preview_previous,
         )
 
     def refresh_marker_rows(self):
@@ -126,19 +128,16 @@ class StickerPanel:
     def _refresh_rows(self):
         read_problem = self.page.window().files.marker_read_problem()
         if read_problem is not None:
-            self._rows, self._warnings = None, []
-            self.page.duplicate_stickers.refresh(())
-            if self.table is not None:
-                self.table.records.present_records(())
-                self.summary.setText(f"Cannot read saved marker observations. {read_problem}")
-                self.warnings_button.setText("Warnings…")
-                self.warnings_button.setEnabled(False)
-            self.overlays.observations_changed()
+            self._clear_rows(f"Cannot read saved marker observations. {read_problem}")
             return
         if self.table is None:
             self.overlays.observations_changed()
             return
-        rows, merged = self._build_rows()
+        try:
+            rows, merged = self._build_rows()
+        except CalculationRefused as error:
+            self._clear_rows(str(error))
+            return
         self._rows = (rows, merged)
         self.page.duplicate_stickers.refresh(rows)
         self.fill_rows()
@@ -162,6 +161,16 @@ class StickerPanel:
         self._warnings = [*merged.pair_changes, *merged.warnings, *merged.notes]
         self.warnings_button.setText(f"Warnings ({n_warn})…" if n_warn else "Warnings…")
         self.warnings_button.setEnabled(bool(n_warn))
+        self.overlays.observations_changed()
+
+    def _clear_rows(self, message):
+        self._rows, self._warnings = None, []
+        self.page.duplicate_stickers.refresh(())
+        if self.table is not None:
+            self.table.records.present_records(())
+            self.summary.setText(message)
+            self.warnings_button.setText("Warnings…")
+            self.warnings_button.setEnabled(False)
         self.overlays.observations_changed()
 
     def _show_warnings(self) -> None:
