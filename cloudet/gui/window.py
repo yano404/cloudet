@@ -273,7 +273,7 @@ class ProjectWindow(QMainWindow):
         run = partial(undo.perform, fn) if undo is not None and not completing else fn
         return self.actions.run(run, status_line=status, scope=scope, completing=completing, on_blocked=self._show_busy)
 
-    def run_steps(self, name, steps, *, workspace, snapshot=None, completed=None):
+    def run_steps(self, name, steps, *, workspace, snapshot=None, completed=None, on_requested_close=None):
         """Start a window operation with the page's guard and input revision."""
         if snapshot is None:
             snapshot = lambda: self.project_state.view.input_revision
@@ -282,7 +282,7 @@ class ProjectWindow(QMainWindow):
             wrap_calculation = partial(with_measure_compute_backend, self.preferences.compute_backend)
         self.job_queue.sequence.start(name, self.edit_history.steps(steps), snapshot=snapshot,
                                       apply=partial(self.guard, workspace=workspace, completing=True), completed=completed,
-                                      wrap_calculation=wrap_calculation)
+                                      wrap_calculation=wrap_calculation, on_requested_close=on_requested_close)
 
     def _show_busy(self):
         self.status_line.show_busy(self.job_queue.sequence.work_title)

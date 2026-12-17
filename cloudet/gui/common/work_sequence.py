@@ -24,6 +24,7 @@ class _Sequence:
     apply: Callable
     completed: Callable | None
     wrap_calculation: Callable | None
+    on_requested_close: Callable | None
 
 
 class WorkSequence(QObject):
@@ -36,6 +37,7 @@ class WorkSequence(QObject):
         super().__init__(parent)
         self._project = project
         self._gate = input_gate
+        self._gate.on_window_close = self._remember_close
         self._launch = launch
         self._accepts = accepts
         self._activity = activity
@@ -49,6 +51,7 @@ class WorkSequence(QObject):
         self._interruptible = None
         self._stop_button = None
         self._after_stop = None
+        self._close_requested = False
         self._future_ready.connect(self._future_finished, Qt.QueuedConnection)
 
     @property
@@ -80,14 +83,18 @@ class WorkSequence(QObject):
             self._show_step("Stopping …")
         return True
 
-    def start(self, name, steps, *, snapshot, apply, completed=None, wrap_calculation=None):
+    def _remember_close(self):
+        if self._sequence is not None and self._sequence.on_requested_close is not None and self._interruptible is None:
+            self._close_requested = True
+
+    def start(self, name, steps, *, snapshot, apply, completed=None, wrap_calculation=None, on_requested_close=None):
         """Take input ownership until the operation ends."""
         if self._closed():
             steps.close()
             return
         if self.busy:
             raise RuntimeError("an operation is already running")
-        self._sequence = _Sequence(name, steps, snapshot, apply, completed, wrap_calculation)
+        self._sequence = _Sequence(name, steps, snapshot, apply, completed, wrap_calculation, on_requested_close)
         self._gate.hold()
         self._resume()
 
@@ -106,9 +113,12 @@ class WorkSequence(QObject):
             else:
                 self._start_step(computation)
         except StopIteration:
+            close = sequence.on_requested_close if self._close_requested and self._failure is None else None
             self._release()
             if sequence.completed is not None:
                 sequence.completed()
+            if close is not None and not self.busy and not self._closed():
+                close()
         except BaseException as caught:
             self.report_failure("", str(caught))
             self._release()
@@ -204,6 +214,7 @@ class WorkSequence(QObject):
         token, self._work = self._work, None
         (failure, reason), self._failure = self._failure or (None, ""), None
         after_stop, self._after_stop = self._after_stop, None
+        self._close_requested = False
         self._hide_stop()
         self._gate.release()
         try:

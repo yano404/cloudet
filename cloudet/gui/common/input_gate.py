@@ -36,6 +36,7 @@ class InputGate(QObject):
         super().__init__(window)
         self.window = window
         self.on_drop = on_drop
+        self.on_window_close = None
         self.stop_control = None
 
     def hold(self):
@@ -73,6 +74,8 @@ class InputGate(QObject):
                     return False
                 # Qt hides the window if the consumed close event is still accepted.
                 event.ignore()
+                if obj is self.window and self.on_window_close is not None:
+                    self.on_window_close()
             if self.on_drop is not None:
                 self.on_drop()
             return True

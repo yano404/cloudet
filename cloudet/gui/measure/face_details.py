@@ -211,8 +211,7 @@ class FaceDetails:
             return
         root = self.project.view.root
         self.window.status("Measure inputs changed. Recalculating …", workspace="measure")
-        self.window.run_steps("Measure changed inputs", self._refit_stale_steps(root, record.solution.identity),
-                              workspace="measure")
+        self._refit_current_inputs(root, record.solution.identity)
 
     def _measure_switch(self, identity, existing):
         root = self.project.view.root
@@ -285,6 +284,19 @@ class FaceDetails:
         self.window.status(f"{change} {text}", workspace="measure")
         self.page.face_search.refresh()
 
+    def _refit_current_inputs(self, root, identity):
+        refitted = False
+
+        def steps():
+            nonlocal refitted
+            refitted = yield from self._refit_stale_steps(root, identity)
+
+        def close_after_refit():
+            if refitted:
+                self.window.close()
+
+        self.window.run_steps("Measure changed inputs", steps(), workspace="measure", on_requested_close=close_after_refit)
+
     def _refit_stale_steps(self, root, identity):
         try:
             state = yield partial(refit_stale_survey, root, identity)
@@ -300,6 +312,7 @@ class FaceDetails:
         self.show_record(record)
         if record is not None and record.is_current:
             self.window.status("Measure recalculated for the current inputs.", workspace="measure")
+            return True
 
     def show_record(self, record, *, checking_found=False):
         """Refresh the current selection after new results have been adopted."""
