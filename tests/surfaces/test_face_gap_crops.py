@@ -364,6 +364,10 @@ def test_slab_matches_whole_crop_gap(tmp_path, monkeypatch):
     assert a.summary["median_um"] == pytest.approx(b.summary["median_um"], abs=1e-3)
 
 
+_UNRELATED_APPLEDOUBLE = "._unrelated.npy"
+_UNRELATED_APPLEDOUBLE_BYTES = b"metadata for an unrelated file"
+
+
 @pytest.fixture
 def cloud_with_abandoned_blocks(tmp_path):
     rng = np.random.default_rng(36)
@@ -374,7 +378,10 @@ def cloud_with_abandoned_blocks(tmp_path):
     for junk in ("xyz.0181aa.npy.65868.1.writing", "index.0181aa.npy.65868.1.writing", "blocks.json.9.9.writing",
                  "xyz.78d9bb.npy", "index.78d9bb.npy"):  # a crashed build's temporaries and unnamed data
         (d / junk).write_bytes(b"x" * 100)
-    (d / "._xyz.78d9bb.npy").write_bytes(b"x")  # the OS's AppleDouble file: not ours
+    sidecar = d / _UNRELATED_APPLEDOUBLE
+    sidecar.write_bytes(_UNRELATED_APPLEDOUBLE_BYTES)
+    assert sidecar.read_bytes() == _UNRELATED_APPLEDOUBLE_BYTES
+    assert not (d / _UNRELATED_APPLEDOUBLE.removeprefix("._")).exists()
     return path, d
 
 
@@ -402,7 +409,7 @@ def test_rebuild_cleans_abandoned_blocks(rebuilt_blocks):
     # The build lock remains available to serialize later writers.
     names = sorted(p.name for p in list_dir(d) if p.name != ".building.lock")
     assert names == sorted(["blocks.json", Path(b.xyz.filename).name, Path(b.index.filename).name]), names
-    assert (d / "._xyz.78d9bb.npy").exists()
+    assert (d / _UNRELATED_APPLEDOUBLE).read_bytes() == _UNRELATED_APPLEDOUBLE_BYTES
 
 
 def test_read_can_skip_digest_memo(tmp_path, rebuilt_blocks):
