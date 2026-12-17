@@ -6,6 +6,7 @@ import json
 import pytest
 
 from cloudet.data import formats
+from cloudet.data.files import FileVersion
 from cloudet.data.markers import MarkerSet, Observation, save_markers
 from cloudet.data.scans import Scan, ScanSet, save_scans
 from cloudet.data.formats import cache_document, load_cache, load_payload, payload_versions, store_payload
@@ -16,16 +17,23 @@ KIND = RecordFormat("cloudet.example", 1)
 MOMENT = "2026-01-02T04:30:00+02:00"
 
 
-def test_flat_record_is_refused(tmp_path):
-    path = tmp_path / "example.json"
-    original = b'{"version":1,"point":[1,2,3]}\n'
+def assert_flat_record_refused(path, reader, kind, original):
+    def read_directory():
+        return {entry.name: (entry.read_bytes() if entry.is_file() else None, FileVersion.at_path(entry))
+                for entry in path.parent.iterdir()}
+
     path.write_bytes(original)
-    stamp = path.stat().st_mtime_ns
+    before = read_directory()
+    assert path.is_file() and before[path.name][0] == original
 
     with pytest.raises(UnsupportedRecord, match="missing record header"):
-        read_record(path, KIND)
-    assert path.read_bytes() == original and path.stat().st_mtime_ns == stamp
-    assert list(tmp_path.iterdir()) == [path]
+        reader(path, kind)
+
+    assert read_directory() == before
+
+
+def test_flat_record_is_refused(tmp_path):
+    assert_flat_record_refused(tmp_path / "example.json", read_record, KIND, b'{"version":1,"point":[1,2,3]}\n')
 
 
 @pytest.fixture
@@ -115,15 +123,10 @@ def flat_payload(tmp_path, request):
     return path, kind, original, current
 
 
-def test_load_refuses_flat_record(flat_payload):
-    path, kind, original, _ = flat_payload
-    path.write_bytes(original)
-    before = path.stat().st_mtime_ns
-    with pytest.raises(UnsupportedRecord, match="missing record header"):
-        load_payload(path, kind)
-    assert path.read_bytes() == original
-    assert path.stat().st_mtime_ns == before
-    assert list(path.parent.iterdir()) == [path]
+def test_load_refuses_flat_record(tmp_path):
+    kind = formats.SCANS
+    original = json.dumps({"version": min(payload_versions(kind)), "scans": []}).encode("utf-8")
+    assert_flat_record_refused(tmp_path / "scans.json", load_payload, kind, original)
 
 
 def test_save_refuses_flat_record(flat_payload):
