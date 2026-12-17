@@ -11,7 +11,7 @@ from PySide6.QtCore import QEvent, QObject, QSettings, Qt, Signal
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtWidgets import QApplication, QDockWidget, QFrame, QMainWindow, QScrollArea, QTabBar, QToolTip
 
-from .notices import Notice
+from .notices import AnchoredHelp, Notice
 
 LAYOUT_VERSION = 3  # Version of the saved Qt state, independent of the set of pane names.
 ORG, APP = "cloudet", "cloudet-new-window"
@@ -63,9 +63,12 @@ class _DockEvents(QObject):
         super().__init__(owner.window)
         self.owner = owner
         self.orientations = {}
+        self.hover_help = None
         QApplication.instance().installEventFilter(self)
 
     def eventFilter(self, watched, event):  # noqa: N802 (Qt)
+        if self.hover_help is not None and self.hover_help.handle_help_event(watched, event):
+            return True
         if event.type() == QEvent.Close and isinstance(watched, QDockWidget):
             self.owner._dock_closed(watched)
         if event.type() == QEvent.Resize and watched in self.orientations:
@@ -214,6 +217,12 @@ class DockSet:
         """Follow the native dock's placement and close its popup when moved."""
         self._events.bind_pane_shape(dock, content, arrange, dismiss)
 
+    def help_near_control(self):
+        """Share hover help whose rectangle belongs to a control inside a dock."""
+        if self._events.hover_help is None:
+            self._events.hover_help = AnchoredHelp(self.window)
+        return self._events.hover_help
+
     def arrange(self, layout: PaneLayout, *, available=None) -> None:
         """Put the docks in their default places, showing only available panes."""
         self._default_corners()
@@ -316,6 +325,8 @@ class DockSet:
     def close_floating(self) -> None:
         """The floating docks closed with the window (after its layout is saved: their places are kept)."""
         QApplication.instance().removeEventFilter(self._events)
+        if self._events.hover_help is not None:
+            self._events.hover_help.dismiss_help()
         for d in self.docks.values():
             if d.isFloating():
                 d.hide()

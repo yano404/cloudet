@@ -3,6 +3,7 @@
 from PySide6.QtWidgets import QPushButton, QVBoxLayout, QWidget
 
 from cloudet.gui.common.notices import ADD_SCANS_PROMPT, Notice
+from cloudet.gui.common.record_items import UNCERTAINTY_HEADING
 from cloudet.gui.project_selection import ScanKey
 from cloudet.gui.measure.browser import MeasureBrowser
 from cloudet.gui.measure.build_operations import BuildOperations
@@ -65,6 +66,10 @@ class MeasurePage(QWidget):
         layout.addWidget(self.browser)
         self._mount_cards()
         self._mount_panes()
+        help_popup = window.dockset.help_near_control()
+        help_popup.watch_column(self.browser.tree, UNCERTAINTY_HEADING)
+        for command in self.assembly.actions.constructions.values():
+            help_popup.watch_button(command)
 
     def attach_measure_state(self):
         """Connect the completed page to project changes and shared selection."""
