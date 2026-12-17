@@ -79,18 +79,20 @@ def _fit_heights(chart, points, covariance, rotation):
     design = np.column_stack((np.ones(len(points)), relative @ chart.axes))
     normal_in_photo = chart.normal @ rotation
     height_matrix = np.kron(np.eye(len(points)), normal_in_photo)
-    weights_design = np.linalg.solve(height_matrix @ covariance @ height_matrix.T, design)
+    height_covariance = height_matrix @ covariance @ height_matrix.T
+    weights_design = np.linalg.solve(height_covariance, design)
     information = design.T @ weights_design
     gain = np.linalg.solve(information, weights_design.T)
     heights = relative @ chart.normal
     value = gain @ heights
     residuals = heights - design @ value
-    weighted_residuals = np.linalg.solve(height_matrix @ covariance @ height_matrix.T, residuals)
+    weighted_residuals = np.linalg.solve(height_covariance, residuals)
     # A point moves both in height and within the plane. The latter also moves its design row.
     slope_normal = (chart.normal - chart.axes @ value[1:]) @ rotation
     tangent = np.vstack((np.zeros(3), chart.axes.T @ rotation))
+    tangent_response = np.linalg.solve(information, tangent)
     derivative = np.hstack([np.outer(gain[:, index], slope_normal) +
-                            np.linalg.solve(information, tangent) * weighted_residuals[index]
+                            tangent_response * weighted_residuals[index]
                             for index in range(len(points))])
     return value, derivative
 

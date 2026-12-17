@@ -137,7 +137,7 @@ EXISTING_EXPRESSIONS = {
     ("measure/face_covariance.py", "_shared_gain", "covariance product", "bc6a807b6504"):
         (1, "project the particular solution into residual coordinates"),
     ("measure/measure_photo.py", "_fit_heights", "covariance product", "623834612afe"):
-        (2, "height covariance used by the photo plane's two linear solves"),
+        (1, "height covariance used by the photo plane's two linear solves"),
     ("measure/measure_survey.py", "_scan_source", "covariance product", "34e36909e064"):
         (1, "change the chart of a fitted scan plane; listed separately for review"),
     ("measure/photogrammetry_seed.py", "candidate", "covariance product", "015f3a1183c0"):
