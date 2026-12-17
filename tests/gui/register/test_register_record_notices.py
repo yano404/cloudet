@@ -22,7 +22,7 @@ from cloudet.gui.project_selection import FaceKey
 from cloudet.gui.register import object_actions
 from cloudet.gui.register.solutions import NAME
 from cloudet.gui.register.table_dialog import TableDialog
-from cloudet.register.results import use_kept
+from cloudet.register.results import use_in_measure
 from tests.support.register_testbed import open_window
 from tests.support.survey_testbed import fixed_adjustment, picked_project
 from tests.support.window_actions import button, wait_for_result
@@ -246,7 +246,7 @@ def test_undo_and_redo_sync_the_used_solution(project, qtbot, monkeypatch, fail_
     fixed_adjustment(project, "older-fit", height=-0.3)
     fixed_adjustment(project, "earlier-fit", name="s0001")
     fixed_adjustment(project, "trial-fit", name="s0002", height=0.2)
-    use_kept(project, "s0001")
+    use_in_measure(project, "s0001")
     rename_solution(project, "s0001", "Earlier fit")
     rename_solution(project, "s0002", "Trial fit")
     archive = previous_dir(project)
@@ -267,6 +267,9 @@ def test_undo_and_redo_sync_the_used_solution(project, qtbot, monkeypatch, fail_
         return document
 
     before = saved_files()
+    initial_history = read_operation_history(project).operations
+    initial_switch, = (step for step in initial_history if step.kind == "register.solution.use")
+    assert initial_switch.targets == ("solution:s0001", "adjustment:earlier-fit")
     with open_window(qtbot, project) as window:
         pane = window.register_panes.solutions_tab
         window.register_panes.tabs.setCurrentWidget(pane.page)
@@ -280,7 +283,12 @@ def test_undo_and_redo_sync_the_used_solution(project, qtbot, monkeypatch, fail_
         assert window.project_state.view.adjustment_id == ("earlier-fit" if fail_read else "trial-fit")
         assert bool(failures) == fail_read
         assert pane.chosen() == ["s0001"]
-        assert read_operation_history(project).operations[-1].kind == "register.solution.use"
+        history = read_operation_history(project).operations
+        assert history[:-1] == initial_history
+        action = history[-1]
+        assert action.kind == "register.solution.use"
+        assert action.targets == ("solution:s0002", "adjustment:trial-fit")
+        assert action.values["previous_adjustment"] == "earlier-fit"
         after = saved_files()
 
         window.edit_history.action.trigger()

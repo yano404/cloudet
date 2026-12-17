@@ -58,7 +58,6 @@ __all__ = [
     "registration_doc",
     "save_registration",
     "use_in_measure",
-    "use_kept",
 ]
 
 
@@ -220,49 +219,23 @@ def use_in_measure(root: str | Path, sid: str) -> dict:
     if sid == ACTIVE_SOLUTION:
         raise ValueError("the solution in use is in use already")
     root = Path(root)
-    with _ready_to_switch(root):
-        doc = solution_doc(root, sid)
-        require_converged_solution(doc)
-        adjustment = registration_identity(root, doc, sid)
-        action = record_operation("register.solution.use", targets=(f"solution:{sid}", f"adjustment:{adjustment}"),
-                                  values={"previous_adjustment": active_adjustment_id(root, load_registration(root))})
-        return _switch_kept(root, sid, retain_in_use=True, operation=action)
-
-
-def use_kept(root: str | Path, name: str, *, retain_in_use: bool = False, operation=None) -> dict:
-    """Install a validated kept adjustment and preserve the one it replaces.
-
-    With retain_in_use, record an uncatalogued active adjustment in Solutions.
-    """
-    root = Path(root)
-    if not name:
-        raise ValueError(f"no kept adjustment {name!r}")
-    with _ready_to_switch(root):
-        return _switch_kept(root, name, retain_in_use=retain_in_use, operation=operation)
-
-
-@contextmanager
-def _ready_to_switch(root):
-    """Recover the saved state before identifying either adjustment in a switch."""
     with registration_writer(root):
         recover_project_update(root)
         recover_previous(root)
-        yield
-
-
-def _switch_kept(root, name, *, retain_in_use, operation):
-    snapshot = read_pose_snapshot(root, name)
-    active = transforms_path(root).is_file()
-    reserved = next_solution_id(root) if retain_in_use and active and measure_solution(root) == ACTIVE_SOLUTION else None
-    targets = _switch_targets(root, active, reserved)
-    transaction = (project_update(root, targets) if operation is None else
-                   publish_project_actions(root, (operation,), targets))
-    with transaction:
-        if active:
-            _retain_current_adjustment(root)
-        if reserved is not None:
-            keep_in_use(root, reserved=reserved)
-        _install_kept(root, name)
+        doc = solution_doc(root, sid)
+        require_converged_solution(doc)
+        adjustment = registration_identity(root, doc, sid)
+        snapshot = read_pose_snapshot(root, sid)
+        action = record_operation("register.solution.use", targets=(f"solution:{sid}", f"adjustment:{adjustment}"),
+                                  values={"previous_adjustment": active_adjustment_id(root, load_registration(root))})
+        active = transforms_path(root).is_file()
+        reserved = next_solution_id(root) if active and measure_solution(root) == ACTIVE_SOLUTION else None
+        with publish_project_actions(root, (action,), _switch_targets(root, active, reserved)):
+            if active:
+                _retain_current_adjustment(root)
+            if reserved is not None:
+                keep_in_use(root, reserved=reserved)
+            _install_kept(root, sid)
     return snapshot.registration
 
 

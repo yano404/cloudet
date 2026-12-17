@@ -25,7 +25,7 @@ from cloudet.measure.survey_workflow import run_survey
 from cloudet.register import results
 from cloudet.register.loo import CheckOptions, leave_one_out
 from cloudet.register.photo_share import load_perfect_photogrammetry_pose
-from cloudet.register.results import restore_previous, use_in_measure, use_kept
+from cloudet.register.results import restore_previous, use_in_measure
 from tests.support.face_gap_testbed import write_fitted_face_project
 from tests.support.photo_network_testbed import PHOTO_SETTINGS
 from tests.support.reference_testbed import HELD, saved_reference_project
@@ -203,8 +203,7 @@ def test_switch_returns_verified_payload(two_adjustments, monkeypatch):
     assert read_operation_history(root).operations[-1].kind == "register.solution.use"
 
 
-@pytest.mark.parametrize("recorded", [False, True], ids=["direct", "history"])
-def test_switch_uses_recovered_adjustments(two_adjustments, recorded):
+def test_switch_uses_recovered_adjustments(two_adjustments):
     root = two_adjustments
     source = root / "interrupted"
     fixed_adjustment(source, "interrupted-active", height=2.)
@@ -234,18 +233,15 @@ with project_update(root, tuple(copies)):
     assert load_registration(root)["adjustment_id"] == "interrupted-active"
     assert load_registration(root, "s0001")["adjustment_id"] == "interrupted-choice"
 
-    switch = use_in_measure if recorded else use_kept
-    assert switch(root, "s0001")["adjustment_id"] == "first"
+    assert use_in_measure(root, "s0001")["adjustment_id"] == "first"
     assert not (root / PROJECT_UPDATE_DIR).exists()
     assert [path.read_bytes() for path in (*active, *kept)] == saved_choice * 2
     assert [(previous_dir(root) / path.name).read_bytes() for path in active] == saved_active
-    if recorded:
-        action = read_operation_history(root).operations[-1]
-        assert action.kind == "register.solution.use"
-        assert action.targets == ("solution:s0001", "adjustment:first")
-        assert action.values["previous_adjustment"] == "3"
-    else:
-        assert not operation_history_path(root).exists()
+    seed, action = read_operation_history(root).operations
+    assert seed.kind == "project.seed"
+    assert action.kind == "register.solution.use"
+    assert action.targets == ("solution:s0001", "adjustment:first")
+    assert action.values["previous_adjustment"] == "3"
 
 
 @pytest.mark.parametrize("named", [False, True])

@@ -28,6 +28,7 @@ from cloudet.data.registration_files import (
     previous_dir,
     transforms_path,
 )
+from cloudet.data.solutions import record_solution, save_solution
 from cloudet.register import results as register_results
 from cloudet.register.adjustment_inputs import edge_exclusions_in_use
 from cloudet.register.loo import load_leave_one_out
@@ -35,7 +36,7 @@ from cloudet.register.results import (
     adjust_project,
     recover_registration_on_open,
     restore_previous,
-    use_kept,
+    use_in_measure,
 )
 from cloudet.register.surface_error import accepted_overlap_pairs, pose_without_overlap
 
@@ -149,7 +150,7 @@ def test_restore_reports_a_failed_recovery_separately(tmp_path, capsys, fail_rec
     root = tmp_path
     fixed_adjustment(root, "earlier")
     fixed_adjustment(root, "in-use", name="s0001", height=1.)
-    use_kept(root, "s0001")
+    use_in_measure(root, "s0001")
     transform, covariance = transforms_path(root), covariance_path(root)
     before = transform.read_bytes(), covariance.read_bytes()
     replaced = (previous_dir(root) / covariance.name).read_bytes()
@@ -209,7 +210,7 @@ def test_restore_reports_a_failed_recovery_separately(tmp_path, capsys, fail_rec
 def test_restore_propagates_control_exceptions(tmp_path, capsys, control_type, during_recovery):
     fixed_adjustment(tmp_path, "earlier")
     fixed_adjustment(tmp_path, "in-use", name="s0001", height=1.)
-    use_kept(tmp_path, "s0001")
+    use_in_measure(tmp_path, "s0001")
     transform, covariance = transforms_path(tmp_path), covariance_path(tmp_path)
     before = transform.read_bytes(), covariance.read_bytes()
     control = control_type(73)
@@ -244,7 +245,7 @@ def test_restore_propagates_control_exceptions(tmp_path, capsys, control_type, d
 def test_restore_does_not_report_rollback_when_no_recovery_was_attempted(tmp_path, monkeypatch, read_after_swap):
     fixed_adjustment(tmp_path, "earlier")
     fixed_adjustment(tmp_path, "in-use", name="s0001", height=1.)
-    use_kept(tmp_path, "s0001")
+    use_in_measure(tmp_path, "s0001")
     error = OSError("could not read the active adjustment")
 
     def refuse(_root):
@@ -268,14 +269,17 @@ def test_saved_adjustment_origins_survive_reading_switching_and_restore(unadjust
     current = np.array([100000.00000050001, -1.000000499999, .0078125])
     kept = np.array([-100000.00000050001, 1.000000499999, -.0234375])
     for name, original, rounded in (("", current, [100000.000001, -1., .007812]),
-                                    ("kept", kept, [-100000.000001, 1., -.023438])):
+                                    ("s0001", kept, [-100000.000001, 1., -.023438])):
         register_results.save_registration(root, replace(result, adjustment=replace(result.adjustment, origin=original)),
                                            name=name)
         snapshot = read_pose_snapshot(root, name)
         assert snapshot.registration["origin"] == rounded
         assert np.array_equal(snapshot.pose.origin, original)
 
-    use_kept(root, "kept")
+    kept_id = read_pose_snapshot(root, "s0001").registration["adjustment_id"]
+    save_solution(root, record_solution("s0001", {}, adjustment_id=kept_id,
+                                        transforms=transforms_path(root, "s0001").name))
+    use_in_measure(root, "s0001")
     assert np.array_equal(read_pose_snapshot(root).pose.origin, kept)
     restore_previous(root)
     assert np.array_equal(read_pose_snapshot(root).pose.origin, current)
@@ -500,16 +504,13 @@ def test_switch_keeps_checks_by_adjustment_id(tmp_path):
     """Switching and restoring an adjustment preserve the Check for each ID."""
     project = tmp_path
     check_records = {}
-    for name, identity in (("", "earlier"), ("kept", "later")):
-        store_payload(transforms_path(project, name), TRANSFORMS,
-                      {"adjustment_id": identity, "transforms": {}}, root=project)
-        np.savez(covariance_path(project, name), adjustment_id=identity, covariance=np.zeros((0, 0)),
-                 origin=np.zeros(3), scan_ids=np.array([], dtype=str), scan_columns=np.array([], dtype=int))
+    for name, identity in (("", "earlier"), ("s0001", "later")):
+        fixed_adjustment(project, identity, name=name)
         path = leave_one_out_path(project, identity)
         store_payload(path, CHECK, {"adjustment_id": identity}, root=project)
         check_records[path] = path.read_bytes()
 
-    selected = use_kept(project, "kept")
+    selected = use_in_measure(project, "s0001")
     assert load_leave_one_out(project, selected)["adjustment_id"] == "later"
     restored = restore_previous(project)
     assert load_leave_one_out(project, restored)["adjustment_id"] == "earlier"
