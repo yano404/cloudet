@@ -193,14 +193,15 @@ def test_switch_reports_what_could_be_loaded(project, qtbot, monkeypatch, fault)
 
             monkeypatch.setattr(registration_read, "load_registration", load)
         else:
-            read = registration_read.read_pose_snapshot
+            read = registration_read.read_saved_centre_sigmas
 
-            def load(root, name):
-                snapshot = read(root, name)
-                fail_once(snapshot.registration)
-                return snapshot
+            def load(root, document, *, name=ACTIVE_SOLUTION):
+                sigmas = read(root, document, name=name)
+                if name == ACTIVE_SOLUTION:
+                    fail_once(document)
+                return sigmas
 
-            monkeypatch.setattr(registration_read, "read_pose_snapshot", load)
+            monkeypatch.setattr(registration_read, "read_saved_centre_sigmas", load)
 
         pane.radios["s0002"].click()
         wait_for_result(qtbot, lambda: not window.job_queue.sequence.busy and
