@@ -19,9 +19,9 @@ from cloudet.data.operations.find_history import find_action_at
 from cloudet.data.operations.operation_history import operation_history_path, read_operation_history
 from cloudet.data.rules import RuleValues
 from cloudet.gui.common.work_sequence import CancellableStep, WorkSequence
-from cloudet.gui.measure.face_details import FaceDetails
+from cloudet.gui.measure.face_details import DisplayedFit, FaceDetails
 from cloudet.gui.measure.face_search import FaceSearch
-from cloudet.gui.measure.inspection_view import InspectionView
+from cloudet.gui.measure.inspection_view import InspectionView, _InspectionInputs
 from cloudet.gui.measure.timeline_view import TimelineView
 from cloudet.gui.window import ProjectWindow
 from cloudet.measure import find_faces as find_module, inspection
@@ -181,7 +181,10 @@ def test_inspection_fits_and_display_residuals_use_their_job_device(picked_face,
     monkeypatch.setattr(inspection, "residual_patches", lambda *_: (patch,))
     preferences = SimpleNamespace(compute_backend="numpy")
     view = SimpleNamespace(window=SimpleNamespace(preferences=preferences))
-    request = SimpleNamespace(selection=(root, record, RuleValues(inspect_opening_mm=1.), None))
+    displayed = DisplayedFit(record)
+    inputs = _InspectionInputs(displayed.record, RuleValues(inspect_opening_mm=1.), objects_version(root),
+                               displayed.catalogue)
+    request = SimpleNamespace(selection=(root, inputs, displayed))
     work = InspectionView._calculate(view, request)
     preferences.compute_backend = "auto"
     fit_contexts.clear()
@@ -197,7 +200,7 @@ def test_inspection_fits_and_display_residuals_use_their_job_device(picked_face,
 
     fit_contexts.clear()
     preferences.compute_backend = "numpy"
-    map_request = SimpleNamespace(selection=(root, record, "top"))
+    map_request = SimpleNamespace(selection=(root, displayed, "top"))
     read_map = FaceDetails._map_work(view, map_request)
     preferences.compute_backend = "auto"
     plotted = read_map(_job()).residuals
