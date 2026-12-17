@@ -255,19 +255,23 @@ class EdgeObservation(ObservationKind):
         self.Tij = pose_in_shifted_frames(self.edge.transform, o)
         self.H = shift_information(self.edge.information, self.edge.information_origin, o)
 
-    def _blocks(self, sol: SolverState) -> list:
-        target_adjoint = adjoint_of(np.linalg.inv(sol.T[self.target]))  # a scan's correction seen in the target's frame
+    def _relative_jacobian(self, scan_columns, target_adjoint):
+        """Assign the relative correction to the nonfixed pose columns."""
+        source_column = scan_columns.get(self.source)
+        target_column = scan_columns.get(self.target)
         blocks = []
-        if self.source in sol.scan_col:
-            blocks.append((sol.scan_col[self.source], target_adjoint))
-        if self.target in sol.scan_col:
-            blocks.append((sol.scan_col[self.target], -target_adjoint))
-        return blocks
+        if source_column != target_column:
+            if source_column is not None:
+                blocks.append((source_column, target_adjoint))
+            if target_column is not None:
+                blocks.append((target_column, -target_adjoint))
+        return dense_jacobian(blocks)
 
     def linearize(self, sol: SolverState) -> Linear:
         """Compare the relative pose with the ICP observation in the target frame."""
         residual = relative_pose_residual(sol.T[self.source], self.Tij, sol.T[self.target])
-        columns, jacobian = dense_jacobian(self._blocks(sol))
+        target_adjoint = adjoint_of(np.linalg.inv(sol.T[self.target]))  # correction in the target's frame
+        columns, jacobian = self._relative_jacobian(sol.scan_col, target_adjoint)
         return Linear(residual, columns, jacobian, [(EDGES, sol.scale[EDGES] * self.H)], [slice(0, 6)])
 
     def report(self, sol: SolverState, tests: list, Rg: np.ndarray, ctx: dict) -> None:
@@ -307,12 +311,7 @@ class EdgeObservation(ObservationKind):
         target_adjoint = adjoint_of(
             translate(-information_origin) @ np.linalg.inv(unshifted_target_pose) @ translate(b.o),
         )
-        blocks = []
-        if self.source in b.scan_col:
-            blocks.append((b.scan_col[self.source], target_adjoint))
-        if self.target in b.scan_col:
-            blocks.append((b.scan_col[self.target], -target_adjoint))
-        columns, jacobian = dense_jacobian(blocks)
+        columns, jacobian = self._relative_jacobian(b.scan_col, target_adjoint)
         observed_basis = eigenvectors[:, observed_directions]
         covariance = observed_basis @ np.diag(1.0 / eigenvalues[observed_directions]) @ observed_basis.T
         return prediction_test(gap, jacobian, columns, covariance, b.Ninv, observed=observed_basis)

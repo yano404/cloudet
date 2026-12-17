@@ -8,10 +8,32 @@ import pytest
 
 from cloudet.register.adjust import AdjustOptions, adjust
 from cloudet.register.adjust import PairEdge
+from cloudet.register.adjustment_observations import EdgeObservation
+from cloudet.register.adjustment_types import SolverState
 from tests.support.project_records import edge_prediction_test
 from cloudet.core.se3 import translate
 from tests.support.photo_network_testbed import photo_observations
 from tests.support.reference_testbed import observation_case
+
+
+def test_shared_pose_columns_cancel_in_linearization_and_prediction():
+    origin = np.array([40., -20., 15.])
+    information = np.diag([5., 4., 0., 3., 2., 1.])
+    edge = EdgeObservation(PairEdge("source", "target", translate([1., 2., 3.]), information,
+                                    information_origin=(30., 50., -20.)))
+    edge.start(origin, 0)
+    poses = {"source": np.eye(4), "target": np.eye(4)}
+    weights = {"edges": 2.5}
+    fixed = SolverState(origin, poses, {}, {}, {}, weights)
+    shared = SolverState(origin, poses, {}, {"source": 0, "target": 0}, {}, weights, Ninv=np.eye(6))
+    fixed_linear, shared_linear = edge.linearize(fixed), edge.linearize(shared)
+    assert fixed_linear.cols == shared_linear.cols == []
+    np.testing.assert_array_equal(shared_linear.r, fixed_linear.r)
+    np.testing.assert_array_equal(shared_linear.W, fixed_linear.W)
+    fixed_test = edge.prediction_test(fixed, weights["edges"])
+    shared_test = edge.prediction_test(shared, weights["edges"])
+    assert fixed_test is not None and fixed_test.dof == 5
+    assert shared_test == fixed_test
 
 
 def _exact(scans, markers, edges, k, *, photogrammetry, options=AdjustOptions()):
