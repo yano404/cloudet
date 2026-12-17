@@ -317,7 +317,7 @@ def test_centre_sigma_uses_covariance(saved_solutions):
     solutions = window.register_panes.solutions_tab
     solutions.tree.setCurrentIndex(solutions.solution_index(cones))
 
-    displayed, _ = window.files.shown_doc()
+    displayed = window.files.read_displayed_solution().document
     assert 0 < displayed["scans"]["b"]["translation_std_max_mm"] < 1
     assert path.read_bytes() == saved
 

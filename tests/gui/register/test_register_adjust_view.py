@@ -17,6 +17,7 @@ from cloudet.data.registration_files import transforms_path
 from cloudet.data.scans import DevicePosition, load_scans, resolve_cloud_path
 from cloudet.data.settings import load_settings, save_settings
 from cloudet.gui.common.jobs import JobName
+from cloudet.gui.project_files import DisplayedSolution
 from cloudet.gui.register import precheck_control
 from cloudet.gui.window import ProjectWindow
 from cloudet.register import results
@@ -390,7 +391,8 @@ def test_biggest_errors_use_position_names(window, monkeypatch, tested_solution)
     tested_solution["device_positions"] = {"scan_4": "pos-4", "scan_2": "pos-2"}
     positions = DevicePosition("pos-4", "位置 4"), DevicePosition("pos-2", "2")
     window.project_state.update(scans=replace(window.project_state.view.scans, positions=positions))
-    monkeypatch.setattr(window.files, "shown_doc", lambda: (tested_solution, "solution fitted"))
+    monkeypatch.setattr(window.files, "read_displayed_solution",
+                        lambda: DisplayedSolution(tested_solution, "solution fitted"))
 
     panel = window.register_panes.summary
     panel.fill()

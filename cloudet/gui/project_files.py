@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from functools import partial
 
 from pathlib import Path
@@ -34,6 +34,24 @@ from cloudet.gui.common.settings_form import SettingsPatch, SettingsRefresh
 from cloudet.gui.project_catalogue import catalogue_records_written, read_open_catalogue, read_project_catalogue
 from cloudet.gui.project_state import ReadProblem
 from cloudet.gui.registration_read import covariance_for_retry, read_registration_covariance, read_registration_view
+
+
+@dataclass(frozen=True)
+class DisplayedSolution:
+    """The solution and uncertainty status read for one display update."""
+
+    document: dict | None
+    label: str
+    centre_problem: Exception | None = None
+
+
+def _displayed_saved_solution(root, document, label, covariance):
+    if covariance is not None:
+        document = with_centre_sigmas(document, covariance.sigmas or {})
+    return DisplayedSolution(
+        with_exact(document, load_leave_one_out(root, document)), label,
+        covariance.error if covariance is not None else None,
+    )
 
 
 class ProjectFiles(QObject):
@@ -78,11 +96,11 @@ class ProjectFiles(QObject):
             return False
         self._check_saved_solutions(root)
         if not self.read_only and not self.read_problem() and scans_path(root).is_file():
-            self.read_for_view("Operation history", partial(read_operation_history, root), keep_last=False)
+            self.read_and_track_problem("Operation history", partial(read_operation_history, root), keep_last=False)
         return True
 
-    def read_for_view(self, record, load, *, default=None, blocks_adjust=True, keep_last=True):
-        """Show the last readable value and retain the reason for a failed read."""
+    def read_and_track_problem(self, record, load, *, default=None, blocks_adjust=True, keep_last=True):
+        """Register or clear the read problem, optionally retaining the last readable value."""
         try:
             value = load()
         except (OSError, ValueError, KeyError, TypeError, BadZipFile) as error:
@@ -95,7 +113,7 @@ class ProjectFiles(QObject):
 
     def _check_saved_solutions(self, root):
 
-        rows = self.read_for_view("Solutions", lambda: load_solutions(root), default=(), keep_last=False)
+        rows = self.read_and_track_problem("Solutions", lambda: load_solutions(root), default=(), keep_last=False)
         for solution in rows:
             self.read_solution(solution.id, solutions=rows)
 
@@ -104,7 +122,7 @@ class ProjectFiles(QObject):
 
         root = self.state.view.root
         name = transforms_path(root, identity).name
-        return self.read_for_view(name, lambda: solution_doc(root, identity, solutions=solutions),
+        return self.read_and_track_problem(name, lambda: solution_doc(root, identity, solutions=solutions),
                                   blocks_adjust=not identity, keep_last=False)
 
     def note_read_problem(self, record, error, *, blocks_adjust=True) -> None:
@@ -167,16 +185,16 @@ class ProjectFiles(QObject):
         if opening_scans is not None:
             current = opening_scans
             self._display_records["scans.json"] = current
-            changes["catalogue"] = read_open_catalogue(root, current, self.read_for_view, self.note_read_problem)
+            changes["catalogue"] = read_open_catalogue(root, current, self.read_and_track_problem, self.note_read_problem)
         else:
-            scans = self.read_for_view("scans.json", lambda: load_scans(root))
+            scans = self.read_and_track_problem("scans.json", lambda: load_scans(root))
             current = ScanSet() if scans is None else scans
-            self.read_for_view("references.json", lambda: load_references(root))
-        settings = self.read_for_view(
+            self.read_and_track_problem("references.json", lambda: load_references(root))
+        settings = self.read_and_track_problem(
             "settings.json", lambda: saved_settings or load_settings(root, warn=partial(self.window.status, workspace="register")),
             default=self.state.view.settings,
         )
-        self.read_for_view("Overlaps index", lambda: read_index(Path(root), strict=True))
+        self.read_and_track_problem("Overlaps index", lambda: read_index(Path(root), strict=True))
         self.reload_registration(scans=current, settings=settings, retry_covariance=retry_covariance, **changes)
         if precheck:
             self.precheck_requested.emit(False)
@@ -204,10 +222,10 @@ class ProjectFiles(QObject):
         if result.error is not None:
             self.state.update(**values)
             return
-        self._covariance = result.covariance
         error = None if result.covariance is None else result.covariance.error
         self.note_read_problem(covariance_path(view.root).name, error, blocks_adjust=False)
         previous = view.adjustment_id if result.identity != view.adjustment_id else view.previous_adjustment_id
+        self._covariance = result.covariance
         self.state.update(registration=result.document, transforms=result.transforms, adjustment_id=result.identity,
                           previous_adjustment_id=previous, **values)
 
@@ -222,41 +240,28 @@ class ProjectFiles(QObject):
             values["solution"] = view.solution
         self.publish_registration(result, **values)
 
-    def shown_doc(self) -> tuple[dict | None, str]:
-        """Return the displayed solution and the label used in the summary.
-
-        An unsaved adjustment takes precedence over the selected saved solution.
-        """
-
-        if self.state.view.pending is not None:
-            return self.state.view.pending.document, "adjusted, not saved"
-        root, selected = self.state.view.root, self.state.view.solution
+    def read_displayed_solution(self) -> DisplayedSolution:
+        """Read the pending, selected, or active solution, clearing an unreadable selection."""
+        view = self.state.view
+        if view.pending is not None:
+            return DisplayedSolution(view.pending.document, "adjusted, not saved")
+        root, selected = view.root, view.solution
         if selected:
             try:
                 with project_reader(root):
                     document = solution_doc(root, selected)
-                    self._selected_covariance = read_registration_covariance(
+                    covariance = read_registration_covariance(
                         root, document, self._selected_covariance, name=selected,
                     )
-                if self._selected_covariance is not None:
-                    document = with_centre_sigmas(document, self._selected_covariance.sigmas or {})
-                name = solution_label(selected, solution_names(root))
-                return with_exact(document, load_leave_one_out(root, document)), f"solution {name}"
+                    self._selected_covariance = covariance
+                    name = solution_label(selected, solution_names(root))
+                    return _displayed_saved_solution(root, document, f"solution {name}", covariance)
             except (OSError, ValueError) as error:
                 self.window.status(f"solution {selected} cannot be shown ({error}): the one in use is shown", workspace="register")
                 self.state.update(solution=None)
-        document = self.state.view.registration
-        if self._covariance is not None:
-            document = with_centre_sigmas(document, self._covariance.sigmas or {})
-        return with_exact(document, load_leave_one_out(root, document)), f"solution {self.active_solution_name()}"
-
-    def shown_centre_problem(self):
-        """Return the uncertainty read problem for the solution shown by shown_doc."""
-        view = self.state.view
-        if view.pending is not None:
-            return None
-        covariance = self._selected_covariance if view.solution else self._covariance
-        return covariance.error if covariance is not None else None
+        return _displayed_saved_solution(
+            root, self.state.view.registration, f"solution {self.active_solution_name()}", self._covariance,
+        )
 
     def select_solution(self, sid: str | None, *, retry_covariance=False) -> None:
         """A solution chosen in the Solutions tab: the summary and the table show it ("" or None: the one in use)."""
@@ -341,7 +346,7 @@ class ProjectFiles(QObject):
     def inputs_changed(self, *, saved_settings=None, precheck=True, records=()) -> None:
         """Refresh the project view and notify readers that an input was saved."""
         view = self.state.view
-        catalogue = read_project_catalogue(view.root, self.read_for_view, view.catalogue, records) if records else view.catalogue
+        catalogue = read_project_catalogue(view.root, self.read_and_track_problem, view.catalogue, records) if records else view.catalogue
         self.refresh_from_disk(precheck=precheck, saved_settings=saved_settings, catalogue=catalogue,
                                input_revision=view.input_revision + 1)
         pending = self.state.view.pending
@@ -359,7 +364,7 @@ class ProjectFiles(QObject):
             with track_publications(lambda _source, target: written.add(target.resolve())):
                 result = edit()
             records = catalogue_records_written(view.root, written)
-            catalogue = read_project_catalogue(view.root, self.read_for_view, view.catalogue, records)
+            catalogue = read_project_catalogue(view.root, self.read_and_track_problem, view.catalogue, records)
         if written:
             self.refresh_from_disk(catalogue=catalogue, input_revision=view.input_revision + 1)
         return result

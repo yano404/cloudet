@@ -195,54 +195,57 @@ class SolutionsTab:
         self.measure_group.setExclusive(True)
 
     def _solution_rows(self, root, used):
-        selectable = set()
-        records = []
+        records, selectable = [], set()
+        saved_solutions = {solution.id: solution for solution in self.sols}
         for solution_id in self.solution_ids:
             registration = self.window.files.read_solution(solution_id, solutions=self.sols)
-            if registration is None:
-                name = RecordCell(solution_catalogue.solution_label(solution_id, self.names),
-                                  "See the file warning in the status bar.", other_roles=((INPUTS_MARK, "⚠"),))
-                cells = (RecordCell(), name, *(RecordCell() for _ in HEADERS[2:]))
-                records.append(TreeRecord(solution_id, cells))
-                continue
-            if registration.get("converged") is not False:
-                selectable.add(solution_id)
-            saved_solution = next((entry for entry in self.sols if entry.id == solution_id), None)
-            stale, changed = solution_catalogue.solution_stale(root, saved_solution) if saved_solution is not None else (False, [])
-            stale, changed = self._position_staleness(registration, stale, changed)
-            unknown = saved_solution is None or saved_solution.extra.get("inputs_unknown")
-            mark = "⚠" if stale else "?" if unknown else ""
-            params = registration.get("params") or {}
-            used_kinds = registration.get("used_observations")
-            if used_kinds is None:
-                marks = {observation.get("kind", "cone") for observation in registration.get("observations", ())}
-                fitted = {"cones": bool(marks - {"sticker"}), "stickers": "sticker" in marks,
-                          "edges": any(edge.get("used") for edge in registration.get("edges", ())),
-                          "photogrammetry": bool((registration.get("photogrammetry") or {}).get("points"))}
-                used_kinds = {key: params.get(f"use_{key}", present) for key, present in fitted.items()}
-            checks = ["✓" if used_kinds.get(kind) else "" for kind in ("cones", "stickers", "edges", "photogrammetry")]
-            checks.append("✓" if params.get("cone_position_shifts") else "")
-            reference = registration.get("reference") or {}
-            frame = ("photo" if reference.get("kind") == PHOTO_REFERENCE else reference.get("scan") or
-                     next((scan_id for scan_id, pose in (registration.get("scans") or {}).items() if pose.get("fixed")), "—"))
-            holds = [label for key, label in (("hold_sticker_normal", "sticker normal"),
-                    ("hold_sticker_tangent", "sticker in face"), ("hold_photogrammetry", "photogrammetry"))
-                     if params.get("variance_components") and params.get(key)]
-            details = (f"Uses: {uses_text(registration)}\nLeft out: {left_out_text(registration, saved_solution)}"
-                       f"\nHeld σ: {', '.join(holds) or '—'}")
-            mark_tip = _INPUT_TIPS[mark] + "\n" if mark else ""
-            label = solution_catalogue.solution_label(solution_id, self.names)
-            name_tip = (f"{mark_tip}{label} · made "
-                        f"{str((saved_solution.created if saved_solution else registration.get('created')) or '')[:16]} · double-click to name it"
-                        f"\n{details}")
-            font = QFont()
-            font.setBold(solution_id == used)
-            name = RecordCell(label, name_tip,
-                              editable=not self.window.files.read_only, other_roles=((INPUTS_MARK, mark), (Qt.FontRole, font)))
-            cells = (RecordCell(), name, *(RecordCell(check, details, alignment=Qt.AlignCenter) for check in checks),
-                     RecordCell(frame, details))
-            records.append(TreeRecord(solution_id, cells))
+            saved = saved_solutions.get(solution_id)
+            stale = False
+            if registration is not None:
+                if registration.get("converged") is not False:
+                    selectable.add(solution_id)
+                stale, changes = solution_catalogue.solution_stale(root, saved) if saved is not None else (False, [])
+                stale, _ = self._position_staleness(registration, stale, changes)
+            records.append(self._solution_row(solution_id, used, registration, saved, stale))
         return records, selectable
+
+    def _solution_row(self, solution_id, used, registration, saved_solution, stale):
+        """Format the already-read status and observations of one solution."""
+        label = solution_catalogue.solution_label(solution_id, self.names)
+        if registration is None:
+            name = RecordCell(label, "See the file warning in the status bar.", other_roles=((INPUTS_MARK, "⚠"),))
+            return TreeRecord(solution_id, (RecordCell(), name, *(RecordCell() for _ in HEADERS[2:])))
+        unknown = saved_solution is None or saved_solution.extra.get("inputs_unknown")
+        mark = "⚠" if stale else "?" if unknown else ""
+        params = registration.get("params") or {}
+        used_kinds = registration.get("used_observations")
+        if used_kinds is None:
+            marks = {observation.get("kind", "cone") for observation in registration.get("observations", ())}
+            fitted = {"cones": bool(marks - {"sticker"}), "stickers": "sticker" in marks,
+                      "edges": any(edge.get("used") for edge in registration.get("edges", ())),
+                      "photogrammetry": bool((registration.get("photogrammetry") or {}).get("points"))}
+            used_kinds = {key: params.get(f"use_{key}", present) for key, present in fitted.items()}
+        checks = ["✓" if used_kinds.get(kind) else "" for kind in ("cones", "stickers", "edges", "photogrammetry")]
+        checks.append("✓" if params.get("cone_position_shifts") else "")
+        reference = registration.get("reference") or {}
+        frame = ("photo" if reference.get("kind") == PHOTO_REFERENCE else reference.get("scan") or
+                 next((scan_id for scan_id, pose in (registration.get("scans") or {}).items() if pose.get("fixed")), "—"))
+        holds = [label for key, label in (("hold_sticker_normal", "sticker normal"),
+                ("hold_sticker_tangent", "sticker in face"), ("hold_photogrammetry", "photogrammetry"))
+                 if params.get("variance_components") and params.get(key)]
+        details = (f"Uses: {uses_text(registration)}\nLeft out: {left_out_text(registration, saved_solution)}"
+                   f"\nHeld σ: {', '.join(holds) or '—'}")
+        mark_tip = _INPUT_TIPS[mark] + "\n" if mark else ""
+        name_tip = (f"{mark_tip}{label} · made "
+                    f"{str((saved_solution.created if saved_solution else registration.get('created')) or '')[:16]} · double-click to name it"
+                    f"\n{details}")
+        font = QFont()
+        font.setBold(solution_id == used)
+        name = RecordCell(label, name_tip,
+                          editable=not self.window.files.read_only, other_roles=((INPUTS_MARK, mark), (Qt.FontRole, font)))
+        cells = (RecordCell(), name, *(RecordCell(check, details, alignment=Qt.AlignCenter) for check in checks),
+                 RecordCell(frame, details))
+        return TreeRecord(solution_id, cells)
 
     def chosen(self) -> list:
         """Return the selected solutions that remain available for Compare."""

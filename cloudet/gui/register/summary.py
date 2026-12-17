@@ -272,10 +272,11 @@ class SummaryPanel:
         window = self.window
         if window.project_state.view.settings is not None and window.project_state.view.scans is not None:
             self.fill_settings()
-        doc, label = window.files.shown_doc()
+        displayed = window.files.read_displayed_solution()
+        doc = displayed.document
         self.connections.set_solution(doc)
         solution_notes, weight_scales = summary_lines(doc)
-        name = label.removeprefix("solution ") if doc else "—"
+        name = displayed.label.removeprefix("solution ") if doc else "—"
         pending = window.project_state.view.pending
         settings_changed = pending is not None and pending.result.params != window.project_state.view.settings.registration
         message = ""
@@ -290,7 +291,7 @@ class SummaryPanel:
         test, errors = _overall_fit(doc, scans=window.project_state.view.scans)
         fit = self.cards["overall_fit"]
         text = "<b>OVERALL FIT</b>" + (f"<br>{test}" if test else "")
-        centre_problem = window.files.shown_centre_problem()
+        centre_problem = displayed.centre_problem
         if doc is not None and centre_problem is not None:
             detail = escape(str(centre_problem))
             text += (f'<br><span style="color:{CAUTION_COLOUR}">'

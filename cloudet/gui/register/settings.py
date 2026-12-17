@@ -196,7 +196,7 @@ class RegisterSettings:
         self.effect.clear()
         window.status("Applied · checking what changed…", workspace="register")
         view = window.project_state.view
-        doc, _ = files.shown_doc()
+        doc = files.read_displayed_solution().document
 
         def describe(_job):
             return settings_effects(view.root, view.scans, doc, current, saved, catalogue=view.catalogue)

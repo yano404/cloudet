@@ -165,16 +165,17 @@ class ObservationsTable:
         view = window.project_state.view
         if view.root is None or view.settings is None:
             return
-        registration, label = window.files.shown_doc()
+        displayed = window.files.read_displayed_solution()
+        registration = displayed.document
         try:
             rows = load_observation_rows(view.root, view.settings.registration, registration, scans=view.scans,
-                                         read=window.files.read_for_view, catalogue=view.catalogue)
+                                         read=window.files.read_and_track_problem, catalogue=view.catalogue)
         except (OSError, ValueError) as error:
             rows = []
             window.files.note_read_problem("Observations", error)
         else:
             window.files.note_read_problem("Observations", None)
-        self._detail = f"{label} · residuals of the fit" if registration else "not adjusted: the inputs only"
+        self._detail = f"{displayed.label} · residuals of the fit" if registration else "not adjusted: the inputs only"
         records = (self._table_row(identity, row) for identity, row in numbered_records(rows, lambda row: row.key))
         self.table.records.present_records(records)
         self._records_pending = False

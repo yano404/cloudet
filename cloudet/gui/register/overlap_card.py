@@ -69,7 +69,7 @@ class OverlapCard:
             self.look(row.pair)
 
     def _diagnostics(self, row):
-        _, solution = self.window.files.shown_doc()
+        solution = self.window.files.read_displayed_solution().label
         state = ("used in Adjust" if not (row.excluded or row.by_rule or row.setting_off) else
                  "left out" if row.excluded else "left out by the rule" if row.by_rule else "not used (setting)")
         if row.differs:

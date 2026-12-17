@@ -116,6 +116,17 @@ def _precheck(window, qtbot):
     wait_for_result(qtbot, lambda: not window.job_queue.active and not window.project_state.view.network_check.checking)
 
 
+def test_pending_solution_has_its_own_display_state(qtbot):
+    window = RegisterHost()
+    qtbot.addWidget(window)
+    pending = {"adjustment_id": "unsaved"}
+    window.project_state.update(pending=SimpleNamespace(document=pending), solution="saved")
+    shown = window.files.read_displayed_solution()
+    assert shown.document is pending and shown.label == "adjusted, not saved"
+    assert shown.centre_problem is None
+    assert window.project_state.view.solution == "saved"
+
+
 def test_precheck_retries_a_transient_active_covariance_read(tmp_path, qtbot, covariance_reads):
     params = basic_project(tmp_path)
     assert adjust_project(tmp_path, params).adjustment.converged
@@ -186,6 +197,9 @@ def test_precheck_refreshes_the_selected_uncertainty_when_active_pose_fails(
 
         select(saved)
         _assert_uncertainty_unavailable(fit.text())
+        shown = window.files.read_displayed_solution()
+        assert shown.document["adjustment_id"] == selected_id and shown.centre_problem is not None
+        assert shown.document["scans"]["b"].get("translation_std_max_mm") is None
         assert reads == {active: 1, selected: 1}
         panes.summary.fill()
         tab.refresh()
@@ -237,3 +251,9 @@ def test_precheck_refreshes_the_selected_uncertainty_when_active_pose_fails(
         assert window.project_state.view.read_problems["transforms.json"].blocks_adjust
         assert window.project_state.view.solution == saved
         assert _record_versions(tmp_path, ACTIVE_SOLUTION, saved) == changed
+
+        transforms_path(tmp_path, saved).write_bytes(b"An unreadable selected pose")
+        shown = window.files.read_displayed_solution()
+        assert window.project_state.view.solution is None
+        assert shown.document["adjustment_id"] == active_id and shown.centre_problem is None
+        assert "cannot be shown" in window.status_message(workspace="register")

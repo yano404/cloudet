@@ -122,8 +122,8 @@ class Positions:
         view = self.window.project_state.view
         root, scans = view.root, view.scans
         files = self.window.files
-        self.edges = files.read_for_view("Overlaps", lambda: load_edges_for_browser(root, scans))
-        self.exclusions = files.read_for_view("excluded_edges.json", lambda: load_edge_exclusions(root), default=[])
+        self.edges = files.read_and_track_problem("Overlaps", lambda: load_edges_for_browser(root, scans))
+        self.exclusions = files.read_and_track_problem("excluded_edges.json", lambda: load_edge_exclusions(root), default=[])
         self.rows = overlap_rows(self.edges, self.window.project_state.view.settings.registration, self.exclusions,
                                  self.window.project_state.view.registration, positions=scans.position_representatives())
         self.by_pair = {frozenset(row.pair): row for row in self.rows}
