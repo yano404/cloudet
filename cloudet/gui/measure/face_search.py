@@ -27,6 +27,7 @@ class FaceSearch(QObject):
         self.page = page
         self.window = page.window
         self._guides = None
+        self._measured_solution = None
         self.previews = {}
         self.adjustment = None
         self.found.connect(self._preview, Qt.QueuedConnection)
@@ -120,9 +121,12 @@ class FaceSearch(QObject):
             root = request.selection[0]
             acquisition = find_faces(root, cancelled=job.cancelled, progress=job.report_progress,
                                      found=partial(self.found.emit, request), compute_backend=compute_backend)
+            measured_solution = None
             if acquisition is not None and not job.cancelled():
-                run_survey(root, cancelled=job.cancelled, progress=partial(self.fitting.emit, request))
-            return acquisition
+                survey = run_survey(root, cancelled=job.cancelled, progress=partial(self.fitting.emit, request))
+                if survey is not None:
+                    measured_solution = survey.measurement.solution.identity
+            return acquisition, measured_solution
         return with_measure_compute_backend(compute_backend, lambda job: self.window.edit_history.run_job(
             request.selection[0], calculate, job,
         ))
@@ -133,10 +137,11 @@ class FaceSearch(QObject):
             self.window.show_owned_status(request, message, workspace="measure")
 
     def _finished(self, request):
+        measured_solution, self._measured_solution = self._measured_solution, None
         if self.work.wanted is None and self.window.project_state.accepts(request):
             self.refresh()
             if self.window.workspace == "measure":
-                self.page.faces.reload(after_find=True)
+                self.page.faces.reload(after_find=True, measured_solution=measured_solution)
                 self.page.timeline.refresh_timeline()
             self.page.update_face_stage()
 
@@ -153,7 +158,9 @@ class FaceSearch(QObject):
             return
         if worker.result is None:
             return
-        acquisition = worker.result
+        acquisition, measured_solution = worker.result
+        if acquisition is None:
+            return
         self._guides = FaceGuides(self.guides.photos, self.guides.marks, acquisition)
         found = self.acquired_face_ids()
         before = request.selection[2]
@@ -162,6 +169,7 @@ class FaceSearch(QObject):
             summary += " " + " ".join(acquisition.notices)
         self.window.status(summary, workspace="measure")
         self.page.refresh_face_guides()
+        self._measured_solution = measured_solution
 
     def _show_guides(self, _request, worker):
         if worker.error is None:

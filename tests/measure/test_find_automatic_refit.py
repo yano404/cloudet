@@ -168,7 +168,7 @@ def test_read_completion_shows_the_refusal_without_starting_or_announcing_recalc
     view.show_record = lambda record: displayed.append(record)
     view._note_solution_change = notices.append
     view.window = SimpleNamespace(files=SimpleNamespace(read_only=read_only), status=lambda msg, **_: statuses.append(msg))
-    request = SimpleNamespace(selection=(root, solution, False))
+    request = SimpleNamespace(selection=(root, solution, False, None))
 
     view._record_done(request, SimpleNamespace(result=state, error=None))
 

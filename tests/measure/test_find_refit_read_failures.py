@@ -161,7 +161,7 @@ def test_showing_a_failed_check_does_not_offer_find_or_retry(entry):
     worker = SimpleNamespace(error=None, result=state)
 
     if entry == "read":
-        view._record_done(SimpleNamespace(selection=(None, "active", False)), worker)
+        view._record_done(SimpleNamespace(selection=(None, "active", False, None)), worker)
     elif entry == "stale work done":
         steps = view._refit_stale_steps(None, "active")
         next(steps)

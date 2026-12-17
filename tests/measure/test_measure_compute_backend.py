@@ -71,7 +71,8 @@ def test_find_measures_on_its_device_and_preview_uses_its_own(tmp_path, fit_cont
     preferences = SimpleNamespace(compute_backend="numpy")
     work = _find_work(tmp_path, preferences)
     preferences.compute_backend = "auto"
-    acquisition = work(_job())
+    acquisition, measured_solution = work(_job())
+    assert measured_solution == "placed"
     assert acquisition.faces["top"].scans == ("first", "second")
     assert fit_contexts == [("fit_block_plane", 40400, "numpy", "numpy")] * 2 + [
         ("fit_photo_plane", 4, "numpy", "numpy"),
@@ -113,7 +114,7 @@ def test_history_edit_preserves_extraction_device_and_refits_on_current_device(t
     objects.unassigned.append(Face("unused", "No photo points"))
     save_objects(tmp_path, objects)
     preferences = SimpleNamespace(compute_backend="numpy")
-    original = _find_work(tmp_path, preferences)(_job())
+    original, _ = _find_work(tmp_path, preferences)(_job())
     history = read_operation_history(tmp_path)
     action = find_action_at(history, "placed")
     assert tuple(action.targets) == ("top", "unused")

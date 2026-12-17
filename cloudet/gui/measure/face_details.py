@@ -106,11 +106,15 @@ class FaceDetails:
         self.retained = None
         self.show_record(record)
 
-    def reload(self, *, after_find=False):
+    def reload(self, *, after_find=False, measured_solution=None):
         """Refresh the read-only result for the adjustment in use."""
         self.prepare_reload()
         view = self.project.view
-        request = self.project.request("measure results", (view.root, view.adjustment_id, after_find), (view.input_revision,))
+        notice = view.measure_solution_notice
+        completed = (notice if measured_solution is not None and measured_solution == view.adjustment_id
+                     and self._switch_from is None and notice is not None and not notice.can_retry else None)
+        request = self.project.request("measure results", (view.root, view.adjustment_id, after_find, completed),
+                                       (view.input_revision,))
         self.record_reads.request(request)
 
     def _record_current(self, request):
@@ -189,6 +193,7 @@ class FaceDetails:
         return " · ".join(parts)
 
     def _record_done(self, request, worker):
+        _, identity, after_find, completed = request.selection
         if worker.error is not None:
             message = f"Could not read Measure results: {worker.error}"
             if self._switch_from is not None:
@@ -199,16 +204,22 @@ class FaceDetails:
             return
         state = worker.result
         record = state.record
-        if record is not None and record.solution.identity != request.selection[1]:
+        if record is not None and record.solution.identity != identity:
             return
         if state.refit_block:
             self._show_refit_block(state)
             return
         if self._switch_from is not None and self.page.objects.faces():
-            self._measure_switch(request.selection[1], record)
+            self._measure_switch(identity, record)
             return
-        self.show_record(record, checking_found=request.selection[2])
-        if record is None or record.is_current or self.window.files.read_only:
+        self.show_record(record, checking_found=after_find)
+        if record is None:
+            return
+        if record.is_current:
+            if completed is not None and completed is self.project.view.measure_solution_notice:
+                self._note_solution_change("")
+            return
+        if self.window.files.read_only:
             return
         root = self.project.view.root
         self.window.status("Measure inputs changed. Recalculating …", workspace="measure")
