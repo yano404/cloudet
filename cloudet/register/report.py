@@ -36,7 +36,10 @@ from cloudet.data.constants import STICKER_CENTRE_WARNING_MM
 from cloudet.core.plane_geometry import split_normal_component
 from cloudet.core.se3 import apply, rotate_vector
 from cloudet.register import adjust as adjustment_solver
-from cloudet.register.adjustment_inputs import accepted_edges, exclusions_for, held_classes, in_use, with_sticker_sigmas
+from cloudet.register.adjustment_inputs import (
+    DIRECTIONAL_STICKER_SIGMAS, accepted_edges, exclusions_for, held_classes, in_use,
+    weighted_sticker_sigma, with_sticker_sigmas,
+)
 from cloudet.register.adjustment_types import AdjustOptions
 from cloudet.register.overlaps import load_edges
 
@@ -70,17 +73,19 @@ def centre_differences(markers) -> dict:
 
 def _reported_variances(document):
     settings = document.get("params") or {}
-    sticker_sigmas = {f"markers:sticker:{direction}": settings[f"sticker_sigma_{direction}_mm"]
-                      for direction in ("normal", "tangent") if settings.get(f"sticker_sigma_{direction}_mm") is not None}
     classes = {}
     for name, stats in document["classes"].items():
         variance = stats["variance_factor"]
         factor = None if variance is None or np.isnan(variance) else variance
+        sticker_direction = name in DIRECTIONAL_STICKER_SIGMAS
+        weight = stats.get("weight_scale") if sticker_direction else stats["weight_scale"]
         entry = {"count": stats["count"], "variance_factor": factor,
                  "sigma_factor": None if factor is None else float(np.sqrt(factor)),
-                 "weight_scale": stats["weight_scale"]}
-        if name in sticker_sigmas:
-            entry["sigma_est_mm"] = sticker_sigmas[name] / np.sqrt(stats["weight_scale"])
+                 "weight_scale": weight}
+        if sticker_direction:
+            sigma = weighted_sticker_sigma(name, settings, weight, unit="mm")
+            if sigma is not None:
+                entry["sigma_est_mm"] = sigma
         classes[name] = entry
     return classes
 

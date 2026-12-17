@@ -1,15 +1,18 @@
 """Compare only comparable current sticker means in Register reports."""
 
 from dataclasses import replace
+from math import sqrt
 
 import pytest
 
 from cloudet.cli.commands import main
 from cloudet.data.formats import TRANSFORMS, store_payload
-from cloudet.data.registration_files import covariance_path, load_registration, transforms_path
+from cloudet.data.registration_files import ACTIVE_SOLUTION, covariance_path, load_registration, transforms_path
 from cloudet.data.scans import Scan, ScanSet, save_scans
+from cloudet.data.solution_catalogue import keep_in_use
 from cloudet.register import report
 from cloudet.register.results import adjust_project
+from cloudet.register.solution_comparison import compare_solutions
 from tests.support.overlap_testbed import OVERLAP_SETTINGS, project_with_stickers
 
 
@@ -88,3 +91,53 @@ def test_missing_saved_covariance_keeps_existing_report(sticker_report, tmp_path
     assert main(argv) == 1
     assert "covariance.npz: the saved file is missing" in capsys.readouterr().err
     assert tuple(path.read_bytes() for path in files) == original
+
+
+@pytest.mark.parametrize(("normal_mm", "normal_weight", "missing", "normal_label", "tangent_label"), [
+    (0.210, 4.0, None, "105 µm", "50 µm"),
+    (0.21099999999999997, 4.0, None, "105 µm", "50 µm"),
+    (0.211, 4.0, None, "106 µm", "50 µm"),
+    (0.21100000000000002, 4.0, None, "106 µm", "50 µm"),
+    (0.210, 9.679012345679013, None, "68 µm", "50 µm"),
+    (0.063, 1.44, None, "52 µm", "50 µm"),
+    (0.054, 0.64, None, "68 µm", "50 µm"),
+    (0.210, 4.0, "normal setting", "not recorded", "50 µm"),
+    (0.210, 4.0, "tangent weight", "105 µm", "not recorded"),
+    (0.210, 4.0, "normal class", "not used", "50 µm"),
+])
+def test_saved_sticker_sigmas_agree_in_comparison_and_report(sticker_report, normal_mm, normal_weight, missing,
+                                                            normal_label, tangent_label):
+    root, settings = sticker_report
+    normal, tangent = "markers:sticker:normal", "markers:sticker:tangent"
+    document = load_registration(root)
+    document["params"].update(sticker_sigma_normal_mm=0.210, sticker_sigma_tangent_mm=0.100)
+    for kind in normal, tangent:
+        document["classes"][kind]["weight_scale"] = 4.0
+    store_payload(transforms_path(root), TRANSFORMS, document, root=root)
+    recorded = keep_in_use(root)
+
+    document["params"]["sticker_sigma_normal_mm"] = normal_mm
+    document["classes"][normal]["weight_scale"] = normal_weight
+    if missing == "normal setting":
+        del document["params"]["sticker_sigma_normal_mm"]
+    elif missing == "tangent weight":
+        del document["classes"][tangent]["weight_scale"]
+    elif missing == "normal class":
+        del document["classes"][normal]
+    store_payload(transforms_path(root), TRANSFORMS, document, root=root)
+
+    comparison = compare_solutions(root, settings, ACTIVE_SOLUTION, recorded.id)
+    assert comparison["sigmas"]["stickers normal"] == (normal_label, "105 µm")
+    assert comparison["sigmas"]["stickers in face"] == (tangent_label, "50 µm")
+    registered = report.registration_report(root, settings)
+    classes = registered["classes"]
+    if missing == "normal setting":
+        assert "sigma_est_mm" not in classes[normal]
+    elif missing == "normal class":
+        assert normal not in classes
+    else:
+        assert classes[normal]["sigma_est_mm"] == normal_mm / sqrt(normal_weight)
+    if missing == "tangent weight":
+        assert "sigma_est_mm" not in classes[tangent]
+    else:
+        assert classes[tangent]["sigma_est_mm"] == 0.050

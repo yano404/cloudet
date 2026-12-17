@@ -56,11 +56,17 @@ __all__ = [
     "in_use",
     "edge_pairs_in_use",
     "with_sticker_sigmas",
+    "DIRECTIONAL_STICKER_SIGMAS",
+    "weighted_sticker_sigma",
     "held_classes",
 ]
 
 
 STICKER_CLASS_KEY = "markers:sticker"
+DIRECTIONAL_STICKER_SIGMAS = {
+    f"{STICKER_CLASS_KEY}:normal": "sticker_sigma_normal_mm",
+    f"{STICKER_CLASS_KEY}:tangent": "sticker_sigma_tangent_mm",
+}
 
 
 # The kinds of observation, in the order shown: (key, params field, label).
@@ -415,3 +421,14 @@ def held_classes(params: RegistrationParams) -> tuple[str, ...]:
         return (STICKER_CLASS_KEY,) + photo
     return tuple(f"{STICKER_CLASS_KEY}:{part}" for part, held in
                  (("normal", params.hold_sticker_normal), ("tangent", params.hold_sticker_tangent)) if held) + photo
+
+
+def weighted_sticker_sigma(kind: str, settings: dict, weight: float | None, *, unit: str) -> float | None:
+    """Convert the recorded setting to the requested unit before applying its weight."""
+    sigma = settings.get(DIRECTIONAL_STICKER_SIGMAS[kind])
+    if sigma is None or weight is None:
+        return None
+    if not np.isfinite(sigma) or not np.isfinite(weight) or sigma <= 0 or weight <= 0:
+        return None
+    scale = {"mm": 1.0, "µm": 1e3}[unit]
+    return float((sigma * scale) / np.sqrt(weight))

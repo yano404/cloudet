@@ -11,7 +11,9 @@ from cloudet.data.files import capture_reads
 from cloudet.data.input_versions import INPUTS, InputSnapshot
 from cloudet.data.solutions import SavedSolution, load_solutions
 from cloudet.data.solution_catalogue import solution_doc
-from cloudet.register.adjustment_inputs import inputs_in_use, kinds_text, reference_text
+from cloudet.register.adjustment_inputs import (
+    DIRECTIONAL_STICKER_SIGMAS, inputs_in_use, kinds_text, reference_text, weighted_sticker_sigma,
+)
 from cloudet.register.adjustment_observations import MarkerObservation, marker_observations
 from cloudet.register.observation_prediction import ObservationPrediction
 from cloudet.register.solution_align import aligned_moves, scan_box_points
@@ -21,9 +23,8 @@ KIND_WORDS = {"use_cones": "cones", "use_stickers": "stickers", "use_edges": "IC
               "use_photogrammetry": "photogrammetry"}
 HOLD_WORDS = {"hold_sticker_normal": "sticker normal", "hold_sticker_tangent": "sticker in face",
               "hold_photogrammetry": "photogrammetry"}
-CLASS_SIGMA = {"markers": ("cones", None), "markers:sticker:normal": ("stickers normal", "sticker_sigma_normal_mm"),
-               "markers:sticker:tangent": ("stickers in face", "sticker_sigma_tangent_mm"),
-               "photogrammetry": ("photogrammetry", None), "edges": ("ICP overlaps", None)}
+CLASS_SIGMA_LABELS = {"markers": "cones", "markers:sticker:normal": "stickers normal",
+                      "markers:sticker:tangent": "stickers in face", "edges": "ICP overlaps"}
 
 
 def uses_text(doc: dict) -> str:
@@ -192,11 +193,13 @@ def _sigmas(document: dict) -> dict:
     params = document.get("params") or {}
     sigmas = {}
     for kind, stats in (document.get("classes") or {}).items():
-        word, key = CLASS_SIGMA.get(kind, (kind, None))
+        word = CLASS_SIGMA_LABELS.get(kind, kind)
+        if kind in DIRECTIONAL_STICKER_SIGMAS:
+            sigma_um = weighted_sticker_sigma(kind, params, stats.get("weight_scale"), unit="µm")
+            sigmas[word] = "not recorded" if sigma_um is None else f"{sigma_um:.0f} µm"
+            continue
         weight = float(stats.get("weight_scale", 1.0))
-        if key is not None:
-            sigmas[word] = f"{float(params.get(key, 0.0)) * 1e3 / np.sqrt(weight):.0f} µm"
-        elif kind == "markers":
+        if kind == "markers":
             cone_sigmas = [row.get("sigma_mm") for row in document.get("observations", []) if row.get("kind") != "sticker"]
             prior_sigma = float(np.median(cone_sigmas)) if cone_sigmas else None
             sigmas[word] = (f"{prior_sigma * 1e3 / np.sqrt(weight):.0f} µm"
