@@ -144,7 +144,12 @@ def save_measure_results(project, solution, body, reads: SurveyReadSet, *, sourc
         if "recipe_selection" in entry:
             entry["row_sources"] = {identity: list(source) for identity, source in sources.items()}
     targets = (path,) if initial_preferences is None else (path, export_preferences_path(project))
-    with project_update(project, targets), track_publications(lambda _staged, _destination: reads.require_current()):
+
+    def recheck(_staged, destination):
+        if destination in targets:
+            reads.require_current()
+
+    with project_update(project, targets), track_publications(recheck):
         if initial_preferences is not None:
             write_export_preferences(project, solution.identity, initial_preferences)
         return write_record(path, MEASURE_RESULTS, body, root=project, inputs=inputs)
