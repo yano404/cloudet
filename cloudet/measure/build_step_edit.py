@@ -4,7 +4,7 @@ from dataclasses import dataclass
 
 from cloudet.data.files import project_reader
 from cloudet.data.object_storage import load_objects
-from cloudet.data.survey.assembly_rows import assembly_rows
+from cloudet.data.survey.assembly_rows import assembly_rows, recipe_geometry_labels
 from cloudet.data.survey.build_commands import BuildCommand, BuildForm, build_command_revision, read_build_command
 from cloudet.data.survey.editable_recipe import operation_dependents
 from cloudet.measure.measure_records import load_active_survey
@@ -32,6 +32,7 @@ class BuildStepEdit:
     geometry: tuple
     dependent: tuple
     independent: tuple
+    _later_names: frozenset[str]
 
     @property
     def single_result(self):
@@ -88,7 +89,7 @@ class BuildStepEdit:
     def _require_new_name(self, name):
         names = {row.get("label", row["id"]) for group in ("construct", "measures")
                  for row in self.original.get(group, ()) if row["id"] != self.command.target}
-        if name in names.union(self.dependent, self.independent):
+        if name in names or name in self._later_names:
             raise InvalidMeasurement("Enter a name that is not used by another result.")
 
     def edit_values(self, command):
@@ -100,12 +101,17 @@ def _later_steps(history, revised, faces, affected):
     current = replay_recipe(history, faces).state
     earlier = {row["id"] for section in ("construct", "measures") for row in revised.get(section, ())}
     uses = {result for identity in affected for result in operation_dependents(current, identity)}
+    labels = recipe_geometry_labels(current)
     dependent, independent = [], []
+    names = set()
     for section in ("construct", "measures"):
         for row in current.get(section, ()):
-            if row["id"] not in earlier:
-                (dependent if row["id"] in uses else independent).append(row.get("label", row["id"]))
-    return tuple(dependent), tuple(independent)
+            identity = row["id"]
+            if identity not in earlier:
+                saved_name = row.get("label", identity)
+                names.add(saved_name)
+                (dependent if identity in uses else independent).append(labels.get(identity, saved_name))
+    return tuple(dependent), tuple(independent), frozenset(names)
 
 
 def read_build_step_edit(root, version, identity, *, cancelled):
@@ -127,8 +133,8 @@ def read_build_step_edit(root, version, identity, *, cancelled):
         form = command.worksheet(before)
         current = load_objects(root)
         current_faces = faces if current is None else {face.id for _, face in current.faces()}
-        dependent, independent = _later_steps(history, original, current_faces, command.impact_sources(original))
+        dependent, independent, later_names = _later_steps(history, original, current_faces, command.impact_sources(original))
         geometry = build_choices(command, before, state.record)
         saved = load_active_survey(root)
         return BuildStepEdit(root, version, state, saved, assembly_rows(saved), operation, before, original,
-                             command, form, geometry, dependent, independent)
+                             command, form, geometry, dependent, independent, later_names)

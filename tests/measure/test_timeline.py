@@ -15,10 +15,14 @@ from cloudet.data.object_storage import load_objects, objects_version
 from cloudet.data.operations.catalogue_picks import record_measured_pick
 from cloudet.data.operations.operation_history import operation_history_path, read_operation_history
 from cloudet.data.operations.operation_replay import OperationStatus
-from cloudet.data.survey.build_commands import geometry_command, result_command
+from cloudet.data.survey.assembly_rows import assembly_geometry_labels
+from cloudet.data.survey.build_commands import centre_command, geometry_command, result_command
+from cloudet.data.survey.centre_size_recipe import OppositeFaces
 from cloudet.data.survey.editable_recipe import available_geometry, recipe_from_result
 from cloudet.data.survey.face_scope import face_point_digest
+from cloudet.data.survey.measurement_errors import InvalidMeasurement
 from cloudet.data.survey.paths import SURVEY_RECIPE, result_path
+from cloudet.measure.build_step_edit import read_build_step_edit
 from cloudet.measure.history import changes
 from cloudet.measure.find_faces import find_faces
 from cloudet.measure.inspection_edits import accept_face, fit_in_region, move_measured_face_points, separate_face
@@ -197,6 +201,30 @@ def test_step_names_its_constructed_source(dependent_build):
     _, _, rows = dependent_build
 
     assert rows[1].target == "Allowance · Clearance"
+
+
+def test_worksheet_names_centre_geometry(dependent_build):
+    root, _, _ = dependent_build
+    record = load_active_survey(root)
+    geometry = {item.identity: item for item in available_geometry(record, {})}
+    pairs = (OppositeFaces("x", geometry["left"], geometry["right"]),
+             OppositeFaces("y", None, None), OppositeFaces("z", None, None))
+    save_survey_build(root, record, centre_command("housing", "Housing", pairs))
+    current = load_active_survey(root)
+    labels = assembly_geometry_labels(current.body, recipe_from_result(current))
+    history, rows = measure_timeline(root)
+    clearance = read_build_step_edit(root, history.history_version, rows[0].operation.identity, cancelled=lambda: False)
+    generated = tuple(f"centre:housing:x:{suffix}" for suffix in ("far", "axis", "near", "centre", "size"))
+
+    for reserved in ("Allowance", generated[0]):
+        with pytest.raises(InvalidMeasurement, match="used by another result"):
+            clearance.revise(clearance.operands, reserved, clearance.step)
+    for name in ("New clearance", labels[generated[0]]):
+        assert clearance.revise(clearance.operands, name, clearance.step).arguments["name"] == name
+
+    assert clearance.dependent == ("Allowance",)
+    assert clearance.independent == ("Independent", *(labels[identity] for identity in generated))
+    assert current == load_active_survey(root)
 
 
 @pytest.mark.parametrize("first_face", ["left", "right"])
