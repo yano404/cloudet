@@ -8,6 +8,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QDialog, QLabel, QMessageBox
 
 from cloudet.data import photo_edits
+from cloudet.data.formats import SOLUTION, store_payload
 from cloudet.data.object_storage import load_objects, objects_path
 from cloudet.data.operations.operation_history import operation_history_path, read_operation_history
 from cloudet.data.photo_matches import MatchPair, MatchResult, Similarity, save_matches
@@ -15,7 +16,7 @@ from cloudet.data.photogrammetry import PhotoPoint, PhotoSet, load_photogrammetr
 from cloudet.data.pose_files import read_pose_snapshot
 from cloudet.data.registration_files import ACTIVE_SOLUTION, covariance_path, previous_dir, transforms_path
 from cloudet.data.solution_catalogue import measure_solution, rename_solution
-from cloudet.data.solutions import load_solutions
+from cloudet.data.solutions import load_solutions, solutions_dir
 from cloudet.gui import registration_read
 from cloudet.gui.common import render_surface
 from cloudet.gui.project_selection import FaceKey
@@ -160,6 +161,26 @@ def test_solution_switch_retention_notice(project, qtbot, old):
         pane.radios["s0001"].click()
         assert window.status_message(workspace="register") == expected
         assert history.read_bytes() == before
+
+
+def test_solution_row_uses_the_same_first_record_as_its_pose(project, qtbot):
+    fixed_adjustment(project, "used-fit")
+    fixed_adjustment(project, "named-fit", name="s0001")
+    first, = load_solutions(project)
+    later = dict(first.solution_payload(), created="2099-01-01T00:00:00", adjustment_id="misplaced-fit")
+    store_payload(solutions_dir(project) / "s0002.json", SOLUTION, later, root=project)
+    records = load_solutions(project)
+    assert [record.id for record in records] == ["s0001", "s0001"]
+
+    with open_window(qtbot, project) as window:
+        pane = window.register_panes.solutions_tab
+        pane.sols = records
+        pane.solution_ids = ("s0001",)
+        rows, selectable = pane._solution_rows(project, ACTIVE_SOLUTION)
+        row, = rows
+        assert selectable == {"s0001"}
+        assert f"made {first.created[:16]}" in row.cells[NAME].tooltip
+        assert "2099-01-01" not in row.cells[NAME].tooltip
 
 
 @pytest.mark.parametrize("fault", ["kept file", "pose read", "covariance read"])

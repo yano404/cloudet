@@ -196,10 +196,9 @@ class SolutionsTab:
 
     def _solution_rows(self, root, used):
         records, selectable = [], set()
-        saved_solutions = {solution.id: solution for solution in self.sols}
         for solution_id in self.solution_ids:
             registration = self.window.files.read_solution(solution_id, solutions=self.sols)
-            saved = saved_solutions.get(solution_id)
+            saved = next((entry for entry in self.sols if entry.id == solution_id), None)
             stale = False
             if registration is not None:
                 if registration.get("converged") is not False:
