@@ -231,12 +231,13 @@ class SolutionsTab:
             details = (f"Uses: {uses_text(registration)}\nLeft out: {left_out_text(registration, saved_solution)}"
                        f"\nHeld σ: {', '.join(holds) or '—'}")
             mark_tip = _INPUT_TIPS[mark] + "\n" if mark else ""
-            name_tip = (f"{mark_tip}{solution_id or 'transforms.json'} · made "
+            label = solution_catalogue.solution_label(solution_id, self.names)
+            name_tip = (f"{mark_tip}{label} · made "
                         f"{str((saved_solution.created if saved_solution else registration.get('created')) or '')[:16]} · double-click to name it"
                         f"\n{details}")
             font = QFont()
             font.setBold(solution_id == used)
-            name = RecordCell(solution_catalogue.solution_label(solution_id, self.names), name_tip,
+            name = RecordCell(label, name_tip,
                               editable=not self.window.files.read_only, other_roles=((INPUTS_MARK, mark), (Qt.FontRole, font)))
             cells = (RecordCell(), name, *(RecordCell(check, details, alignment=Qt.AlignCenter) for check in checks),
                      RecordCell(frame, details))
@@ -339,16 +340,15 @@ class SolutionsTab:
         root = self.window.project_state.view.root
         if sid == ACTIVE_SOLUTION:
             raise UserError("the solution in use is in use already")
-        now = solution_catalogue.solution_label(self.used, self.names) if self.used is not None else "none"
+        previous = solution_catalogue.solution_label(self.used, self.names) if self.used is not None else None
         chosen = solution_catalogue.solution_label(sid, self.names)
-        kept = "" if self.used is None else f' "{now}" was kept.'
         title = f'Choosing "{chosen}" for Measure …'
         self.window.status_now(title, workspace="register")
         read = self.window.files.prepare_registration_read()
-        self.window.edit_history.start_edit_work(title, self._switch_steps(root, sid, read, f'Measure now uses "{chosen}".{kept}'),
-                              workspace="register", label="Choose solution")
+        self.window.edit_history.start_edit_work(title, self._switch_steps(root, sid, read, chosen, previous),
+                                                workspace="register", label="Choose solution")
 
-    def _switch_steps(self, root, identity, read, message):
+    def _switch_steps(self, root, identity, read, chosen, previous):
         try:
             registration = yield partial(_switch_registration, root, identity, read)
         except (OSError, ValueError) as error:
@@ -356,8 +356,12 @@ class SolutionsTab:
             self.window.status(f"Solution could not be changed: {error}", workspace="register")
             return
         self.window.files.publish_registration(registration)
-        self.window.status(message, workspace="register", details="The active result is in registration/transforms.json. "
-                           "The previous result is kept in Solutions and registration/previous/.")
+        message = f'Measure now uses "{chosen}".'
+        details = ""
+        if previous is not None:
+            message += f' "{previous}" was kept.'
+            details = "The previous solution is still available in Solutions."
+        self.window.status(message, workspace="register", details=details)
         self.refresh()
 
 

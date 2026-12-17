@@ -196,31 +196,33 @@ class Inputs:
                 points = photo_edits.read_points_text(files.read_bytes(path).decode("utf-8-sig"), units=params.photogrammetry_units)
         except (OSError, ValueError) as e:
             raise UserError(f"{path.name} not read: {e}") from e
+        count = len(points)
+        point_count = f"{count} photogrammetry {'point' if count == 1 else 'points'}"
         lines = describe_photogrammetry(points, units=params.photogrammetry_units,
                              default_sigma_mm=params.photogrammetry_sigma_mm)
         catalogue = self.window.project_state.view.catalogue
         based_on = catalogue.photo_digest
         saved_photo = catalogue.photo
-        replacement_note = f", replacing its {len(saved_photo.points)} points" if saved_photo is not None else ""
+        replacement_note = f", replacing the {len(saved_photo.points)} currently saved" if saved_photo is not None else ""
         edits = load_point_edits_safe(self.root)
-        head = (f"{path.name}: {lines[0]}. Saved to registration/photogrammetry.json{replacement_note}"
-                + (f"; its {len(edits)} hand edit(s) recorded go with it" if edits else "") + ".")
+        head = f"{path.name} contains {lines[0]}. Save these photogrammetry points{replacement_note}?"
+        if edits:
+            head += f" This will remove the {len(edits)} recorded hand edit(s) from the point table."
         if self.window.dialogs.run(LongMessage(self.window, "Read photogrammetry", head, "\n".join(lines[1:]),
                                            ok="Save")) != QDialog.Accepted:
-            self.window.status(f"Read {len(points)} photogrammetry points · import cancelled", workspace="register")
+            self.window.status(f"Read {point_count} · import cancelled", workspace="register")
             return
         photos = photogrammetry.PhotoSet(points)
         try:
             with files.project_writer(self.root):
-                saved_path, _ = photo_edits.save_imported_points(
+                photo_edits.save_imported_points(
                     self.root, photos, path, inputs=record_inputs(self.root, records), based_on=based_on,
                 )
                 digest = photo_edits.photogrammetry_digest(self.root)
         except photo_edits.TableChangedMeanwhile as error:
             raise UserError(str(error)) from error
         self.window.project_state.revise_catalogue(photo=photos, photo_digest=digest)
-        self.window.status(f"read {len(points)} photogrammetry points into {saved_path.parent.name}/{saved_path.name}"
-                        + self._match_note(), workspace="register")
+        self.window.status(f"Saved {point_count}" + self._match_note(), workspace="register")
         self.window.files.inputs_changed()
 
 

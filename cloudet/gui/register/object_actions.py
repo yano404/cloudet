@@ -28,7 +28,6 @@ class ObjectActions:
         message = f"{op}: {value}" if target is None and op == "new object" else f"{op}: {target}"
         if value is not None and (target is not None or op != "new object"):
             message += f" → {value}"
-        message += " (objects.json)"
         command = partial(catalogue_edits.edit_objects, root, op, deepcopy(target), deepcopy(value), snapshot=snapshot)
         start_catalogue_edit(self.tab, root, op.capitalize(), command, snapshot.saved_version, completed=message)
 

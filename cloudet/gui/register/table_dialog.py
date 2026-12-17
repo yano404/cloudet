@@ -148,8 +148,8 @@ class TableDialog(QDialog):
         lay.addWidget(self.tabs, 1)
         self.photo = _Grid(PHOTO_KEYS, PHOTO_HEADERS, self.recheck)
         self.cones = _Grid(CONE_KEYS, CONE_HEADERS, self.recheck)
-        self.tabs.addTab(self._page(self.photo, "photogrammetry", "photogrammetry frame · mm · σ per axis · saved to "
-                                    "registration/photogrammetry.json"), "Photogrammetry")
+        self.tabs.addTab(self._page(self.photo, "photogrammetry", "photogrammetry frame · mm · σ per axis"),
+                         "Photogrammetry")
         world = QWidget()
         wl = QVBoxLayout(world)
         note = QLabel("cone world coordinates: none now")
