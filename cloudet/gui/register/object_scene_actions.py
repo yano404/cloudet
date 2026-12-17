@@ -241,9 +241,8 @@ class ObjectSceneActions:
         if target.kind is ObjectTargetKind.PHOTO and target.identity not in names:
             names = {target.identity}
         commands = self._face_commands(face, names)
-        if names:
-            commands.extend(self._photo_commands(tuple(sorted(names))))
         if target.kind is ObjectTargetKind.PHOTO:
+            commands.extend(self._photo_commands(tuple(sorted(names))))
             commands.extend(self.pair_edits.commands(self.browser, target.identity))
         if target.kind is ObjectTargetKind.MARK:
             guide = next((guide for guide in self._outlines if guide.key == target.identity), None)
