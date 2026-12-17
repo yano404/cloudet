@@ -279,7 +279,8 @@ def test_relative_paths_allow_relocation(tmp_path):
     assert read_project_json(scans_path(a / "survey_project"))["scans"][0]["cloud"] == "../ply/scan_5.ply"
     b = tmp_path / "ssd" / "20261118"
     shutil.copytree(a, b)
-    shutil.rmtree(a)
+    a.rename(tmp_path / "original_project")
+    assert not a.exists()
     s = load_scans(b / "survey_project").scans[0]
     assert resolve_cloud_path(b / "survey_project", s).is_file()
 

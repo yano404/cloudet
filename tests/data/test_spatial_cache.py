@@ -234,7 +234,8 @@ def relocated_cloud(tmp_path):
     shutil.copytree(original, relocated)
     stat = (relocated / "cloud.ply").stat()
     os.utime(relocated / "cloud.ply", ns=(stat.st_atime_ns, stat.st_mtime_ns + 5_000_000_000))
-    shutil.rmtree(original)
+    original.rename(tmp_path / "original_cloud")
+    assert not original.exists()
     return relocated / "proj", relocated / "cloud.ply", points, display
 
 

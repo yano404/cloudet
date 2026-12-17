@@ -492,13 +492,15 @@ def test_ready_index_is_reused_without_write(overlap_copy):
     assert read_operation_history(overlap_copy) == history
 
 
-def test_rebuilds_missing_review_blocks(overlap_copy):
-    shutil.rmtree(blocks_dir(overlap_copy, "a"))
-    assert not has_source_blocks(overlap_copy, "a")
+def test_rebuilds_missing_review_blocks(overlap_copy, tmp_path):
+    blocks = blocks_dir(overlap_copy, "a")
+    assert blocks.is_dir() and has_source_blocks(overlap_copy, "a")
+    blocks.rename(tmp_path / "original_review_blocks")
+    assert not blocks.exists() and not has_source_blocks(overlap_copy, "a")
 
     compute_edges(overlap_copy, OVERLAP_SETTINGS)
 
-    assert has_source_blocks(overlap_copy, "a")
+    assert blocks.is_dir() and has_source_blocks(overlap_copy, "a")
 
 
 def test_missing_index_needs_no_hash(tmp_path, monkeypatch):
