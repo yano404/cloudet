@@ -17,6 +17,7 @@ from cloudet.data.object_storage import load_objects, save_objects
 from cloudet.data.registration_files import transforms_path
 from cloudet.data.scans import Scan, ScanSet, load_scans, save_scans
 from cloudet.measure.face_guides import read_face_guides
+from cloudet.measure.face_inputs import FaceInputAudit, owned_faces
 from cloudet.measure.face_source_points import read_source_points, source_vertex_numbers
 from cloudet.measure.find_faces import find_faces, revise_find
 from cloudet.data.operations.find_history import find_result_key
@@ -55,7 +56,19 @@ def test_unreadable_claim_preserves_result(manually_claimed_mark):
 def test_unreadable_source_keeps_other_fit(manually_claimed_mark):
     root, _ = manually_claimed_mark
     assert find(root).faces["top"].scans == ("second",)
+    objects = load_objects(root)
+
+    def selected_face():
+        audit = FaceInputAudit()
+        (_, top), = owned_faces(root, "placed", objects, only="top", audit=audit)
+        assert top.id == "top" and audit.uses_find_evidence
+        source, = top.sources
+        assert source.scan == "second"
+        return source.region.copy()
+
+    before = selected_face()
     _damage_inliers(root)
+    np.testing.assert_array_equal(selected_face(), before)
 
     result = run_survey(root)
 

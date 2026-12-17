@@ -67,13 +67,9 @@ def owned_faces(root, solution, objects, *, only=None, snapshot=None, audit=None
         return pairs
     result_key = None if captured is None else captured.result_key
     preview_find = None if captured is None else captured.preview_find
-    if preview_find is None:
-        path = (face_acquisition_path(root, solution) if result_key is None else
-                cached_face_acquisition_path(root, solution, result_key))
-        if not path.is_file():
-            # Capture absence too, so a later acquisition makes this result stale.
-            load_face_acquisition(root, solution, result_key=result_key)
-            return pairs
+    if preview_find is None and not _has_fit_acquisition(root, solution, result_key):
+        return pairs
+
     pose = snapshot if snapshot is not None else read_project_pose_snapshot(root)
     inputs = AcquisitionInputs.read(root, pose, objects)
     manual_marks = [source for _, face in all_faces for source in face.sources if source.kind == "mark"]
@@ -82,38 +78,62 @@ def owned_faces(root, solution, objects, *, only=None, snapshot=None, audit=None
     blocked = mark_claims.blocked_scans
     cloud_version = inputs.scans.cloud_content_version(root)
     versions = inputs.acquisition_versions(objects, cloud_version, pairs=pairs, unreadable_mark_scans=blocked)
-    try:
-        acquisition = load_current_acquisition(root, solution, versions, only=only, result_key=result_key,
-                                                index=None if preview_find is None else preview_find.index)
-    except (OSError, KeyError, TypeError, ValueError) as error:
-        if preview_find is None:
-            raise
-        raise FindPreviewUnavailable(f"The saved Find points could not be read. {error}") from error
+    acquisition = _read_fit_acquisition(root, solution, versions, only, result_key, preview_find)
     if acquisition is None:
         return pairs
     if preview_find is not None and preview_find.from_active:
-        readable = inputs.scans.cloud_paths.keys() - blocked
-        for identity in versions.faces.keys() & preview_find.index.entries.keys():
-            found = acquisition.faces.get(identity)
-            if found is None or found.stale or any(source.scan not in readable for source in found.sources):
-                raise FindPreviewUnavailable("The active Find no longer verifies the points for this saved state.")
+        readable_scans = inputs.scans.cloud_paths.keys() - blocked
+        _require_active_preview_sources(acquisition, preview_find.index, versions, readable_scans)
+
     claims = FacePointClaims()
     for _, face in all_faces:
         claims.add_sources(face.id, face.sources, mark_claims.rows)
     resolved = []
     for owner, face in pairs:
-        found = acquisition.faces.get(face.id)
-        if audit is not None and found is not None:
-            audit.uses_find_evidence |= found.stale or bool(found.sources)
-            if found.stale:
-                reason = found.reason.rstrip(".")
-                audit.acquisition_warnings[face.id] = f"Find again to use the scan sources ({reason})."
-        if found is not None:
-            safe_sources = tuple(source for source in found.sources if source.scan not in blocked)
-            if len(safe_sources) != len(found.sources):
-                if audit is not None:
-                    names = ", ".join(sorted({source.scan for source in found.sources if source.scan in blocked}))
-                    audit.acquisition_warnings[face.id] = f"Find sources omitted from {names}: unreadable Mark points."
-                found = replace(found, sources=safe_sources)
+        found = _available_found_sources(acquisition.faces.get(face.id), face.id, blocked, audit)
         resolved.append((owner, merge_found_face_sources(face, found, mark_keys, claims)))
     return resolved
+
+
+def _has_fit_acquisition(root, solution, result_key):
+    path = (face_acquisition_path(root, solution) if result_key is None else
+            cached_face_acquisition_path(root, solution, result_key))
+    if path.is_file():
+        return True
+    # Capture absence too, so a later acquisition makes this result stale.
+    load_face_acquisition(root, solution, result_key=result_key)
+    return False
+
+
+def _read_fit_acquisition(root, solution, versions, only, result_key, preview_find):
+    try:
+        return load_current_acquisition(root, solution, versions, only=only, result_key=result_key,
+                                        index=None if preview_find is None else preview_find.index)
+    except (OSError, KeyError, TypeError, ValueError) as error:
+        if preview_find is None:
+            raise
+        raise FindPreviewUnavailable(f"The saved Find points could not be read. {error}") from error
+
+
+def _require_active_preview_sources(acquisition, index, versions, readable_scans):
+    for identity in versions.faces.keys() & index.entries.keys():
+        found = acquisition.faces.get(identity)
+        if found is None or found.stale or any(source.scan not in readable_scans for source in found.sources):
+            raise FindPreviewUnavailable("The active Find no longer verifies the points for this saved state.")
+
+
+def _available_found_sources(found, face_id, blocked_scans, audit):
+    if found is None:
+        return None
+    if audit is not None:
+        audit.uses_find_evidence |= found.stale or bool(found.sources)
+        if found.stale:
+            reason = found.reason.rstrip(".")
+            audit.acquisition_warnings[face_id] = f"Find again to use the scan sources ({reason})."
+    safe_sources = tuple(source for source in found.sources if source.scan not in blocked_scans)
+    if len(safe_sources) == len(found.sources):
+        return found
+    if audit is not None:
+        names = ", ".join(sorted({source.scan for source in found.sources if source.scan in blocked_scans}))
+        audit.acquisition_warnings[face_id] = f"Find sources omitted from {names}: unreadable Mark points."
+    return replace(found, sources=safe_sources)
