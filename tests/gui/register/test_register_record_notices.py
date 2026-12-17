@@ -9,7 +9,7 @@ from PySide6.QtWidgets import QDialog, QLabel, QMessageBox
 
 from cloudet.data import photo_edits
 from cloudet.data.object_storage import load_objects, objects_path
-from cloudet.data.operations.operation_history import operation_history_path
+from cloudet.data.operations.operation_history import operation_history_path, read_operation_history
 from cloudet.data.photo_matches import MatchPair, MatchResult, Similarity, save_matches
 from cloudet.data.photogrammetry import PhotoPoint, PhotoSet, load_photogrammetry, save_photogrammetry
 from cloudet.data.pose_files import read_pose_snapshot
@@ -22,6 +22,7 @@ from cloudet.gui.project_selection import FaceKey
 from cloudet.gui.register import object_actions
 from cloudet.gui.register.solutions import NAME
 from cloudet.gui.register.table_dialog import TableDialog
+from cloudet.register.results import use_kept
 from tests.support.register_testbed import open_window
 from tests.support.survey_testbed import fixed_adjustment, picked_project
 from tests.support.window_actions import button, wait_for_result
@@ -238,3 +239,61 @@ def test_switch_reports_what_could_be_loaded(project, qtbot, monkeypatch, fault)
         assert "transforms.json" not in window.project_state.view.read_problems
         assert [path.read_bytes() for path in (*active, history)] == saved
         assert window.edit_history.action.text() == "Undo Choose solution"
+
+
+@pytest.mark.parametrize("fail_read", [False, True], ids=["normal", "failed first display"])
+def test_undo_and_redo_sync_the_used_solution(project, qtbot, monkeypatch, fail_read):
+    fixed_adjustment(project, "older-fit", height=-0.3)
+    fixed_adjustment(project, "earlier-fit", name="s0001")
+    fixed_adjustment(project, "trial-fit", name="s0002", height=0.2)
+    use_kept(project, "s0001")
+    rename_solution(project, "s0001", "Earlier fit")
+    rename_solution(project, "s0002", "Trial fit")
+    archive = previous_dir(project)
+    paths = (transforms_path(project), covariance_path(project), operation_history_path(project),
+             *(archive / name for name in ("transforms.json", "covariance.npz", "complete.json")))
+
+    def saved_files():
+        return [path.read_bytes() for path in paths]
+
+    read = registration_read.load_registration
+    failures = []
+
+    def fail_first_read(root):
+        document = read(root)
+        if document["adjustment_id"] == "trial-fit" and not failures:
+            failures.append(document["adjustment_id"])
+            raise OSError("Could not read the installed solution.")
+        return document
+
+    before = saved_files()
+    with open_window(qtbot, project) as window:
+        pane = window.register_panes.solutions_tab
+        window.register_panes.tabs.setCurrentWidget(pane.page)
+        pane.tree.setCurrentIndex(pane.solution_index("s0001", NAME))
+        assert pane.chosen() == ["s0001"]
+        if fail_read:
+            monkeypatch.setattr(registration_read, "load_registration", fail_first_read)
+        pane.radios["s0002"].click()
+        wait_for_result(qtbot, lambda: pane.used == "s0002" and not window.job_queue.sequence.busy)
+        assert read_pose_snapshot(project).registration["adjustment_id"] == "trial-fit"
+        assert window.project_state.view.adjustment_id == ("earlier-fit" if fail_read else "trial-fit")
+        assert bool(failures) == fail_read
+        assert pane.chosen() == ["s0001"]
+        assert read_operation_history(project).operations[-1].kind == "register.solution.use"
+        after = saved_files()
+
+        window.edit_history.action.trigger()
+        wait_for_result(qtbot, lambda: not window.job_queue.sequence.busy and window.edit_history.redo_action.isEnabled())
+        assert saved_files() == before
+        assert window.project_state.view.adjustment_id == "earlier-fit"
+        assert "transforms.json" not in window.project_state.view.read_problems
+        assert pane.used == "s0001" and pane.radios["s0001"].isChecked()
+        assert pane.chosen() == ["s0001"]
+
+        window.edit_history.redo_action.trigger()
+        wait_for_result(qtbot, lambda: not window.job_queue.sequence.busy and window.edit_history.action.isEnabled())
+        assert saved_files() == after
+        assert window.project_state.view.adjustment_id == "trial-fit"
+        assert pane.used == "s0002" and pane.radios["s0002"].isChecked()
+        assert pane.chosen() == ["s0001"]

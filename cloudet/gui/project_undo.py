@@ -110,6 +110,8 @@ def _refresh_restored_views(window, paths, edit, undo):
     previous = window.project_state.view.catalogue.objects
     records = catalogue_records_written(edit.root, set(paths))
     window.files.inputs_changed(records=records, precheck=False)
+    if transforms_path(edit.root) in paths:
+        window.register_panes.refresh_visible_solutions()
     page = window.measure_page
     if page is None:
         return None

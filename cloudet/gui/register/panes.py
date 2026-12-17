@@ -127,6 +127,11 @@ class RegisterPanes:
     def _select_saved_solution(self, identity):
         self.solutions_tab.refresh(select=identity)
 
+    def refresh_visible_solutions(self):
+        """Reflect a restored adjustment in the displayed Solutions list."""
+        if self.window.workspace == "register" and self.tabs.currentWidget() is self.solutions_tab.page:
+            self.solutions_tab.refresh()
+
     def _project_changed(self, fields):
         if fields & {"registration", "solution", "pending", "input_revision", "catalogue_objects",
                      "catalogue_photo", "catalogue_markers", "catalogue_matches"}:
