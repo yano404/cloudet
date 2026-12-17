@@ -356,6 +356,15 @@ class SolutionsTab:
             self.window.status(f"Solution could not be changed: {error}", workspace="register")
             return
         self.window.files.publish_registration(registration)
+        if registration.error is not None:
+            reason = str(registration.error)
+            message = f'Saved "{chosen}" for Measure. The displayed solution could not be updated.'
+            if self.window.project_state.view.scans:
+                message += " Run Pre-check to read the saved solution again."
+            self.window.job_queue.sequence.report_failure("Saved solution could not be displayed", reason)
+            self.window.status(message, workspace="register", details=reason)
+            self.refresh()
+            return
         message = f'Measure now uses "{chosen}".'
         details = ""
         if previous is not None:

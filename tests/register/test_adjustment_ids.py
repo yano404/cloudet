@@ -1,5 +1,7 @@
 """Keep the saved identity of an adjustment across its published records."""
 
+import subprocess
+import sys
 from struct import unpack_from
 from zipfile import ZipFile
 
@@ -7,7 +9,7 @@ import numpy as np
 import pytest
 
 from cloudet.data.checks import leave_one_out_path
-from cloudet.data.files import file_digest
+from cloudet.data.files import PROJECT_UPDATE_DIR, file_digest
 from cloudet.data.formats import COMPLETE, SOLUTION, TRANSFORMS, load_payload, store_payload
 from cloudet.data.operations.operation_history import operation_history_path, read_operation_history
 from cloudet.data.pose_files import read_pose_snapshot, read_project_pose_snapshot
@@ -23,7 +25,7 @@ from cloudet.measure.survey_workflow import run_survey
 from cloudet.register import results
 from cloudet.register.loo import CheckOptions, leave_one_out
 from cloudet.register.photo_share import load_perfect_photogrammetry_pose
-from cloudet.register.results import restore_previous, use_in_measure
+from cloudet.register.results import restore_previous, use_in_measure, use_kept
 from tests.support.face_gap_testbed import write_fitted_face_project
 from tests.support.photo_network_testbed import PHOTO_SETTINGS
 from tests.support.reference_testbed import HELD, saved_reference_project
@@ -182,6 +184,68 @@ def test_switch_and_restore_validate_the_archived_covariance_before_writing(two_
         restore_previous(root)
     assert tuple(path.read_bytes() for path in evidence) == before_refusal
     assert read_pose_snapshot(root).registration["adjustment_id"] == "first"
+
+
+def test_switch_returns_verified_payload(two_adjustments, monkeypatch):
+    root = two_adjustments
+    expected = read_pose_snapshot(root, "s0001").registration
+    read = results.load_registration
+
+    def read_before_switch(project, name=""):
+        document = read(project, name)
+        if not name and document == expected:
+            raise OSError("The newly installed file could not be read again.")
+        return document
+
+    monkeypatch.setattr(results, "load_registration", read_before_switch)
+    assert use_in_measure(root, "s0001") == expected
+    assert read_pose_snapshot(root).registration == expected
+    assert read_operation_history(root).operations[-1].kind == "register.solution.use"
+
+
+@pytest.mark.parametrize("recorded", [False, True], ids=["direct", "history"])
+def test_switch_uses_recovered_adjustments(two_adjustments, recorded):
+    root = two_adjustments
+    source = root / "interrupted"
+    fixed_adjustment(source, "interrupted-active", height=2.)
+    fixed_adjustment(source, "interrupted-choice", name="s0001", height=3.)
+    active = transforms_path(root), covariance_path(root)
+    kept = transforms_path(root, "s0001"), covariance_path(root, "s0001")
+    saved_active = [path.read_bytes() for path in active]
+    saved_choice = [path.read_bytes() for path in kept]
+    writer = """
+from pathlib import Path
+import os, sys
+from cloudet.data.files import copy_atomic
+from cloudet.data.project_updates import project_update
+from cloudet.data.registration_files import covariance_path, transforms_path
+
+root, source = map(Path, sys.argv[1:])
+copies = {path_for(root, name): path_for(source, name)
+          for path_for in (transforms_path, covariance_path) for name in ("", "s0001")}
+with project_update(root, tuple(copies)):
+    for target, incoming in copies.items():
+        copy_atomic(incoming, target)
+    os._exit(23)
+"""
+    result = subprocess.run([sys.executable, "-B", "-c", writer, str(root), str(source)], check=False)
+    assert result.returncode == 23
+    assert (root / PROJECT_UPDATE_DIR).is_dir()
+    assert load_registration(root)["adjustment_id"] == "interrupted-active"
+    assert load_registration(root, "s0001")["adjustment_id"] == "interrupted-choice"
+
+    switch = use_in_measure if recorded else use_kept
+    assert switch(root, "s0001")["adjustment_id"] == "first"
+    assert not (root / PROJECT_UPDATE_DIR).exists()
+    assert [path.read_bytes() for path in (*active, *kept)] == saved_choice * 2
+    assert [(previous_dir(root) / path.name).read_bytes() for path in active] == saved_active
+    if recorded:
+        action = read_operation_history(root).operations[-1]
+        assert action.kind == "register.solution.use"
+        assert action.targets == ("solution:s0001", "adjustment:first")
+        assert action.values["previous_adjustment"] == "3"
+    else:
+        assert not operation_history_path(root).exists()
 
 
 @pytest.mark.parametrize("named", [False, True])

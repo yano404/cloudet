@@ -12,9 +12,11 @@ from cloudet.data.object_storage import load_objects, objects_path
 from cloudet.data.operations.operation_history import operation_history_path
 from cloudet.data.photo_matches import MatchPair, MatchResult, Similarity, save_matches
 from cloudet.data.photogrammetry import PhotoPoint, PhotoSet, load_photogrammetry, save_photogrammetry
-from cloudet.data.registration_files import ACTIVE_SOLUTION, previous_dir, transforms_path
+from cloudet.data.pose_files import read_pose_snapshot
+from cloudet.data.registration_files import ACTIVE_SOLUTION, covariance_path, previous_dir, transforms_path
 from cloudet.data.solution_catalogue import measure_solution, rename_solution
 from cloudet.data.solutions import load_solutions
+from cloudet.gui import registration_read
 from cloudet.gui.common import render_surface
 from cloudet.gui.project_selection import FaceKey
 from cloudet.gui.register import object_actions
@@ -157,3 +159,82 @@ def test_solution_switch_retention_notice(project, qtbot, old):
         pane.radios["s0001"].click()
         assert window.status_message(workspace="register") == expected
         assert history.read_bytes() == before
+
+
+@pytest.mark.parametrize("fault", ["kept file", "pose read", "covariance read"])
+def test_switch_reports_what_could_be_loaded(project, qtbot, monkeypatch, fault):
+    fixed_adjustment(project, "earlier-fit")
+    fixed_adjustment(project, "earlier-fit", name="s0001")
+    fixed_adjustment(project, "trial-fit", name="s0002", height=0.2)
+    rename_solution(project, "s0002", "Trial fit")
+    active = transforms_path(project), covariance_path(project)
+    history = operation_history_path(project)
+    before = [path.read_bytes() for path in (*active, history)]
+    injected = []
+
+    def fail_once(registration):
+        if registration["adjustment_id"] == "trial-fit" and not injected:
+            injected.append(fault)
+            raise OSError("Could not read the installed record.")
+
+    with open_window(qtbot, project) as window:
+        pane = window.register_panes.solutions_tab
+        window.register_panes.tabs.setCurrentWidget(pane.page)
+        if fault == "kept file":
+            covariance_path(project, "s0002").write_bytes(b"unreadable covariance")
+        elif fault == "pose read":
+            read = registration_read.load_registration
+
+            def load(root):
+                document = read(root)
+                fail_once(document)
+                return document
+
+            monkeypatch.setattr(registration_read, "load_registration", load)
+        else:
+            read = registration_read.read_pose_snapshot
+
+            def load(root, name):
+                snapshot = read(root, name)
+                fail_once(snapshot.registration)
+                return snapshot
+
+            monkeypatch.setattr(registration_read, "read_pose_snapshot", load)
+
+        pane.radios["s0002"].click()
+        wait_for_result(qtbot, lambda: not window.job_queue.sequence.busy and
+                        not window.status_message(workspace="register").startswith("Choosing"))
+        message = window.status_message(workspace="register")
+        work = window.job_queue.activity.result
+        view = window.project_state.view
+        if fault == "kept file":
+            assert message.startswith("Solution could not be changed:") and work.failure is not None
+            assert pane.used == "s0001" and view.adjustment_id == "earlier-fit"
+            assert [path.read_bytes() for path in (*active, history)] == before
+            assert not window.edit_history.action.isEnabled()
+            return
+
+        assert injected == [fault] and pane.used == "s0002"
+        assert read_pose_snapshot(project).registration["adjustment_id"] == "trial-fit"
+        assert [(previous_dir(project) / path.name).read_bytes() for path in active] == before[:2]
+        assert window.edit_history.action.text() == "Undo Choose solution"
+        if fault == "covariance read":
+            assert view.adjustment_id == "trial-fit" and work.failure is None
+            assert "Could not read the installed record." in view.read_problems["covariance.npz"].original
+            assert not window.files.read_problem()
+            assert message == 'Measure now uses "Trial fit". "#s0001" was kept.'
+            return
+
+        assert view.adjustment_id == "earlier-fit"
+        assert "Could not read the installed record." in view.read_problems["transforms.json"].original
+        assert message == ('Saved "Trial fit" for Measure. The displayed solution could not be updated. '
+                           'Run Pre-check to read the saved solution again.')
+        assert window.statusBar().toolTip() == "Could not read the installed record."
+        assert work.failure == "Saved solution could not be displayed"
+        assert work.detail == "Could not read the installed record."
+        saved = [path.read_bytes() for path in (*active, history)]
+        window.register_panes.summary.commands["Pre-check"].trigger()
+        wait_for_result(qtbot, lambda: window.project_state.view.adjustment_id == "trial-fit")
+        assert "transforms.json" not in window.project_state.view.read_problems
+        assert [path.read_bytes() for path in (*active, history)] == saved
+        assert window.edit_history.action.text() == "Undo Choose solution"
