@@ -155,21 +155,23 @@ class ObjectOperations:
         action_menu(tree, tree.viewport().mapToGlobal(point), commands)
 
     def _rename_face(self, identity):
-        name = ask_text(self.window, "Rename face", self.page.face_name(identity), self.page.objects.face(identity).name)
-        if name and name.strip():
-            self._save_face_edit("rename face", identity, name)
+        previous = self.page.objects.face(identity).name
+        entered = ask_text(self.window, "Rename face", self.page.face_name(identity), previous)
+        name = (entered or "").strip()
+        if name and name != previous:
+            self._save_face_edit("rename face", identity, name, message="Face renamed.")
 
     def _delete_face(self, identity):
         if confirm_delete_face(self.window, self.page.face_name(identity)):
             if self.only_face == identity:
                 self.only_face = None
-            self._save_face_edit("delete face", identity)
+            self._save_face_edit("delete face", identity, message="Face deleted.")
 
-    def _save_face_edit(self, command, identity, value=None):
+    def _save_face_edit(self, command, identity, value=None, *, message):
         root = self.window.project_state.view.root
         version = self.page.catalogue.require_version()
         edit = partial(edit_objects, root, command, identity, value, expected_version=version, workspace="measure")
-        self.page.run_edit("Saving the face …", self._save_steps(root, edit, "Face catalogue saved.", refit=True))
+        self.page.run_edit("Saving the face …", self._save_steps(root, edit, message, refit=True))
 
     def add_mark_plane(self):
         """Assign the indicated Mark plane to the selected object face."""

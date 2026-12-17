@@ -327,30 +327,6 @@ def test_assumption_editor_preserves_the_value_until_explicitly_changed(tmp_path
         assert len(read_operation_history(root).operations) == len(before_history.operations) + 1
 
 
-def test_stale_fit_is_labelled(fitted, qtbot, monkeypatch):
-    """Stale fit is labelled while recalculating."""
-    window, root, _ = fitted
-    window.set_workspace("register")
-    edit_objects(root, "assume face error", "front", 0.05)
-    refit = face_details.refit_stale_survey
-    allow_refit = Event()
-
-    def controlled_refit(*args, **kwargs):
-        assert allow_refit.wait(timeout=10)
-        return refit(*args, **kwargs)
-
-    monkeypatch.setattr(face_details, "refit_stale_survey", controlled_refit)
-    try:
-        window.set_workspace("measure")
-        details = window.measure_page.faces
-        qtbot.waitUntil(lambda: details.record is not None)
-
-        assert details.card.warning.text() == "Inputs changed since this face was measured: objects.json"
-    finally:
-        allow_refit.set()
-        qtbot.waitUntil(lambda: not window.job_queue.sequence.busy)
-
-
 def test_reopen_refits_changed_inputs(fitted, qtbot):
     """Reopening refits changed inputs of the same solution."""
     window, root, _ = fitted

@@ -12,6 +12,7 @@ from cloudet.gui.common.jobs import JobAccess, JobPurpose, RequestOptions
 from cloudet.gui.measure.browser import displayed_scan_sources, face_sources_text
 from cloudet.gui.measure.face_card import FaceCard
 from cloudet.gui.measure.face_review import FaceReview
+from cloudet.gui.measure.input_names import outdated_input_names
 from cloudet.gui.measure.inspection_view import InspectionTarget
 from cloudet.gui.measure.residual_view import ResidualView
 from cloudet.gui.measure.stages import MeasureStage
@@ -149,7 +150,7 @@ class FaceDetails:
         stale = self.record is not None and not self.record.is_current
         saved = None if self.record is None or stale else self.record.face(face.id)
         acquired = self.page.face_search.result(face.id)
-        note = ("Inputs changed since this face was measured: " + ", ".join(self.record.outdated_inputs)
+        note = ("Inputs changed since this face was measured: " + outdated_input_names(self.record)
                 if stale else "No fit for this face in the solution shown.")
         if not stale and saved is None and acquired is not None and acquired.reason:
             note = acquired.reason

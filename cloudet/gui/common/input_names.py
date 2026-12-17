@@ -1,4 +1,4 @@
-"""Present saved adjustment inputs by the names used in Register."""
+"""Present the shared names of project inputs."""
 
 _INPUT_NAMES = {
     "scans": "scans",
@@ -14,6 +14,11 @@ _INPUT_NAMES = {
 }
 
 
+def input_name(key):
+    """Name an input used by a saved adjustment."""
+    return _INPUT_NAMES.get(key, "another input")
+
+
 def solution_input_names(keys):
     """Name the inputs without exposing their record keys or paths."""
-    return ", ".join(dict.fromkeys(_INPUT_NAMES.get(key, "another input") for key in keys))
+    return ", ".join(dict.fromkeys(map(input_name, keys)))

@@ -72,6 +72,7 @@ class RecordedSurvey:
     outdated_inputs: tuple[str, ...] = ()
     row_sources: dict = field(default_factory=dict)
     export_preferences: ExportPreferences | None = None
+    outdated_paths: tuple[str, ...] = field(default=(), compare=False)
 
     @property
     def recipe_selection(self):
@@ -230,10 +231,11 @@ def read_active_survey(project) -> ActiveSurvey:
 def _check_survey(project, record, *, registration=None, find=None):
     if find is None:
         find = _read_find_selection(project, record.solution.identity)
-    changed, cloud_block = _changed_inputs(project, record, registration=registration, find_index=find.index)
+    changed, cloud_block, paths = _changed_inputs(project, record, registration=registration, find_index=find.index)
     refit_block = find.refit_block
     if refit_block == _FIND_HISTORY_UNREADABLE:
-        return ActiveSurvey(replace(record, outdated_inputs=(*changed, refit_block)), cloud_block or refit_block)
+        return ActiveSurvey(replace(record, outdated_inputs=(*changed, refit_block), outdated_paths=paths),
+                            cloud_block or refit_block)
     try:
         if reason := _saved_find_change(project, record, find, changed):
             changed = (*changed, reason)
@@ -242,7 +244,7 @@ def _check_survey(project, record, *, registration=None, find=None):
     except (OSError, InvalidRecord, OperationHistoryChanged):
         changed = (*changed, _FIND_HISTORY_UNREADABLE)
         refit_block = refit_block or _FIND_HISTORY_UNREADABLE
-    return ActiveSurvey(replace(record, outdated_inputs=changed), cloud_block or refit_block)
+    return ActiveSurvey(replace(record, outdated_inputs=changed, outdated_paths=paths), cloud_block or refit_block)
 
 
 def _saved_build_recipe_changed(project, record, history):
@@ -304,9 +306,10 @@ def _changed_inputs(project, record, *, registration, find_index):
     inputs = record.inputs
     if not inputs:
         missing = "input versions were not recorded"
-        return (missing,), missing
+        return (missing,), missing, ()
     root = Path(project).resolve()
-    changed = {Path(path).name for path in measurement_version_changes(root, inputs)}
+    paths = set(measurement_version_changes(root, inputs))
+    changed = {Path(path).name for path in paths}
     recorded_find = find_index if "face_acquisition.json" not in changed else None
     cloud_block = ""
     try:
@@ -324,7 +327,8 @@ def _changed_inputs(project, record, *, registration, find_index):
                 unchanged = False
             if not unchanged:
                 changed.add(selected.name)
-    return tuple(sorted(changed)), cloud_block
+                paths.add(version["recipe_selection"])
+    return tuple(sorted(changed)), cloud_block, tuple(sorted(paths))
 
 
 def _measurement_point_files_match(root, record, registration, find_index):

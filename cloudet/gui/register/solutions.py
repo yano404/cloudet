@@ -26,10 +26,10 @@ from cloudet.data.files import project_writer
 from cloudet.data.registration_files import ACTIVE_SOLUTION
 from cloudet.data.solutions import load_solutions
 from cloudet.gui.common.errors import UserError
+from cloudet.gui.common.input_names import solution_input_names
 from cloudet.gui.common.item_selection import ItemSelectionBinding
 from cloudet.gui.common.record_items import RecordCell, RecordTreeModel, TreeRecord, WrappedTreeText
 from cloudet.gui.project_selection import SolutionKey
-from cloudet.gui.register.solution_input_names import solution_input_names
 from cloudet.data import solution_catalogue
 from cloudet.register.results import use_in_measure
 from cloudet.register.adjustment_inputs import PHOTO_REFERENCE

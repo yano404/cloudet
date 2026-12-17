@@ -13,13 +13,13 @@ from PySide6.QtWidgets import (
 
 from cloudet.data.scans import natural_key
 from cloudet.gui.common.appearance import CAUTION_COLOUR, PROBLEM_COLOUR
+from cloudet.gui.common.input_names import solution_input_names
 from cloudet.gui.common.notices import Notice
 from cloudet.gui.common.scene_content import CameraFit
 from cloudet.gui.common.record_items import KEY_ROLE, UNCERTAINTY_HEADING, RecordCell, RecordRow, report_table
 from cloudet.register.solution_align import ALIGN_ALL, ALIGN_FIXED, AlignmentLimit, aligned_moves, alignment_reference
 
 from .comparison_marks import comparison_geometry
-from .solution_input_names import solution_input_names
 
 ORANGE, RED = QColor(CAUTION_COLOUR), QColor(PROBLEM_COLOUR)
 ALIGNMENT_NOTICES = {
