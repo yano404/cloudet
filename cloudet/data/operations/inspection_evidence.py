@@ -12,9 +12,9 @@ from cloudet.data.object_face_records import source_from_record, source_to_recor
 from cloudet.data.object_faces import Source
 from cloudet.data.operations.catalogue_records import objects_from_payload
 from cloudet.data.operations.catalogue_scan_moves import require_moved_mark_planes
-from cloudet.data.operations.find_history import automatic_find_block, is_find_action, timeline_find_key
+from cloudet.data.operations.find_history import is_find_action, timeline_find_key
 from cloudet.data.operations.inspection_commands import (
-    MOVE_MEASURED_POINTS, POINT_INSPECTIONS, POINT_STEPS, REGION_SPLIT, require_inspection_decision, uses_point_steps,
+    MOVE_MEASURED_POINTS, POINT_STEPS, REGION_SPLIT, require_inspection_decision, uses_point_steps,
 )
 from cloudet.data.operations.operation_history import OperationHistory
 from cloudet.data.operations.operation_replay import OperationUnavailable
@@ -105,10 +105,7 @@ def inspection_replay_evidence(history, acquisitions):
             adjustment = operation.values.get("adjustment")
             prefix = OperationHistory(history.operations[:index])
             key = None if adjustment is None else timeline_find_key(prefix, adjustment)
-            if operation.kind in POINT_INSPECTIONS and automatic_find_block(prefix, adjustment, key):
-                evidence[operation.identity] = InspectionEvidence(adjustment, None, None)
-            else:
-                evidence[operation.identity] = InspectionEvidence(adjustment, key, acquisitions.get((adjustment, key)))
+            evidence[operation.identity] = InspectionEvidence(adjustment, key, acquisitions.get((adjustment, key)))
         version = _point_step_version(version, operation)
     return evidence
 

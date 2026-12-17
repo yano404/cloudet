@@ -7,8 +7,9 @@ import pytest
 from cloudet.core.calculation_errors import CalculationRefused
 from cloudet.data.files import FileVersion
 from cloudet.data.operations.operation_history import (
-    OperationHistory, operation_history_path, read_operation_history, save_operation_history,
+    OperationHistory, operation_history_path, read_operation_history,
 )
+from tests.support.project_records import save_operation_history
 from cloudet.data.operations.operation_replay import OperationStatus
 from cloudet.data.markers import MarkerSet, Observation, load_markers, save_markers
 from cloudet.data.photo_matches import MatchPair, MatchResult, Similarity, load_matches, matches_path, save_matches

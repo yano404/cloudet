@@ -13,9 +13,9 @@ from cloudet.data.operations.catalogue_operations import is_catalogue_command, r
 from cloudet.data.operations.catalogue_records import object_catalogue_payload
 from cloudet.data.operations.operation_history import (
     OPERATION_HISTORY, PROJECT_INPUT, PROJECT_SEED, OperationHistory, operation_history_path, read_operation_history,
-    save_operation_history,
 )
 from cloudet.data.operations.operation_updates import record_operation
+from tests.support.project_records import save_operation_history
 from cloudet.data.records import UnsupportedRecord, edit_entry, write_record
 from tests.support.catalogue_changes import catalogue_changes
 

@@ -114,11 +114,9 @@ def point_receipt_matches(root, receipt, *, ordered=False, placed=None, required
             and receipt["scan_input_version"] == point_content_version(root, sources))
 
 
-def find_point_receipt(values, *, allow_unrecorded=False):
+def find_point_receipt(values):
     """Validate a Find's ordered source receipt without reading or changing its point files."""
     if not {"scans", "scan_inputs", "survey_inputs"} & values.keys():
-        if allow_unrecorded:
-            return None
         raise InvalidRecord("The Find operation does not record the source scans and point content version.")
     scans, version = values.get("scans"), values.get("scan_inputs")
     if not _valid_receipt_scans(scans):

@@ -17,8 +17,9 @@ from cloudet.data.operations.catalogue_operations import replay_catalogue_operat
 from cloudet.data.operations.catalogue_picks import record_measured_pick
 from cloudet.data.operations.catalogue_splits import apply_split_command, record_level_split, record_split_rejection
 from cloudet.data.operations.operation_history import (
-    OPERATION_HISTORY, operation_history_path, read_operation_history, save_operation_history,
+    OPERATION_HISTORY, operation_history_path, read_operation_history,
 )
+from tests.support.project_records import save_operation_history
 from cloudet.data.operations.operation_replay import OperationStatus
 from cloudet.data.photogrammetry import PhotoPoint, PhotoSet, photogrammetry_path, save_photogrammetry
 from cloudet.data.records import InvalidRecord, UnsupportedRecord, write_record

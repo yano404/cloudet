@@ -18,13 +18,14 @@ from cloudet.data.operations.find_history import find_result_key
 from cloudet.data.operations.inspection_commands import INSPECTION_COMMANDS, POINT_STEPS, SCOPE
 from cloudet.data.operations.operation_history import (
     FIND_ACTION, OPERATION_HISTORY, PROJECT_SEED, OperationHistory, history_from_values, operation_history_path,
-    read_operation_history, save_operation_history,
+    read_operation_history,
 )
 from cloudet.data.operations.operation_replay import OperationStatus
 from cloudet.data.operations.operation_updates import record_operation
 from cloudet.data.records import InvalidRecord, write_record
 from cloudet.measure.history.inspection_edit import inspection_replacement
 from cloudet.measure.history.retarget import timeline_replacements
+from tests.support.project_records import save_operation_history
 
 
 @pytest.mark.parametrize("kind", sorted(INSPECTION_COMMANDS))
@@ -101,10 +102,9 @@ def test_inspection_replay_checks_all_selected_inputs_without_using_unproved_mar
     face = Face("front", "Front", photo=tuple(photos), sources=sources)
     seed = record_operation(PROJECT_SEED, values={"catalogue": object_catalogue_payload(Objects(unassigned=[face]), regions)})
     earlier = OperationHistory((seed,))
-    find_values = {"adjustment": "active", "assignments": "found"}
-    if proof.startswith("verified Find"):
-        find_values.update(scans=["a"], scan_inputs="a" * 64)
-    find = record_operation(FIND_ACTION, targets=("front",), values=find_values)
+    find = record_operation(FIND_ACTION, targets=("front",), values={
+        "adjustment": "active", "assignments": "found", "scans": ["a"], "scan_inputs": "a" * 64,
+    })
     prefix = earlier.appending((find,))
     version = inspection_evidence.point_steps_version(prefix if proof == "unchanged history" else earlier)
     key = find_result_key(find)
@@ -130,14 +130,15 @@ def test_inspection_replay_checks_all_selected_inputs_without_using_unproved_mar
             mark_support["region"] = {"file": "picks/unavailable.npy", "n": 2, "sha256": "a" * 64}
         values["mark_support"] = {inspection_evidence._mark_source_identity(unknown_mark): mark_support}
     recorded = record_operation(SCOPE, targets=("face:front",), values=values)
-    history = prefix.appending((recorded,))
+    history = history_from_values(prefix.appending((recorded,)).record_values())
 
     def refuse_live_vertices(*_args):
         pytest.fail("inspection replay opened current Mark vertices instead of archived evidence")
 
     monkeypatch.setattr(inspection_evidence, "recorded_source_vertices", refuse_live_vertices)
+    acquisitions = {("active", key): stored} if proof.startswith("verified Find") else {}
     replayed = replay_catalogue_operations(history, base=objects_path(root).parent,
-                                           regions=regions, acquisitions={("active", key): stored})
+                                           regions=regions, acquisitions=acquisitions)
 
     assert replayed.outcomes[-1].status is (OperationStatus.APPLIED if applied else OperationStatus.UNAVAILABLE)
     assert bool(replayed.state["unassigned"][0].get("decisions")) == applied

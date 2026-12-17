@@ -1,20 +1,22 @@
 """Check the project record, its editing boundary and rollback."""
 
+from contextlib import contextmanager
 from dataclasses import replace
 import json
 
 import pytest
 
-from cloudet.data.files import write_atomic
+from cloudet.data.files import PROJECT_UPDATE_DIR, FileVersion, json_bytes, track_publications, write_atomic
+from cloudet.data.operations import operation_history
 from cloudet.data.operations.find_history import find_result_key, timeline_find_key
 from cloudet.data.operations.operation_history import (
     FIND_ACTION, OPERATION_HISTORY, Operation, OperationHistory, OperationHistoryChanged, operation_history_path,
     read_operation_history,
-    save_operation_history,
 )
+from cloudet.data.operations.operation_updates import publish_operations
 from cloudet.data.project_updates import project_update
-from cloudet.data.records import InvalidRecord, UnsupportedRecord, write_record
-from tests.support.project_records import write_earlier_operations
+from cloudet.data.records import InvalidRecord, UnsupportedRecord, record_document, write_record
+from tests.support.project_records import leave_interrupted_update, save_operation_history, write_earlier_operations
 
 
 @pytest.fixture
@@ -129,6 +131,7 @@ _FIND_VALUES = {"adjustment": "adjusted", "assignments": "assigned", "scans": ["
 
 
 @pytest.mark.parametrize("remove, replace_with, message", [
+    (("scans", "scan_inputs"), {}, "does not record the source scans"),
     (("scan_inputs",), {}, "source point content version"),
     (("scans",), {}, "ordered list of source scans"),
     (("scans", "scan_inputs"), {"survey_inputs": [_POINT_RECEIPT]}, "ordered list of source scans"),
@@ -170,23 +173,56 @@ def test_history_keeps_matching_find_receipts_and_non_find_operations(project, s
     assert timeline_find_key(loaded, "adjusted") == find_result_key(finder)
 
 
-def test_absent_legacy_find_points_can_be_listed_and_undone_but_not_written_as_new(project, saved_edit):
-    finder = Operation("find-1", FIND_ACTION, "2026-01-01T00:00:00Z", values={
-        "adjustment": "adjusted", "assignments": "assigned",
+def test_invalid_find_candidate_does_not_replace_any_published_record(project, saved_edit):
+    history = OperationHistory((saved_edit,))
+    path = save_operation_history(project, history, expected_version=None)
+    targets = tuple(project / name for name in ("objects.json", "face_acquisition.json", "measurement.json"))
+    for target in targets:
+        target.write_bytes(target.name.encode())
+    paths = (path, *targets)
+    before = {target: (target.read_bytes(), FileVersion.at_path(target)) for target in paths}
+    missing = Operation("find-1", FIND_ACTION, "2026-01-01T00:00:00Z", suppressed=True, values={
+        "adjustment": "other", "assignments": "assigned",
     })
-    history = OperationHistory((finder,))
-    path = operation_history_path(project)
-    with pytest.raises(InvalidRecord, match="does not record the source scans"):
-        save_operation_history(project, history, expected_version=None)
-    assert not path.exists()
+    published = []
+    with track_publications(lambda _source, destination: published.append(destination)):
+        with pytest.raises(InvalidRecord, match="does not record the source scans"):
+            with publish_operations(project, history, history.appending((missing,)), targets):
+                pytest.fail("The invalid Find entered publication")
+    assert not published and not (project / PROJECT_UPDATE_DIR).exists()
+    assert before == {target: (target.read_bytes(), FileVersion.at_path(target)) for target in paths}
 
-    write_record(path, OPERATION_HISTORY, history.record_values(), root=project)
-    assert timeline_find_key(read_operation_history(project), "adjusted") == find_result_key(finder)
-    revised = history.replacing(finder.identity, replace(finder, targets=("new-face",)))
-    before = path.read_bytes()
-    with pytest.raises(InvalidRecord, match="does not record the source scans"):
-        save_operation_history(project, revised, expected_version=history.history_version)
-    assert path.read_bytes() == before
-    undone = history.replacing(finder.identity, replace(finder, suppressed=True)).appending((saved_edit,))
-    save_operation_history(project, undone, expected_version=history.history_version)
-    assert read_operation_history(project) == undone
+
+def test_history_publication_recovers_interrupted_bytes_before_reading(project, saved_edit):
+    previous = OperationHistory((saved_edit,))
+    path = save_operation_history(project, previous, expected_version=None)
+    invalid = previous.appending((Operation("find-1", FIND_ACTION, "2026-01-01T00:00:00Z"),))
+    bytes_from_interrupted_update = json_bytes(record_document(OPERATION_HISTORY, invalid.record_values()))
+    leave_interrupted_update(project, path, replacement=bytes_from_interrupted_update)
+    assert path.read_bytes() == bytes_from_interrupted_update and (project / PROJECT_UPDATE_DIR).is_dir()
+
+    revised = previous.replacing(saved_edit.identity, replace(saved_edit, suppressed=True))
+    with publish_operations(project, previous, revised, ()) as provenance:
+        assert provenance["history_version"] == revised.history_version
+    assert read_operation_history(project) == revised and not (project / PROJECT_UPDATE_DIR).exists()
+
+
+def test_history_changed_before_backup_is_not_overwritten(project, saved_edit, monkeypatch):
+    previous = OperationHistory((saved_edit,))
+    path = save_operation_history(project, previous, expected_version=None)
+    winner = previous.replacing(saved_edit.identity, replace(saved_edit, suppressed=True))
+    winner_document = json_bytes(record_document(OPERATION_HISTORY, winner.record_values()))
+    original_update = operation_history.project_update
+
+    @contextmanager
+    def another_writer_won(root, targets):
+        path.write_bytes(winner_document)
+        with original_update(root, targets):
+            yield
+
+    monkeypatch.setattr(operation_history, "project_update", another_writer_won)
+    candidate = previous.appending((Operation("another-edit", "move point", "2026-01-01T00:00:00Z"),))
+    with pytest.raises(OperationHistoryChanged, match="changed"):
+        with publish_operations(project, previous, candidate, ()):
+            pytest.fail("The competing history was overwritten")
+    assert path.read_bytes() == winner_document and read_operation_history(project) == winner

@@ -26,7 +26,7 @@ from cloudet.data.operations.inspection_commands import (
 from cloudet.data.operations.inspection_evidence import point_steps_version
 from cloudet.data.operations.operation_history import (
     FIND_ACTION, OPERATION_HISTORY, PROJECT_INPUT, PROJECT_SEED, OperationHistory, history_from_values, operation_history_path,
-    read_operation_history, save_operation_history,
+    read_operation_history,
 )
 from cloudet.data.operations.operation_replay import OperationStatus
 from cloudet.data.operations.operation_updates import record_operation
@@ -43,6 +43,7 @@ from cloudet.measure.survey_workflow import run_survey
 from cloudet.surfaces.catalogue_edits import edit_objects
 from tests.support.catalogue_changes import catalogue_changes
 from tests.support.survey_testbed import attach_coincident_mark, picked_project
+from tests.support.project_records import save_operation_history
 
 
 _KINDS = (APPROVAL, SCOPE, EXCLUDE_SCAN, EXCLUDE_MARK, EXCLUDE_REGION)
@@ -221,8 +222,9 @@ def test_retargeted_scope_records_the_new_prefix_and_preserves_mark_attachments(
 @pytest.mark.parametrize("kind", (SCOPE, EXCLUDE_REGION))
 @pytest.mark.parametrize("carrier", ["memory", "disk"])
 @pytest.mark.parametrize(("source", "applied"), [
-    ("legacy", False), ("verified", True), ("verified different vertices", False),
-    ("manual with legacy", True), ("another adjustment", False), ("suppressed", False), ("matching prefix", True),
+    ("missing Find result", False), ("verified", True), ("verified different vertices", False),
+    ("manual without Find", True), ("another adjustment", False), ("suppressed", False), ("matching prefix", True),
+    ("starting Find", True),
 ])
 def test_revised_inspection_only_uses_find_ownership_with_its_own_point_evidence(
     tmp_path, monkeypatch, kind, carrier, source, applied,
@@ -230,27 +232,29 @@ def test_revised_inspection_only_uses_find_ownership_with_its_own_point_evidence
     root = tmp_path
     regions = {}
     chosen = Source("pick", "scan", region=np.array([25, 73], dtype=np.int64))
-    manual = [chosen] if source == "manual with legacy" else []
+    manual = [chosen] if source == "manual without Find" else []
     original = object_catalogue_payload(Objects(unassigned=[Face("front", "Front", sources=manual)]), regions)
     seed = record_operation(PROJECT_SEED, values={"catalogue": original})
     previous = record_operation(FIND_ACTION, targets=("front",), values={
         "adjustment": "active", "assignments": "previous", "scans": ["scan"], "scan_inputs": "a" * 64,
     })
-    adjustment = "other" if source == "another adjustment" else "active"
-    values = {"adjustment": adjustment, "assignments": "candidate"}
-    if source.startswith("verified"):
-        values.update(scans=["scan"], scan_inputs="a" * 64)
-    find = replace(record_operation(FIND_ACTION, targets=("front",), values=values), suppressed=source == "suppressed")
+    adjustment = "other" if source in {"another adjustment", "manual without Find"} else "active"
+    find = replace(record_operation(FIND_ACTION, targets=("front",), values={
+        "adjustment": adjustment, "assignments": "candidate", "scans": ["scan"], "scan_inputs": "a" * 64,
+    }), suppressed=source in {"suppressed", "starting Find"})
     key = find_result_key(find)
+    stored_key = find_result_key(previous) if source == "missing Find result" else key
     vertices = replace(chosen, region=np.array([26, 78], dtype=np.int64)) if source == "verified different vertices" else chosen
-    acquisition = FaceAcquisition(adjustment, faces={"front": AcquiredFace(sources=(vertices,))}, result_key=key)
+    acquisition = FaceAcquisition(adjustment, faces={"front": AcquiredFace(sources=(vertices,))}, result_key=stored_key)
+    if source == "starting Find":
+        seed = replace(seed, values={**seed.values, "acquisitions": {"active": key}})
     if carrier == "disk":
         cached = prepare_acquisition_write(root, acquisition, active=False).store(root, inputs=())
         before = cached.read_bytes()
         acquired = {}
     else:
-        acquired = {(adjustment, key): acquisition}
-    earlier = OperationHistory((seed, previous))
+        acquired = {(adjustment, stored_key): acquisition}
+    earlier = OperationHistory((seed,)) if source in {"starting Find", "manual without Find"} else OperationHistory((seed, previous))
     revised = earlier.appending((find,))
     owner_version = point_steps_version(revised if source == "matching prefix" else earlier)
     selected = source_to_record(chosen, regions)
@@ -261,7 +265,7 @@ def test_revised_inspection_only_uses_find_ownership_with_its_own_point_evidence
     recorded = record_operation(kind, targets=("face:front",), values={
         "decision": decision, "adjustment": "active", POINT_STEPS: owner_version,
     })
-    history = revised.appending((recorded,))
+    history = history_from_values(revised.appending((recorded,)).record_values())
     cache_reads = []
     load = inspection_evidence.load_face_acquisition
 
@@ -274,7 +278,10 @@ def test_revised_inspection_only_uses_find_ownership_with_its_own_point_evidence
 
     assert outcome.outcomes[-1].status is (OperationStatus.APPLIED if applied else OperationStatus.UNAVAILABLE)
     assert bool(outcome.state["unassigned"][0].get("decisions")) == applied
-    assert cache_reads.count(key) == (1 if carrier == "disk" and source.startswith("verified") else 0)
+    reads_current = source in {"missing Find result", "verified", "verified different vertices", "starting Find"}
+    assert cache_reads.count(key) == (1 if reads_current and (carrier == "disk" or source == "missing Find result") else 0)
+    if source == "missing Find result":
+        assert stored_key not in cache_reads
     assert not operation_history_path(root).exists()
     if carrier == "disk":
         assert cached.read_bytes() == before

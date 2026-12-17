@@ -25,7 +25,7 @@ from cloudet.data.mark_assignment import mark_links
 from cloudet.surfaces.mark_guides import MAX_OUTLINE_SAMPLES
 from cloudet.data.survey.point_claims import FacePointClaims
 from cloudet.data.operations.find_history import (
-    automatic_find_block, FIND_CALCULATION_VERSION, derived_find_selection, edited_find_scope, find_action_at,
+    FIND_CALCULATION_VERSION, derived_find_selection, edited_find_scope, find_action_at,
 )
 from cloudet.measure.find_recording import FindCalculation
 from cloudet.data.survey.measurement_errors import InvalidMeasurement
@@ -251,15 +251,14 @@ def _operation_compute_backend(action):
 
 def _find_scope(root, inputs, reuse, compute_backend):
     if not reuse:
-        return None, None, "", compute_backend
+        return None, None, compute_backend
     history = read_operation_history(root)
     saved = load_face_acquisition(root, inputs.solution, listing=True)
-    block = "" if saved is None else automatic_find_block(history, inputs.solution, saved.result_key)
     derived = derived_find_selection(history, inputs.solution,
                                      previously_derived=saved is not None and saved.derived_find_version is not None)
     scope = derived.targets if derived is not None else edited_find_scope(history, inputs.solution)
     action = find_action_at(history, inputs.solution) if history is not None else None
-    return scope, derived, block, _operation_compute_backend(action)
+    return scope, derived, _operation_compute_backend(action)
 
 
 def _scoped_pairs(objects, scope):
@@ -280,9 +279,7 @@ def find_faces(root, *, cancelled, progress, found=None, solution=None, reuse=Fa
         inputs = _read_inputs(root)
         if solution is not None and solution != inputs.solution:
             raise InvalidMeasurement("The adjustment changed before acquiring faces.")
-        scope, derived, block, compute_backend = _find_scope(root, inputs, reuse, compute_backend)
-        if block:
-            return None
+        scope, derived, compute_backend = _find_scope(root, inputs, reuse, compute_backend)
         if scope == () and derived is None:
             return load_face_acquisition(root, inputs.solution, listing=True)
         if derived is not None and derived.prior_result_key is not None:

@@ -6,7 +6,6 @@ from PySide6.QtWidgets import QDialog, QInputDialog
 
 from cloudet.data.constants import MAX_ASSUMED_FACE_ERROR_MM
 from cloudet.data.objects import assumed_face_error
-from cloudet.data.operations.find_history import FIND_POINTS_UNRECORDED
 from cloudet.gui.common.errors import UserError
 from cloudet.gui.common.jobs import JobAccess, JobPurpose, RequestOptions
 from cloudet.gui.measure.browser import displayed_scan_sources, face_sources_text
@@ -280,8 +279,6 @@ class FaceDetails:
         self.show_record(state.record)
         self._note_solution_change("")
         message = state.refit_block.rstrip(".") + "."
-        if state.refit_block == FIND_POINTS_UNRECORDED and not self.window.files.read_only:
-            message += " Run Find again before recalculating."
         self.window.status(message, workspace="measure")
 
     def _adopt_switch(self, record, change, *, reused):

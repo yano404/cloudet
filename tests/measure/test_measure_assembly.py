@@ -8,8 +8,9 @@ import pytest
 from cloudet.data.formats import RECIPE, store_payload
 from cloudet.surfaces.catalogue_edits import edit_objects
 from cloudet.data.operations.operation_history import (
-    PROJECT_INPUT, PROJECT_SEED, OperationHistory, operation_history_path, read_operation_history, save_operation_history,
+    PROJECT_INPUT, PROJECT_SEED, OperationHistory, operation_history_path, read_operation_history,
 )
+from tests.support.project_records import save_operation_history
 from cloudet.data.records import InvalidRecord
 from cloudet.data.operations.operation_replay import OperationStatus
 

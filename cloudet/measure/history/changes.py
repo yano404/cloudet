@@ -21,6 +21,7 @@ from cloudet.data.records import previous_record_path
 from cloudet.data.registration_files import load_registration
 from cloudet.data.survey.export_preferences import export_preferences_path
 from cloudet.data.survey.paths import result_path, SURVEY_RECIPE
+from cloudet.data.survey.point_inputs import find_point_receipt
 from cloudet.measure.measure_records import load_active_survey
 from cloudet.data.survey.measurement_errors import InvalidMeasurement
 from cloudet.measure.recipe_files import require_recipe_projection, store_recipe_projection
@@ -28,7 +29,7 @@ from cloudet.data.survey.recipe_operations import replay_recipe
 from cloudet.measure.survey_reads import RecipeLocation
 from cloudet.measure.survey_workflow import run_survey
 from cloudet.data.operations.find_history import (
-    automatic_find_block, derived_find_selection, find_adjustments, is_find_action, pin_revised_find_scope, timeline_find_key,
+    derived_find_selection, find_adjustments, is_find_action, pin_revised_find_scope, timeline_find_key,
 )
 from cloudet.data.operations.inspection_evidence import record_inspection_point_steps
 from cloudet.measure.find_recording import select_find_result
@@ -66,6 +67,8 @@ def change_measure_action(root, version, identity, command: TimelineCommand, val
     root = Path(root).resolve(strict=True)
     with project_writer(root):
         history, action = require_timeline_action(root, version, identity)
+        if command is TimelineCommand.EDIT and is_find_action(action):
+            find_point_receipt(values["values"])
         revised = _changed_step(history, action, command, values)
         return _commit_if_running(root, history, revised, cancelled=cancelled)
 
@@ -178,8 +181,7 @@ def _commit_timeline_change(root, history, revised, *, acquisition=None, regions
     finds = _changed_find_results(root, history, revised, acquisition)
     targets.extend(face_acquisition_path(root, adjustment) for adjustment in finds)
     selection_unchanged = derived_find_selection(history, adjusted) == derived_find_selection(revised, adjusted)
-    unverified_selection = automatic_find_block(revised, adjusted, finds.get(adjusted))
-    refit = (adjusted is not None and selection_unchanged and not unverified_selection
+    refit = (adjusted is not None and selection_unchanged
              and (catalogue_changed or recipe_changed or adjusted in finds))
     if refit:
         targets.extend((result_path(root, adjusted), export_preferences_path(root)))

@@ -10,7 +10,7 @@ from cloudet.core import plane_ransac
 from cloudet.data.face_acquisition import face_acquisition_path, load_face_candidates
 from cloudet.data.object_storage import load_objects
 from cloudet.data.operations.find_history import find_action_at, find_result_key
-from cloudet.data.operations.operation_history import operation_history_path, read_operation_history, save_operation_history
+from cloudet.data.operations.operation_history import operation_history_path, read_operation_history
 from cloudet.data.scans import load_scans, save_scans
 from cloudet.data.survey.measurement_errors import InvalidMeasurement
 from cloudet.gui.measure import face_search
@@ -20,6 +20,7 @@ from cloudet.measure.measure_records import load_active_survey
 from cloudet.measure.survey_workflow import refit_switched_survey
 from cloudet.surfaces import coarse_face_search
 from tests.support.survey_testbed import photogrammetry_search_project
+from tests.support.project_records import save_operation_history
 
 
 def test_find_job_captures_compute_preference_before_running(tmp_path, monkeypatch):

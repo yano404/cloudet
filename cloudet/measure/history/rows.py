@@ -91,8 +91,6 @@ def timeline_rows(history, objects, adjustment, catalogue, record):
                if is_measure_action(operation) or (is_project_input(operation) and not is_register_input(operation)
                                                     and not is_acquisition_input(operation)
                                                     and not operation.values.get("automatic_recipe"))]
-    unavailable.update(operation.identity for operation in actions if is_find_action(operation)
-                       and find_point_receipt(operation.values, allow_unrecorded=True) is None)
     return tuple(_timeline_row(operation, number, placements[operation.identity],
                                _row_words(operation, objects, recipe.state),
                                outcomes.get(operation.identity), operation.identity in unavailable)

@@ -9,10 +9,11 @@ from cloudet.data.formats import MARKERS, load_payload, store_payload
 from cloudet.data.input_versions import AdjustmentInputsUnavailable, InputSnapshot, input_versions, observation_version_changes
 from cloudet.data.marker_types import MarkerSet, Observation
 from cloudet.data.markers import load_markers, markers_path, save_markers
-from cloudet.data.operations.operation_history import read_operation_history, save_operation_history
+from cloudet.data.operations.operation_history import read_operation_history
 from cloudet.register.position_edits import edit_position
 from cloudet.data.records import InvalidRecord, UnsupportedRecord, previous_record_path, read_record, record_document
 from cloudet.register.observation_history import ObservationChoice, record_observation_choice, replay_observation_choice
+from tests.support.project_records import save_operation_history
 
 
 _WRONG_VERSIONS = (1, 2, 4, 3.0, True, "3", None)

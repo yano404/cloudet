@@ -5,8 +5,9 @@ from dataclasses import replace
 import pytest
 
 from cloudet.data.operations.operation_history import (
-    OPERATION_HISTORY, operation_history_path, read_operation_history, save_operation_history,
+    OPERATION_HISTORY, operation_history_path, read_operation_history,
 )
+from tests.support.project_records import save_operation_history
 from cloudet.data.operations.operation_replay import OperationStatus
 from cloudet.data.operations.photo_commands import MATCH_COMPUTE
 from cloudet.data.photo_edits import apply_photo_rows, photogrammetry_digest, save_point_table

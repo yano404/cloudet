@@ -8,7 +8,7 @@ import numpy as np
 
 from cloudet.core.plane import Plane
 from cloudet.data.face_acquisition import AcquisitionIndex, face_acquisition_path, read_acquisition_index
-from cloudet.data.operations.find_history import automatic_find_block, FIND_SELECTION_CHANGED
+from cloudet.data.operations.find_history import FIND_SELECTION_CHANGED
 from cloudet.data.operations.operation_history import OperationHistory, OperationHistoryChanged, read_operation_history
 from cloudet.data.survey.paths import SURVEY_RECIPE, result_path
 from cloudet.data.survey.point_inputs import (
@@ -275,8 +275,6 @@ def _saved_find_change(project, record, selection, changed):
     path = face_acquisition_path(project, adjustment).relative_to(project).as_posix()
     if not any(entry.get("path") == path and entry.get("present", True) for entry in record.inputs):
         return ""
-    if selection.index is not None and selection.refit_block:
-        return selection.refit_block
     if Path(path).name in changed:
         return ""
     if selection.index is None:
@@ -304,7 +302,7 @@ def _read_find_selection(project, adjustment):
     acquisition = index.acquisition
     if history is None and acquisition.derived_find_version is not None:
         return _FindSelection(None, index, _FIND_HISTORY_UNREADABLE)
-    return _FindSelection(history, index, automatic_find_block(history, adjustment, acquisition.result_key))
+    return _FindSelection(history, index)
 
 
 def _changed_inputs(project, record, *, registration, find_index):

@@ -44,6 +44,7 @@ from cloudet.data.survey.point_inputs import placed_point_inputs
 from cloudet.measure.face_guides import read_face_guides
 from cloudet.measure.face_inputs import measured_faces
 from cloudet.measure.find_faces import find_faces, revise_find
+from cloudet.measure.history.changes import TimelineCommand, change_measure_action
 from cloudet.measure.history.inspection_edit import require_timeline_point_versions
 from cloudet.measure.history.placements import timeline_clouds_recorded
 from cloudet.measure.history.retarget import prepare_retargeted_find
@@ -455,6 +456,10 @@ def test_find_conflict_is_refused_before_historical_use_or_retargeting(tmp_path,
                     evidence_key=acquisition.result_key, cancelled=lambda: False)
     with pytest.raises(InvalidRecord, match="conflicting records"):
         prepare_retargeted_find(project, invalid_history, conflicting, ("top",), cancelled=lambda: False)
+    with pytest.raises(InvalidRecord, match="conflicting records"):
+        change_measure_action(project, history.history_version, original.identity, TimelineCommand.EDIT, {
+            "targets": original.targets, "values": conflicting.values,
+        })
     assert before == (path.read_bytes(), active_path.read_bytes())
 
     write_record(path, OPERATION_HISTORY, invalid_history.record_values(), root=project)
@@ -502,8 +507,8 @@ def test_timeline_does_not_borrow_a_receipt_for_an_unrecorded_find(tmp_path):
     legacy = history.appending((unrecorded,))
     write_record(path, OPERATION_HISTORY, legacy.record_values(), root=project)
     old_bytes = path.read_bytes()
-    _, rows = measure_timeline(project)
-    assert rows[-1].operation.identity == unrecorded.identity and rows[-1].geometry_unavailable
+    with pytest.raises(InvalidRecord, match="does not record the source scans"):
+        measure_timeline(project)
     with pytest.raises(InvalidRecord, match="does not record the source scans"):
         preview_measure_action(project, legacy.history_version, unrecorded.identity)
     assert (path.read_bytes(), active_path.read_bytes()) == (old_bytes, active_before)

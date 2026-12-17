@@ -20,7 +20,7 @@ from cloudet.core.plyio import write_ply_xyz
 from cloudet.data import formats
 from cloudet.data.files import write_json_atomic
 from cloudet.data.formats import encode_payload, payload_versions
-from cloudet.data.operations.operation_history import OPERATION_HISTORY, operation_history_path
+from cloudet.data.operations.operation_history import OPERATION_HISTORY, operation_history_path, publish_operation_history
 from cloudet.data.records import RecordFormat, read_record, record_document, write_record
 from cloudet.data.mark_planes.files import commit_planes, scan_plane_docs, scan_plane_files, warn_unreadable
 from cloudet.mark.plane_model import PlaneRegion, PlaneSummary, LoadedScan
@@ -80,6 +80,12 @@ def project_record_document(kind, values):
 def write_project_record(path, kind, values):
     """Write a reader test fixture without pre-validating its domain values."""
     return write_json_atomic(path, project_record_document(kind, values))
+
+
+def save_operation_history(root, history, *, expected_version):
+    """Write a fixture through the checked operation publication."""
+    with publish_operation_history(root, history, expected_version=expected_version) as path:
+        return path
 
 
 def write_earlier_operations(root, history):
@@ -205,21 +211,21 @@ def sample_name_rules():
                            for name, symbols in examples), PATTERN)
 
 
-def leave_interrupted_update(root):
+def leave_interrupted_update(root, path=None, *, replacement=b"new scans"):
     """Leave a project journal after a writer exits before publication finishes."""
-    scans = root / "scans.json"
-    scans.write_bytes(b"prior scans")
+    if path is None:
+        path = root / "scans.json"
+        path.write_bytes(b"prior scans")
     writer = """
 from pathlib import Path
 from cloudet.data.files import write_atomic
 from cloudet.data.project_updates import project_update
 import os, sys
-root = Path(sys.argv[1])
-scans = root / "scans.json"
-with project_update(root, (scans,)):
-    write_atomic(scans, lambda handle: handle.write(b"new scans"))
+path = Path(sys.argv[1])
+with project_update(path.parent, (path,)):
+    write_atomic(path, lambda handle: handle.write(bytes.fromhex(sys.argv[2])))
     os._exit(23)
 """
-    result = subprocess.run([sys.executable, "-B", "-c", writer, str(root)], check=False)
+    result = subprocess.run([sys.executable, "-B", "-c", writer, str(path), replacement.hex()], check=False)
     assert result.returncode == 23
-    return scans
+    return path

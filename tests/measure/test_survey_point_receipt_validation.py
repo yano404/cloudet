@@ -8,7 +8,8 @@ import pytest
 from cloudet.core.plyio import read_ply_xyz, write_ply_xyz
 from cloudet.data.formats import OBJECTS
 from cloudet.data.object_storage import load_objects, objects_path, save_objects
-from cloudet.data.operations.operation_history import operation_history_path, read_operation_history, save_operation_history
+from cloudet.data.operations.operation_history import operation_history_path, read_operation_history
+from tests.support.project_records import save_operation_history
 from cloudet.data.operations.operation_updates import publish_operations
 from cloudet.data.records import read_record, write_record
 from cloudet.data.scans import load_scans, save_scans

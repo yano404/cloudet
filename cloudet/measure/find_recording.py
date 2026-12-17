@@ -8,7 +8,7 @@ from cloudet.data.face_acquisition import (
 )
 from cloudet.data.object_storage import load_objects
 from cloudet.data.operations.find_history import (
-    automatic_find_block, derived_find_selection, edited_find_scope, find_adjustments, find_calculation_key,
+    derived_find_selection, edited_find_scope, find_adjustments, find_calculation_key,
     starting_find_key, timeline_find_key,
 )
 from cloudet.data.operations.operation_history import FIND_ACTION, PROJECT_INPUT, read_operation_history
@@ -36,8 +36,6 @@ def restore_edited_find(root, adjustment) -> bool:
             return _restore_prior_find(root, adjustment, derived.prior_result_key)
         return False
     key = timeline_find_key(history, adjustment)
-    if automatic_find_block(history, adjustment, key):
-        return False
     current = load_face_acquisition(root, adjustment, listing=True)
     if current is not None:
         if current.result_key == key:

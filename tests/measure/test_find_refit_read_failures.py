@@ -10,7 +10,7 @@ from cloudet.data.records import write_record
 from cloudet.data.survey.paths import result_path
 from cloudet.measure import measure_records, survey_workflow
 from cloudet.surfaces.catalogue_edits import edit_objects
-from tests.measure.test_find_result_selection import _select_legacy, saved_selection
+from tests.measure.test_find_result_selection import saved_selection, select_retained
 from tests.support.survey_testbed import picked_project
 
 
@@ -18,7 +18,7 @@ from tests.support.survey_testbed import picked_project
 @pytest.mark.parametrize("reader", ["history", "acquisition"])
 @pytest.mark.parametrize("fault", ["one read", "repeated selection reads", "persistent file error"])
 def test_failed_find_check_never_publishes_an_automatic_fit(saved_selection, monkeypatch, entry, reader, fault):
-    root, _, legacy, solution, key = saved_selection
+    root, _, current, solution, key = saved_selection
     acquire = acquisition_file.face_acquisition_path(root, solution)
     history = history_file.operation_history_path(root)
     result = result_path(root, solution)
@@ -27,8 +27,9 @@ def test_failed_find_check_never_publishes_an_automatic_fit(saved_selection, mon
     errors = []
     auto_find = []
 
-    def select_legacy():
-        _select_legacy((root, history_file.read_operation_history(root), legacy, solution, key))
+    def select_valid_find():
+        selection = select_retained((root, history_file.read_operation_history(root), current, solution, key))
+        assert selection.record.is_current
         selected.append(tuple(path.read_bytes() for path in paths))
 
     if reader == "history":
@@ -67,7 +68,7 @@ def test_failed_find_check_never_publishes_an_automatic_fit(saved_selection, mon
 
         patch.setattr(survey_workflow, "run_survey", forbid_fit)
         if entry == "reopen":
-            select_legacy()
+            select_valid_find()
             state = survey_workflow.refit_stale_survey(root, solution)
         else:
             edit_objects(root, "rename face", "top", "Another name", workspace="measure")
@@ -78,7 +79,7 @@ def test_failed_find_check_never_publishes_an_automatic_fit(saved_selection, mon
                 before_find = tuple(path.read_bytes() for path in paths)
                 checked = find(*args, **kwargs)
                 assert tuple(path.read_bytes() for path in paths) == before_find
-                select_legacy()
+                select_valid_find()
                 return checked
 
             patch.setattr(survey_workflow, "find_faces", before_final_confirmation)

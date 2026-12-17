@@ -13,8 +13,9 @@ from cloudet.data.object_storage import save_objects
 from cloudet.data.objects import Objects
 from cloudet.data.operations.catalogue_records import object_catalogue_payload
 from cloudet.data.operations.operation_history import (
-    PROJECT_INPUT, PROJECT_SEED, OperationHistory, operation_history_path, save_operation_history,
+    PROJECT_INPUT, PROJECT_SEED, OperationHistory, operation_history_path,
 )
+from tests.support.project_records import save_operation_history
 from cloudet.data.operations.operation_replay import OperationStatus
 from cloudet.data.operations.operation_updates import record_operation
 from cloudet.data.records import write_record

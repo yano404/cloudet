@@ -11,7 +11,6 @@ from cloudet.data.survey.point_inputs import find_point_receipt
 FIND_CALCULATION_VERSION = 2
 FIND_LABEL = "Find faces from photogrammetry"
 FIND_SELECTION_CHANGED = "the faces chosen for Find changed"
-FIND_POINTS_UNRECORDED = "Find source cloud versions were not recorded"
 _LIMIT_TARGETS = "limit_to_targets"
 
 
@@ -59,23 +58,6 @@ def find_inputs_at(history, adjustment):
     """Get the active Find's verified receipt before using its source points."""
     action = find_action_at(history, adjustment)
     return None if action is None else find_point_receipt(action.values)
-
-
-def unrecorded_find_key(history, adjustment):
-    """Identify a selected saved Find whose points cannot be reused for a fit."""
-    if history is None:
-        return None
-    action = find_action_at(history, adjustment)
-    if action is not None and find_point_receipt(action.values, allow_unrecorded=True) is None:
-        return find_result_key(action)
-    return None
-
-
-def automatic_find_block(history, adjustment, result_key):
-    """Explain when an actual acquisition key cannot be used for automatic Measure."""
-    if result_key is not None and result_key == unrecorded_find_key(history, adjustment):
-        return FIND_POINTS_UNRECORDED
-    return ""
 
 
 def timeline_find_key(history, adjustment):

@@ -17,9 +17,9 @@ from cloudet.data.operations.catalogue_operations import replay_catalogue_operat
 from cloudet.data.operations.catalogue_picks import record_measured_pick
 from cloudet.data.operations.operation_history import (
     OPERATION_HISTORY, PROJECT_INPUT, PROJECT_SEED, OperationHistory, operation_history_path, read_operation_history,
-    save_operation_history,
 )
 from cloudet.data.operations.operation_replay import OperationStatus
+from tests.support.project_records import save_operation_history
 from cloudet.data.operations.operation_updates import record_operation
 from cloudet.data.records import UnsupportedRecord, write_record
 from cloudet.surfaces.catalogue_edits import edit_objects

@@ -11,7 +11,7 @@ from cloudet.data.markers import load_markers
 from cloudet.data.files import capture_reads, content_digest, json_digest
 from cloudet.data.mark_planes.reader import read_vertex_attachment
 from cloudet.data.object_face_records import source_to_record
-from cloudet.data.operations.find_history import automatic_find_block, FIND_SELECTION_CHANGED, derived_find_selection
+from cloudet.data.operations.find_history import FIND_SELECTION_CHANGED, derived_find_selection
 from cloudet.data.operations.operation_history import read_operation_history
 from cloudet.measure.adjusted_photogrammetry import resolve_adjusted_photogrammetry
 from cloudet.data.photo_matches import current_matches, load_matches
@@ -72,9 +72,8 @@ def load_current_acquisition(root, solution, versions, *, listing=False, only=No
     saved = index.acquisition
     with capture_reads(isolated=True):
         history = read_operation_history(root)
-    selection_problem = automatic_find_block(history, solution, saved.result_key)
-    if not selection_problem and result_key is None and acquisition_find_selection_changed(history, saved):
-        selection_problem = FIND_SELECTION_CHANGED
+    selection_problem = (FIND_SELECTION_CHANGED
+                         if result_key is None and acquisition_find_selection_changed(history, saved) else "")
     changed_scans = _changed_mark_scans(saved.mark_claims, versions.mark_claims)
     # A bad attachment on one scan must not invalidate previously found regions on other scans.
     partial = bool(changed_scans) and changed_scans <= versions.unreadable_mark_scans

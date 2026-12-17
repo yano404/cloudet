@@ -16,7 +16,7 @@ from cloudet.register.position_edits import edit_position, move_scans
 from cloudet.data.objects import Objects
 from cloudet.data.object_faces import Face
 from cloudet.data.object_storage import load_objects, object_catalogue_payload, objects_path, save_objects
-from cloudet.data.operations.operation_history import PROJECT_INPUT, operation_history_path, read_operation_history, save_operation_history
+from cloudet.data.operations.operation_history import PROJECT_INPUT, operation_history_path, read_operation_history
 from cloudet.data.operations.operation_updates import record_operation
 from cloudet.data.formats import SCANS, TRANSFORMS, store_payload
 from tests.support.project_records import sample_name_rules
@@ -37,7 +37,7 @@ from cloudet.data.photogrammetry import PhotoPoint, PhotoSet, load_photogrammetr
 from cloudet.data.observation_ownership import resolve_position_cones
 from cloudet.data.scans import DevicePosition, Scan, ScanSet, load_scans, save_scans
 from tests.support.catalogue_changes import catalogue_changes
-from tests.support.project_records import write_project_record
+from tests.support.project_records import write_project_record, save_operation_history
 from tests.support.reference_testbed import HELD, saved_reference_project
 
 

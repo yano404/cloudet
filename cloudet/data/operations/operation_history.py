@@ -1,5 +1,6 @@
 """Store the ordered operations of one project."""
 
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 import math
@@ -10,9 +11,10 @@ from cloudet.data.catalogue_record_rules import (
     LEVEL_SPLIT, REJECT_SPLIT, RESTORE_SPLIT, require_catalogue_command_values, require_current_catalogue_difference,
     require_current_catalogue_fields, require_current_level_proposal, require_current_split_restore, require_recorded_level_split,
 )
-from cloudet.data.files import json_digest, project_reader, project_writer
+from cloudet.data.files import capture_reads, json_digest, project_reader, project_writer, read_bytes
 from cloudet.data.operations.inspection_commands import require_inspection_commands
 from cloudet.data.operations.photo_commands import require_photo_registration_operations
+from cloudet.data.project_updates import project_update, recover_project_update
 from cloudet.data.records import InvalidRecord, RecordFormat, UnsupportedRecord, read_record, write_record
 from cloudet.data.survey.point_inputs import find_point_receipt
 
@@ -246,14 +248,15 @@ def require_current_catalogue_history(operations):
 
 
 def _require_current_operations(operations):
-    """Validate stored operations and return Finds whose point evidence was never recorded."""
+    """Validate current operation formats and recorded Find inputs."""
     if any(operation.kind.startswith("history.") or operation_has_earlier_inputs(operation) for operation in operations):
         raise UnsupportedRecord("The operation history uses an unsupported format.")
     require_current_catalogue_history(operations)
     require_inspection_commands(operations)
     require_photo_registration_operations(operations)
-    return [operation for operation in operations if operation.kind == FIND_ACTION
-            and find_point_receipt(operation.values, allow_unrecorded=True) is None]
+    for operation in operations:
+        if operation.kind == FIND_ACTION:
+            find_point_receipt(operation.values)
 
 
 def read_operation_history(root) -> OperationHistory | None:
@@ -266,20 +269,26 @@ def read_operation_history(root) -> OperationHistory | None:
     return history_from_values(body)
 
 
-def save_operation_history(root, history: OperationHistory, *, expected_version: str | None) -> Path:
-    """Publish the history under the writer lock after checking the saved version."""
-    unrecorded = _require_current_operations(history.operations)
+@contextmanager
+def publish_operation_history(root, history: OperationHistory, *, expected_version: str | None, targets=()):
+    """Replace a validated history and its projections under one recoverable update."""
+    changed_message = "The operation history changed. Read it before saving again."
     path = operation_history_path(root)
     with project_writer(root):
-        previous = read_operation_history(root)
+        recover_project_update(root)
+        with capture_reads(include_missing=True) as recorded:
+            previous = read_operation_history(root)
         actual_version = previous.history_version if previous is not None else None
         if actual_version != expected_version:
-            raise OperationHistoryChanged("The operation history changed. Read it before saving again.")
-        if unrecorded:
-            earlier = {operation.identity: operation for operation in (() if previous is None else previous.operations)}
-            for operation in unrecorded:
-                original = earlier.get(operation.identity)
-                if (original is None or original.created != operation.created
-                        or json_digest(original.calculation_values()) != json_digest(operation.calculation_values())):
-                    raise InvalidRecord("The Find operation does not record the source scans and point content version.")
-        return write_record(path, OPERATION_HISTORY, history.record_values(), root=root)
+            raise OperationHistoryChanged(changed_message)
+        _require_current_operations(history.operations)
+        with project_update(root, (*targets, path)):
+            with capture_reads(isolated=True):
+                try:
+                    current = read_bytes(path)
+                except FileNotFoundError:
+                    current = None
+            if current != recorded[path.resolve()]:
+                raise OperationHistoryChanged(changed_message)
+            write_record(path, OPERATION_HISTORY, history.record_values(), root=root)
+            yield path
