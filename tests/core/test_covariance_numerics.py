@@ -6,8 +6,39 @@ import pytest
 from cloudet.core.calculation_errors import CalculationRefused
 from cloudet.core.covariance_numerics import (
     compose_derivatives, largest_covariance_eigenvalue, largest_covariance_sigma,
-    prepare_derivative_composition, propagate_covariance, propagate_variances,
+    prepare_derivative_composition, propagate_covariance, propagate_variances, symmetric_covariance,
 )
+
+
+@pytest.mark.parametrize("dtype", [np.float32, np.float64])
+def test_covariance_average_keeps_subnormal_and_largest_finite_entries(dtype):
+    smallest = np.nextafter(dtype(0), dtype(1))
+    largest = np.finfo(dtype).max
+    matrix = np.array([[smallest, largest], [largest / 2, largest]], dtype=dtype)
+    expected = np.array([[smallest, largest * .75], [largest * .75, largest]], dtype=dtype)
+
+    result = symmetric_covariance(matrix)
+
+    assert result.dtype == matrix.dtype
+    np.testing.assert_array_equal(result, expected)
+
+
+def test_covariance_average_avoids_integer_overflow():
+    largest = np.iinfo(np.int64).max
+    matrix = np.array([[largest, largest], [largest - 4096, largest]], dtype=np.int64)
+    expected = np.array([[2.**63, 2.**63 - 2048], [2.**63 - 2048, 2.**63]])
+
+    np.testing.assert_array_equal(symmetric_covariance(matrix), expected)
+
+
+def test_covariance_average_preserves_nonfinite_values_and_empty_shape():
+    matrix = np.array([[np.inf, np.inf], [-np.inf, np.nan]])
+    with np.errstate(invalid="ignore"):
+        result = symmetric_covariance(matrix)
+    np.testing.assert_array_equal(result, [[np.inf, np.nan], [np.nan, np.nan]])
+    empty = symmetric_covariance(np.empty((0, 0), dtype=np.float32))
+    assert empty.shape == (0, 0)
+    assert empty.dtype == np.float32
 
 
 @pytest.mark.parametrize("dtype", [np.float32, np.float64])

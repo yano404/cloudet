@@ -10,7 +10,7 @@ from cloudet.core.calculation_errors import CalculationRefused
 from cloudet.core.covariance_numerics import require_positive_covariance
 from cloudet.core.plane_uncertainty import delta_from_gaps
 from cloudet.core.plyio import read_ply_xyz
-from cloudet.core.pose_uncertainty import PoseCovariance, PoseStatus
+from cloudet.core.pose_uncertainty import PoseCovariance, PoseStatus, point_covariance
 from cloudet.data.formats import SCANS, SETTINGS, TRANSFORMS, store_payload, EDGES, load_payload
 from cloudet.data.pose_files import centre_sigmas, read_pose_snapshot, validate_covariance
 from cloudet.data.references import References, load_references, save_references
@@ -128,6 +128,51 @@ def test_missing_json_origin_uses_full_archive_origin(tmp_path):
     origin = [100000.50000049, -123.12345651, .00000049]
     np.savez(covariance_path(tmp_path), adjustment_id="saved", covariance=np.eye(6), origin=origin, scan_ids=["scan"], scan_columns=[0])
     assert np.array_equal(read_pose_snapshot(tmp_path).pose.origin, origin)
+
+
+@pytest.mark.parametrize("origin_y", [1e-7, 1e-6])
+def test_saved_centre_preserves_correlated_pose_cancellation(tmp_path, origin_y):
+    centre = np.array([0., 2000., 0.])
+    origin = np.array([0., origin_y, 0.])
+    transform = np.eye(4).tolist()
+    store_payload(transforms_path(tmp_path), TRANSFORMS, {
+        "adjustment_id": "cancellation", "transforms": {"scan": transform, "fixed": transform},
+        "scans": {"scan": {"center": centre.tolist(), "fixed": False},
+                  "fixed": {"center": centre.tolist(), "fixed": True}},
+        "origin": np.round(origin, 6).tolist(),
+    }, root=tmp_path)
+    shared_error = np.array([0., 0., 1., 2000., 0., 0.]) * 2.**-15
+    covariance = np.outer(shared_error, shared_error) + np.diag([2.**-100, 2.**-100, 0., 0., 2.**-80, 2.**-80])
+    np.savez(covariance_path(tmp_path), adjustment_id="cancellation", covariance=covariance,
+             origin=origin, scan_ids=["scan"], scan_columns=[0])
+    snapshot = read_pose_snapshot(tmp_path)
+
+    # The represented lever arm multiplies the shared rotation error, which
+    # almost exactly cancels its contribution to x translation.
+    x_variance = ((centre[1] - origin[1]) - centre[1]) ** 2 * 2.**-30
+    actual = point_covariance(snapshot.pose.covariance, centre, origin)
+    assert actual[0, 0] == pytest.approx(x_variance, rel=1e-14, abs=0)
+    assert centre_sigmas(snapshot) == {"scan": pytest.approx(np.sqrt(x_variance), rel=1e-14, abs=0)}
+
+
+def test_point_covariance_averages_roundoff_asymmetry():
+    covariance = np.diag([1., 1., 1., 4., 9., 1.])
+    covariance[3, 4] = .25 - 2.**-27
+    covariance[4, 3] = .25 + 2.**-27
+    expected = [[4., .25, 0.], [.25, 9., 0.], [0., 0., 1.]]
+    np.testing.assert_array_equal(point_covariance(covariance, np.zeros(3), np.zeros(3)), expected)
+
+
+def test_subnormal_pose_variances_survive_saved_validation_and_propagation():
+    smallest = np.nextafter(0., 1.)
+    covariance = np.eye(6) * smallest
+    at_origin = np.zeros(3)
+
+    saved = validate_covariance(covariance, "saved covariance")
+
+    np.testing.assert_array_equal(saved, covariance)
+    for twist in (covariance, saved):
+        np.testing.assert_array_equal(point_covariance(twist, at_origin, at_origin), np.eye(3) * smallest)
 
 
 def test_coincident_surfaces_have_zero_error():

@@ -153,13 +153,16 @@ def twist_jacobian_point(point_world, origin) -> np.ndarray:
 def point_covariance(twist_covariance, point_world, origin) -> np.ndarray:
     """Propagate a scan twist covariance to a point in the same frame."""
     jacobian = twist_jacobian_point(point_world, origin)
-    return jacobian @ twist_covariance @ jacobian.T
+    # The inverse normal matrix can differ by roundoff across the diagonal.
+    # Use the same average as the stored pose covariance before propagating.
+    covariance = symmetric_covariance(np.asarray(twist_covariance, dtype=np.float64))
+    return propagate_covariance(jacobian, covariance, "point position")
 
 
 def largest_point_sigma(twist_covariance, point_world, origin) -> tuple[float, np.ndarray]:
     """Return the largest position standard deviation and its direction."""
     covariance = point_covariance(twist_covariance, point_world, origin)
-    variances, directions = np.linalg.eigh(symmetric_covariance(covariance))
+    variances, directions = np.linalg.eigh(covariance)
     return float(np.sqrt(max(variances[-1], 0.0))), directions[:, -1]
 
 

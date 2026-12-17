@@ -31,7 +31,18 @@ class SavedCovariance(Enum):
 
 def symmetric_covariance(covariance: np.ndarray) -> np.ndarray:
     """Average the two estimates of each covariance entry."""
-    return 0.5 * covariance + 0.5 * covariance.T
+    covariance = np.asarray(covariance)
+    if covariance.dtype.kind in "biu":
+        covariance = covariance.astype(np.float64)
+    # Halving after addition preserves subnormal entries. Halve first only
+    # where the sum is infinite, to keep an overflowing finite sum usable.
+    with np.errstate(over="ignore"):
+        average = covariance + covariance.T
+    infinite_sum = np.isinf(average)
+    average *= 0.5
+    if infinite_sum.any():
+        average[infinite_sum] = 0.5 * covariance[infinite_sum] + 0.5 * covariance.T[infinite_sum]
+    return average
 
 
 def largest_covariance_eigenvalue(covariance: np.ndarray) -> np.floating:

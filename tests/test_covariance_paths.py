@@ -85,7 +85,9 @@ def _covariance_operations(module, function):
 def test_comparisons_use_core_covariance():
     """Covariance in the reviewed comparison paths goes through the shared core."""
     paths = {
-        "core/pose_uncertainty.py": {"scan_pose_covariance": "propagate_covariance",
+        "core/pose_uncertainty.py": {"point_covariance": "propagate_covariance",
+                                     "largest_point_sigma": "point_covariance",
+                                     "scan_pose_covariance": "propagate_covariance",
                                      "relative_pose_covariance": "scan_pose_covariance",
                                      "gap_pose_variance": "relative_pose_covariance"},
         "register/face_comparison.py": {"gap_summary": "scan_pose_covariance"},
